@@ -831,8 +831,11 @@ ProviderRefresher, a new ingest/CrossPathIds (docs/upgrading.md):
     (stream.trusted). Two different events under one id, one a card/list and one not, offered at once are no longer
     ordered by one lock; the second is refused as Failed(`error: insert failed`) instead of overwriting the first.
     Each new store test was verified to fail without its fix.
-  Gated: PENDING. #236 merged while CI's `build` and `integration` were still running on its head; the result on
-    0bbdda55 is recorded here when they report.
+  Gated: #236 merged while CI's `build` and `integration` were still running on its head; both then passed on
+    0bbdda55 itself (actions run 46475936791): `:benchmark:test -Pintegration` against real Vespa in 41 m 25 s (an
+    all-skipped run takes seconds, so the ITs ran), then VespaParityIT and FilterMatrixIT again on two author-shard
+    clusters. The job prints no per-test counts and uploads no reports, so the counts are not recorded here.
+    ./gradlew check here is green against the JitPack jars: 1,964 tests, 0 failed, 2 skipped.
 
 8929a2fd2134 = vespa-eventstore main @ 2026-11-27, the merge of PR #235, over 406b7466 (the merge of #234, over
 e08c9bd0943b (below), which it descends from: `git merge-base --is-ancestor e08c9bd0943b 8929a2fd2134`); its tree is
