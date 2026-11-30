@@ -91,17 +91,25 @@ class KtorTransportTest {
     fun `a fan-out thread runs its tasks in order, off the caller, and queues one it is handed from itself`() {
         val thread = FanoutThread("ordered-fanout")
         val ran = Collections.synchronizedList(mutableListOf<String>())
-        val done = CountDownLatch(1)
+        val done = CountDownLatch(3)
+        // Held until `second` is queued; otherwise the first task can queue its own before the caller gets there.
+        val secondQueued = CountDownLatch(1)
         val caller = Thread.currentThread()
         thread.execute {
             assertTrue(Thread.currentThread() !== caller)
+            assertTrue(secondQueued.await(5, TimeUnit.SECONDS))
             thread.execute {
                 ran += "queued from itself"
                 done.countDown()
             }
             ran += "first"
+            done.countDown()
         }
-        thread.execute { ran += "second" }
+        thread.execute {
+            ran += "second"
+            done.countDown()
+        }
+        secondQueued.countDown()
         assertTrue(done.await(5, TimeUnit.SECONDS))
         assertEquals(listOf("first", "second", "queued from itself"), ran.toList())
         thread.close()
