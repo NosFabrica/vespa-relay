@@ -224,7 +224,13 @@ class ProductionCorpusIT {
     @Test
     fun `production contact cards carry no indexable text, so no card can be a search hit`() {
         skip()?.let { return println(it) }
-        val cards = corpus.filterIsInstance<UserAssertionEvent>()
+        // A card's subject is the pubkey in its `d`; other apps publish 30382s that name none, and no
+        // expansion splices those.
+        val (cards, offSpec) =
+            corpus.filterIsInstance<UserAssertionEvent>().partition { card ->
+                card.tags.any { it.size > 1 && it[0] == "d" && SUBJECT.matches(it[1]) }
+            }
+        println("PRODUCTION-IT ${cards.size} contact cards, ${offSpec.size} kind-30382 events naming no subject")
         assertTrue(cards.size > 100, "expected a real sample of kind 30382, got ${cards.size}")
 
         // Production cards are pure metrics and index the empty string, so the assertion half of the
@@ -281,13 +287,21 @@ class ProductionCorpusIT {
             val session = relay.connect { out.add(it) }
             try {
                 val page = page(session, out, "label", """{"kinds":[${target.kind},1985],"search":"$value include:spam"}""")
-                val at = page.indexOf(label.id)
-                assertTrue(at >= 0, "the label itself must be a hit of its own label value: $value")
+                assertTrue(label.id in page, "the label itself must be a hit of its own label value: $value")
                 // Directly behind: NIP-32 has no confidence field, an unscored reference reads as full
-                // confidence, and a stable sort keeps the pair together.
+                // confidence, and a stable sort keeps the pair together. A target several labels name
+                // is sent once, behind the first of them on the page.
+                val naming =
+                    corpus
+                        .filterIsInstance<LabelEvent>()
+                        .filter { target.id in it.labeledEvents() }
+                        .map { it.id }
+                        .toSet()
+                val first = page.indexOfFirst { it in naming }
                 assertTrue(
-                    page.getOrNull(at + 1) == target.id,
-                    "the labelled event must follow its label; page around it: ${page.drop(maxOf(0, at - 1)).take(3)}",
+                    page.getOrNull(first + 1) == target.id,
+                    "the labelled event must follow the first label naming it (${naming.size} do); page around it: " +
+                        page.drop(maxOf(0, first - 1)).take(3),
                 )
             } finally {
                 session.close()
@@ -364,7 +378,8 @@ class ProductionCorpusIT {
         // No reader did until 2026-09, and the splice case synthesized one; it now reads as the real one.
         assertTrue(
             enrolling.isNotEmpty(),
-            "no current 10040 delegates a Trusted List publisher any more — the splice case falls back to a synthetic enrolment",
+            "no current 10040 in this corpus delegates a Trusted List publisher — the splice case falls back to a synthetic " +
+                "enrolment. A corpus that holds only the newest page of 10040s or lists misses the pair; refetch it with fetch-corpus.mjs",
         )
     }
 
@@ -648,5 +663,8 @@ class ProductionCorpusIT {
 
     private companion object {
         val ID = Regex("\"id\":\"([0-9a-f]{64})\"")
+
+        /** A NIP-85 card's subject: a pubkey, as 64 lowercase hex. */
+        val SUBJECT = Regex("[0-9a-f]{64}")
     }
 }
