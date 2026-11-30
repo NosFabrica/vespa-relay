@@ -8,6 +8,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 
+const { PAGE_SIZE, PRELOAD_PAGES, firstAsk } = await import(new URL("../../main/resources/web/paging.js", import.meta.url));
 const ROOT = new URL("../../main/resources/", import.meta.url).pathname;
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".ico": "image/x-icon" };
 const server = http.createServer((req, res) => {
@@ -54,7 +55,8 @@ await page.addInitScript(`
         }]);
       }
       reply.push(["EOSE", id]);
-      const slow = /slow/.test(f.search || "") && (f.limit || 0) > 40;
+      // \`slow\`: the first answer lands at once, every ask wider than it 900ms later.
+      const slow = /slow/.test(f.search || "") && (f.limit || 0) > ${firstAsk()};
       setTimeout(() => { for (const m of reply) this.onmessage && this.onmessage({ data: JSON.stringify(m) }); }, slow ? 900 : 5);
     }
     close() { this.readyState = 3; }
@@ -67,6 +69,10 @@ const t = async (name, fn) => { try { await fn(); console.log("  ok  " + name); 
 const cards = () => page.$$eval(".result", (els) => els.map((e) => e.querySelector(".result-body")?.textContent.trim() || ""));
 const pager = () => page.$$eval(".pager .pg", (els) => els.map((e) => `${e.textContent.trim()}${e.disabled ? "(off)" : ""}${e.classList.contains("on") ? "*" : ""}`));
 const stats = () => page.$eval(".list-stats", (e) => e.textContent.trim());
+// The limits of the ranked asks for [word]; the page's lens-only reads ask too and are not the search.
+const asksFor = (word) => page.evaluate((w) => window.__asks.filter((a) => a.search.split(" ").includes(w)).map((a) => a.limit), word);
+const pagerShows = (n) =>
+  page.waitForFunction((n) => [...document.querySelectorAll(".pager .pg")].some((e) => e.textContent.trim() === String(n)), n, { timeout: 6000 });
 
 await page.goto("http://localhost:7799/?q=test");
 await page.waitForSelector(".result");
@@ -75,14 +81,14 @@ await t("page one draws one page of cards", async () => {
   const c = await cards();
   if (c.length !== 40 || c[0] !== "result 0" || c[39] !== "result 39") throw new Error(c.length + " " + c[0] + ".." + c[39]);
 });
-await t("the first ask is one page, not four", async () => {
-  const asks = await page.evaluate(() => window.__asks.map((a) => a.limit));
-  if (asks[0] !== 40) throw new Error(JSON.stringify(asks));
+await t("the answer is one ask, page one and its preload together", async () => {
+  const asks = await asksFor("test");
+  if (asks.length !== 1 || asks[0] < PAGE_SIZE * (1 + PRELOAD_PAGES)) throw new Error(JSON.stringify(asks));
 });
 await page.waitForSelector(".pager .pg[data-page='3']", { timeout: 5000 });
-await t("the preload asks for three pages more", async () => {
-  const asks = await page.evaluate(() => window.__asks.map((a) => a.limit));
-  if (!asks.includes(160)) throw new Error(JSON.stringify(asks));
+await t("…and the preload asks nothing more", async () => {
+  const asks = await asksFor("test");
+  if (asks.length !== 1) throw new Error("a second ranked search for the same answer: " + JSON.stringify(asks));
 });
 await t("…and the pager grows without moving the page on screen", async () => {
   const c = await cards();
@@ -119,8 +125,8 @@ await page.waitForSelector(".result");
 await t("a deep link opens ON its page", async () => {
   const c = await cards();
   if (c[0] !== "result 120") throw new Error(c[0]);
-  const asks = await page.evaluate(() => window.__asks.map((a) => a.limit));
-  if (asks[0] !== 160) throw new Error("the first ask must reach the restored page: " + JSON.stringify(asks));
+  const asks = await asksFor("test");
+  if (asks.length !== 1 || asks[0] < 4 * PAGE_SIZE) throw new Error("one ask must reach the restored page: " + JSON.stringify(asks));
 });
 
 // Walk to the end of the corpus.
@@ -177,30 +183,29 @@ await t("seven results are not a pager", async () => {
   if (!/^7 results ·/.test(await stats())) throw new Error(await stats());
 });
 
-await page.goto("http://localhost:7799/?q=slow");
-await page.waitForSelector(".result");
-await page.click(".pager .pg[data-page='1']");
+// The first answer holds page one and its preload, so only a turn past that buffer can outrun its answer.
+await page.goto("http://localhost:7799/?q=slow%20big");
+await page.waitForSelector(".pager .pg[data-page='3']");
+await page.click(".pager .pg[data-page='3']");
+await page.click(".pager .pg-nav[data-page='4']");
 await t("a page turned before its answer lands draws a skeleton, not 'no results'", async () => {
   if (!(await page.$(".skel-card"))) throw new Error("no skeleton over the page in flight");
   if (await page.$(".empty")) throw new Error("an empty page claimed there were no results");
-  if (!/^page 2 ·/.test(await stats())) throw new Error(await stats());
+  if (!/^page 5 ·/.test(await stats())) throw new Error(await stats());
   if (!(await page.$(".pager"))) throw new Error("the way back went missing while waiting");
 });
 await t("…and fills in when it does", async () => {
   await page.waitForSelector(".result", { timeout: 5000 });
-  await page.waitForFunction(() => /^41–80/.test(document.querySelector(".list-stats")?.textContent || ""), null, { timeout: 5000 });
+  await page.waitForFunction(() => /^161–200/.test(document.querySelector(".list-stats")?.textContent || ""), null, { timeout: 5000 });
   const c = await cards();
-  if (c[0] !== "result 40") throw new Error(c[0]);
+  if (c[0] !== "result 160") throw new Error(c[0]);
 });
 
 await t("…and the buffer goes back to being three pages ahead of where they now are", async () => {
   // The turn's own preload() stood down behind one in flight, so the answer that lands must ask again.
-  await page.waitForFunction(
-    () => [...document.querySelectorAll(".pager .pg")].some((e) => e.textContent.trim() === "5"),
-    null, { timeout: 6000 },
-  );
-  const asks = await page.evaluate(() => window.__asks.map((a) => a.limit));
-  if (!asks.includes(200)) throw new Error(JSON.stringify(asks));
+  await pagerShows(5 + PRELOAD_PAGES);
+  const asks = await asksFor("slow");
+  if (Math.max(...asks) < PAGE_SIZE * (5 + PRELOAD_PAGES)) throw new Error(JSON.stringify(asks));
 });
 
 // The url is written from `hitsFor`, never from the box.
@@ -223,13 +228,17 @@ await t("the url a page turn writes is about the answer, not about the box", asy
 // A full re-render drops the media every card had started loading; the marker rides on the element.
 await page.goto("http://localhost:7799/?q=slow");
 await page.waitForSelector(".result");
-await page.evaluate(() => document.querySelectorAll(".result").forEach((el, i) => (el.dataset.mark = "m" + i)));
 await t("the head does not count a page as if it were the whole answer", async () => {
   const s = await stats();
   if (!/^1–40 ·/.test(s)) throw new Error(`"${s}" — a plain count beside a live Next button`);
 });
+// Page four is the buffer's last, so landing there widens the ask while its cards are on screen.
 await page.waitForSelector(".pager .pg[data-page='3']", { timeout: 6000 });
+await page.click(".pager .pg[data-page='3']");
+await page.waitForFunction(() => /^121–160/.test(document.querySelector(".list-stats")?.textContent || ""), null, { timeout: 5000 });
+await page.evaluate(() => document.querySelectorAll(".result").forEach((el, i) => (el.dataset.mark = "m" + i)));
 await t("…and the cards under the reader are not rebuilt for it", async () => {
+  await pagerShows(7);
   const marks = await page.$$eval(".result[data-mark]", (e) => e.length);
   if (marks !== 40) throw new Error(`${marks} of 40 cards survived the widening ask`);
 });
