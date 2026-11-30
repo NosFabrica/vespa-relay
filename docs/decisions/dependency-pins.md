@@ -814,6 +814,26 @@ note's count, SearchableEvent's read path, the allocation-free FilterMatcher).
 ## `vespaEventStore` (versions)
 
 ```text
+0bbdda555ade = vespa-eventstore main @ 2026-11-30, the merge of PR #236, over 8929a2fd2134 (below), which it descends
+from (`git merge-base --is-ancestor 8929a2fd2134 0bbdda555ade`); its tree is the PR head's (4d26ab8), byte for byte
+(`git diff --quiet 4d26ab8 0bbdda55`). Through JitPack's lowercase spelling, as the pins below. The store changed no
+dependency, so quartz stays 2.28.0. No bundle, schema or deploy-time change (no .sd, services.xml or app-package file
+moves); no new setting. Store-only changes: NostrSemanticsStore, WriteLocks, TrustProjection, ProjectionLedger,
+ProviderRefresher, a new ingest/CrossPathIds (docs/upgrading.md):
+  TRUST GATE ALONE (#236): a kind-30382 card or kind-10040 list commits under the trust gate without `writes`, where it
+    held `writes` for its whole commit (marker write-ahead, card puts, cell updates, marker clear) and a plain insert
+    waited for any card commit in flight. Shown in memory (CardCommitLockTest: a plain insert and batch time out at
+    5 s behind a parked card before, complete after); the share of production's burst-time ingest stall it was is
+    NOT measured, and the lock panel after the deploy is what says. The expiry sweep's and reindex's trust passes and
+    the provider refresher take the gate alone too; kinds 5/62, filter deletes, mixed batches, transactions keep both.
+    Plain-only writes pass through the projection with no commit (no ledger work). lock.providers.* is gone.
+  SAME-ID GUARD: the store never checks ids, and this relay stores events from TRUSTED sync streams unchecked
+    (stream.trusted). Two different events under one id, one a card/list and one not, offered at once are no longer
+    ordered by one lock; the second is refused as Failed(`error: insert failed`) instead of overwriting the first.
+    Each new store test was verified to fail without its fix.
+  Gated: PENDING. #236 merged while CI's `build` and `integration` were still running on its head; the result on
+    0bbdda55 is recorded here when they report.
+
 8929a2fd2134 = vespa-eventstore main @ 2026-11-27, the merge of PR #235, over 406b7466 (the merge of #234, over
 e08c9bd0943b (below), which it descends from: `git merge-base --is-ancestor e08c9bd0943b 8929a2fd2134`); its tree is
 the PR head's (d0382dde), byte for byte (`git diff --quiet d0382dde 8929a2fd`). Through JitPack's lowercase spelling,

@@ -4,6 +4,43 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## Contact cards no longer hold up other publishes (November 2026)
+
+The store pin moves to NosFabrica/vespa-eventstore#236. A kind-30382 card or a
+kind-10040 provider list now commits under the store's trust lock alone. It used
+to take the writer lock as well, for its whole commit, so a plain publish (a note,
+a reaction, a zap) waited for any card commit in flight. That wait is shown gone
+in the store's tests, in memory. How much of the ingest stall under a provider's
+card bursts it accounted for has not been measured: the lock panel after this
+deploy is what says.
+
+- **The expiry sweep, the reindex and the provider refresher** do the same for
+  their card work: the sweep used to hold the writer lock for each 1,000-card
+  batch of expired cards.
+- **Kinds 5 and 62** still take both locks.
+
+### What you will see
+
+- **On the operator page's Locks panel**, plain publishes should stop queueing
+  behind "cell update over N card(s)", and `lock.ingest.wait` should lose that
+  share during card bursts. A card commit's whole hold is now booked as
+  `lock.ingest.trust.hold`, so read it together with `lock.ingest.hold`, not on
+  its own. The sweep's and reindex's card batches move to `lock.sweep.trust.*`
+  and `lock.reindex.trust.*`; `lock.providers.*` is gone.
+- **Cards still wait for the trust drain** (a newly named service's walk, a
+  repair): `lock.ingest.trust.wait`. If ingest is still slow during bursts and
+  that number is high, cards are waiting on the drain, not on plain writers.
+- **A new transient `error: insert failed`, expected to be rare:** the store
+  refuses the second of two different events offered at once under one id, one
+  a card or list and one of another kind (before, the single lock answered the
+  second `duplicate:`; split, the later put would have overwritten the earlier).
+  The store never checks ids. This relay checks them on client publishes and on
+  untrusted sync streams, but events from a TRUSTED sync stream are stored
+  unchecked, so an id there is only as good as that relay's. A refused event
+  is not stored, and shows as a `store failed: error: insert failed` rejection
+  counted in `lostToStore`.
+- **No setting, schema or package change.**
+
 ## A store write under a degraded Vespa fails fast (November 2026)
 
 The store pin moves to NosFabrica/vespa-eventstore#235 (with #234). A commit no
