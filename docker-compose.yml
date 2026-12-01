@@ -339,6 +339,9 @@ services:
       QUARTZ_LOG_LEVEL: ${QUARTZ_LOG_LEVEL:-}
       # Seconds between this process's `store-metrics` log lines; 0 logs none. Set on all three.
       STORE_METRICS_LOG_SECONDS: ${STORE_METRICS_LOG_SECONDS:-}
+      # Seconds between `replay-timing` lines, and the first-answer ms that logs a `replay SLOW` line; 0 turns each off.
+      REPLAY_TIMING_LOG_SECONDS: ${REPLAY_TIMING_LOG_SECONDS:-}
+      REPLAY_SLOW_MS: ${REPLAY_SLOW_MS:-}
       # This relay's own keypair: NIP-11 self, NIP-42 auth. The sync service
       # gets the same key, so upstream AUTH and the NIP-66 monitor speak as
       # the relay they feed, and the sync writes through this relay only when it
