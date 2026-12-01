@@ -25,6 +25,22 @@ Reach for it first.
   The two processes share the clock's origin rule, so `docker logs -t` of both
   interleave into one timeline. A restart that is slow names its slow step here;
   `docs/operations.md`, "Boot", has what each one measured.
+- **`replay-timing[…]` lines, and `replay SLOW` beside them** (the relay,
+  every `REPLAY_TIMING_LOG_SECONDS`) — WHERE A REQ WAITS BEFORE ITS FIRST
+  ANSWER. Per shape (`feed`, `multi`, `search`), p50/p90/p99 of each stage a
+  replay passes in order: `lane` (the connection's search permit, ranked reads
+  only), `permit` (the relay-wide `REPLAY_CONCURRENCY` permit), `gate`
+  (building the store's live gate, a lens lookup when its map is cold),
+  `store` (the store call to its first row), then `send` (first row to EOSE);
+  `first` and `eose` run from the REQ's arrival. The store hands back every
+  filter's page at once, so `store` is the whole engine work of the read and
+  `first` sits close to `eose`; a multi-filter read's `store` is its slowest
+  filter. A read that ends before its EOSE is `abandoned`, counted and never
+  timed. `replay SLOW` names one read past `REPLAY_SLOW_MS` by its shape,
+  filter count and rows, never its filter. Engine queries per read are not on
+  it: the `Query` calls of two `store-metrics[relay]` lines, differenced, over
+  the reads the timing lines between them count, give the mean. See
+  `ReplayTimings`.
 - **`SYNC_WIRE_LOG`** — `sent` logs every REQ/CLOSE; `full` adds every message
   received. Empty still logs `NOTICE`, `CLOSED` and failed sends, which are the
   relay explaining itself. It lowers quartz's log floor itself, because

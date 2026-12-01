@@ -63,6 +63,7 @@ import com.nosfabrica.vespa.relay.server.OpenRanking
 import com.nosfabrica.vespa.relay.server.OpenRankingConfig
 import com.nosfabrica.vespa.relay.server.PublishSlots
 import com.nosfabrica.vespa.relay.server.ReplayGate
+import com.nosfabrica.vespa.relay.server.ReplayTimings
 import com.nosfabrica.vespa.relay.server.TrustNotice
 import com.nosfabrica.vespa.relay.server.config.MaintenanceSwitches
 import com.nosfabrica.vespa.relay.server.config.REMOVED_MANIFEST_SETTINGS
@@ -115,6 +116,7 @@ import com.nosfabrica.vespa.relay.util.cacheDnsBriefly
 import com.nosfabrica.vespa.relay.util.exitOnBootFailure
 import com.nosfabrica.vespa.relay.util.loadTimeZoneRules
 import com.nosfabrica.vespa.relay.util.removedSettingsNote
+import com.nosfabrica.vespa.relay.util.repeatEvery
 import com.nosfabrica.vespa.relay.util.strictFlag
 import com.nosfabrica.vespa.relay.util.strictInt
 import com.nosfabrica.vespa.relay.util.strictLong
@@ -165,12 +167,13 @@ fun main() {
     val statsSnapshot = startStats(boot, store, maintenance)
     val profile = startProfile(boot, store, maintenance)
     val servingPressure = ServingPressure(thresholdMs = boot.pressureThresholdMs)
+    val replayTimings = startReplayTimings(boot.switches, maintenance)
     // Its own scope: shutdown stops the writers after the connections, never before.
     val ingestScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val ingest = startIngest(boot, store, ingestScope)
     val mirror = startMirrorLane(boot, store, ingestScope, servingPressure)
     BootClock.mark("relay: ingest started (publishes, mirror lane)")
-    val relay = buildRelay(boot, store, servingPressure, TrustNotice(store, maintenance), ingest, mirror)
+    val relay = buildRelay(boot, store, servingPressure, TrustNotice(store, maintenance), ingest, mirror, replayTimings)
     // The retraction audit's deletes, from a sync that forwards here; see MirrorDelete.
     boot.identity?.let { relay.eventCommandHandler = MirrorDeleteHandler(it.pubKey, purge = { filter -> store.delete(filter) }) }
     val sweeper = ExpirationSweeper(store, boot.expirationSweepSeconds).start()
@@ -492,6 +495,7 @@ private fun buildRelay(
     trustNotice: TrustNotice,
     ingest: IngestPipeline?,
     mirror: IngestPipeline?,
+    replayTimings: ReplayTimings?,
 ): NostrRelayServer =
     NostrRelayServer(
         store = store,
@@ -515,7 +519,22 @@ private fun buildRelay(
         ingest = ingest,
         mirrorLane = mirror?.let { pipeline -> boot.identity?.let { MirrorLane(it.pubKey, pipeline) } },
         publishSlots = boot.publishSlots,
+        replayTimings = replayTimings,
     )
+
+/** The REQ replay timings, when either of their lines is on; the window line is logged from [scope]. */
+private fun startReplayTimings(
+    switches: MaintenanceSwitches,
+    scope: CoroutineScope,
+): ReplayTimings? {
+    val every = switches.replayTimingLogSeconds
+    if (every <= 0 && switches.replaySlowMs <= 0) return null
+    val timings = ReplayTimings(slowMs = switches.replaySlowMs)
+    if (every > 0) {
+        scope.launch { repeatEvery(every * 1_000L, "the replay-timing line", "relay") { timings.drain(every.toLong())?.let(::println) } }
+    }
+    return timings
+}
 
 /**
  * The sync process's write lane ([MirrorLane]): its own pipeline, yielding to the clients' reads.

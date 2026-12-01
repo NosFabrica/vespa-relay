@@ -118,6 +118,8 @@ class NostrRelayServer(
     private val mirrorLane: MirrorLane? = null,
     // Publishes one connection may have unanswered on the clients' lane; see PublishSlots.
     private val publishSlots: PublishSlots = PublishSlots(),
+    // Where each REQ's replay spends its time before the first answer; null times nothing.
+    replayTimings: ReplayTimings? = null,
 ) : RelayServerBase(
         // Cheap rejections first; only the policies an operator configured are installed.
         policyBuilder = {
@@ -171,7 +173,7 @@ class NostrRelayServer(
     private val coldChecks = ColdAuthorChecks()
 
     override val backend: SessionBackend =
-        ObserverBackend(liveEventStore(store, this.ingest), onObserver, servingPressure, searchGate, (store as? LensedEventStore)?.let { it::liveGate }, coldChecks, replays)
+        ObserverBackend(liveEventStore(store, this.ingest), onObserver, servingPressure, searchGate, (store as? LensedEventStore)?.let { it::liveGate }, coldChecks, replays, replayTimings)
 
     /** Connections with a ranked read running or queued right now. */
     val searchLanesOpen: Int get() = searchGate.lanesOpen
@@ -248,6 +250,7 @@ internal class ObserverBackend(
     private val coldChecks: ColdAuthorChecks = ColdAuthorChecks(),
     /** Taken inside the connection's search lane, so a reader waiting on its own lane holds no relay-wide permit. */
     private val replays: ReplayGate = ReplayGate(0),
+    private val timings: ReplayTimings? = null,
 ) : LiveSubscriptionBackend {
     /** Quartz's REQ path: [inner]'s registration, its replay run like [queryRaw]'s and its live events held to the gate. */
     override fun openSubscription(
@@ -268,12 +271,12 @@ internal class ObserverBackend(
         override suspend fun replayRaw(
             onEachStored: (RawEvent) -> Unit,
             onEose: () -> Unit,
-        ) = replayGated(onEose) { eose -> registered.replayRaw(onEachStored, eose) }
+        ) = replayGated(onEose) { trace, eose -> registered.replayRaw(trace.counting(onEachStored), eose) }
 
         override suspend fun replay(
             onEach: (Event) -> Unit,
             onEose: () -> Unit,
-        ) = replayGated(onEose) { eose -> registered.replay(onEach, eose) }
+        ) = replayGated(onEose) { trace, eose -> registered.replay(trace.counting(onEach), eose) }
 
         /**
          * The gate is read before the stored rows, in the connection's context, as [gatedLive] reads it. A replay
@@ -281,16 +284,19 @@ internal class ObserverBackend(
          */
         private suspend fun replayGated(
             onEose: () -> Unit,
-            block: suspend (eose: () -> Unit) -> Unit,
+            block: suspend (trace: ReplayTimings.Trace?, eose: () -> Unit) -> Unit,
         ) = ranked(ctx) {
-            timedEose(onEose) { onReplayed ->
+            timedEose(filters, onEose) { trace, onReplayed ->
                 val held = replays.tryEnter(filters)
                 try {
                     live.endingOnOverflow(queues = gate.gates(filters) || (held == null && replays.gates(filters))) {
                         gate.through(ctx, filters, onReplayed) { eose ->
+                            trace?.passed(ReplayTimings.Stage.LANE)
                             replays.through(filters, held, eose) { admitted ->
+                                trace?.passed(ReplayTimings.Stage.PERMIT)
                                 live.open(liveGates?.invoke(filters), currentCoroutineContext())
-                                partial(ctx, admitted) { told -> block(told) }
+                                trace?.passed(ReplayTimings.Stage.GATE)
+                                partial(ctx, admitted) { told -> block(trace, told) }
                             }
                         }
                     }
@@ -432,10 +438,16 @@ internal class ObserverBackend(
         onEach: (Event) -> Unit,
         onEose: () -> Unit,
     ) = ranked(ctx) {
-        timedEose(onEose) { onReplayed ->
+        timedEose(filters, onEose) { trace, onReplayed ->
             gate.through(ctx, filters, onReplayed) { eose ->
+                trace?.passed(ReplayTimings.Stage.LANE)
                 replays.through(filters, null, eose) { admitted ->
-                    gatedLive(filters) { admit -> partial(ctx, admitted) { told -> inner.query(ctx, filters, { e -> admit(e) { onEach(e) } }, told) } }
+                    trace?.passed(ReplayTimings.Stage.PERMIT)
+                    gatedLive(filters) { admit ->
+                        trace?.passed(ReplayTimings.Stage.GATE)
+                        val each = trace.counting(onEach)
+                        partial(ctx, admitted) { told -> inner.query(ctx, filters, { e -> admit(e) { each(e) } }, told) }
+                    }
                 }
             }
         }
@@ -448,10 +460,15 @@ internal class ObserverBackend(
         onEachLive: (Event, String) -> Unit,
         onEose: () -> Unit,
     ) = ranked(ctx) {
-        timedEose(onEose) { onReplayed ->
+        timedEose(filters, onEose) { trace, onReplayed ->
             gate.through(ctx, filters, onReplayed) { eose ->
+                trace?.passed(ReplayTimings.Stage.LANE)
                 replays.through(filters, null, eose) { admitted ->
-                    gatedLive(filters) { admit -> partial(ctx, admitted) { told -> inner.queryRaw(ctx, filters, onEachStored, { e, body -> admit(e) { onEachLive(e, body) } }, told) } }
+                    trace?.passed(ReplayTimings.Stage.PERMIT)
+                    gatedLive(filters) { admit ->
+                        trace?.passed(ReplayTimings.Stage.GATE)
+                        partial(ctx, admitted) { told -> inner.queryRaw(ctx, filters, trace.counting(onEachStored), { e, body -> admit(e) { onEachLive(e, body) } }, told) }
+                    }
                 }
             }
         }
@@ -546,20 +563,34 @@ internal class ObserverBackend(
         }
     }
 
-    /** Runs [block] with an EOSE that records the replay span; a read that ends before its EOSE records nothing. */
+    /** Runs [block] with an EOSE that records the replay span and its stages; a read that ends before its EOSE records nothing. */
     private suspend fun <T> timedEose(
+        filters: List<Filter>,
         onEose: () -> Unit,
-        block: suspend (eose: () -> Unit) -> T,
+        block: suspend (trace: ReplayTimings.Trace?, eose: () -> Unit) -> T,
     ): T {
-        val read = pressure?.begin() ?: return block(onEose)
+        val trace = timings?.begin(filters)
+        val read = pressure?.begin()
+        if (trace == null && read == null) return block(null, onEose)
         try {
-            return block {
-                read.finish()
+            return block(trace) {
+                read?.finish()
+                trace?.eose()
                 onEose()
             }
         } finally {
-            // A no-op after the EOSE; otherwise the read leaves the in-flight count unsampled.
-            read.abandon()
+            // No-ops after the EOSE; otherwise the read leaves the in-flight count unsampled.
+            read?.abandon()
+            trace?.abandon()
+        }
+    }
+
+    /** [each], marking the trace's first row. */
+    private fun <E> ReplayTimings.Trace?.counting(each: (E) -> Unit): (E) -> Unit {
+        val trace = this ?: return each
+        return { e ->
+            trace.row()
+            each(e)
         }
     }
 

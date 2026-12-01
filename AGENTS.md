@@ -339,6 +339,9 @@ operator page shows and why is
   `kindCap` and `negentropy` the terms the relay serves us on, and `unwatched`
   the pairs this mirror syncs that our own monitor grades nothing about — a
   config question (monitor.conf against sync.conf), never a relay one.
+- `replay-timing[…]` and `replay SLOW` lines on the relay: where a REQ's time goes before its
+  first answer, per shape (`feed`, `multi`, `search`): the two permits, the live gate, the store
+  call to its first row, the send to EOSE (`ReplayTimings`, `REPLAY_TIMING_LOG_SECONDS`, `REPLAY_SLOW_MS`).
 - `ingest stages`: per-stage timing (`dedup`, `write`, `proj.fetch`,
   `proj.write`, `versions`, `verify`, `dedup.pre`).
 - Log prefixes: `router:` (the sync; the monitor prints `monitor:`), `store call SLOW`, `visit … aborted`,

@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.server.config
 
 import com.nosfabrica.vespa.relay.identity.PubKeys
 import com.nosfabrica.vespa.relay.server.Nip11Info
+import com.nosfabrica.vespa.relay.server.ReplayTimings
 import com.nosfabrica.vespa.relay.server.selfIconUrl
 import com.nosfabrica.vespa.relay.util.strictFlag
 import com.nosfabrica.vespa.relay.util.strictInt
@@ -129,6 +130,10 @@ class MaintenanceSwitches(
     val trustReconcile: Boolean,
     val logConnections: Boolean,
     val storeMetricsLogSeconds: Int,
+    /** How often the `replay-timing` line is logged; 0 or below logs none. */
+    val replayTimingLogSeconds: Int,
+    /** A REQ whose first answer takes this long gets a `replay SLOW` line of its own; 0 logs none. */
+    val replaySlowMs: Long,
 )
 
 fun maintenanceSwitchesFromEnv(env: Map<String, String>): MaintenanceSwitches =
@@ -138,6 +143,8 @@ fun maintenanceSwitchesFromEnv(env: Map<String, String>): MaintenanceSwitches =
         logConnections = env.strictFlag("LOG_CONNECTIONS") ?: false,
         // Any whole number, as the sync process reads it: 0 or below turns the line off.
         storeMetricsLogSeconds = env.strictInt("STORE_METRICS_LOG_SECONDS") ?: 300,
+        replayTimingLogSeconds = env.strictInt("REPLAY_TIMING_LOG_SECONDS") ?: ReplayTimings.DEFAULT_LOG_SECONDS,
+        replaySlowMs = env.strictLong("REPLAY_SLOW_MS", 0L..Long.MAX_VALUE) ?: ReplayTimings.DEFAULT_SLOW_MS,
     )
 
 /**
