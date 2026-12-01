@@ -814,6 +814,31 @@ note's count, SearchableEvent's read path, the allocation-free FilterMatcher).
 ## `vespaEventStore` (versions)
 
 ```text
+356e75786b2e = vespa-eventstore main @ 2026-12-01, the merge of PR #237, over 0bbdda555ade (below), which it descends
+from (`git merge-base --is-ancestor 0bbdda555ade 356e75786b2e`); its tree is the PR head's (06d9408), byte for byte
+(`git diff --quiet 06d9408 356e757`). Through JitPack's lowercase spelling, as the pins below. The store changed no
+dependency, so quartz stays 2.28.0. No bundle, schema or deploy-time change (no .sd, services.xml or app-package file
+moves); one new setting, VESPA_STREAM_READS (default on). Engine and store changes: VespaEventIndex, EventIndex,
+MeteredEventIndex, EventYql, VespaResponses, ClientTuning; EngineTuning, NostrSemanticsStore and the decorators
+(docs/upgrading.md):
+  STREAMED REQS (#237): a termless recency REQ filter with a limit (anonymous or recency-gated) is handed on as it is
+    read (EventIndex.rawStream): the first min(limit, 2,000) rows by the ordinary read, the rest by the NIP-77 cursor
+    walk, each page hydrated while the next is read; several such filters stream into bounded lanes merged newest
+    first, each event once. A REQ with any other filter reads whole, as before. Local, one Vespa node, a 150,000-card
+    corpus, medians of 7 runs: a 100,000-card page's first event 80-90 ms (was the whole page), whole page 1,830 ms
+    (was 3,760) with include:spam and 1,850 ms (was 2,125) signed in; signed-in 5,000 and 20,000-card pages slower in
+    total, 270 ms (was 215) and 600 ms (was 490). 23 REQ cases matched the previous store id for id, in order. An
+    engine error mid-page now reaches the relay after some rows, always a prefix of the answer.
+  DECODER: a relevance Vespa writes as the string "-Infinity" (seen past ~19,700 hits of a recency_gated_exact page)
+    no longer fails the read; the same kotlinx switch admits NaN, not seen from Vespa.
+  Gated: #237 merged while CI's `build` and `integration` were still running on its head; all four jobs then passed
+    on 356e7578 itself (actions run 46697013013): `lint`, `build`, and `integration` (`:benchmark:test -Pintegration`
+    against real Vespa, 16:55-17:40 UTC, 45 m; an all-skipped run takes seconds, so the ITs ran). The job prints no
+    per-test counts and uploads no reports, so the counts are not recorded here. ./gradlew check here is green
+    against the JitPack jars: 1,949
+    tests, 0 failed, 2 skipped (counted from this run's test-results). :relay:dependencies resolves the store and
+    engine at 356e75786b2e and quartz at 2.28.0, with no `->` on either.
+
 0bbdda555ade = vespa-eventstore main @ 2026-11-30, the merge of PR #236, over 8929a2fd2134 (below), which it descends
 from (`git merge-base --is-ancestor 8929a2fd2134 0bbdda555ade`); its tree is the PR head's (4d26ab8), byte for byte
 (`git diff --quiet 4d26ab8 0bbdda55`). Through JitPack's lowercase spelling, as the pins below. The store changed no
