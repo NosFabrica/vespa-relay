@@ -4,6 +4,54 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## Large REQs stream their events as they are read (December 2026)
+
+The store pin moves to NosFabrica/vespa-eventstore#237. A REQ filter with a
+`limit`, no search terms and the ordinary newest-first order (anonymous, or
+signed in and filtered by the observer's trust) was read whole before its first
+EVENT went out. A 100,000-card page was silent for its entire read: on search.brainstorm.world
+its first EVENT reached a client 17–33 s after the REQ (two runs), past `amy`'s
+8 s idle timeout. The store now hands such a read on as it reads it:
+the first 2,000 rows by the ordinary read, the rest by the NIP-77 cursor walk.
+A REQ with several such filters streams them side by side, merged newest first,
+each event once. A REQ where any filter has search terms or no limit, or is an
+id lookup, reads as before.
+
+Measured on a local copy (one Vespa node, a 150,000-card provider corpus, medians
+of 7 runs against 10 before), not on this deployment:
+
+| Read | First EVENT | Whole page, before → after |
+|---|---|---|
+| 100,000 cards, `include:spam` | 3.6 s → 80 ms | 3,760 → 1,830 ms |
+| 100,000 cards, signed in | the whole page → 90 ms | 2,125 → 1,850 ms |
+| 20,000 cards, signed in | the whole page → 90 ms | 490 → 600 ms |
+| 5,000 cards, signed in | the whole page → 100 ms | 215 → 270 ms |
+
+Signed-in pages of a few thousand to a few tens of thousands are slower in
+total: the walk gates every id it matches below its cursor, where the read it
+replaces stops early. Their first EVENT still comes sooner. The same events go
+out in the same order: 23 REQ cases were compared id for id against the
+previous pin.
+
+### What you will see
+
+- **`VESPA_STREAM_READS=false` turns it off** (the default is on). It is the only
+  switch for the walked part: `VESPA_ID_FIRST` and `VESPA_RECENCY_STRATEGY` shape
+  only the first 2,000 rows.
+- **An engine error in the middle of a page** now arrives after some EVENTs, not
+  before any. The EVENTs already sent are always the newest of the answer, in
+  order.
+- **More walk traffic in the store's `walk.*` stages**, which used to be NIP-77
+  snapshots alone. A large REQ's tail is that walk.
+- **One `Search` port call per streamed REQ** in the store's cost panel, timed
+  over the whole stream, including this relay's writing of each EVENT. It used
+  to book one per filter, timed on the engine alone.
+- **Queries in flight:** up to N + 4 for a REQ of N streaming filters, against
+  4 to about 16 before. A REQ whose events run out between 2,000 and its limit
+  pays about 9 cheap empty walk queries to reach the start of time.
+- **A relevance Vespa writes as `"-Infinity"`** no longer fails the read. It was
+  seen past about 19,700 hits of a signed-in page.
+
 ## Contact cards no longer hold up other publishes (November 2026)
 
 The store pin moves to NosFabrica/vespa-eventstore#236. A kind-30382 card or a
