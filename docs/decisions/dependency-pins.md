@@ -814,6 +814,25 @@ note's count, SearchableEvent's read path, the allocation-free FilterMatcher).
 ## `vespaEventStore` (versions)
 
 ```text
+fe5a58101f22 = vespa-eventstore main @ 2026-12-01, the merge of PR #238, over 356e75786b2e (below), which it descends
+from (`git merge-base --is-ancestor 356e75786b2e fe5a58101f22`); its tree is the PR head's (c5dbeb1), byte for byte
+(`git diff --quiet c5dbeb1 fe5a581`). Through JitPack's lowercase spelling, as the pins below. The store changed no
+dependency, so quartz stays 2.28.0. No bundle, schema or deploy-time change (no .sd, services.xml or app-package file
+moves); no new setting. Engine-only change: VespaEventIndex (docs/upgrading.md):
+  RERUN READS DOCUMENTS (#238): an id-first recency read (over 200 rows) whose match-phase answer must be rerun exact
+    now has that rerun ask for documents, so no hydration follows: one sequential query fewer. Only for a one-band read
+    (limit <= 2,000) carrying no earlier speculative attempt's rows, a rerun of at most 2,500 hits, and a FULL first
+    answer whose limit-th hit is newer than its oldest second (a heuristic: a page a node's cut misjudged reads its
+    documents for nothing and is completed as before; its shape then keeps ids). A streamed REQ's 2,000-row head is the
+    read it was for. Local, one Vespa node, the 4.3M-event corpus, 50 ms added per Vespa query, two alternating rounds
+    of 3 runs: first event 0.23-0.29 -> 0.16-0.18 s, 20k cards 1.24-1.53 -> 1.19-1.22 s, 100k cards 2.88-3.22 ->
+    2.82-2.97 s, content-node CPU the same or lower; 23 REQ cases matched id for id, in order. Not measured on a
+    deployment, and a read whose match set stays under the profile's depth on every node never reruns, unchanged.
+  Gated: #238 merged while CI's jobs were still running on its head. On fe5a5810 itself `lint` and `build` passed;
+    `integration` (`:benchmark:test -Pintegration`) was still running when this pin was written (actions run
+    46769721243): PENDING. ./gradlew check here is green against the JitPack jars: 1,949 tests, 0 failed, 2 skipped.
+    :relay:dependencies resolves the store and engine at fe5a58101f22 and quartz at 2.28.0, with no `->` on either.
+
 356e75786b2e = vespa-eventstore main @ 2026-12-01, the merge of PR #237, over 0bbdda555ade (below), which it descends
 from (`git merge-base --is-ancestor 0bbdda555ade 356e75786b2e`); its tree is the PR head's (06d9408), byte for byte
 (`git diff --quiet 06d9408 356e757`). Through JitPack's lowercase spelling, as the pins below. The store changed no
