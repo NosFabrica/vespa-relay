@@ -4,6 +4,25 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## Large reads lose a query when Vespa reruns their first answer (December 2026)
+
+The store pin moves to NosFabrica/vespa-eventstore#238. A read of more than 200 events reads
+their ids first and fetches the events after. When Vespa's first, approximate answer has to be
+checked with an exact rerun (a degraded answer on more than one content node, or one whose oldest
+second is shared by many events, as a provider's cards are), that rerun now fetches the events
+itself, and the separate fetch is skipped: one query fewer, before the first EVENT on a large REQ.
+Locally, with 50 ms added per Vespa query, a 2,000-row head's first EVENT came 0.16-0.18 s after
+the REQ instead of 0.23-0.29 s; whole pages were 2-9% faster. Not measured on this deployment. A
+read whose answer Vespa gives exactly the first time never reruns and is unchanged.
+
+### What you will see
+
+- **A new store stage, `recency.fetch.rerun`,** counting reruns that fetched events. Most remove
+  one id-lookup (`id in (…)`) query each; the event-summary time moves onto the rerun query.
+- **Rarely, a rerun's events are read for nothing:** where a content node's first answer missed
+  a crowded second, the page is still completed by its tie read and id fetch, as before. Answers
+  are unchanged either way.
+
 ## Large REQs stream their events as they are read (December 2026)
 
 The store pin moves to NosFabrica/vespa-eventstore#237. A REQ filter with a
