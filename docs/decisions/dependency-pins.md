@@ -828,9 +828,11 @@ moves); no new setting. Engine-only change: VespaEventIndex (docs/upgrading.md):
     of 3 runs: first event 0.23-0.29 -> 0.16-0.18 s, 20k cards 1.24-1.53 -> 1.19-1.22 s, 100k cards 2.88-3.22 ->
     2.82-2.97 s, content-node CPU the same or lower; 23 REQ cases matched id for id, in order. Not measured on a
     deployment, and a read whose match set stays under the profile's depth on every node never reruns, unchanged.
-  Gated: #238 merged while CI's jobs were still running on its head. On fe5a5810 itself `lint` and `build` passed;
-    `integration` (`:benchmark:test -Pintegration`) was still running when this pin was written (actions run
-    46769721243): PENDING. ./gradlew check here is green against the JitPack jars: 1,949 tests, 0 failed, 2 skipped.
+  Gated: #238 merged while CI's jobs were still running on its head; all four jobs then passed on fe5a5810 itself
+    (actions run 46769721243): `lint`, `build`, and `integration` (`:benchmark:test -Pintegration` against real Vespa,
+    23:26-00:06 UTC, 40 m; an all-skipped run takes seconds, so the ITs ran). The job prints no per-test counts and
+    uploads no reports, so the counts are not recorded here. ./gradlew check here is green against the JitPack jars:
+    1,949 tests, 0 failed, 2 skipped.
     :relay:dependencies resolves the store and engine at fe5a58101f22 and quartz at 2.28.0, with no `->` on either.
 
 356e75786b2e = vespa-eventstore main @ 2026-12-01, the merge of PR #237, over 0bbdda555ade (below), which it descends
