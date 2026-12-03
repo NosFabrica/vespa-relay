@@ -438,6 +438,69 @@ NIP-50 search, on every address the relay answers at.
 | `ORE_ENABLED` | mount the route. `true`/`1`/`yes`/`on` turns it on; anything else that is not a boolean stops the boot | off |
 | `ORE_CONCURRENCY` | searches the relay may run at once, `1` or more; the next waits up to 2 s for a slot, then is a `503`. Each is a ranked read. It is the whole bound: there is no per-client cap, so one busy caller can hold every slot | `8` |
 
+## The Events MCP for AI agents
+
+`POST /mcp`, `POST /mcp/<npub>` and `GET /mcp/export` (README, "MCP for AI
+agents"): an [MCP](https://modelcontextprotocol.io) server on the relay's own
+port, so an AI agent can search, count and export the events this relay holds.
+Streamable HTTP, stateless, one JSON-RPC message per POST answered as JSON (no
+SSE stream; a GET or DELETE on an MCP URL is a `405`), protocol versions
+`2025-11-25`, `2025-06-18` and `2025-03-26`. Public: there is no sign-in, and
+nothing it does writes. The server names itself `brainstorm-events`.
+
+| var | meaning | default |
+|---|---|---|
+| `MCP_ENABLED` | mount the three routes. `true`/`1`/`yes`/`on` turns them on; anything else that is not a switch stops the boot | off |
+| `MCP_DEFAULT_OBSERVER` | whose web of trust ranks a query that names no `observer:` on a URL that names no npub: a 64-character hex pubkey (as the store's `observer:` token takes it) or an npub; anything else stops the boot. Unset, such a query is a tool error that tells the agent how to name one | unset |
+| `MCP_CONCURRENCY` | tool calls and exports running at once, `1` or more. The next waits up to 2 s for a slot, then a call answers a tool error (`busy … retry in 5 s`) and an export a `503` with `Retry-After: 5`. It is the whole bound: there is no per-client cap. Each call is also one session on the relay, so `REPLAY_CONCURRENCY` and the per-connection search gate apply to it as to a socket | `8` |
+| `MCP_BRAINSTORM_URL` | the Brainstorm MCP, which the server's instructions send trust scores, follows, paths, alerts and account questions to | `https://mcp.brainstorm.world` |
+| `MCP_PUBLIC_URL` | this server's own public MCP URL, which export links are built under (`<MCP_PUBLIC_URL>/export?…`). An `http(s)` url with a host and no query | `RELAY_HTTP_URL` (or the http form of `RELAY_URL`) plus `/mcp` |
+
+**Every read is a relay read.** A tool call opens a session on the relay and
+sends the frame a client would (`REQ` or `COUNT`), so the engine's limits
+(`MAX_LIMIT`, `DEFAULT_LIMIT`, `MAX_FILTERS`), the read lens
+([Reads before AUTH](#reads-before-auth)), the replay gate and the partial
+notice apply exactly as on the websocket. A call's `limit` follows
+`DEFAULT_LIMIT` and `MAX_LIMIT`; one above `MAX_LIMIT` is cut to it and the
+answer says so. A read has 30 s, an export 300 s.
+
+**Whose trust ranks it.** An `observer:` in the query (hex or npub; the npub is
+converted, since the store reads hex only) wins; else the npub in the URL
+(`/mcp/<npub>`); else `MCP_DEFAULT_OBSERVER`; else the call is refused.
+`include:spam` with no `observer:` reads the corpus unranked.
+
+**The query** is the search box's language (`web/…/shared/query.js`), ported to
+Kotlin and held to it by a shared fixture, with day bounds in UTC, plus `kind:N`
+and the ranking tokens (`sort:`, `observer:`, `include:spam`, `filter:rank:`),
+which pass through into the NIP-50 string.
+
+**Answers.** `events_search` answers inline up to about 60 KB of text; past it,
+the first rows, a summary (counts by kind, top authors, time span) and an export
+link, as a `resource_link` item for clients from `2025-06-18` and as plain text
+in the answer for all. `events_count` totals through NIP-45 `COUNT`, through the
+same lens; its `group_by` (`kind`, `day`, `author`, `hashtag`) runs through the
+store's grouping seam, unranked, and is refused unless its scope is bounded: a
+`since` and a window of at most 90 days, and kinds named or a `from:`/`to:`
+scope; `author` and `hashtag` also need kinds and at most 31 days. A grouping
+has 20 s, shows at most the 100 largest groups, and never asks the engine
+to sort. Why each bound: [decisions/mcp.md](decisions/mcp.md).
+
+**The export** is `GET /mcp/export?q=<query>&observer=<hex|npub>&kinds=1,30023&limit=N&since=YYYY-MM-DD&until=YYYY-MM-DD`
+(only `q` is required): `application/x-ndjson`, one signed event per line,
+`Content-Disposition: attachment; filename="events.ndjson"`, gzipped for a client
+that accepts it. It runs the search again under the same limits and the same
+slots, so it needs no key and holds no state. A refusal before the first line is
+an HTTP status with the reason as text (`400` for a query the agent can fix);
+an export that stops after its first line (a deadline, a relay that ends the
+read) closes the connection without the chunked terminator, so no client can
+take a cut answer for a whole one (`curl` reports a transfer error).
+
+## A read-only relay
+
+| var | meaning | default |
+|---|---|---|
+| `RELAY_READ_ONLY` | serve reads over a store another relay writes. The store opens read-only (as the sync and the monitor open it) after waiting for the schema the writing relay deploys; every `EVENT` is refused by id with `blocked: read-only relay`, and NIP-11 says `restricted_writes`; no ingest, mirror lane, delete hook, profile publish or NIP-86 admin rpc runs (`RELAY_ADMIN_PUBKEYS` then gates only the pulse page). `AUTO_DEPLOY`, `TRUST_RECONCILE_ON_START`, `STATS_INTERVAL_SECONDS` and `EXPIRATION_SWEEP_SECONDS` default off under it, and setting any of them on, or `REINDEX_FTS_ON_START`, `SWEEP_ORPHAN_SCORES_ON_START` or `VERIFY_TRUST_ON_START` at all, stops the boot naming each: the writing relay runs them. The write path's own settings (`RELAY_INGEST*`, `RELAY_MIRROR_INGEST_*`, `PUBLISH_IN_FLIGHT_PER_CONNECTION`, `REJECT_FUTURE_SECONDS`, the allow and deny lists) are named at boot as doing nothing. A live subscription on it hears no new event, since nothing is published to it; `/stats.json` answers `503` and says why. Independent of `MCP_ENABLED`; the chart runs the MCP on such an instance so an agent's reads never share the writing relay's process | off |
+
 ## Search: the subject travels with the pointer
 
 | var | meaning | default |
@@ -896,5 +959,10 @@ anything outside the range. "Any" is a whole number of any size; a switch is
 | `PARSE_AUDIT_INTERVAL_SECONDS` | sync | `5` or more |
 | `SYNC_WIRE_LOG` | sync | `sent` or `full`, in any case |
 | `AUTO_DEPLOY` | relay | a switch |
+| `MCP_ENABLED` / `RELAY_READ_ONLY` | relay | a switch |
+| `MCP_CONCURRENCY` | relay | `1` or more |
+| `MCP_DEFAULT_OBSERVER` | relay | a 64-character hex pubkey or an npub, or unset |
+| `MCP_PUBLIC_URL` / `MCP_BRAINSTORM_URL` | relay | an `http`/`https` url with a host and no query, or unset |
+| `AUTO_DEPLOY` / `TRUST_RECONCILE_ON_START` / `REINDEX_FTS_ON_START` / `STATS_INTERVAL_SECONDS` / `EXPIRATION_SWEEP_SECONDS` / `SWEEP_ORPHAN_SCORES_ON_START` / `VERIFY_TRUST_ON_START` | relay, with `RELAY_READ_ONLY=true` | off, `0` or unset (see [A read-only relay](#a-read-only-relay)) |
 | `REQUIRE_READ_LENS` / `SEARCH_EXPAND_REFERENCES` / `HTTP_RELAY` / `RELAY_ONION_ADVERTISE` / `LOG_CONNECTIONS` / `NATIVE_WEBSOCKET` / `WEBSOCKET_COMPRESSION` / `REINDEX_FTS_ON_START` / `TRUST_RECONCILE_ON_START` / `PULSE_PUBLIC` / `PULSE_CLIENT_DETAIL` | relay | a switch |
 | `SYNC_PULSE_PUBLIC` / `SYNC_PULSE_CLIENT_DETAIL` / `SYNC_TOR_ALL` | sync | a switch |

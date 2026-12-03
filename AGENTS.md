@@ -204,7 +204,13 @@ relay/…/relay/
   server/                     NostrRelayServer, LensRequiredPolicy (REQUIRE_READ_LENS), MultiAddressAuthPolicy, ProtectedEventPolicy (NIP-70), PublishSlots (PUBLISH_IN_FLIGHT_PER_CONNECTION), TrustNotice,
                               SearchGate (SEARCH_CONCURRENCY_PER_CONNECTION), ReplayGate (REPLAY_CONCURRENCY, REPLAY_QUEUE), HttpServer, RelayInfo (RELAY_NAME), RelayIcon
                               (RELAY_ICON), RelayWebSocket, HttpRelayRoutes (quartz's HttpRelayHandler) + HttpRelayGate (HTTP_RELAY*: NIP-FE, a client frame POSTed to /), Nip86Route, OpenRankingRoutes (ORE_ENABLED: ORE-05 POST /search/pubkeys, the backend Brainstorm's server proxies),
-                              BanListFile, ConnectionCountListener (LOG_CONNECTIONS)
+                              BanListFile, ConnectionCountListener (LOG_CONNECTIONS), ReadOnlyPolicy (RELAY_READ_ONLY: every EVENT refused;
+                              config/ReadOnlySettings turns off what writes)
+  mcp/                        the Events MCP (MCP_ENABLED; docs/decisions/mcp.md): EventsMcp (JSON-RPC, tools/list, the slot
+                              semaphore), McpRoutes (POST /mcp, /mcp/{npub}, GET /mcp/export), EventsTools (events_search,
+                              events_count), AgentQuery (observer resolution, kind:), SearchBox (query.js ported; its parity
+                              fixture is web/src/test/js/fixtures/query-parity.json), SessionReads (every read a relay session),
+                              EventRows, EventGroupings (group_by's guards over StatsVespa), ToolArgs
   maintenance/                ExpirationSweeper, TrustReconcile (TRUST_RECONCILE_ON_START), FtsReindex (REINDEX_FTS_ON_START, REINDEX_FTS_KINDS),
                               OrphanScoreSweep (SWEEP_ORPHAN_SCORES_ON_START), TrustVerify (VERIFY_TRUST_ON_START),
                               RelayProfile, StatsYql / StatsVespa /

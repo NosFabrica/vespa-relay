@@ -291,6 +291,24 @@ relay/src/main/kotlin/com/nosfabrica/vespa/relay/
                         ORE_CONCURRENCY caps it
     BanListFile.kt      NIP-86 ban state that outlives the container
     ConnectionCountListener.kt  LOG_CONNECTIONS
+    ReadOnlyPolicy.kt   RELAY_READ_ONLY: every EVENT refused by id, first in
+                        the stack; config/ReadOnlySettings.kt turns off the
+                        defaults that write and refuses one set to write
+  mcp/                  the Events MCP (MCP_ENABLED), an AI agent's tools on the
+                        relay's port; decisions/mcp.md
+    EventsMcp.kt        McpConfig, the JSON-RPC handler, the tools' slots
+    McpRoutes.kt        POST /mcp and /mcp/{npub}, GET /mcp/export (NDJSON)
+    EventsTools.kt      events_search and events_count: answers held to a
+                        budget, summary and export link past it
+    AgentQuery.kt       whose trust ranks a read, kind:, a clamped limit
+    SearchBox.kt        query.js's parseQuery and buildFilters, ported; the
+                        parity fixture in web/src/test/js/fixtures keeps them one
+    SessionReads.kt     every read as a session of the relay: REQ to EOSE,
+                        COUNT, through every policy a socket meets
+    EventRows.kt        a stored event as an answer row, and the summary
+    EventGroupings.kt   group_by over StatsVespa, refused unless its scope is
+                        bounded; sorted and cut here, never in the engine
+    ToolArgs.kt         a call checked against the tool's own schema
   maintenance/          background jobs behind the server
     ExpirationSweeper.kt  NIP-40
     TrustReconcile.kt   the startup trust-projection repair

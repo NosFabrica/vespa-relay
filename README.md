@@ -294,6 +294,69 @@ invalid `pov` is a `422`. Every refusal says why in `X-Reason` and
 `{"error": …}`; a search the store fails is a `503`, logged as `ore: search failed`. Past `ORE_CONCURRENCY` searches at once the next waits up to 2 s for a slot, then is a `503`.
 Settings: [`docs/configuration.md`](docs/configuration.md#search-backend-for-brainstorms-open-ranking).
 
+## MCP for AI agents
+
+An AI agent (Claude, or any [MCP](https://modelcontextprotocol.io) client) can
+search, count and export the events this relay holds, ranked through a web of
+trust, with `MCP_ENABLED`. On Brainstorm's relay:
+
+| URL | ranks through |
+|---|---|
+| `https://search.brainstorm.world/mcp` | Brainstorm's default view, unless the query names an `observer:` |
+| `https://search.brainstorm.world/mcp/<npub>` | that npub's web of trust: add yours, and every search is ranked as you see the network |
+
+Add it as a remote MCP server (Streamable HTTP); there is no sign-in, and
+nothing it does writes or signs. For trust scores, followers, paths between
+people, alerts or your own Brainstorm account, the server's instructions send the
+agent to the Brainstorm MCP at `https://mcp.brainstorm.world` (sign-in), which
+in turn sends event questions here.
+
+**Tools.**
+
+- `events_search` `{query, kinds?, limit?, since?, until?, format?}`: the events a
+  search matches. Each row gives the event id and its `nevent`/`naddr`, kind,
+  author (npub) and display name, `created_at` (UTC), an excerpt, an addressable
+  event's address (`kind:pubkey:d`), its `d` and title, its hashtags, and how many
+  people, events and addresses it references; `format: "full"` adds the signed
+  event. An answer over about 60 KB shows the first rows, a summary (counts by
+  kind, top authors, time span) and an export link.
+- `events_count` `{query, kinds?, group_by?, since?, until?}`: how many events the
+  search matches (NIP-45 `COUNT`, ranked through the same view), optionally broken
+  down by `kind`, `day`, `author` or `hashtag`. A breakdown counts every stored
+  event in its scope, unranked, and needs a bounded one: `since` and a window of
+  at most 90 days, plus kinds or a `from:`/`to:`; `author` and `hashtag` need kinds
+  and at most 31 days.
+
+**The query** is the search box's language: words, `"phrases"`, `-word`,
+`from:<npub>`, `to:<npub|note|nevent|naddr>`, `#hashtag`, `since:`/`until:YYYY-MM-DD`
+(UTC days), `kind:N`, `label:`, `group:`, `site:`/`isbn:`/`doi:`/`geo:`, and the
+ranking tokens `observer:<npub|hex>`, `sort:rank|recent|followers`,
+`filter:rank:gte:N` and `include:spam` (everything, unranked). For example:
+
+```text
+events_search  {"query": "from:npub1… lightning", "kinds": [1], "limit": 20}
+events_search  {"query": "#permaculture sort:rank", "since": "2026-11-01"}
+events_count   {"query": "kind:1 #nostr", "group_by": "day", "since": "2026-11-01"}
+events_count   {"query": "#bitcoin", "kinds": [1], "group_by": "author", "since": "2026-11-15"}
+```
+
+**Export.** `GET /mcp/export?q=<query>&observer=<npub|hex>&kinds=1,30023&limit=N[&since=…&until=…]`
+streams the search's every event as NDJSON, one signed event per line (gzipped
+when asked), up to the relay's `MAX_LIMIT`:
+
+```bash
+curl -sS --compressed 'https://search.brainstorm.world/mcp/export?q=%23permaculture&kinds=1&limit=5000' > events.ndjson
+```
+
+Honest limits: a search with words is ranked by relevance, and only about the
+top 1,000 per index node get the full re-rank, so a very deep page keeps the
+engine's first-phase order; a search can return the records its hits point at
+(a list's members), so it may return more than `limit`; a `limit` above the
+relay's `MAX_LIMIT` is cut to it and the answer says so; and a busy server
+answers "retry in 5 s" rather than queueing. Settings and the wire details:
+[`docs/configuration.md`](docs/configuration.md#the-events-mcp-for-ai-agents);
+why it is built this way: [`docs/decisions/mcp.md`](docs/decisions/mcp.md).
+
 ## The router: mirror from upstream relays
 
 The relay serves what is in the store; the router is how the store gets filled
