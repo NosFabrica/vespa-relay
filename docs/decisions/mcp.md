@@ -267,7 +267,10 @@ them), since `[1.0]` became a link of `kinds=1.0` that the export refused,
 filters. The export link is built from the kinds as parsed. A link over 3,500
 characters is not offered (Netty's request line is 4,096 bytes, so 600 encoded
 CJK characters made a link that answered 400); the answer says the query is too
-long to link and how to narrow it. `since:`/`until:` years before 100 are not
+long to link and how to narrow it, on every answer cut without a link (it was
+keyed on rows left unbuilt, so an answer whose rows were all built and still did
+not fit lost both). The cut answer is sized saying the widest `shown` it can,
+since sizing it with `"shown":0` let a three-digit count overrun the budget. `since:`/`until:` years before 100 are not
 days, as query.js reads them (its `Date` maps them to 19xx and the round trip
 refuses them); the parity fixture holds the case.
 

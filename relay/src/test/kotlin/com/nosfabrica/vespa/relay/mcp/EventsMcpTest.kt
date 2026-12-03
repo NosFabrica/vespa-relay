@@ -839,6 +839,42 @@ class EventsMcpTest {
             assertNull(a["shown"])
         }
 
+    @Test
+    fun `an answer cut with every row built and no link says why there is no link`(): Unit =
+        testApplication {
+            val relay = relay()
+            publish(relay, *(1..100).map { note(alice, "$it " + "fit ".repeat(60), at = 1_764_000_000L + it) }.toTypedArray())
+            serving(mcp(relay))
+            val result = client.call("events_search", """{"query":"include:spam -${"\u7d75".repeat(1_500)}","limit":100}""", version = "2025-06-18")
+            val a = result.answer()
+            assertTrue(a["shown"]!!.jsonPrimitive.int < 100, "the answer is cut")
+            assertNull(a["export"], "the link would be too long")
+            assertTrue(a["notes"]!!.jsonArray.any { "too long for an export link" in it.jsonPrimitive.content }, "${a["notes"]}")
+            assertTrue(result.text().length <= ANSWER_CHARS)
+        }
+
+    @Test
+    fun `the cut answer keeps to its budget whatever the digits of shown`() {
+        val total = 1_000
+        val lengths = List(total) { 100 }
+
+        fun render(
+            base: Int,
+            shown: Int,
+            rows: Int,
+        ) = buildString {
+            append("x".repeat(base))
+            if (shown < total) append(",\"shown\":$shown")
+            append(lengths.take(rows).joinToString(",") { "r".repeat(it) })
+        }
+        for (base in 1_000..1_202) {
+            val shown = rowsThatFit(total, lengths) { s, r -> render(base, s, r) }
+            val size = render(base, shown, shown).length
+            assertTrue(size <= ANSWER_CHARS, "base $base: $shown rows make $size characters")
+            assertTrue(render(base, shown + 1, shown + 1).length > ANSWER_CHARS, "base $base: one more row would have fit")
+        }
+    }
+
     private companion object {
         const val STALLED_KIND = 7_777
     }

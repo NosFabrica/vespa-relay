@@ -164,11 +164,11 @@ private suspend fun EventsMcp.search(
     val export = exportUrl(args, q)
     val notes =
         listOfNotNull(if (events.isEmpty() && end == ReadEnd.Answered) trustGapNote(q.lens) else null) +
-            searchNotes(q, events.size, end, notices) + listOfNotNull(TOO_LONG_FOR_A_LINK.takeIf { export == null && rows.size < events.size })
+            searchNotes(q, events.size, end, notices)
 
     fun render(
         shown: Int,
-        withRows: Boolean = true,
+        rowsTaken: Int,
     ): String =
         buildJsonObject {
             put("query", q.text)
@@ -176,7 +176,7 @@ private suspend fun EventsMcp.search(
             put("returned", events.size)
             put("complete", end == ReadEnd.Answered)
             if (q.deep) put("precise_rank_depth", AgentQuery.RERANK_WINDOW)
-            put("results", JsonArray(if (withRows) rows.take(shown) else emptyList()))
+            put("results", JsonArray(rows.take(rowsTaken)))
             if (shown < events.size) {
                 put("shown", shown)
                 put("summary", summary)
@@ -187,11 +187,12 @@ private suspend fun EventsMcp.search(
                     }
                 }
             }
-            if (notes.isNotEmpty()) putJsonArray("notes") { notes.forEach { add(JsonPrimitive(it)) } }
+            val said = notes + listOfNotNull(TOO_LONG_FOR_A_LINK.takeIf { export == null && shown < events.size })
+            if (said.isNotEmpty()) putJsonArray("notes") { said.forEach { add(JsonPrimitive(it)) } }
             put("asked", JsonArray(q.filters))
         }.toString()
-    val shown = mostThatFit(rows.map { it.toString().length }, whole = rows.size == events.size, emptyWhole = render(events.size, withRows = false), emptyCut = render(0))
-    val text = render(shown)
+    val shown = rowsThatFit(events.size, rows.map { it.toString().length }, ::render)
+    val text = render(shown, shown)
     if (shown >= events.size || export == null || ctx.protocolVersion == null || ctx.protocolVersion < EventsMcp.RESOURCE_LINKS_SINCE) return ToolResult.text(text)
     return ToolResult(
         listOf(
@@ -457,6 +458,16 @@ private fun scopeWords(g: Grouped): String {
 private fun multiFilterNote(q: AgentQuery): String? = if (q.filters.size > 1) "The query asks ${q.filters.size} filters together (a #hashtag also asks labels and comments); the groups count the first only, the total counts all of them." else null
 
 private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+/**
+ * How many of the rows, of [lengths], fit the answer [render] (shown, rows) makes of [total] events and the first rows.
+ * The cut answer is sized saying the widest `shown` it can, so the number it ends up saying never overruns the budget.
+ */
+internal fun rowsThatFit(
+    total: Int,
+    lengths: List<Int>,
+    render: (shown: Int, rows: Int) -> String,
+): Int = mostThatFit(lengths, whole = lengths.size == total, emptyWhole = render(total, 0), emptyCut = render(maxOf(total - 1, 0), 0))
 
 /**
  * How many of the rows, of [lengths], fit the answer: [emptyWhole] and [emptyCut] are the answer rendered with no rows
