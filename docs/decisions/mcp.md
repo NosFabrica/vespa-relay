@@ -223,7 +223,10 @@ own `until` cursor merged as the REQ merges them, a page starting at 16 events
 and growing while its events are small, so a slow reader holds a page (measured
 in `McpOnRelayPortTest`: under 1,000 of 2,000 20 KB events read for a reader
 that took three); a ranked export, whose order no cursor can resume, is one read
-held to 64 MB. What remains unbounded is the store's own materialisation of a
+held to 64 MB. How a read ended is kept beside its frame buffer, not only in it:
+a read that passed its 64 MB with the buffer full lost its end frame and was told
+as "cut short", and an EOSE that found it full as "cut" though every event had
+been queued. What remains unbounded is the store's own materialisation of a
 ranked page, which it builds whole before the relay sees a frame.
 
 **A busy second is read once.** A page is cursored by `until`, inclusive, so the

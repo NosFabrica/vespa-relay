@@ -41,6 +41,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 
@@ -62,6 +63,82 @@ internal sealed interface ReadEnd {
 
     /** The events sent passed the read's byte budget; those within it were handed on. */
     data object TooLarge : ReadEnd
+}
+
+/** What a read's session hands its caller, in order. */
+internal sealed interface ReadFrame {
+    class Event(
+        val json: String,
+    ) : ReadFrame
+
+    class Notice(
+        val text: String,
+    ) : ReadFrame
+
+    class Counted(
+        val count: Int,
+        val approximate: Boolean,
+    ) : ReadFrame
+
+    class End(
+        val end: ReadEnd,
+    ) : ReadFrame
+}
+
+/**
+ * A read's frames on their way to its caller: at most [room] wait, and the events' JSON stops at [maxBytes]. Frames are
+ * offered on the engine's coroutines, which must not block, so a frame that does not fit ends the read; how it ended is
+ * kept beside the queue, so the end reaches the caller even when no room was left for it.
+ */
+internal class FrameQueue(
+    room: Int,
+    private val maxBytes: Long,
+) {
+    private val frames = Channel<ReadFrame>(room)
+    private val bytes = AtomicLong()
+    private val dropping = AtomicBoolean(false)
+    private val endedAs = AtomicReference<ReadEnd?>(null)
+
+    /** Completed once the read has ended, or its caller has gone and its end arrived: the session closes then. */
+    val ended = CompletableDeferred<Unit>()
+
+    fun offer(
+        frame: ReadFrame,
+        last: Boolean = false,
+    ) {
+        if (dropping.get()) {
+            if (last) ended.complete(Unit)
+            return
+        }
+        if (frame is ReadFrame.Event && bytes.addAndGet(frame.json.length.toLong()) > maxBytes) return end(ReadEnd.TooLarge)
+        val sent = frames.trySend(frame)
+        if (sent.isClosed) return
+        // Out of room: an event the caller never sees cuts the read, and an end that did not fit is still the end.
+        if (sent.isFailure) return end((frame as? ReadFrame.End)?.end ?: ReadEnd.Cut)
+        if (last) {
+            frames.close()
+            ended.complete(Unit)
+        }
+    }
+
+    private fun end(how: ReadEnd) {
+        endedAs.compareAndSet(null, how)
+        frames.close()
+        ended.complete(Unit)
+    }
+
+    /** The next frame within [left], or null past it; once the queued frames are out, the end that found no room. */
+    suspend fun next(left: Duration): ReadFrame? {
+        val next = withTimeoutOrNull(left) { frames.receiveCatching() } ?: return null
+        return next.getOrNull() ?: ReadFrame.End(endedAs.get() ?: ReadEnd.Cut)
+    }
+
+    /** Drops every frame from now on; true when the read had already ended. */
+    fun abandon(): Boolean {
+        dropping.set(true)
+        // A frame already queued may have been the end.
+        return frames.tryReceive().getOrNull() is ReadFrame.End || endedAs.get() != null || ended.isCompleted
+    }
 }
 
 /** A COUNT's answer: the count, or how it ended without one. */
@@ -98,21 +175,21 @@ internal class SessionReads(
     ): ReadEnd =
         exchange(frame("REQ", filters), room, deadline, maxBytes) { frame ->
             when (frame) {
-                is Frame.Event -> {
+                is ReadFrame.Event -> {
                     onEvent(frame.json)
                     null
                 }
 
-                is Frame.Notice -> {
+                is ReadFrame.Notice -> {
                     onNotice(frame.text)
                     null
                 }
 
-                is Frame.End -> {
+                is ReadFrame.End -> {
                     frame.end
                 }
 
-                is Frame.Counted -> {
+                is ReadFrame.Counted -> {
                     null
                 }
             }
@@ -124,49 +201,30 @@ internal class SessionReads(
         deadline: Duration,
     ): CountAnswer {
         val notices = mutableListOf<String>()
-        var counted: Frame.Counted? = null
+        var counted: ReadFrame.Counted? = null
         val end =
             exchange(frame("COUNT", filters), COUNT_ROOM, deadline, Long.MAX_VALUE) { frame ->
                 when (frame) {
-                    is Frame.Counted -> {
+                    is ReadFrame.Counted -> {
                         counted = frame
                         ReadEnd.Answered
                     }
 
-                    is Frame.Notice -> {
+                    is ReadFrame.Notice -> {
                         notices += frame.text
                         null
                     }
 
-                    is Frame.End -> {
+                    is ReadFrame.End -> {
                         frame.end
                     }
 
-                    is Frame.Event -> {
+                    is ReadFrame.Event -> {
                         null
                     }
                 }
             }
         return CountAnswer(counted?.count, counted?.approximate ?: false, end, notices)
-    }
-
-    private sealed interface Frame {
-        class Event(
-            val json: String,
-        ) : Frame
-
-        class Notice(
-            val text: String,
-        ) : Frame
-
-        class Counted(
-            val count: Int,
-            val approximate: Boolean,
-        ) : Frame
-
-        class End(
-            val end: ReadEnd,
-        ) : Frame
     }
 
     /**
@@ -180,57 +238,30 @@ internal class SessionReads(
         room: Int,
         deadline: Duration,
         maxBytes: Long,
-        step: suspend (Frame) -> ReadEnd?,
+        step: suspend (ReadFrame) -> ReadEnd?,
     ): ReadEnd {
         if (!deadline.isPositive()) return ReadEnd.Deadline
-        val frames = Channel<Frame>(room)
-        val ended = CompletableDeferred<Unit>()
-        val bytes = AtomicLong()
-
-        val dropping = AtomicBoolean(false)
-
-        // Called on the engine's coroutines, which must not block, so a frame that does not fit ends the read.
-        fun offer(
-            frame: Frame,
-            last: Boolean = false,
-        ) {
-            if (dropping.get()) {
-                if (last) ended.complete(Unit)
-                return
-            }
-            if (frame is Frame.Event && bytes.addAndGet(frame.json.length.toLong()) > maxBytes) {
-                frames.trySend(Frame.End(ReadEnd.TooLarge))
-                frames.close()
-                ended.complete(Unit)
-                return
-            }
-            val sent = frames.trySend(frame)
-            if (sent.isClosed) return
-            if (sent.isFailure || last) {
-                frames.close()
-                ended.complete(Unit)
-            }
-        }
+        val queue = FrameQueue(room, maxBytes)
         val sink =
             object : SessionSink {
                 override fun message(message: Message) {
                     when (message) {
-                        is EventMessage -> offer(Frame.Event(message.event.toJson()))
+                        is EventMessage -> queue.offer(ReadFrame.Event(message.event.toJson()))
 
-                        is EoseMessage -> offer(Frame.End(ReadEnd.Answered), last = true)
+                        is EoseMessage -> queue.offer(ReadFrame.End(ReadEnd.Answered), last = true)
 
-                        is ClosedMessage -> offer(Frame.End(ReadEnd.Closed(message.message)), last = true)
+                        is ClosedMessage -> queue.offer(ReadFrame.End(ReadEnd.Closed(message.message)), last = true)
 
-                        is CountMessage -> offer(Frame.Counted(message.result.count, message.result.approximate), last = true)
+                        is CountMessage -> queue.offer(ReadFrame.Counted(message.result.count, message.result.approximate), last = true)
 
-                        is NoticeMessage -> offer(Frame.Notice(message.message))
+                        is NoticeMessage -> queue.offer(ReadFrame.Notice(message.message))
 
                         // The AUTH challenge every session opens with: this one reads anonymously.
                         else -> Unit
                     }
                 }
 
-                override fun raw(json: String) = offer(Frame.Event(eventOf(json)))
+                override fun raw(json: String) = queue.offer(ReadFrame.Event(eventOf(json)))
             }
         // Not a child of the caller: a read the caller stops waiting for has to outlive it.
         val session =
@@ -238,25 +269,23 @@ internal class SessionReads(
                 try {
                     relay.serve(sink, CLIENT_ADDRESS) { session ->
                         session.receive(command)
-                        ended.await()
+                        queue.ended.await()
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     // A backend or policy that throws is the relay's failure, answered as one, as NIP-FE does.
-                    offer(Frame.End(ReadEnd.Closed("error: the relay failed this read (${e::class.simpleName})")), last = true)
+                    queue.offer(ReadFrame.End(ReadEnd.Closed("error: the relay failed this read (${e::class.simpleName})")), last = true)
                 }
             }
         val due = TimeSource.Monotonic.markNow() + deadline
         var end: ReadEnd? = null
         try {
-            end = drain(frames, due, step)
+            end = drain(queue, due, step)
             return end
         } finally {
             if (end == null || end == ReadEnd.Deadline) {
-                dropping.set(true)
-                // A frame already queued may have been the end.
-                if (frames.tryReceive().getOrNull() is Frame.End || ended.isCompleted) session.cancel() else lingerOn(runOn(session))
+                if (queue.abandon()) session.cancel() else lingerOn(runOn(session))
             } else {
                 session.cancel()
             }
@@ -271,16 +300,14 @@ internal class SessionReads(
         }
 
     private suspend fun drain(
-        frames: Channel<Frame>,
+        queue: FrameQueue,
         due: TimeSource.Monotonic.ValueTimeMark,
-        step: suspend (Frame) -> ReadEnd?,
+        step: suspend (ReadFrame) -> ReadEnd?,
     ): ReadEnd {
         while (true) {
             val left = -due.elapsedNow()
             if (!left.isPositive()) return ReadEnd.Deadline
-            val next = withTimeoutOrNull(left) { frames.receiveCatching() } ?: return ReadEnd.Deadline
-            // Closed with no ending frame in it: the engine outran the consumer.
-            val frame = next.getOrNull() ?: return ReadEnd.Cut
+            val frame = queue.next(left) ?: return ReadEnd.Deadline
             step(frame)?.let { return it }
         }
     }
