@@ -98,7 +98,12 @@ query and the resolved observer in its URL, so any instance behind the load
 balancer can serve it and nothing has to be stored or expired; the price is that
 it runs the search again, and the answer says a newer event may appear. A
 `resource_link` content item carries it for clients from `2025-06-18`; the plain
-URL is in the text for every client.
+URL is in the text for every client. The rows are built as events arrive, only
+while their text fits the budget, measured without author names: a name only
+lengthens a row, so those are every row that can be shown, and the final fit
+cuts them. Charging each row the longest name it might get (260 characters)
+showed 70 of 100 one-author notes, unnamed, in a 42 KB answer that fits whole
+in 59.5 KB.
 
 **An export cut short says so on its last line.** The first version closed the
 connection without the chunked terminator, since NDJSON has no trailer; but a

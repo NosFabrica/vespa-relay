@@ -826,6 +826,19 @@ class EventsMcpTest {
             assertTrue(docs <= notes.size * 3 / 2, "the engine returned $docs documents in $reads reads for ${notes.size} events")
         }
 
+    @Test
+    fun `rows that fit the answer whole are all shown when their author has no name`(): Unit =
+        testApplication {
+            val relay = relay()
+            publish(relay, *(1..100).map { note(alice, "$it " + "fit ".repeat(60), at = 1_764_000_000L + it) }.toTypedArray())
+            serving(mcp(relay))
+            val result = client.call("events_search", """{"query":"include:spam","limit":100}""")
+            val a = result.answer()
+            assertEquals(100, a["results"]!!.jsonArray.size, "shown: ${a["shown"]} in ${result.text().length} characters")
+            assertTrue(result.text().length in 50_000..ANSWER_CHARS, "the whole answer fits, nearly filling the budget: ${result.text().length}")
+            assertNull(a["shown"])
+        }
+
     private companion object {
         const val STALLED_KIND = 7_777
     }

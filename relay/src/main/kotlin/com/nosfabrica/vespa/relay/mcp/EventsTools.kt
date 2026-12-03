@@ -210,7 +210,8 @@ private suspend fun EventsMcp.search(
 
 /**
  * The rows an answer may show, built as events arrive: at most [ROWS_CONSIDERED], and only while their text together
- * fits [ANSWER_CHARS], so a read of large events keeps none of them past what could be shown.
+ * fits [ANSWER_CHARS], so a read of large events keeps none of them past what could be shown. A name only lengthens a
+ * row, so rows measured without one are every row that can be shown; [mostThatFit] cuts them to the answer.
  */
 private class HeadRows(
     private val full: Boolean,
@@ -229,7 +230,7 @@ private class HeadRows(
     ) {
         if (closed || rows.size >= ROWS_CONSIDERED) return
         val row = EventRows.row(event, json, emptyMap(), full)
-        chars += row.toString().length + NAME_ROOM
+        chars += row.toString().length + 1 // and its comma
         if (chars > ANSWER_CHARS) {
             closed = true
             return
@@ -237,11 +238,6 @@ private class HeadRows(
         rows += row
         authors += event.pubKey
         if (event.kind == 0) EventRows.nameOf(event)?.let { profileNames.putIfAbsent(event.pubKey, it) }
-    }
-
-    private companion object {
-        /** What an author_name may add to a row once names are known. */
-        const val NAME_ROOM = EventRows.NAME_CHARS * 4 + 20
     }
 }
 
