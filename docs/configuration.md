@@ -465,7 +465,7 @@ sends the frame a client would (`REQ` or `COUNT`), so the engine's limits
 ([Reads before AUTH](#reads-before-auth)), the replay gate and the partial
 notice apply exactly as on the websocket. A call's `limit` follows
 `DEFAULT_LIMIT` and `MAX_LIMIT`; one above `MAX_LIMIT` is cut to it and the
-answer says so. A read has 55 s (a ranked page arrives whole, so this covers its engine time, inside the 60 s an MCP client commonly waits), an export 300 s.
+answer says so. A call has 55 s from its arrival to its answer, inside the 60 s an MCP client commonly waits: its slot waits, its read (a ranked page arrives whole, so the read has most of it), the author names (10 s at most), an empty answer's trust check (5 s at most) and a count's grouping (20 s at most, beside the count) all come out of it, and a read that runs to the end of it is answered with what it read, unnamed. An export has 300 s.
 
 **Whose trust ranks it.** An `observer:` in the query (hex or npub; the npub is
 converted, since the store reads hex only) wins; else `include:spam`, which reads
@@ -493,7 +493,7 @@ store's grouping seam, unranked, and is refused unless its scope is bounded: a
 one kind over at most 7 days. Those two ask the engine for their 2,000 largest
 groups only (the hashtag one only the index's `t:` values), so their answer is
 bounded before it is built; on an author-sharded store that limit is refused, and
-so are they. A grouping answers within 20 s and shows at most the 100 largest
+so are they. A grouping runs beside the count and answers within 20 s, or what is left of the call, and shows at most the 100 largest
 groups. A read the caller stopped waiting for (a deadline, a client gone) keeps
 its slots until it ends on the engine, up to 300 s. A call's read stops past 64 MB
 of event JSON and says so. Why each bound: [decisions/mcp.md](decisions/mcp.md).

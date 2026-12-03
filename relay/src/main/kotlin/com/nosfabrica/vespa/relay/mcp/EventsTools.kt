@@ -23,6 +23,8 @@ package com.nosfabrica.vespa.relay.mcp
 import com.nosfabrica.vespa.relay.maintenance.StatsYql
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -34,6 +36,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.net.URLEncoder
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /** `events_search` and `events_count`, the two tools; each reads, neither writes. */
@@ -145,7 +148,7 @@ private suspend fun EventsMcp.search(
     val notices = mutableListOf<String>()
     val read =
         inDeepSlot(q) {
-            reads.req(q.filters, room(q), callDeadline, readBytes, onNotice = { notices += it }) { json ->
+            reads.req(q.filters, room(q), ctx.left(), readBytes, onNotice = { notices += it }) { json ->
                 val event = Event.fromJsonOrNull(json) ?: return@req
                 if (!ids.add(event.id)) return@req
                 events += Seen(event)
@@ -158,12 +161,13 @@ private suspend fun EventsMcp.search(
             is Slotted.Busy -> return ToolResult.text(read.reason, isError = true)
         }
     if (events.isEmpty() && end != ReadEnd.Answered) return ToolResult.text(refusal(end), isError = true)
-    val names = authorNames(head.authors, head.profileNames, events)
+    // A read that ran to the deadline leaves nothing for names: the rows go out without them.
+    val names = if (end == ReadEnd.Deadline) HashMap(head.profileNames) else authorNames(head.authors, head.profileNames, events, ctx.left())
     val rows = head.rows.mapIndexed { i, row -> EventRows.named(row, names[head.authors[i]]) }
     val summary = EventRows.summary(events, names)
     val export = exportUrl(args, q)
     val notes =
-        listOfNotNull(if (events.isEmpty() && end == ReadEnd.Answered) trustGapNote(q.lens) else null) +
+        listOfNotNull(if (events.isEmpty() && end == ReadEnd.Answered) trustGapNote(q.lens, ctx.left()) else null) +
             searchNotes(q, events.size, end, notices)
 
     fun render(
@@ -265,20 +269,20 @@ private suspend fun EventsMcp.count(
                 return ToolResult.text(e.message!!, isError = true)
             }
         }
-    val counted = reads.count(q.countFilters, callDeadline)
+    // The count and the grouping are both reads of the whole scope, so they run at once, each within what is left of the call.
+    val (counted, grouped) =
+        coroutineScope {
+            val grouping = plan?.let { p -> async { grouped(p, ctx.left()) } }
+            val counted = reads.count(q.countFilters, ctx.left())
+            if (counted.count == null) grouping?.cancel()
+            counted to grouping?.takeIf { counted.count != null }?.await()
+        }
     val total = counted.count ?: return ToolResult.text(refusal(counted.end), isError = true)
     val groups =
-        plan?.let { p ->
-            try {
-                p.grouper.group(p.scope, p.by)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                log("mcp: a grouping by ${p.by.arg} failed (${e::class.simpleName})")
-                return ToolResult.text("The total is $total, but ${p.grouper.failure(e)}", isError = true)
-            }
+        grouped?.getOrElse { e ->
+            return ToolResult.text("The total is $total, but ${plan!!.grouper.failure(e as Exception)}", isError = true)
         }
-    val gap = if (total == 0) trustGapNote(q.lens) else null
+    val gap = if (total == 0) trustGapNote(q.lens, ctx.left()) else null
     val text =
         buildJsonObject {
             put("query", q.text)
@@ -305,6 +309,20 @@ private suspend fun EventsMcp.count(
         }.toString()
     return ToolResult.text(text)
 }
+
+/** [p]'s groups within [time], or the failure an agent is told of; logged by class only, never with what was asked. */
+private suspend fun EventsMcp.grouped(
+    p: GroupingPlan,
+    time: Duration,
+): Result<Grouped> =
+    try {
+        Result.success(p.grouper.group(p.scope, p.by, time))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log("mcp: a grouping by ${p.by.arg} failed (${e::class.simpleName})")
+        Result.failure(e)
+    }
 
 /** A `group_by` that passed its guards: who groups, by what, over which scope. */
 private class GroupingPlan(
@@ -362,10 +380,11 @@ private suspend fun EventsMcp.authorNames(
     headAuthors: List<String>,
     profileNames: Map<String, String>,
     events: List<Seen>,
+    within: Duration,
 ): Map<String, String> {
     val names = HashMap(profileNames)
     val wanted = (headAuthors.take(NAMED_ROWS) + EventRows.topAuthors(events).map { it.first }).distinct().filter { it !in names }
-    if (wanted.isEmpty()) return names
+    if (wanted.isEmpty() || !within.isPositive()) return names
     val ask =
         buildJsonObject {
             put("kinds", buildJsonArray { add(JsonPrimitive(0)) })
@@ -374,7 +393,7 @@ private suspend fun EventsMcp.authorNames(
             put("limit", wanted.size)
         }
     val newest = HashMap<String, Event>()
-    reads.req(listOf(ask), wanted.size + ROOM_SLACK, NAMES_DEADLINE) { json ->
+    reads.req(listOf(ask), wanted.size + ROOM_SLACK, minOf(NAMES_DEADLINE, within)) { json ->
         val p = Event.fromJsonOrNull(json) ?: return@req
         if ((newest[p.pubKey]?.createdAt ?: -1) < p.createdAt) newest[p.pubKey] = p
     }

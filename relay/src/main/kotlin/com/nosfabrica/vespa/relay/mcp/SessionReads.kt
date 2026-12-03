@@ -182,6 +182,7 @@ internal class SessionReads(
         maxBytes: Long,
         step: suspend (Frame) -> ReadEnd?,
     ): ReadEnd {
+        if (!deadline.isPositive()) return ReadEnd.Deadline
         val frames = Channel<Frame>(room)
         val ended = CompletableDeferred<Unit>()
         val bytes = AtomicLong()

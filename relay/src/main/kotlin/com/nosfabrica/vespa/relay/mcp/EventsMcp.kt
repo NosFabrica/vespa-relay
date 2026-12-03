@@ -40,6 +40,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** The Events MCP's settings, from the `MCP_*` env vars; see docs/configuration.md. */
 class McpConfig(
@@ -73,7 +74,12 @@ internal class CallContext(
     val protocolVersion: String? = null,
     /** Who is calling, the key its own slots are counted by; null counts it with every unnamed one. */
     val client: McpClient? = null,
-)
+    /** When the call must be answered by: every wait and read it makes comes out of the time to it. */
+    val due: TimeSource.Monotonic.ValueTimeMark = TimeSource.Monotonic.markNow() + EventsMcp.CALL_DEADLINE,
+) {
+    /** What is left of the call's time, never negative. */
+    fun left(): Duration = (-due.elapsedNow()).coerceAtLeast(Duration.ZERO)
+}
 
 /**
  * Whose allowance a call or export draws on: the address it came from as this server trusts it, and the npub of the
@@ -237,14 +243,19 @@ class EventsMcp internal constructor(
     /**
      * Why a read ranked through [lens] came back empty, when the store cannot follow that observer's trust chain: an
      * agent sent to `/mcp/<npub>` for a person Brainstorm has not ranked would otherwise read an empty answer as "there
-     * is nothing". Null when the chain is whole, the read was unranked, or the check failed or took too long.
+     * is nothing". Null when the chain is whole, the read was unranked, or the check failed or outlasted [within].
      */
-    internal suspend fun trustGapNote(lens: Lens): String? {
+    internal suspend fun trustGapNote(
+        lens: Lens,
+        within: Duration,
+    ): String? {
         val observer = lens.observer ?: return null
         val ask = trustChain ?: return null
+        val time = minOf(TRUST_CHECK, within)
+        if (!time.isPositive()) return null
         val chain =
             try {
-                withTimeoutOrNull(TRUST_CHECK) { ask(observer) }
+                withTimeoutOrNull(time) { ask(observer) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -321,7 +332,8 @@ class EventsMcp internal constructor(
         val args = params["arguments"]
         tool.input.problem(name, args)?.let { return ToolResult.text(it, isError = true) }
         val given = JsonObject((args as? JsonObject).orEmpty().filterValues { it != JsonNull })
-        return when (val ran = inSlot(ctx.client) { tool.run(given, ctx) }) {
+        val timed = CallContext(ctx.pathObserver, ctx.protocolVersion, ctx.client, due = TimeSource.Monotonic.markNow() + callDeadline)
+        return when (val ran = inSlot(timed.client) { tool.run(given, timed) }) {
             is Slotted.Ran -> ran.value
             is Slotted.Busy -> ToolResult.text(ran.reason, isError = true)
         }
@@ -341,7 +353,10 @@ class EventsMcp internal constructor(
         /** Queue a burst briefly, as ORE does, well inside an agent's patience. */
         val SLOT_WAIT: Duration = 2.seconds
 
-        /** A call's read, first frame to EOSE: a ranked page arrives whole, so this covers its engine time, inside a client's 60 s. */
+        /**
+         * A call, from its arrival to its answer: its slot waits, its read, and the reads that follow it come out of this,
+         * which stays inside the 60 s a client commonly waits. A ranked page arrives whole, so its read has most of it.
+         */
         val CALL_DEADLINE: Duration = 55.seconds
 
         /** An export streams up to `MAX_LIMIT` events to a reader that may be slow. */

@@ -124,10 +124,11 @@ internal class EventGroupings(
         return StatsYql.Scope(kinds = kinds, since = since, until = until, authors = authors, tags = tags)
     }
 
-    /** The groups over [scope], largest first (days in order), cut to [MAX_GROUPS]; the engine is never asked to sort. */
+    /** The groups over [scope], largest first (days in order), cut to [MAX_GROUPS], answered [within] its time limit at most. */
     suspend fun group(
         scope: StatsYql.Scope,
         by: GroupBy,
+        within: Duration = timeLimit,
     ): Grouped {
         val pipeline =
             when (by) {
@@ -136,7 +137,7 @@ internal class EventGroupings(
                 GroupBy.AUTHOR -> StatsYql.largestBy("pubkey", MAX_FETCHED)
                 GroupBy.HASHTAG -> StatsYql.largestBy(StatsYql.TAG, MAX_FETCHED, matching = HASHTAG_VALUES)
             }
-        val fetched = StatsYql.topGroups(answered(pipeline, scope))
+        val fetched = StatsYql.topGroups(answered(pipeline, scope, minOf(timeLimit, within)))
         val raw =
             fetched.mapNotNull { g ->
                 val value = StatsYql.valueOf(g) ?: return@mapNotNull null
@@ -157,24 +158,26 @@ internal class EventGroupings(
     }
 
     /**
-     * The grouping's root within [timeLimit]. Past it the caller is answered, but the engine is still grouping, so the
+     * The grouping's root within [time]. Past it the caller is answered, but the engine is still grouping, so the
      * read runs on in [background], within [lingerMax], and the caller's slots wait for it.
      */
     private suspend fun answered(
         pipeline: String,
         scope: StatsYql.Scope,
+        time: Duration,
     ): JsonObject {
+        if (!time.isPositive()) throw StatsQueryFailed("vespa did not answer: the call had no time left")
         val asked = background.async { queries.group(pipeline, scope) }
         val root =
             try {
-                withTimeoutOrNull(timeLimit) { asked.await() }
+                withTimeoutOrNull(time) { asked.await() }
             } catch (e: CancellationException) {
                 if (asked.isActive) lingerOn(runOn(asked))
                 throw e
             }
         return root ?: run {
             lingerOn(runOn(asked))
-            throw StatsQueryFailed("vespa did not answer within ${timeLimit.inWholeSeconds}s")
+            throw StatsQueryFailed("vespa did not answer within ${time.inWholeSeconds}s")
         }
     }
 
@@ -187,7 +190,7 @@ internal class EventGroupings(
     /** A failure an agent can read: the store's own words stay in the relay log. */
     fun failure(e: Exception): String =
         if (e is StatsQueryFailed && "did not answer" in (e.message ?: "")) {
-            "the grouping did not finish within $TIME_LIMIT_SECONDS s; narrow the window or the kinds and try again."
+            "the grouping did not finish in the time the call had (at most $TIME_LIMIT_SECONDS s); narrow the window or the kinds and try again."
         } else {
             "the grouping failed on the store's side; try again, or count without group_by."
         }

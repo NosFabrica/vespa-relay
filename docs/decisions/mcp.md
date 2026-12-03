@@ -153,6 +153,20 @@ whole, so a deadline under its engine time returns nothing at all while the
 engine finishes the work anyway, and two deep reads at once took 23-31 s each;
 55 s stays inside the 60 s request timeout MCP clients commonly use.
 
+**A call's time is one budget.** The 55 s first bounded only the main read;
+the reads after it had clocks of their own (author names 10 s, the trust-chain
+check 5 s, a grouping 20 s run after its count), and the slot waits (2 s for a
+server slot, 2 s more for a deep one) were before any of it, so a search could
+take 69 s and a grouped count 77 s against the 60 s a client waits, and a read
+that ran to its deadline still waited for names, so its partial answer reached
+nobody. Now the 55 s start when the call arrives and every wait and read comes
+out of them: each later read takes its own cap or what is left, whichever is
+less, names are skipped once the read itself ran out, and a count and its
+grouping run at once. In `EventsMcpTest`, at a 3 s budget: a read cut at its
+deadline was answered after 13.0 s and now 3.0 s, an empty answer with a stalled
+trust check 7.0 s and now 3.0 s, a 2 s count with a 2 s grouping 4.0 s and now
+2.0 s, and a call that waited 1.3 s for a slot 4.3 s and now 3.0 s.
+
 **A count is the NIP-45 count; a grouping is guarded hard.** The total goes
 through `COUNT` on a session, so it is lensed like the search and counts each
 filter whole (quartz never gives a COUNT the default page). Groupings go through

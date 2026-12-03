@@ -34,9 +34,12 @@ import com.nosfabrica.vespa.relay.server.NostrRelayServer
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
 import com.nosfabrica.vespa.relay.server.config.mcpFromEnv
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.RelayLimits
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
+import com.vitorpamplona.quartz.nip01Core.store.IEventStore
+import com.vitorpamplona.quartz.nip01Core.store.RawEvent
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -77,6 +80,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** The Events MCP over a real relay session and an in-memory store: what an agent sends, and what it is told. */
@@ -120,7 +124,37 @@ class EventsMcpTest {
     private val house = "e".repeat(64)
     private val relays = mutableListOf<NostrRelayServer>()
 
-    private fun relay(limits: RelayLimits = defaultRelayLimits()): NostrRelayServer = NostrRelayServer(NostrSemanticsStore(index, relay = relayUrl), relayUrl, limits = limits).also { relays += it }
+    /**
+     * A store whose reads of [SLOW_KIND] (and COUNTs) take [slow] first, whose reads of [TRICKLE_KIND] send what they
+     * hold and never end, and whose kind-0 reads never answer while [namesStall].
+     */
+    private class SlowStore(
+        private val inner: IEventStore,
+    ) : IEventStore by inner {
+        @Volatile var slow: Duration = 2.seconds
+
+        @Volatile var namesStall = false
+
+        override suspend fun rawQuery(
+            filters: List<Filter>,
+            onEach: (RawEvent) -> Unit,
+        ) {
+            val kinds = filters.flatMap { it.kinds.orEmpty() }
+            if (namesStall && kinds == listOf(0)) awaitCancellation()
+            if (SLOW_KIND in kinds) delay(slow)
+            inner.rawQuery(filters, onEach)
+            if (TRICKLE_KIND in kinds) awaitCancellation()
+        }
+
+        override suspend fun count(filters: List<Filter>): Int {
+            if (filters.any { SLOW_KIND in it.kinds.orEmpty() }) delay(slow)
+            return inner.count(filters)
+        }
+    }
+
+    private val store = SlowStore(NostrSemanticsStore(index, relay = relayUrl))
+
+    private fun relay(limits: RelayLimits = defaultRelayLimits()): NostrRelayServer = NostrRelayServer(store, relayUrl, limits = limits).also { relays += it }
 
     @AfterTest
     fun tearDown() {
@@ -136,6 +170,8 @@ class EventsMcpTest {
         maxLimit: Int = 5_000,
         lingerMax: Duration = 2.seconds,
         readBytes: Long = READ_BYTES,
+        slotWait: Duration = 200.milliseconds,
+        callDeadline: Duration = 5.seconds,
         trustedProxyHops: Int = 0,
         trustChain: (suspend (String) -> TrustChain?)? = null,
         config: McpConfig =
@@ -154,8 +190,8 @@ class EventsMcpTest {
         maxLimit = maxLimit,
         groupings = groupings,
         expansionPerRead = 1_000,
-        slotWait = 200.milliseconds,
-        callDeadline = 5.seconds,
+        slotWait = slotWait,
+        callDeadline = callDeadline,
         exportDeadline = 5.seconds,
         lingerMax = lingerMax,
         readBytes = readBytes,
@@ -875,7 +911,82 @@ class EventsMcpTest {
         }
     }
 
+    private fun elapsed(block: () -> Unit): Duration {
+        val t0 = System.nanoTime()
+        block()
+        return (System.nanoTime() - t0).nanoseconds
+    }
+
+    @Test
+    fun `a read that ran to the call's deadline is answered then with what it read`(): Unit =
+        testApplication {
+            val relay = relay()
+            publish(relay, *(1..5).map { note(alice, "trickle $it", at = 1_764_000_000L + it, kind = TRICKLE_KIND) }.toTypedArray())
+            serving(mcp(relay, callDeadline = 3.seconds))
+            store.namesStall = true
+            var a: JsonObject? = null
+            val took = elapsed { runBlocking { a = client.call("events_search", """{"query":"include:spam kind:$TRICKLE_KIND"}""").answer() } }
+            assertEquals(5, a!!["returned"]!!.jsonPrimitive.int)
+            assertFalse(a!!["complete"]!!.jsonPrimitive.boolean)
+            assertTrue(took < 3.8.seconds, "answered ${took.inWholeMilliseconds} ms after the call, past its 3 s")
+        }
+
+    @Test
+    fun `an empty answer's trust check has only what is left of the call`(): Unit =
+        testApplication {
+            store.slow = 2.seconds
+            serving(mcp(callDeadline = 3.seconds, trustChain = { awaitCancellation() }))
+            var a: JsonObject? = null
+            val took = elapsed { runBlocking { a = client.call("events_search", """{"query":"zzzz kind:$SLOW_KIND"}""", path = "/mcp/${NPub.create(alice.pubKey)}").answer() } }
+            assertEquals(0, a!!["returned"]!!.jsonPrimitive.int)
+            assertTrue(took < 3.8.seconds, "answered ${took.inWholeMilliseconds} ms after the call, past its 3 s")
+        }
+
+    @Test
+    fun `a grouped count runs its count and its grouping at once`(): Unit =
+        testApplication {
+            store.slow = 2.seconds
+            val grouper =
+                object : StatsQueries {
+                    override suspend fun group(
+                        pipeline: String,
+                        scope: StatsYql.Scope,
+                        source: EngineReads.Source,
+                    ): JsonObject {
+                        delay(2.seconds)
+                        return Json.parseToJsonElement("""{"children":[{"id":"group:root:0","children":[{"id":"grouplist:kind","children":[{"id":"group:long:1","value":"$SLOW_KIND","fields":{"count()":0}}]}]}]}""").jsonObject
+                    }
+                }
+            serving(mcp(groupings = grouper, callDeadline = 3.seconds))
+            var a: JsonObject? = null
+            val args = """{"query":"include:spam","kinds":[$SLOW_KIND],"group_by":"kind","since":"2025-11-01","until":"2025-11-30"}"""
+            val took = elapsed { runBlocking { a = client.call("events_count", args).answer() } }
+            assertEquals(0, a!!["total"]!!.jsonPrimitive.int)
+            assertEquals(1, a!!["groups"]!!.jsonArray.size)
+            assertTrue(took < 3.seconds, "a 2 s count and a 2 s grouping took ${took.inWholeMilliseconds} ms")
+        }
+
+    @Test
+    fun `a call's wait for a slot comes out of its deadline`(): Unit =
+        testApplication {
+            store.slow = 1800.milliseconds
+            serving(mcp(concurrency = 1, clientConcurrency = 2, slotWait = 2.seconds, callDeadline = 3.seconds))
+            client.call("events_search", """{"query":"include:spam"}""")
+            coroutineScope {
+                val first = async { client.call("events_search", """{"query":"include:spam kind:$SLOW_KIND"}""") }
+                delay(500)
+                val t0 = System.nanoTime()
+                val second = client.call("events_search", """{"query":"include:spam kind:$STALLED_KIND"}""")
+                val took = (System.nanoTime() - t0).nanoseconds
+                assertContains(second.text(), "did not answer")
+                assertTrue(took < 3.6.seconds, "waited for the slot, then read for ${took.inWholeMilliseconds} ms in all, past its 3 s")
+                assertFalse(first.await().isError(), "the first call held the slot")
+            }
+        }
+
     private companion object {
+        const val SLOW_KIND = 7_779
+        const val TRICKLE_KIND = 7_778
         const val STALLED_KIND = 7_777
     }
 }
