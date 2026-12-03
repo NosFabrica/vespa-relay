@@ -147,6 +147,23 @@ internal object SearchBox {
         return filters
     }
 
+    /** The stretches of [s] outside its quotes, as query.js's `effectiveSort` walks them: an unclosed quote runs to the end. */
+    fun unquoted(s: String): List<IntRange> =
+        buildList {
+            var i = 0
+            while (i < s.length) {
+                if (s[i] == '"') {
+                    val close = s.indexOf('"', i + 1)
+                    if (close == -1) break
+                    i = close + 1
+                    continue
+                }
+                val next = s.indexOf('"', i).let { if (it == -1) s.length else it }
+                add(i until next)
+                i = next
+            }
+        }
+
     /** The first year a JavaScript `Date` keeps as written. */
     private const val JS_FULL_YEARS_FROM = 100
 

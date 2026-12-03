@@ -122,13 +122,13 @@ internal class AgentQuery(
             if (query.length > MAX_QUERY_CHARS) throw Refused("query is ${query.length} characters; at most $MAX_QUERY_CHARS.")
             val typedKinds = mutableListOf<Int>()
             var text =
-                KIND_TOKEN.replace(query) { m ->
+                KIND_TOKEN.replaceOutsideQuotes(query) { m ->
                     val kind = m.groupValues[2].toIntOrNull()?.takeIf { it in KIND_RANGE } ?: throw Refused("kind:${m.groupValues[2]} is no event kind; a kind is 0 to 65535.")
                     if (kind !in typedKinds) typedKinds += kind
                     m.groupValues[1]
                 }
             text =
-                OBSERVER_NPUB.replace(text) { m ->
+                OBSERVER_NPUB.replaceOutsideQuotes(text) { m ->
                     val hex = SearchBox.npubHex(m.groupValues[2]) ?: throw Refused("observer:${m.groupValues[2]} is not a valid npub; check it, or give the 64-character hex key.")
                     "${m.groupValues[1]}observer:$hex"
                 }
@@ -174,6 +174,20 @@ internal class AgentQuery(
                 ranked = filters.any { f -> ReadShape.of((f["search"] as? JsonPrimitive)?.content).ranked },
                 notes = notes,
             )
+        }
+
+        /** [transform] on this pattern's matches outside [s]'s quotes, where the store reads them as tokens; inside, they are a phrase. */
+        private fun Regex.replaceOutsideQuotes(
+            s: String,
+            transform: (MatchResult) -> CharSequence,
+        ): String {
+            val out = StringBuilder()
+            var at = 0
+            for (r in SearchBox.unquoted(s)) {
+                out.append(s, at, r.first).append(replace(s.substring(r), transform))
+                at = r.last + 1
+            }
+            return out.append(s, at, s.length).toString()
         }
 
         /** The terms that are words, not ranking tokens: what a grouping, which reads no text, cannot honour. */

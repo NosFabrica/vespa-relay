@@ -81,8 +81,11 @@ the reader's zone and the MCP in UTC), the node suite checks `query.js` still
 answers it, and `SearchBoxParityTest` checks the port does. JavaScript's `\s`,
 `$` and `trim` are not the JVM's, which is why the port spells its own
 whitespace class and uses `\z`. `kind:N` is the MCP's own addition, lifted
-before the box's grammar sees it; the ranking tokens need nothing, since the box
-already leaves them in the NIP-50 text.
+before the box's grammar sees it, and only outside quotes (as an npub
+`observer:` is converted only there), since the store reads a quoted span as a
+phrase and the query would otherwise lose words and gain a kind it never
+asked; the ranking tokens need nothing, since the box already leaves them in the
+NIP-50 text.
 
 **Limits are the relay's.** A call's `limit` follows `DEFAULT_LIMIT` and
 `MAX_LIMIT`, with no MCP-specific ceiling, so the chart sizes an export by the

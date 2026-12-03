@@ -128,6 +128,19 @@ class AgentQueryTest {
     }
 
     @Test
+    fun `a kind or an observer inside quotes is part of the phrase, as the store reads it`() {
+        val phrase = compile("\"magic of kind:1 cards\" lora")
+        assertNull(phrase.kinds, "nothing was lifted")
+        assertContains(phrase.filters.single().search()!!, "\"magic of kind:1 cards\"")
+        assertNull(compile("lora \"unclosed kind:1").kinds, "an unclosed quote runs to the end")
+        assertEquals(listOf(7), compile("\"kind:1\" kind:7").kinds, "outside the quotes it is still lifted")
+        val npub = NPub.create(named)
+        val quoted = compile("\"observer:$npub\" coffee")
+        assertEquals(Lens.Path(path), quoted.lens, "a quoted observer names nobody")
+        assertContains(quoted.filters.single().search()!!, npub, message = "and stays the phrase typed")
+    }
+
+    @Test
     fun `since and until arguments bound every filter in UTC and a bad day is refused`() {
         val q = compile("#nostr", since = "2026-01-01", until = "2026-01-31")
         assertTrue(q.filters.all { it["since"]?.jsonPrimitive?.content == "1767225600" && it["until"]?.jsonPrimitive?.content == "1769903999" })
