@@ -58,14 +58,14 @@ internal class StatsVespa(
     private val read: suspend (pipeline: String, query: EventQuery, source: EngineReads.Source) -> JsonObject,
     private val requestTimeout: Duration = REQUEST_TIMEOUT,
 ) : StatsQueries {
-    constructor(engine: EngineReads) : this(engine::group)
+    constructor(engine: EngineReads, requestTimeout: Duration = REQUEST_TIMEOUT) : this(engine::group, requestTimeout)
 
     override suspend fun group(
         pipeline: String,
         scope: StatsYql.Scope,
         source: EngineReads.Source,
     ): JsonObject {
-        val query = EventQuery(kinds = scope.kinds, since = scope.since, until = scope.until)
+        val query = EventQuery(kinds = scope.kinds, authors = scope.authors, tags = scope.tags, since = scope.since, until = scope.until)
         val root =
             try {
                 withTimeoutOrNull(requestTimeout) { read(pipeline, query, source) }

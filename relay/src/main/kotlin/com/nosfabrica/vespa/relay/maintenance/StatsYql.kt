@@ -174,15 +174,23 @@ internal object StatsYql {
 
     // ---- the scope ---------------------------------------------------------
 
-    /** Which events an aggregation reads: [kinds] (empty is every kind) signed within [since]..[until], inclusive. */
+    /**
+     * Which events an aggregation reads: [kinds] (empty is every kind) by [authors] (empty is anyone) carrying
+     * [tags] (letter to values, OR within one, AND across), signed within [since]..[until], inclusive.
+     */
     data class Scope(
         val kinds: List<Int> = emptyList(),
         val since: Long? = null,
         val until: Long? = null,
+        val authors: List<String> = emptyList(),
+        val tags: Map<String, List<String>> = emptyMap(),
     ) {
+        /** Authors and tag values are counted, never named: they come from what a reader asked, and this is logged. */
         override fun toString(): String =
             listOfNotNull(
                 kinds.takeIf { it.isNotEmpty() }?.let { "kind in (${it.joinToString(", ")})" },
+                authors.takeIf { it.isNotEmpty() }?.let { "${it.size} author(s)" },
+                tags.takeIf { it.isNotEmpty() }?.let { t -> t.entries.joinToString(" and ") { "#${it.key} in ${it.value.size} value(s)" } },
                 since?.let { "created_at >= $it" },
                 until?.let { "created_at <= $it" },
             ).joinToString(" and ").ifEmpty { "every event" }
