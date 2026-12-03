@@ -38,17 +38,29 @@ never be silently inert. A live subscription there hears nothing new, since no
 event is ever published to it; the MCP closes every read at EOSE, so it does
 not care.
 
-**Whose trust ranks a read.** The query's own `observer:` wins, then the npub in
-the URL, then `MCP_DEFAULT_OBSERVER`, then a refusal that names the three ways
-to fix it. The URL carries the npub because the Brainstorm MCP's instructions
-send a signed-in person to `/mcp/<their npub>`, and an agent cannot be trusted
-to remember to add `observer:` to every query. The store reads `observer:` as
-hex only (`ReadShape`), so an npub is converted before the frame is built, and
-the observer is put first in the NIP-50 string so an unclosed quote in the words
-cannot swallow it. `include:spam` with no observer is honoured as the unranked
-census it asks for. The default observer takes hex, against this repo's
-npub-only rule for pubkey settings, because the deployment contract names it
-in hex; an npub is accepted too.
+**Whose trust ranks a read.** The query's own `observer:` wins, then
+`include:spam` with no observer, honoured as the unranked census it asks for,
+then the npub in the URL; with none of them the read is refused, naming the
+three ways to name one. The URL carries the npub because the Brainstorm MCP's
+instructions send a signed-in person to `/mcp/<their npub>`, and an agent cannot
+be trusted to remember to add `observer:` to every query. The store reads
+`observer:` as hex only (`ReadShape`), so an npub is converted before the frame
+is built, and the observer is put first in the NIP-50 string so an unclosed
+quote in the words cannot swallow it.
+
+**No default observer: the relay stays House-unaware.** The branch first had
+`MCP_DEFAULT_OBSERVER`, which ranked a read naming nobody through Brainstorm's
+House; the operator removed it on 2026-12-03, before it shipped. The relay holds
+no House key and calls no one's view the default, as the ORE route already takes
+the House from the proxy per request. The Brainstorm MCP hands out
+`…/mcp/<House npub>` beside the person's own URL, so an agent that wants
+Brainstorm's view asks for it by URL, and Brainstorm should publish that URL for
+agents that come without the Brainstorm MCP. A search or count naming nobody is
+a tool error, and an export link naming nobody a `400`, that says there is no
+default and names the three ways in; `MCP_BRAINSTORM_URL` stays only as the
+companion it points to. A bare `/mcp` call is still keyed by its address alone,
+and an export link carries an `observer` only from an npub URL, so no allowance
+changed.
 
 **An empty answer through an unrankable observer says why.** The Brainstorm MCP sends every signed-in person to
 `/mcp/<their npub>`, and anyone can sign in with any key, so many such URLs name someone this relay cannot rank
@@ -57,8 +69,8 @@ Every ranked read through them is empty, and the first end-to-end run (2026-12-0
 `"returned":0,"complete":true`, which an agent reads as "there is nothing". The websocket says so at sign-in
 (`TrustNotice`, from the store's `lensOf`); the MCP has no sign-in, so it asks the same question of the store, only
 behind an empty search or a zero count (a few small reads, 5 s at most, a failure saying nothing), and adds a note
-naming the missing link and the ways out: the bare URL's default view, another `observer:`, or `include:spam`.
-Falling back to the default observer silently was rejected: the URL promises a ranking through that npub.
+naming the missing link and the ways out: another `observer:`, or `include:spam`. Falling back to another observer
+silently was rejected: the URL promises a ranking through that npub.
 
 **The search box's language, ported, with a parity fixture.** Agents should
 type what people type in the box, so the query compiles with `query.js`'s own

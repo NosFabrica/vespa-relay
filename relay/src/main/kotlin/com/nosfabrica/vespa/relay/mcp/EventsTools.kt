@@ -89,8 +89,8 @@ private const val QUERY_HELP =
 
 private fun searchDescription(mcp: EventsMcp): String =
     "Searches the nostr events Brainstorm's search relay holds, ranked through an npub's web of trust: an observer: in the query wins, " +
-        "else the npub in this server's URL (/mcp/<npub>)" + (if (mcp.config.defaultObserver != null) ", else Brainstorm's default view" else "") +
-        "; include:spam with no observer reads the corpus unranked. The query's prefixes become relay filters, so from:<npub> lora finds that person's notes " +
+        "else include:spam, which reads the corpus unranked, else the npub in this server's URL (/mcp/<npub>); a search naming none of them is refused, " +
+        "as this server has no default. The query's prefixes become relay filters, so from:<npub> lora finds that person's notes " +
         "mentioning lora. Each result gives the event id and its nevent/naddr, kind, author (npub) and author_name, created_at (UTC), an excerpt, an addressable " +
         "event's address (kind:pubkey:d), d, title, hashtags, and counts of the people, events and addresses it references. Words are ranked by relevance, " +
         "precisely to the first ${AgentQuery.RERANK_WINDOW} or so (the answer's precise_rank_depth) and more coarsely past that; a ranked search with a limit " +
@@ -316,7 +316,7 @@ private class GroupingPlan(
     val scope: StatsYql.Scope,
 )
 
-/** The query in [args] compiled as this server reads it: [CallContext.pathObserver], then the default observer. */
+/** The query in [args] compiled as this server reads it, through [CallContext.pathObserver] when the query names no lens. */
 private fun EventsMcp.compile(
     args: JsonObject,
     ctx: CallContext,
@@ -328,7 +328,7 @@ private fun EventsMcp.compile(
         since = args.string("since"),
         until = args.string("until"),
         pathObserver = ctx.pathObserver,
-        defaultObserver = config.defaultObserver,
+        noLens = noLens,
         defaultLimit = defaultLimit,
         maxLimit = maxLimit,
     )
@@ -344,7 +344,7 @@ private fun EventsMcp.exportUrl(
     val params =
         listOfNotNull(
             "q" to q.text,
-            (q.lens as? Lens.Path ?: q.lens as? Lens.Default)?.observer?.let { "observer" to it },
+            (q.lens as? Lens.Path)?.hex?.let { "observer" to it },
             q.kinds?.let { k -> "kinds" to k.joinToString(",") },
             "limit" to q.limit.toString(),
             args.string("since")?.let { "since" to it },

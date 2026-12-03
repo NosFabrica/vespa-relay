@@ -419,7 +419,6 @@ fun mcpFromEnv(
     check(env["PULSE_SLOW_READ_MS"].isNullOrBlank()) { "PULSE_SLOW_READ_MS quotes slow queries on the pulse page, which on an MCP server are what agents searched for; unset it where MCP_ENABLED is on." }
     val concurrency = env.strictInt("MCP_CONCURRENCY", 1..Int.MAX_VALUE) ?: McpConfig.DEFAULT_CONCURRENCY
     return McpConfig(
-        defaultObserver = observerKeyFromEnv(env, "MCP_DEFAULT_OBSERVER"),
         concurrency = concurrency,
         // Above the calls' own bound it could never bind, so it is refused rather than left inert.
         deepConcurrency = env.strictInt("MCP_DEEP_CONCURRENCY", 1..concurrency) ?: minOf(McpConfig.DEFAULT_DEEP_CONCURRENCY, concurrency),
@@ -433,18 +432,6 @@ fun mcpFromEnv(
 
 /** More proxies than any deployment stacks in front of a relay. */
 private const val MAX_PROXY_HOPS = 8
-
-/** An observer key: 64 hex, as the store's `observer:` token takes it, or an npub; anything else stops the boot. */
-private fun observerKeyFromEnv(
-    env: Map<String, String>,
-    key: String,
-): String? {
-    val raw = env[key]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    if (HEX_KEY.matches(raw)) return raw.lowercase()
-    return runCatching { PubKeys.decode(raw, key) }.getOrNull() ?: error("$key must be a 64-character hex pubkey or an npub1…, got ${raw.length} characters.")
-}
-
-private val HEX_KEY = Regex("^[0-9a-fA-F]{64}$")
 
 /** An `http(s)` url with a host and no query or fragment, trailing slash dropped; anything else stops the boot. */
 private fun httpUrlFromEnv(

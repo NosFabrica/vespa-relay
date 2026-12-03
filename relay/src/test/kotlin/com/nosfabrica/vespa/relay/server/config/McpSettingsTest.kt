@@ -20,7 +20,6 @@
  */
 package com.nosfabrica.vespa.relay.server.config
 
-import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -29,8 +28,6 @@ import kotlin.test.assertNull
 
 /** `MCP_*`: off unless enabled, its defaults from the relay's own URL, and a value that does not parse stops the boot. */
 class McpSettingsTest {
-    private val hex = "be7bf5de068c1d842ed34a7c270507ec940f5ea51671cfd062a95e9d09420d0a"
-
     @Test
     fun `the MCP is off unless enabled and takes its defaults from the relay's own URL`() {
         assertNull(mcpFromEnv(emptyMap(), "https://search.example"))
@@ -43,21 +40,12 @@ class McpSettingsTest {
         assertEquals(2, on.clientConcurrency)
         assertEquals(2, on.exportConcurrency)
         assertEquals(0, on.trustedProxyHops)
-        assertNull(on.defaultObserver)
     }
 
     @Test
     fun `the deep reads' bound defaults within the calls' bound`() {
         assertEquals(1, mcpFromEnv(mapOf("MCP_ENABLED" to "true", "MCP_CONCURRENCY" to "1"), "https://s.example")?.deepConcurrency)
         assertEquals(4, mcpFromEnv(mapOf("MCP_ENABLED" to "true", "MCP_DEEP_CONCURRENCY" to "4"), "https://s.example")?.deepConcurrency)
-    }
-
-    @Test
-    fun `the default observer is taken as hex or as an npub and read as hex`() {
-        val asHex = mcpFromEnv(mapOf("MCP_ENABLED" to "on", "MCP_DEFAULT_OBSERVER" to hex.uppercase()), "https://s.example")
-        assertEquals(hex, asHex?.defaultObserver)
-        val asNpub = mcpFromEnv(mapOf("MCP_ENABLED" to "on", "MCP_DEFAULT_OBSERVER" to NPub.create(hex)), "https://s.example")
-        assertEquals(hex, asNpub?.defaultObserver)
     }
 
     @Test
@@ -73,7 +61,6 @@ class McpSettingsTest {
                 mapOf("MCP_ENABLED" to "true", "MCP_EXPORT_CONCURRENCY" to "0"),
                 mapOf("MCP_ENABLED" to "true", "MCP_TRUSTED_PROXY_HOPS" to "-1"),
                 mapOf("MCP_ENABLED" to "true", "PULSE_SLOW_READ_MS" to "500"),
-                mapOf("MCP_ENABLED" to "true", "MCP_DEFAULT_OBSERVER" to hex.dropLast(1)),
                 mapOf("MCP_ENABLED" to "true", "MCP_PUBLIC_URL" to "search.example/mcp"),
                 mapOf("MCP_ENABLED" to "true", "MCP_BRAINSTORM_URL" to "https://mcp.example/?x=1"),
             )

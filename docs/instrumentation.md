@@ -234,7 +234,7 @@ Reach for it first.
   against the websocket's REQ (plain and gzipped), every grouping and guard, the slots
   (each held by an export read slowly, then one call and one export more, on the URL those
   exports count against), an npub no 10040 names answered empty with the reason, the read-only
-  refusal, and with `-DmcpLiveDeep=true` the 20,000-hit ranked reads. 55-59 checks; it only
+  refusal, and with `-DmcpLiveDeep=true` the 20,000-hit ranked reads. 57-61 checks; it only
   reads. Pointed at an ingress that routes only `/mcp` to the MCP process (as
   search.brainstorm.world does), the base's websocket is the writable serving relay: the
   probe then skips the read-only refusal, saying so, and publishes nothing. Through such an
@@ -247,7 +247,9 @@ Reach for it first.
   `wss://search.brainstorm.world` through `observer:<House>` with the House's 10040 and its
   rank service's 30382 cards for the sampled authors, published into it, and a second relay
   on the same Vespa as the chart runs it (`RELAY_PORT=7778 RELAY_READ_ONLY=true
-  MCP_ENABLED=true MCP_DEFAULT_OBSERVER=<House> MAX_LIMIT=20000 DEFAULT_LIMIT=500`).
+  MCP_ENABLED=true MAX_LIMIT=20000 DEFAULT_LIMIT=500`). Every call names its lens, through
+  `/mcp/<npub>` of `-DmcpLiveObserver` (the House by default) or an `observer:` token, since the
+  server has no default; a bare `/mcp` read naming none is checked to be refused.
   `./gradlew :relay:test --tests '*McpLiveProbe*' -DmcpLiveUrl=http://localhost:7778
   -DmcpLiveVespa=http://localhost:8080 --rerun -i`. What that run found is in
   [decisions/mcp.md](decisions/mcp.md).

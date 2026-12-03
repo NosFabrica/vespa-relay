@@ -69,7 +69,7 @@ class EventGroupingsTest {
         kinds: List<Int>? = null,
         since: String? = null,
         until: String? = null,
-    ) = AgentQuery.compile(text, kinds, null, since, until, null, "e".repeat(64), defaultLimit = 500, maxLimit = 5_000)
+    ) = AgentQuery.compile(text, kinds, null, since, until, pathObserver = "e".repeat(64), noLens = "no lens", defaultLimit = 500, maxLimit = 5_000)
 
     private val grouper = EventGroupings(Recording { groups() }) { now }
 

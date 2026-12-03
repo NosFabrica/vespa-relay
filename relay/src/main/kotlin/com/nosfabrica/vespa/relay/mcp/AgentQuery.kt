@@ -37,11 +37,6 @@ internal sealed interface Lens {
         val hex: String,
     ) : Lens
 
-    /** `MCP_DEFAULT_OBSERVER`, for a query that names nobody on a URL that names nobody. */
-    data class Default(
-        val hex: String,
-    ) : Lens
-
     /** `include:spam` and no observer: the corpus, unranked. */
     data object Unranked : Lens
 
@@ -51,7 +46,6 @@ internal sealed interface Lens {
             when (this) {
                 is Named -> hex
                 is Path -> hex
-                is Default -> hex
                 Unranked -> null
             }
 
@@ -60,7 +54,6 @@ internal sealed interface Lens {
         when (this) {
             is Named -> "the observer the query names, ${NPub.create(hex)}"
             is Path -> "${NPub.create(hex)}, the npub in this server's URL"
-            is Default -> "this server's default observer, ${NPub.create(hex)}"
             Unranked -> "nobody: include:spam reads the corpus unranked"
         }
 }
@@ -112,8 +105,8 @@ internal class AgentQuery(
         const val RERANK_WINDOW = 1_000
 
         /**
-         * Compiles [query]. The lens is the query's `observer:` (hex or npub), else [pathObserver], else
-         * [defaultObserver]; `include:spam` with no observer reads unranked; with none of them it is refused.
+         * Compiles [query]. The lens is the query's `observer:` (hex or npub), else `include:spam` (unranked), else
+         * [pathObserver]; with none of them it is refused with [noLens], since this server holds no default.
          */
         fun compile(
             query: String,
@@ -122,7 +115,7 @@ internal class AgentQuery(
             since: String?,
             until: String?,
             pathObserver: String?,
-            defaultObserver: String?,
+            noLens: String,
             defaultLimit: Int,
             maxLimit: Int,
         ): AgentQuery {
@@ -162,15 +155,14 @@ internal class AgentQuery(
                     named != null -> Lens.Named(named)
                     shape.includeSpam -> Lens.Unranked
                     pathObserver != null -> Lens.Path(pathObserver)
-                    defaultObserver != null -> Lens.Default(defaultObserver)
-                    else -> throw Refused(NO_OBSERVER)
+                    else -> throw Refused(noLens)
                 }
             val notes = mutableListOf<String>()
             val wanted = limit ?: defaultLimit
             val served = wanted.coerceAtMost(maxLimit)
             if (served < wanted) notes += "limit $wanted is above this relay's most per filter, $maxLimit, so $maxLimit were asked for."
             // First, so an unclosed quote in the words cannot swallow it.
-            val inject = (lens as? Lens.Path)?.hex ?: (lens as? Lens.Default)?.hex
+            val inject = (lens as? Lens.Path)?.hex
             val filters = SearchBox.buildFilters(text, asked, served) { t -> if (inject == null) t else SearchBox.jsTrim("observer:$inject $t") }
             return AgentQuery(
                 text = query,
@@ -187,9 +179,14 @@ internal class AgentQuery(
         /** The terms that are words, not ranking tokens: what a grouping, which reads no text, cannot honour. */
         private fun wordsOf(terms: String): List<String> = terms.split(SPACE).filter { it.isNotEmpty() && !RANKING_TOKEN.containsMatchIn(it) }
 
-        private const val NO_OBSERVER =
-            "This search names no observer, so there is no web of trust to rank it through. Add observer:<npub> to the query " +
-                "(whose trust should rank it), connect through this server's /mcp/<npub> URL, or add include:spam to read the corpus unranked."
+        /** The refusal of a read that names no lens: the three ways to name one, [mcpUrl] being this server's bare MCP URL. */
+        fun noLens(
+            mcpUrl: String,
+            brainstormUrl: String,
+        ): String =
+            "This search names no observer. Every search reads through someone's web of trust, and this server has no default: " +
+                "use the $mcpUrl/<npub> URL you were given (the Brainstorm MCP at $brainstormUrl gives you yours and Brainstorm's), " +
+                "put observer:<npub> in the query, or add include:spam to read every event, unranked."
 
         private val KIND_RANGE = 0..MAX_KIND
         private const val WS = SearchBox.WS

@@ -451,13 +451,12 @@ nothing it does writes. The server names itself `brainstorm-events`.
 | var | meaning | default |
 |---|---|---|
 | `MCP_ENABLED` | mount the three routes. `true`/`1`/`yes`/`on` turns them on; anything else that is not a switch stops the boot | off |
-| `MCP_DEFAULT_OBSERVER` | whose web of trust ranks a query that names no `observer:` on a URL that names no npub: a 64-character hex pubkey (as the store's `observer:` token takes it) or an npub; anything else stops the boot. Unset, such a query is a tool error that tells the agent how to name one | unset |
 | `MCP_CONCURRENCY` | tool calls and exports running at once, `1` or more. The next waits up to 2 s for a slot, then a call answers a tool error (`busy … retry in 5 s`) and an export a `503` with `Retry-After: 5`. It is the whole bound: there is no per-client cap. Each call is also one session on the relay, so `REPLAY_CONCURRENCY` and the per-connection search gate apply to it as to a socket | `8` |
 | `MCP_CLIENT_CONCURRENCY` | of those, the most one client holds, calls and exports together, refused at once past it ("this client already runs …"). A client is its address (see `MCP_TRUSTED_PROXY_HOPS`) and the npub of the `/mcp/<npub>` URL it calls, and an export link from such a call carries that npub as its `observer`, so it draws on the same allowance. Hosted AI apps call from a few shared addresses: everyone on the bare `/mcp` URL from one address shares one allowance, and the busy answer and the server's instructions tell them to use their own `/mcp/<npub>` URL for one of their own. The npub is unproven, so a client can name many to get more; `MCP_CONCURRENCY` per replica and the deep and export pools still bound the total. People behind one address on the bare URL (carrier NAT, Tor, a company proxy) share it too. At most `MCP_CONCURRENCY` | `2` (or `MCP_CONCURRENCY` if lower) |
 | `MCP_EXPORT_CONCURRENCY` | of those, the exports running at once; past it an export is a `503` with `Retry-After`. At most `MCP_CONCURRENCY` | `2` (or `MCP_CONCURRENCY` if lower) |
 | `MCP_TRUSTED_PROXY_HOPS` | proxies in front of this server that each append the address they saw to `X-Forwarded-For` (an nginx ingress is 1). `0` keys a client by the socket's peer; `N` by the entry `N` from the right, what the outermost trusted proxy saw, since entries left of it are the client's own word. Set it to the real count: too high and clients pick their own key, too low and every client is the proxy, `0` to `8` | `0` |
 | `MCP_DEEP_CONCURRENCY` | of those, the ranked reads (words, or a `sort:`) with a `limit` above 1,000, the profiles' rerank window, running at once, calls and exports together; at most `MCP_CONCURRENCY`, anything above it stops the boot. The store asks Vespa for such a page in one request: a 20,000-hit page of long-form articles cost a content node about 15 s of CPU and, four at once, OOM-killed a 6 GB single-node Vespa (docs/decisions/mcp.md). The next waits up to 2 s, then is refused like a busy call, saying to retry or to ask for 1,000 or fewer. Reads without words stream in small pages and are not bounded by it | `2` (or `MCP_CONCURRENCY` if lower) |
-| `MCP_BRAINSTORM_URL` | the Brainstorm MCP, which the server's instructions send trust scores, follows, paths, alerts and account questions to | `https://mcp.brainstorm.world` |
+| `MCP_BRAINSTORM_URL` | the Brainstorm MCP, which the server's instructions send trust scores, follows, paths, alerts and account questions to, and which a read naming no lens is told hands out `/mcp/<npub>` URLs | `https://mcp.brainstorm.world` |
 | `MCP_PUBLIC_URL` | this server's own public MCP URL, which export links are built under (`<MCP_PUBLIC_URL>/export?…`). An `http(s)` url with a host and no query | `RELAY_HTTP_URL` (or the http form of `RELAY_URL`) plus `/mcp` |
 
 **Every read is a relay read.** A tool call opens a session on the relay and
@@ -469,9 +468,13 @@ notice apply exactly as on the websocket. A call's `limit` follows
 answer says so. A read has 55 s (a ranked page arrives whole, so this covers its engine time, inside the 60 s an MCP client commonly waits), an export 300 s.
 
 **Whose trust ranks it.** An `observer:` in the query (hex or npub; the npub is
-converted, since the store reads hex only) wins; else the npub in the URL
-(`/mcp/<npub>`); else `MCP_DEFAULT_OBSERVER`; else the call is refused.
-`include:spam` with no `observer:` reads the corpus unranked.
+converted, since the store reads hex only) wins; else `include:spam`, which reads
+the corpus unranked; else the npub in the URL (`/mcp/<npub>`). There is no
+default: a search or count naming none of them is a tool error, and an export
+link naming none a `400`, saying how to name one: the `/mcp/<npub>` URL (the
+Brainstorm MCP at `MCP_BRAINSTORM_URL` hands out the person's own and
+Brainstorm's), an `observer:` in the query, or `include:spam`. The relay holds
+no House key (docs/decisions/mcp.md).
 
 **The query** is the search box's language (`web/…/shared/query.js`), ported to
 Kotlin and held to it by a shared fixture, with day bounds in UTC, plus `kind:N`
@@ -982,7 +985,6 @@ anything outside the range. "Any" is a whole number of any size; a switch is
 | `MCP_TRUSTED_PROXY_HOPS` | relay | `0` to `8` |
 | `PULSE_SLOW_READ_MS` | relay, with `MCP_ENABLED` | unset: the ring would quote what agents searched |
 | `MCP_DEEP_CONCURRENCY` | relay | `1` to `MCP_CONCURRENCY` |
-| `MCP_DEFAULT_OBSERVER` | relay | a 64-character hex pubkey or an npub, or unset |
 | `MCP_PUBLIC_URL` / `MCP_BRAINSTORM_URL` | relay | an `http`/`https` url with a host and no query, or unset |
 | `AUTO_DEPLOY` / `TRUST_RECONCILE_ON_START` / `REINDEX_FTS_ON_START` / `STATS_INTERVAL_SECONDS` / `EXPIRATION_SWEEP_SECONDS` / `SWEEP_ORPHAN_SCORES_ON_START` / `VERIFY_TRUST_ON_START` | relay, with `RELAY_READ_ONLY=true` | off, `0` or unset (see [A read-only relay](#a-read-only-relay)) |
 | `REQUIRE_READ_LENS` / `SEARCH_EXPAND_REFERENCES` / `HTTP_RELAY` / `RELAY_ONION_ADVERTISE` / `LOG_CONNECTIONS` / `NATIVE_WEBSOCKET` / `WEBSOCKET_COMPRESSION` / `REINDEX_FTS_ON_START` / `TRUST_RECONCILE_ON_START` / `PULSE_PUBLIC` / `PULSE_CLIENT_DETAIL` | relay | a switch |

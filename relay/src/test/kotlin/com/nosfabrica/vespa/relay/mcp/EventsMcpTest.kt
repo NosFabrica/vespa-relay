@@ -32,6 +32,7 @@ import com.nosfabrica.vespa.relay.maintenance.StatsQueries
 import com.nosfabrica.vespa.relay.maintenance.StatsYql
 import com.nosfabrica.vespa.relay.server.NostrRelayServer
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
+import com.nosfabrica.vespa.relay.server.config.mcpFromEnv
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.RelayLimits
@@ -120,7 +121,6 @@ class EventsMcpTest {
 
     private fun mcp(
         relay: NostrRelayServer = relay(),
-        defaultObserver: String? = house,
         concurrency: Int = 4,
         deepConcurrency: Int = 2,
         clientConcurrency: Int = concurrency,
@@ -130,10 +130,8 @@ class EventsMcpTest {
         readBytes: Long = READ_BYTES,
         trustedProxyHops: Int = 0,
         trustChain: (suspend (String) -> TrustChain?)? = null,
-    ) = EventsMcp(
-        config =
+        config: McpConfig =
             McpConfig(
-                defaultObserver = defaultObserver,
                 concurrency = concurrency,
                 deepConcurrency = deepConcurrency,
                 clientConcurrency = clientConcurrency,
@@ -141,6 +139,8 @@ class EventsMcpTest {
                 trustedProxyHops = trustedProxyHops,
                 publicUrl = "https://search.example/mcp",
             ),
+    ) = EventsMcp(
+        config = config,
         relay = relay,
         defaultLimit = 50,
         maxLimit = maxLimit,
@@ -329,9 +329,6 @@ class EventsMcpTest {
             index.observers.clear()
             client.call("events_search", """{"query":"permaculture observer:${NPub.create(bob.pubKey)}"}""", path = "/mcp/${NPub.create(alice.pubKey)}").answer()
             assertEquals(listOf<String?>(bob.pubKey), index.observers.filterNotNull().distinct())
-            index.observers.clear()
-            client.call("events_search", """{"query":"permaculture"}""").answer()
-            assertEquals(listOf<String?>(house), index.observers.filterNotNull().distinct(), "the default observer ranks a read nobody names")
         }
 
     /** A chain for [pubkey] as the store reports it: no 10040, a 10040 naming no rank service, a service with no cards here, or whole. */
@@ -362,7 +359,8 @@ class EventsMcpTest {
     @Test
     fun `an empty answer through an observer whose trust chain the store cannot follow says why and where else to look`(): Unit =
         testApplication {
-            val gaps = mapOf(alice.pubKey to TrustChain.Gap.NO_PROVIDER_LIST, bob.pubKey to TrustChain.Gap.NO_RANK_CARDS, house to TrustChain.Gap.NO_RANK_SERVICE)
+            val carol = NostrSignerSync().pubKey
+            val gaps = mapOf(alice.pubKey to TrustChain.Gap.NO_PROVIDER_LIST, bob.pubKey to TrustChain.Gap.NO_RANK_CARDS, carol to TrustChain.Gap.NO_RANK_SERVICE)
             val asked = Collections.synchronizedList(mutableListOf<String>())
             serving(
                 mcp(trustChain = { hex ->
@@ -375,17 +373,17 @@ class EventsMcpTest {
             val search = client.call("events_search", """{"query":"permaculture"}""", path = ann).answer()
             assertEquals(0, search["returned"]!!.jsonPrimitive.int)
             assertContains(search.notes(), "${NPub.create(alice.pubKey)} has no kind 10040 on this relay")
-            assertContains(search.notes(), "https://search.example/mcp", message = "it names the bare URL, ranked through the default observer")
+            assertContains(search.notes(), "observer:<npub>")
             assertContains(search.notes(), "include:spam")
+            assertFalse(search.notes().contains("search.example/mcp"), "no URL is offered as a view this server holds")
             assertContains(client.call("events_count", """{"query":""}""", path = ann).answer().notes(), "has no kind 10040 on this relay", message = "a zero count says so too")
 
             val viaBob = client.call("events_search", """{"query":"permaculture observer:${NPub.create(bob.pubKey)}"}""").answer()
             assertContains(viaBob.notes(), "has no scores on this relay yet", message = "a named observer's service without cards")
             assertContains(viaBob.notes(), NPub.create("5e".repeat(32)))
 
-            val viaDefault = client.call("events_search", """{"query":"permaculture"}""").answer()
-            assertContains(viaDefault.notes(), "names no 30382:rank service")
-            assertFalse(viaDefault.notes().contains("search.example/mcp "), "the default view is not offered as the way out of itself")
+            val viaCarol = client.call("events_search", """{"query":"permaculture"}""", path = "/mcp/${NPub.create(carol)}").answer()
+            assertContains(viaCarol.notes(), "names no 30382:rank service")
 
             assertFalse(
                 client
@@ -426,12 +424,28 @@ class EventsMcpTest {
         }
 
     @Test
-    fun `with no default a search naming nobody is a tool error that says how to name one`(): Unit =
+    fun `a search, count or export naming no lens is refused with how to name one, whatever the env says`(): Unit =
         testApplication {
-            serving(mcp(defaultObserver = null))
-            val result = client.call("events_search", """{"query":"permaculture"}""")
-            assertTrue(result.isError())
-            assertContains(result.text(), "observer:<npub>")
+            val relay = relay()
+            publish(relay, note(alice, "permaculture notes"))
+            val env = mapOf("MCP_ENABLED" to "true", "MCP_DEFAULT_OBSERVER" to house, "MCP_BRAINSTORM_URL" to "https://mcp.example")
+            serving(mcp(relay, config = assertNotNull(mcpFromEnv(env, "https://search.example"))))
+            index.observers.clear()
+            val search = client.call("events_search", """{"query":"permaculture"}""")
+            val count = client.call("events_count", """{"query":""}""")
+            val export = client.get("/mcp/export?q=permaculture")
+            assertTrue(search.isError() && count.isError(), "${search.text()} / ${count.text()}")
+            assertEquals(HttpStatusCode.BadRequest, export.status)
+            for (refusal in listOf(search.text(), count.text(), export.bodyAsText())) {
+                assertContains(refusal, "has no default")
+                assertContains(refusal, "https://search.example/mcp/<npub>")
+                assertContains(refusal, "https://mcp.example")
+                assertContains(refusal, "observer:<npub>")
+                assertContains(refusal, "include:spam")
+            }
+            assertTrue(index.observers.isEmpty(), "nothing was read: ${index.observers}")
+            assertFalse(client.call("events_search", """{"query":"permaculture observer:${NPub.create(alice.pubKey)}"}""").isError(), "a named observer reads on the bare URL")
+            assertFalse(client.call("events_search", """{"query":"permaculture include:spam"}""").isError(), "so does include:spam")
         }
 
     @Test
@@ -600,7 +614,7 @@ class EventsMcpTest {
             serving(
                 mcp(concurrency = 4).let {
                     EventsMcp(
-                        config = McpConfig(defaultObserver = house, concurrency = 4, exportConcurrency = 1, clientConcurrency = 4, publicUrl = "https://search.example/mcp"),
+                        config = McpConfig(concurrency = 4, exportConcurrency = 1, clientConcurrency = 4, publicUrl = "https://search.example/mcp"),
                         relay = relay(),
                         defaultLimit = 50,
                         maxLimit = 5_000,

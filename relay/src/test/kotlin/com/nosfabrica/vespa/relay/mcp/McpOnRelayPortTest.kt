@@ -94,7 +94,7 @@ class McpOnRelayPortTest {
     ) {
         val mcp =
             EventsMcp(
-                config = McpConfig(defaultObserver = null, concurrency = concurrency, publicUrl = "https://search.example/mcp"),
+                config = McpConfig(concurrency = concurrency, publicUrl = "https://search.example/mcp"),
                 relay = relay,
                 defaultLimit = 500,
                 maxLimit = 5_000,

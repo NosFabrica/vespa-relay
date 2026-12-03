@@ -137,7 +137,7 @@ private suspend fun ApplicationCall.export(mcp: EventsMcp) {
             return respondEmptyExport()
         }
     // The link of a call made on an npub URL carries that npub as its observer, so the export counts against the same allowance.
-    val npub = request.queryParameters["observer"]?.let { observerHex(it) }?.takeIf { it != mcp.config.defaultObserver }
+    val npub = request.queryParameters["observer"]?.let { observerHex(it) }
     val ran =
         mcp.inSlot(McpClient(clientOf(mcp.config.trustedProxyHops), npub), export = true) {
             mcp.inDeepSlot(q) { streamExport(mcp, q) }
@@ -180,7 +180,7 @@ private fun exportQuery(
             k.trim().toIntOrNull()?.takeIf { it >= 0 } ?: throw AgentQuery.Refused("kinds is a comma-separated list of kind numbers.")
         }
     val limit = p["limit"]?.let { l -> l.toIntOrNull()?.takeIf { it >= 1 } ?: throw AgentQuery.Refused("limit is a whole number, 1 or more.") }
-    return AgentQuery.compile(text, kinds, limit, p["since"], p["until"], observer, mcp.config.defaultObserver, mcp.defaultLimit, mcp.maxLimit)
+    return AgentQuery.compile(text, kinds, limit, p["since"], p["until"], pathObserver = observer, noLens = mcp.noLens, defaultLimit = mcp.defaultLimit, maxLimit = mcp.maxLimit)
 }
 
 /**

@@ -53,13 +53,17 @@ import kotlin.test.fail
  * export, the guards, the concurrency bound and the read-only refusal. Selected by `-DmcpLiveUrl=<the relay's
  * http base>`, a relay with `MCP_ENABLED` (and, as the chart runs it, `RELAY_READ_ONLY`) over a Vespa holding a
  * corpus with the observer's 10040 and its rank service's cards; docs/instrumentation.md has the local setup.
- * `-DmcpLiveObserver=<hex>` names a ranking observer, `-DmcpLiveWord` a word the corpus is full of,
+ * `-DmcpLiveObserver=<hex>` names a ranking observer, which every call names by its `/mcp/<npub>` URL or an `observer:`
+ * token, as the server holds no default; `-DmcpLiveWord` a word the corpus is full of,
  * `-DmcpLiveKind` a kind it holds thousands of; `-DmcpLiveDeep=true` adds the 20,000-hit ranked reads, which
  * cost the engine seconds each; `-DmcpLiveClientSlots` the server's `MCP_CLIENT_CONCURRENCY` (2); `-DmcpLiveVespa=<url>` checks that the run wrote no document. It only reads.
  */
 class McpLiveProbe {
     private val base = System.getProperty("mcpLiveUrl")?.trimEnd('/')
     private val observer = System.getProperty("mcpLiveObserver") ?: HOUSE
+
+    /** The observer's own URL, where every call that names no lens in its query is made. */
+    private val lensPath = "/mcp/${NPub.create(observer)}"
     private val word = System.getProperty("mcpLiveWord") ?: "bitcoin"
     private val kind = (System.getProperty("mcpLiveKind") ?: "1").toInt()
     private val deep = System.getProperty("mcpLiveDeep") == "true"
@@ -110,7 +114,7 @@ class McpLiveProbe {
         val npub = NPub.create(observer)
         val hex = answer("events_search", """{"query":"observer:$observer $word","limit":20}""")
         val viaNpub = answer("events_search", """{"query":"observer:$npub $word","limit":20}""")
-        val viaPath = answer("events_search", """{"query":"$word","limit":20}""", path = "/mcp/$npub")
+        val viaPath = answer("events_search", """{"query":"$word","limit":20}""")
         check("the query found something to rank", ids(hex).isNotEmpty()) { "nothing for '$word' through $observer" }
         check("observer: as an npub reads as its hex", ids(hex) == ids(viaNpub))
         check("the URL's npub ranks as observer: does", ids(hex) == ids(viaPath))
@@ -134,6 +138,10 @@ class McpLiveProbe {
         check("full rows carry the signed event, and it verifies", rows(full).isNotEmpty() && rows(full).all { r -> Event.fromJson(r["event"].toString()).verify() })
         val none = tool("events_search", """{"query":"$word","limit":5}""", path = "/mcp/npub1notanpub")
         check("a URL that is not an npub is a 404", none.first == 404)
+        val unlensed = tool("events_search", """{"query":"$word","limit":5}""", path = "/mcp").second
+        check("a search naming no lens on the bare URL is refused, saying there is no default", unlensed?.isError() == true && "no default" in unlensed.text()) {
+            unlensed?.text().orEmpty()
+        }
         // A key nobody ranks: an agent on its URL must hear why every ranked answer is empty, not just that it is.
         val stranger = answer("events_search", """{"query":"$word","limit":5}""", path = "/mcp/${NPub.create(NostrSignerSync().pubKey)}")
         check("an npub with no kind 10040 here is answered empty, saying why", stranger["returned"]!!.jsonPrimitive.int == 0 && "no kind 10040" in stranger["notes"].toString()) {
@@ -164,6 +172,8 @@ class McpLiveProbe {
         check("an export is gzipped when asked", zipped.headers().firstValue("Content-Encoding").orElse("") == "gzip")
         check("the gzipped export is the same lines", lines(GZIPInputStream(zipped.body()).readBytes().inputStream()) == plain)
         check("an export link with no q is refused", get("$base/mcp/export").statusCode() == 400)
+        val unlensed = get("$base/mcp/export?q=$word")
+        check("an export link naming no lens is refused, saying there is no default", unlensed.statusCode() == 400 && "no default" in unlensed.body()) { unlensed.body() }
     }
 
     private fun count() {
@@ -213,18 +223,15 @@ class McpLiveProbe {
 
     /**
      * This client's every slot held by an export read slowly, then one call and one export more. A client is its address
-     * and the npub of the URL it calls; an export link counts as the URL of its `observer`, or the bare URL when that is
-     * the server's default, so the call goes where those exports count.
+     * and the npub of the URL it calls; an export link counts as the URL of its `observer`, so the call goes to that URL.
      */
     private fun concurrency() {
         val slots = (System.getProperty("mcpLiveClientSlots") ?: "2").toInt()
         val url = "$base/mcp/export?q=&kinds=$kind&limit=$EXPORT_LIMIT&observer=$observer"
-        val default = answer("events_search", """{"query":"$word","limit":1}""")["ranked_through"]!!.jsonPrimitive.content
-        val path = if ("default observer, ${NPub.create(observer)}" in default) "/mcp" else "/mcp/${NPub.create(observer)}"
         val held = (1..slots).map { http.send(HttpRequest.newBuilder(URI(url)).build(), HttpResponse.BodyHandlers.ofInputStream()).body() }
         try {
             held.forEach { it.read(ByteArray(1024)) }
-            val busy = tool("events_search", """{"query":"$word","limit":1}""", path).second
+            val busy = tool("events_search", """{"query":"$word","limit":1}""").second
             check("one call past this client's slots is told busy", busy?.isError() == true && "busy" in busy.text()) { busy?.text().orEmpty() }
             val refused = get(url)
             check("one export past the slots is a 503 with Retry-After", refused.statusCode() == 503 && refused.headers().firstValue("Retry-After").isPresent)
@@ -299,7 +306,7 @@ class McpLiveProbe {
     private fun tool(
         name: String,
         args: String,
-        path: String = "/mcp",
+        path: String = lensPath,
     ): Pair<Int, JsonObject?> {
         val r = post("$base$path", """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"$name","arguments":$args}}""")
         return r.statusCode() to runCatching { Json.parseToJsonElement(r.body()).jsonObject["result"]?.jsonObject }.getOrNull()
@@ -308,7 +315,7 @@ class McpLiveProbe {
     private fun answer(
         name: String,
         args: String,
-        path: String = "/mcp",
+        path: String = lensPath,
     ): JsonObject {
         val result = tool(name, args, path).second ?: error("$name $args: no result")
         if (result.isError()) error("$name $args: ${result.text()}")
@@ -411,7 +418,7 @@ class McpLiveProbe {
     }
 
     private companion object {
-        /** Brainstorm's House observer, the production default. */
+        /** Brainstorm's House observer, whose `/mcp/<npub>` URL the Brainstorm MCP hands out. */
         const val HOUSE = "be7bf5de068c1d842ed34a7c270507ec940f5ea51671cfd062a95e9d09420d0a"
 
         /** The kinds a `#tag` query also asks for: labels and comments that tag the word rather than carry it. */

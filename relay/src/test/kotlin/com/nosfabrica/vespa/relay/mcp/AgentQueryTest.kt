@@ -37,7 +37,7 @@ import kotlin.test.assertTrue
 class AgentQueryTest {
     private val named = "c".repeat(64)
     private val path = "a".repeat(64)
-    private val house = "e".repeat(64)
+    private val noLens = AgentQuery.noLens("https://search.example/mcp", "https://mcp.example")
 
     private fun compile(
         query: String,
@@ -45,14 +45,13 @@ class AgentQueryTest {
         limit: Int? = null,
         since: String? = null,
         until: String? = null,
-        pathObserver: String? = null,
-        defaultObserver: String? = house,
-    ) = AgentQuery.compile(query, kinds, limit, since, until, pathObserver, defaultObserver, defaultLimit = 500, maxLimit = 5_000)
+        pathObserver: String? = path,
+    ) = AgentQuery.compile(query, kinds, limit, since, until, pathObserver, noLens = noLens, defaultLimit = 500, maxLimit = 5_000)
 
     private fun JsonObject.search(): String? = this["search"]?.jsonPrimitive?.content
 
     @Test
-    fun `an observer the query names wins over the URL's and the default`() {
+    fun `an observer the query names wins over the URL's`() {
         val q = compile("coffee observer:$named", pathObserver = path)
         assertEquals(Lens.Named(named), q.lens)
         assertEquals(named, ReadShape.of(q.filters.single().search()).observer, "the store reads the query's own observer")
@@ -75,20 +74,24 @@ class AgentQueryTest {
     }
 
     @Test
-    fun `the URL's npub ranks a query that names nobody and the default ranks one on a URL that names nobody`() {
+    fun `the URL's npub ranks a query that names nobody`() {
         val viaPath = compile("coffee", pathObserver = path)
         assertEquals(Lens.Path(path), viaPath.lens)
         assertEquals(path, ReadShape.of(viaPath.filters.single().search()).observer)
-        val viaDefault = compile("coffee")
-        assertEquals(Lens.Default(house), viaDefault.lens)
-        assertEquals(house, ReadShape.of(viaDefault.filters.single().search()).observer)
     }
 
     @Test
-    fun `a query that names nobody on a server with no default is refused with the ways to name one`() {
-        val refused = assertFailsWith<AgentQuery.Refused> { compile("coffee", defaultObserver = null) }
-        assertContains(refused.message!!, "observer:")
-        assertContains(refused.message!!, "include:spam")
+    fun `a query that names no lens on a URL that names nobody is refused with the three ways to name one`() {
+        for (query in listOf("coffee", "", "#bitcoin kind:1", "sort:recent")) {
+            val refused = assertFailsWith<AgentQuery.Refused>(query) { compile(query, pathObserver = null) }
+            assertContains(refused.message!!, "no default")
+            assertContains(refused.message!!, "https://search.example/mcp/<npub>")
+            assertContains(refused.message!!, "https://mcp.example")
+            assertContains(refused.message!!, "observer:<npub>")
+            assertContains(refused.message!!, "include:spam")
+        }
+        assertEquals(Lens.Named(named), compile("coffee observer:$named", pathObserver = null).lens)
+        assertEquals(Lens.Unranked, compile("coffee include:spam", pathObserver = null).lens)
     }
 
     @Test

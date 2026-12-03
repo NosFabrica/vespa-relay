@@ -43,8 +43,6 @@ import kotlin.time.Duration.Companion.seconds
 
 /** The Events MCP's settings, from the `MCP_*` env vars; see docs/configuration.md. */
 class McpConfig(
-    /** 64-hex; the observer a query ranks through when it and the URL name none. Null refuses such a query. */
-    val defaultObserver: String? = null,
     /** Tool calls and exports running at once; one past it waits briefly for a slot, then is refused as busy. */
     val concurrency: Int = DEFAULT_CONCURRENCY,
     /** Of those, the deep ranked reads (see [AgentQuery.deep]) running at once: each is one engine request the size of its page. */
@@ -187,12 +185,16 @@ class EventsMcp internal constructor(
     private val clients = ClientPermits(config.clientConcurrency)
     internal val tools: List<McpTool> = eventsTools(this)
 
+    /** What a read naming no lens is refused with. */
+    internal val noLens: String = AgentQuery.noLens(config.publicUrl, config.brainstormUrl)
+
     internal val instructions: String =
-        "Reads nostr events from Brainstorm's search relay, ranked through an npub's web of trust (" +
-            (if (config.defaultObserver != null) "this URL's npub, an `observer:` in the query, or Brainstorm's default view" else "this URL's npub, or an `observer:` in the query") +
-            "). For trust scores, followers, paths between people, alerts, or your own Brainstorm account, use the Brainstorm MCP at ${config.brainstormUrl} (sign-in); " +
-            "if it isn't connected, tell the person to add it. On a shared URL, everyone calling from one address (an AI app's servers) " +
-            "shares a small allowance of reads at once; the person's own URL, ${config.publicUrl}/<their npub>, gives them their own."
+        "Reads nostr events from Brainstorm's search relay, ranked through an npub's web of trust: an `observer:` in the query, else this URL's npub; " +
+            "include:spam reads every event, unranked. This server has no default, so a search naming none of them is refused. The Brainstorm MCP at " +
+            "${config.brainstormUrl} (sign-in) gives the person their own URL here and Brainstorm's; use it too for trust scores, followers, paths between " +
+            "people, alerts, or their own Brainstorm account, and if it isn't connected, tell the person to add it. On a shared URL, everyone " +
+            "calling from one address (an AI app's servers) shares a small allowance of reads at once; the person's own URL, " +
+            "${config.publicUrl}/<their npub>, gives them their own."
 
     /**
      * Runs [block] holding one of [client]'s own slots, one of the [McpConfig.concurrency], and for an [export] one of
@@ -265,14 +267,8 @@ class EventsMcp internal constructor(
                         " has no scores on this relay yet"
                 }
             }
-        val elsewhere =
-            listOfNotNull(
-                "search ${config.publicUrl} for Brainstorm's default view".takeIf { config.defaultObserver != null && lens !is Lens.Default },
-                "name another observer:<npub> in the query",
-                "add include:spam to read every event unranked",
-            )
         return "Nothing can be ranked through $who here yet: $why, so every search ranked through them comes back empty, whatever it asks. " +
-            "To read events anyway, " + elsewhere.joinToString("; or ") + "."
+            "To read events anyway, name another observer:<npub> in the query; or add include:spam to read every event unranked."
     }
 
     /** What an agent reads when every deep slot is taken. */

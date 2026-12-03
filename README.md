@@ -302,8 +302,11 @@ trust, with `MCP_ENABLED`. On Brainstorm's relay:
 
 | URL | ranks through |
 |---|---|
-| `https://search.brainstorm.world/mcp` | Brainstorm's default view, unless the query names an `observer:` |
 | `https://search.brainstorm.world/mcp/<npub>` | that npub's web of trust: add yours, and every search is ranked as you see the network |
+| `https://search.brainstorm.world/mcp` | whoever each query names with `observer:<npub>`; `include:spam` reads every event, unranked |
+
+There is no default view: a search that names no one is refused, saying how to
+name someone. The Brainstorm MCP (below) gives you your own URL and Brainstorm's.
 
 Use your own `/mcp/<npub>` URL: besides ranking every search through you, it
 gives you an allowance of reads of your own, where everyone calling the bare

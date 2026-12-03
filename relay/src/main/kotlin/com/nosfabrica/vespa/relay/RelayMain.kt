@@ -711,10 +711,7 @@ private fun eventsMcp(
         // What TrustNotice tells a websocket reader at sign-in, asked here only behind an empty ranked answer.
         trustChain = { observer -> store.lensOf(observer) },
     ).also {
-        println(
-            "vespa-relay MCP at ${config.publicUrl}  [${config.concurrency} slot(s), default observer " +
-                (config.defaultObserver?.take(12)?.let { "$it…" } ?: "none") + "]",
-        )
+        println("vespa-relay MCP at ${config.publicUrl}  [${config.concurrency} slot(s)]")
     }
 
 /** A REQ's page when the limits name none, as the engine serves one. */
