@@ -44,6 +44,9 @@ import com.nosfabrica.vespa.relay.maintenance.parseReindexKinds
 import com.nosfabrica.vespa.relay.maintenance.reconcileTrustWithRetry
 import com.nosfabrica.vespa.relay.maintenance.trustVerifyRepair
 import com.nosfabrica.vespa.relay.maintenance.verifyTrustOnStart
+import com.nosfabrica.vespa.relay.mcp.EventGroupings
+import com.nosfabrica.vespa.relay.mcp.EventsMcp
+import com.nosfabrica.vespa.relay.mcp.McpConfig
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.pulse.PulseDocument
 import com.nosfabrica.vespa.relay.pulse.StoreMetricsLog
@@ -81,6 +84,7 @@ import com.nosfabrica.vespa.relay.server.config.httpFromWs
 import com.nosfabrica.vespa.relay.server.config.httpRelayFromEnv
 import com.nosfabrica.vespa.relay.server.config.maintenanceSwitchesFromEnv
 import com.nosfabrica.vespa.relay.server.config.maxFrameBytesFromEnv
+import com.nosfabrica.vespa.relay.server.config.mcpFromEnv
 import com.nosfabrica.vespa.relay.server.config.mirrorIngestFromEnv
 import com.nosfabrica.vespa.relay.server.config.negentropySettingsFromEnv
 import com.nosfabrica.vespa.relay.server.config.nip11FromEnv
@@ -141,6 +145,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.system.exitProcess
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The relay process: open the store, serve the NIP-50 relay and the NIP-11 doc, and block.
@@ -250,6 +255,7 @@ private class Boot(
     val pulse: Pulse,
     /** RELAY_READ_ONLY: the store opens read-only, every EVENT is refused, and nothing that writes is started. */
     val readOnly: Boolean,
+    val mcp: McpConfig?,
 )
 
 /** The pulse site's settings, resolved with the rest so a port with no administrator stops the boot early. */
@@ -298,6 +304,10 @@ private fun readSettings(given: Map<String, String>): Boot {
     val openRanking = openRankingFromEnv(env)
     if (openRanking == null) {
         (env.setUnder("ORE_") - "ORE_ENABLED").takeIf { it.isNotEmpty() }?.let { System.err.println("relay: ORE_ENABLED is off — ${it.joinToString()} do nothing") }
+    }
+    val mcp = mcpFromEnv(env, endpoint.http)
+    if (mcp == null) {
+        (env.setUnder("MCP_") - "MCP_ENABLED").takeIf { it.isNotEmpty() }?.let { System.err.println("relay: MCP_ENABLED is off — ${it.joinToString()} do nothing") }
     }
     // Every address the relay answers at is an origin a NIP-98 token may name.
     val httpRelay = httpRelayFromEnv(env) { listOf(endpoint.http) + addresses.alternates().map { it.url.httpFromWs() } }
@@ -388,6 +398,7 @@ private fun readSettings(given: Map<String, String>): Boot {
         expirationSweepSeconds = expirationSweepSecondsFromEnv(env),
         pulse = pulseFromEnv(env, adminPubkeys),
         readOnly = readOnly,
+        mcp = mcp,
     )
 }
 
@@ -666,6 +677,7 @@ private fun serve(
         trustJson = TrustDocument.reader(store, "This relay's trust projection"),
         trustExplain = { key -> TrustDocument.explain(store, key) },
         openRanking = boot.openRanking?.let { config -> OpenRanking({ q, observer, limit -> withContext(AcceptPartial) { store.scoredProfileSearch(q, observer, limit) } }, config, pressure = pressure) },
+        mcp = boot.mcp?.let { config -> eventsMcp(boot, config, relay, store) },
         statsJson = statsSnapshot,
         selfIconUrl = boot.endpoint.selfIconUrl,
         httpRelay = boot.httpRelay,
@@ -682,6 +694,30 @@ private fun serve(
         },
     )
 }
+
+/** The Events MCP over [relay]'s sessions, its groupings through the store's metered seam under their own time limit. */
+private fun eventsMcp(
+    boot: Boot,
+    config: McpConfig,
+    relay: NostrRelayServer,
+    store: VespaEventStore,
+): EventsMcp =
+    EventsMcp(
+        config = config,
+        relay = relay,
+        defaultLimit = boot.limits.defaultLimit ?: boot.limits.maxLimit ?: DEFAULT_PAGE,
+        maxLimit = boot.limits.maxLimit ?: Int.MAX_VALUE,
+        groupings = StatsVespa(store.engine, requestTimeout = EventGroupings.TIME_LIMIT_SECONDS.seconds),
+        expansionPerRead = boot.searchExpansion.takeIf { it.enabled }?.maxPerRequest ?: 0,
+    ).also {
+        println(
+            "vespa-relay MCP at ${config.publicUrl}  [${config.concurrency} slot(s), default observer " +
+                (config.defaultObserver?.take(12)?.let { "$it…" } ?: "none") + "]",
+        )
+    }
+
+/** A REQ's page when the limits name none, as the engine serves one. */
+private const val DEFAULT_PAGE = 500
 
 /** A bundled classpath resource, or null if it isn't there. */
 private fun resourceText(path: String): String? = object {}.javaClass.getResource(path)?.readText()

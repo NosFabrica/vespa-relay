@@ -154,7 +154,7 @@ private class KtorAnswer(
  * The 200 answer. Gzipped here rather than by the Compression plugin, which holds output until its
  * buffer fills: each [LineSink.flush] is a sync flush, so a line compressed is a line delivered.
  */
-private suspend fun ApplicationCall.streaming(producer: suspend (LineSink) -> Unit) {
+internal suspend fun ApplicationCall.streaming(producer: suspend (LineSink) -> Unit) {
     val gzip = acceptsGzip(request.headers[HttpHeaders.AcceptEncoding])
     suppressCompression()
     if (gzip) response.header(HttpHeaders.ContentEncoding, "gzip")
@@ -166,7 +166,7 @@ private suspend fun ApplicationCall.streaming(producer: suspend (LineSink) -> Un
 }
 
 /** Frames out, one per line, optionally through a gzip stream that is sync-flushed on every [flush]. */
-private class LineSink(
+internal class LineSink(
     private val out: ByteWriteChannel,
     gzip: Boolean,
 ) : HttpRelayLines {

@@ -86,6 +86,8 @@ fun Application.installPageDefaults() {
         allowMethod(HttpMethod.Post)
         allowHeader(HttpHeaders.Authorization)
         allowHeader(HttpHeaders.ContentType)
+        // An MCP client names its protocol version on every request after initialize; a browser one needs it allowed.
+        allowHeader("MCP-Protocol-Version")
         // NIP-FE's back-off and auth-scheme hints; neither is CORS-safelisted, so a page cannot read them otherwise.
         exposeHeader(HttpHeaders.RetryAfter)
         exposeHeader(HttpHeaders.WWWAuthenticate)

@@ -1,0 +1,167 @@
+/*
+ * Copyright (c) 2026 NosFabrica
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of
+ * this software and associated documentation files (the "Software"), to deal in
+ * the Software without restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+ * Software, and to permit persons to whom the Software is furnished to do so,
+ * subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ * FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+ * AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+package com.nosfabrica.vespa.relay.mcp
+
+import com.nosfabrica.vespa.eventstore.ReadShape
+import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** How an agent's query becomes what the relay is sent: whose trust ranks it, which kinds, how many. */
+class AgentQueryTest {
+    private val named = "c".repeat(64)
+    private val path = "a".repeat(64)
+    private val house = "e".repeat(64)
+
+    private fun compile(
+        query: String,
+        kinds: List<Int>? = null,
+        limit: Int? = null,
+        since: String? = null,
+        until: String? = null,
+        pathObserver: String? = null,
+        defaultObserver: String? = house,
+    ) = AgentQuery.compile(query, kinds, limit, since, until, pathObserver, defaultObserver, defaultLimit = 500, maxLimit = 5_000)
+
+    private fun JsonObject.search(): String? = this["search"]?.jsonPrimitive?.content
+
+    @Test
+    fun `an observer the query names wins over the URL's and the default`() {
+        val q = compile("coffee observer:$named", pathObserver = path)
+        assertEquals(Lens.Named(named), q.lens)
+        assertEquals(named, ReadShape.of(q.filters.single().search()).observer, "the store reads the query's own observer")
+        assertTrue(
+            q.filters
+                .single()
+                .search()!!
+                .split(' ')
+                .none { it == "observer:$path" },
+            "no second observer is added",
+        )
+    }
+
+    @Test
+    fun `an npub observer reaches the store as the hex it reads`() {
+        val q = compile("coffee observer:${NPub.create(named)}")
+        assertEquals(Lens.Named(named), q.lens)
+        assertEquals(named, ReadShape.of(q.filters.single().search()).observer)
+        assertFailsWith<AgentQuery.Refused> { compile("coffee observer:${NPub.create(named).dropLast(1)}q") }
+    }
+
+    @Test
+    fun `the URL's npub ranks a query that names nobody and the default ranks one on a URL that names nobody`() {
+        val viaPath = compile("coffee", pathObserver = path)
+        assertEquals(Lens.Path(path), viaPath.lens)
+        assertEquals(path, ReadShape.of(viaPath.filters.single().search()).observer)
+        val viaDefault = compile("coffee")
+        assertEquals(Lens.Default(house), viaDefault.lens)
+        assertEquals(house, ReadShape.of(viaDefault.filters.single().search()).observer)
+    }
+
+    @Test
+    fun `a query that names nobody on a server with no default is refused with the ways to name one`() {
+        val refused = assertFailsWith<AgentQuery.Refused> { compile("coffee", defaultObserver = null) }
+        assertContains(refused.message!!, "observer:")
+        assertContains(refused.message!!, "include:spam")
+    }
+
+    @Test
+    fun `include spam with no observer reads unranked and no observer is added`() {
+        val q = compile("coffee include:spam", pathObserver = path)
+        assertEquals(Lens.Unranked, q.lens)
+        val shape = ReadShape.of(q.filters.single().search())
+        assertNull(shape.observer)
+        assertTrue(shape.includeSpam)
+    }
+
+    @Test
+    fun `an added observer survives an unclosed quote in the words`() {
+        val q = compile("\"never closed", pathObserver = path)
+        assertEquals(path, ReadShape.of(q.filters.single().search()).observer)
+    }
+
+    @Test
+    fun `every filter of a union carries the lens`() {
+        val q = compile("#bitcoin", pathObserver = path)
+        assertTrue(q.filters.size > 1)
+        assertTrue(q.filters.all { ReadShape.of(it.search()).observer == path }, "an unlensed filter of the union would be refused")
+    }
+
+    @Test
+    fun `kind tokens narrow the kinds argument and leave the words`() {
+        val q = compile("kind:30023 kind:1 long reads", kinds = listOf(1, 7))
+        assertEquals(listOf(1), q.kinds)
+        assertEquals(listOf("long", "reads"), q.words)
+        assertEquals(JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive(1))), q.filters.single()["kinds"])
+        assertEquals(listOf(30023), compile("kind:30023 reads").kinds)
+        assertFailsWith<AgentQuery.Empty> { compile("kind:30023", kinds = listOf(1)) }
+        assertFailsWith<AgentQuery.Refused> { compile("kind:70000") }
+    }
+
+    @Test
+    fun `since and until arguments bound every filter in UTC and a bad day is refused`() {
+        val q = compile("#nostr", since = "2026-01-01", until = "2026-01-31")
+        assertTrue(q.filters.all { it["since"]?.jsonPrimitive?.content == "1767225600" && it["until"]?.jsonPrimitive?.content == "1769903999" })
+        assertFailsWith<AgentQuery.Refused> { compile("x", since = "2026-02-31") }
+        assertFailsWith<AgentQuery.Refused> { compile("x", until = "yesterday") }
+    }
+
+    @Test
+    fun `a limit above the relay's most is cut to it and the answer says so`() {
+        val q = compile("coffee", limit = 9_000)
+        assertEquals(5_000, q.limit)
+        assertEquals(
+            5_000,
+            q.filters
+                .single()["limit"]!!
+                .jsonPrimitive.int,
+        )
+        assertContains(q.notes.single(), "5000")
+        assertTrue(compile("coffee", limit = 20).notes.isEmpty())
+        assertEquals(500, compile("coffee").limit, "no limit is the relay's default page")
+    }
+
+    @Test
+    fun `a count asks every filter whole`() {
+        assertTrue(compile("#bitcoin").countFilters.none { "limit" in it })
+    }
+
+    @Test
+    fun `ranking tokens are not words and words are`() {
+        assertTrue(compile("sort:rank filter:rank:gte:10 include:spam observer:$named").words.isEmpty())
+        assertEquals(listOf("coffee"), compile("from:${NPub.create(path)} coffee sort:recent").words)
+        assertTrue(compile("coffee").ranked)
+        assertTrue(!compile("").ranked, "a termless read is recency, not relevance")
+    }
+
+    @Test
+    fun `a query past its length cap is refused`() {
+        assertFailsWith<AgentQuery.Refused> { compile("x".repeat(AgentQuery.MAX_QUERY_CHARS + 1)) }
+    }
+}

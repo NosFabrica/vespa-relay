@@ -24,6 +24,7 @@ import com.nosfabrica.vespa.eventstore.EngineTuning
 import com.nosfabrica.vespa.eventstore.search.SearchExpansionLimits
 import com.nosfabrica.vespa.relay.identity.PubKeys
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
+import com.nosfabrica.vespa.relay.mcp.McpConfig
 import com.nosfabrica.vespa.relay.server.HttpRelay
 import com.nosfabrica.vespa.relay.server.HttpRelayGate
 import com.nosfabrica.vespa.relay.server.OpenRankingConfig
@@ -37,6 +38,7 @@ import com.nosfabrica.vespa.relay.util.strictLong
 import com.vitorpamplona.quartz.nip01Core.relay.server.backend.IngestQueue
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.RelayLimits
 import com.vitorpamplona.quartz.nip77Negentropy.NegentropySettings
+import java.net.URI
 
 /**
  * What one connection may ask for. The engine enforces these and NIP-11 `limitation` is rendered from them.
@@ -402,6 +404,48 @@ fun openRankingFromEnv(env: Map<String, String>): OpenRankingConfig? {
     return OpenRankingConfig(
         concurrency = env.strictInt("ORE_CONCURRENCY", 1..Int.MAX_VALUE) ?: OpenRankingConfig.DEFAULT_CONCURRENCY,
     )
+}
+
+/**
+ * The Events MCP's settings (`MCP_ENABLED`, off by default), or null when it is off. `MCP_PUBLIC_URL` defaults to
+ * [relayHttpUrl] under `/mcp`. Anything set that does not parse stops the boot.
+ */
+fun mcpFromEnv(
+    env: Map<String, String>,
+    relayHttpUrl: String,
+): McpConfig? {
+    if (env.strictFlag("MCP_ENABLED") != true) return null
+    return McpConfig(
+        defaultObserver = observerKeyFromEnv(env, "MCP_DEFAULT_OBSERVER"),
+        concurrency = env.strictInt("MCP_CONCURRENCY", 1..Int.MAX_VALUE) ?: McpConfig.DEFAULT_CONCURRENCY,
+        brainstormUrl = httpUrlFromEnv(env, "MCP_BRAINSTORM_URL") ?: McpConfig.DEFAULT_BRAINSTORM_URL,
+        publicUrl = httpUrlFromEnv(env, "MCP_PUBLIC_URL") ?: (relayHttpUrl.trimEnd('/') + "/mcp"),
+    )
+}
+
+/** An observer key: 64 hex, as the store's `observer:` token takes it, or an npub; anything else stops the boot. */
+private fun observerKeyFromEnv(
+    env: Map<String, String>,
+    key: String,
+): String? {
+    val raw = env[key]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (HEX_KEY.matches(raw)) return raw.lowercase()
+    return runCatching { PubKeys.decode(raw, key) }.getOrNull() ?: error("$key must be a 64-character hex pubkey or an npub1…, got ${raw.length} characters.")
+}
+
+private val HEX_KEY = Regex("^[0-9a-fA-F]{64}$")
+
+/** An `http(s)` url with a host and no query or fragment, trailing slash dropped; anything else stops the boot. */
+private fun httpUrlFromEnv(
+    env: Map<String, String>,
+    key: String,
+): String? {
+    val raw = env[key]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val uri = runCatching { URI(raw) }.getOrNull()
+    check(uri != null && (uri.scheme == "https" || uri.scheme == "http") && !uri.host.isNullOrEmpty() && uri.query == null && uri.fragment == null) {
+        "$key=$raw is not an http(s) url with a host and no query, e.g. https://search.example.com/mcp"
+    }
+    return raw.trimEnd('/')
 }
 
 /** An hour: an answer still running past that is a stuck one, not a slow one. */

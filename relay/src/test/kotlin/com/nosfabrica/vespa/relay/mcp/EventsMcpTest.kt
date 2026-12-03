@@ -1,0 +1,474 @@
+/*
+ * Copyright (c) 2026 NosFabrica
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of
+ * this software and associated documentation files (the "Software"), to deal in
+ * the Software without restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+ * Software, and to permit persons to whom the Software is furnished to do so,
+ * subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ * FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+ * AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+package com.nosfabrica.vespa.relay.mcp
+
+import com.nosfabrica.vespa.eventstore.EngineReads
+import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
+import com.nosfabrica.vespa.eventstore.engine.EventIndex
+import com.nosfabrica.vespa.eventstore.engine.doc.EventDoc
+import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
+import com.nosfabrica.vespa.eventstore.engine.query.EventQuery
+import com.nosfabrica.vespa.eventstore.engine.query.EventYql
+import com.nosfabrica.vespa.relay.maintenance.StatsQueries
+import com.nosfabrica.vespa.relay.maintenance.StatsYql
+import com.nosfabrica.vespa.relay.server.NostrRelayServer
+import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
+import com.vitorpamplona.quartz.nip01Core.relay.server.policies.RelayLimits
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
+import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
+import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.ApplicationTestBuilder
+import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import java.net.URLEncoder
+import java.util.Collections
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.test.fail
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/** The Events MCP over a real relay session and an in-memory store: what an agent sends, and what it is told. */
+class EventsMcpTest {
+    private val relayUrl = RelayUrlNormalizer.normalize("ws://localhost:7777")
+
+    /** Records the lens each ranked read ran through; a read for [STALLED_KIND] never answers. */
+    private class RecordingIndex : EventIndex {
+        val inner = InMemoryEventIndex()
+        val observers: MutableList<String?> = Collections.synchronizedList(mutableListOf<String?>())
+
+        override suspend fun get(id: String) = inner.get(id)
+
+        override suspend fun put(doc: EventDoc) = inner.put(doc)
+
+        override suspend fun remove(id: String) = inner.remove(id)
+
+        override suspend fun search(query: EventQuery): List<EventDoc> {
+            if (query.kinds.contains(STALLED_KIND) == true) awaitCancellation()
+            if ((query.search != null || query.ranking != null) && query.ranking != EventYql.RANK_UNRANKED) observers += query.observer
+            return inner.search(query)
+        }
+
+        override suspend fun count(query: EventQuery) = inner.count(query)
+
+        override suspend fun countByAuthor(query: EventQuery) = inner.countByAuthor(query)
+
+        override fun close() {}
+    }
+
+    private val index = RecordingIndex()
+    private val alice = NostrSignerSync()
+    private val bob = NostrSignerSync()
+    private val house = "e".repeat(64)
+    private val relays = mutableListOf<NostrRelayServer>()
+
+    private fun relay(limits: RelayLimits = defaultRelayLimits()): NostrRelayServer = NostrRelayServer(NostrSemanticsStore(index, relay = relayUrl), relayUrl, limits = limits).also { relays += it }
+
+    @AfterTest
+    fun tearDown() {
+        relays.forEach { it.close() }
+    }
+
+    private fun mcp(
+        relay: NostrRelayServer = relay(),
+        defaultObserver: String? = house,
+        concurrency: Int = 4,
+        groupings: StatsQueries? = null,
+        maxLimit: Int = 5_000,
+    ) = EventsMcp(
+        config = McpConfig(defaultObserver = defaultObserver, concurrency = concurrency, publicUrl = "https://search.example/mcp"),
+        relay = relay,
+        defaultLimit = 50,
+        maxLimit = maxLimit,
+        groupings = groupings,
+        expansionPerRead = 1_000,
+        slotWait = 200.milliseconds,
+        callDeadline = 5.seconds,
+        exportDeadline = 5.seconds,
+        log = {},
+    )
+
+    private fun publish(
+        relay: NostrRelayServer,
+        vararg events: Event,
+    ) {
+        val out = Collections.synchronizedList(mutableListOf<String>())
+        val session = relay.connect { out.add(it) }
+        try {
+            runBlocking { events.forEach { session.receive("""["EVENT",${it.toJson()}]""") } }
+            val deadline = System.currentTimeMillis() + 10_000
+            while (synchronized(out) { out.count { it.startsWith("""["OK"""") } } < events.size) {
+                if (System.currentTimeMillis() > deadline) fail("the events were never stored: $out")
+                Thread.sleep(20)
+            }
+            assertTrue(synchronized(out) { out.none { it.contains(",false,") } }, "a publish was refused: $out")
+        } finally {
+            session.close()
+        }
+    }
+
+    private fun note(
+        by: NostrSignerSync,
+        content: String,
+        at: Long = 1_764_000_000L,
+        tags: Array<Array<String>> = emptyArray(),
+        kind: Int = 1,
+    ) = by.sign<Event>(at, kind, tags, content)
+
+    private fun ApplicationTestBuilder.serving(mcp: EventsMcp) = application { routing { eventsMcp(mcp) } }
+
+    private suspend fun HttpClient.rpc(
+        method: String,
+        params: String = "{}",
+        path: String = "/mcp",
+        version: String? = null,
+    ): HttpResponse =
+        post(path) {
+            header(HttpHeaders.ContentType, "application/json")
+            version?.let { header("MCP-Protocol-Version", it) }
+            setBody("""{"jsonrpc":"2.0","id":7,"method":"$method","params":$params}""")
+        }
+
+    /** A tools/call's result object. */
+    private suspend fun HttpClient.call(
+        tool: String,
+        args: String,
+        path: String = "/mcp",
+        version: String? = null,
+    ): JsonObject {
+        val response = rpc("tools/call", """{"name":"$tool","arguments":$args}""", path, version)
+        assertEquals(HttpStatusCode.OK, response.status)
+        return Json.parseToJsonElement(response.bodyAsText()).jsonObject["result"]!!.jsonObject
+    }
+
+    private fun JsonObject.text(): String =
+        this["content"]!!
+            .jsonArray
+            .first()
+            .jsonObject["text"]!!
+            .jsonPrimitive.content
+
+    private fun JsonObject.isError(): Boolean = this["isError"]?.jsonPrimitive?.boolean == true
+
+    private fun JsonObject.answer(): JsonObject {
+        assertFalse(isError(), "a tool error: ${text()}")
+        return Json.parseToJsonElement(text()).jsonObject
+    }
+
+    @Test
+    fun `initialize names the server and echoes a version it speaks and sends trust questions to the Brainstorm MCP`(): Unit =
+        testApplication {
+            serving(mcp())
+            val known = Json.parseToJsonElement(client.rpc("initialize", """{"protocolVersion":"2025-06-18"}""").bodyAsText()).jsonObject["result"]!!.jsonObject
+            assertEquals("2025-06-18", known["protocolVersion"]!!.jsonPrimitive.content)
+            assertEquals("brainstorm-events", known["serverInfo"]!!.jsonObject["name"]!!.jsonPrimitive.content)
+            assertEquals("Brainstorm events", known["serverInfo"]!!.jsonObject["title"]!!.jsonPrimitive.content)
+            assertContains(known["instructions"]!!.jsonPrimitive.content, "https://mcp.brainstorm.world")
+            val unknown = Json.parseToJsonElement(client.rpc("initialize", """{"protocolVersion":"2024-01-01"}""").bodyAsText()).jsonObject["result"]!!.jsonObject
+            assertEquals(EventsMcp.PROTOCOL_VERSIONS.first(), unknown["protocolVersion"]!!.jsonPrimitive.content)
+        }
+
+    @Test
+    fun `the transport is stateless JSON-RPC with one message per POST`(): Unit =
+        testApplication {
+            serving(mcp())
+            val notification = client.post("/mcp") { setBody("""{"jsonrpc":"2.0","method":"notifications/initialized"}""") }
+            assertEquals(HttpStatusCode.Accepted, notification.status)
+            assertEquals("", notification.bodyAsText())
+            val batch = client.post("/mcp") { setBody("""[{"jsonrpc":"2.0","id":1,"method":"ping"}]""") }
+            assertEquals(HttpStatusCode.BadRequest, batch.status)
+            assertContains(batch.bodyAsText(), "batches are not supported")
+            assertEquals(HttpStatusCode.BadRequest, client.post("/mcp") { setBody("{nope") }.status)
+            assertEquals(HttpStatusCode.MethodNotAllowed, client.get("/mcp").status)
+            assertEquals(HttpStatusCode.MethodNotAllowed, client.get("/mcp/${NPub.create(alice.pubKey)}").status)
+            assertEquals(HttpStatusCode.BadRequest, client.rpc("ping", version = "1999-01-01").status)
+            assertEquals(HttpStatusCode.NotFound, client.rpc("ping", path = "/mcp/npub1nope").status)
+            assertContains(client.rpc("resources/list").bodyAsText(), "-32601")
+        }
+
+    @Test
+    fun `tools list shows the two read-only tools with their schemas`(): Unit =
+        testApplication {
+            serving(mcp())
+            val tools =
+                Json
+                    .parseToJsonElement(client.rpc("tools/list").bodyAsText())
+                    .jsonObject["result"]!!
+                    .jsonObject["tools"]!!
+                    .jsonArray
+            assertEquals(listOf("events_search", "events_count"), tools.map { it.jsonObject["name"]!!.jsonPrimitive.content })
+            for (tool in tools.map { it.jsonObject }) {
+                val hints = tool["annotations"]!!.jsonObject
+                assertTrue(hints["readOnlyHint"]!!.jsonPrimitive.boolean && !hints["destructiveHint"]!!.jsonPrimitive.boolean)
+                assertEquals("""["query"]""", tool["inputSchema"]!!.jsonObject["required"].toString())
+            }
+        }
+
+    @Test
+    fun `an argument the tool does not take is a tool error naming the ones it does`(): Unit =
+        testApplication {
+            serving(mcp())
+            val result = client.call("events_search", """{"query":"x","authors":["a"]}""")
+            assertTrue(result.isError())
+            assertContains(result.text(), "doesn't take authors")
+            assertContains(result.text(), "query, kinds, limit, since, until and format")
+        }
+
+    @Test
+    fun `a search reads through the relay's session and each row carries what an agent joins on`(): Unit =
+        testApplication {
+            val relay = relay()
+            val article = note(alice, "a long read about permaculture", tags = arrayOf(arrayOf("d", "perma"), arrayOf("title", "Permaculture"), arrayOf("t", "garden"), arrayOf("p", bob.pubKey)), kind = 30023)
+            val profile = note(alice, """{"name":"alice","display_name":"Alice A."}""", kind = 0)
+            publish(relay, article, profile, note(bob, "nothing to see"))
+            serving(mcp(relay))
+            val answer = client.call("events_search", """{"query":"include:spam","kinds":[30023]}""").answer()
+            assertEquals(1, answer["returned"]!!.jsonPrimitive.int)
+            assertTrue(answer["complete"]!!.jsonPrimitive.boolean)
+            val row = answer["results"]!!.jsonArray.single().jsonObject
+            assertEquals(article.id, row["id"]!!.jsonPrimitive.content)
+            assertTrue(row["nostr"]!!.jsonPrimitive.content.startsWith("naddr1"))
+            assertEquals(NPub.create(alice.pubKey), row["author"]!!.jsonPrimitive.content)
+            assertEquals("Alice A.", row["author_name"]!!.jsonPrimitive.content, "names come from one extra kind-0 read")
+            assertEquals("2025-11-24T16:00:00Z", row["created_at"]!!.jsonPrimitive.content)
+            assertEquals("30023:${alice.pubKey}:perma", row["address"]!!.jsonPrimitive.content)
+            assertEquals("Permaculture", row["title"]!!.jsonPrimitive.content)
+            assertEquals("""["garden"]""", row["hashtags"].toString())
+            assertEquals(1, row["refs"]!!.jsonObject["p"]!!.jsonPrimitive.int)
+            assertNull(row["event"], "compact rows do not carry the signed event")
+            assertContains(answer["ranked_through"]!!.jsonPrimitive.content, "unranked")
+            val full = client.call("events_search", """{"query":"include:spam","kinds":[30023],"format":"full"}""").answer()
+            assertEquals(
+                article.sig,
+                full["results"]!!
+                    .jsonArray
+                    .single()
+                    .jsonObject["event"]!!
+                    .jsonObject["sig"]!!
+                    .jsonPrimitive.content,
+            )
+        }
+
+    @Test
+    fun `the URL's npub ranks a search that names nobody and a named observer wins over it`(): Unit =
+        testApplication {
+            val relay = relay()
+            publish(relay, note(alice, "permaculture notes"))
+            serving(mcp(relay))
+            index.observers.clear()
+            val viaPath = client.call("events_search", """{"query":"permaculture"}""", path = "/mcp/${NPub.create(alice.pubKey)}").answer()
+            assertEquals(listOf<String?>(alice.pubKey), index.observers.filterNotNull().distinct(), "the read ran through the URL's npub")
+            assertContains(viaPath["ranked_through"]!!.jsonPrimitive.content, NPub.create(alice.pubKey))
+            index.observers.clear()
+            client.call("events_search", """{"query":"permaculture observer:${NPub.create(bob.pubKey)}"}""", path = "/mcp/${NPub.create(alice.pubKey)}").answer()
+            assertEquals(listOf<String?>(bob.pubKey), index.observers.filterNotNull().distinct())
+            index.observers.clear()
+            client.call("events_search", """{"query":"permaculture"}""").answer()
+            assertEquals(listOf<String?>(house), index.observers.filterNotNull().distinct(), "the default observer ranks a read nobody names")
+        }
+
+    @Test
+    fun `with no default a search naming nobody is a tool error that says how to name one`(): Unit =
+        testApplication {
+            serving(mcp(defaultObserver = null))
+            val result = client.call("events_search", """{"query":"permaculture"}""")
+            assertTrue(result.isError())
+            assertContains(result.text(), "observer:<npub>")
+        }
+
+    @Test
+    fun `a limit above the relay's most is cut by the relay and the answer says so`(): Unit =
+        testApplication {
+            val relay = relay(RelayLimits(maxLimit = 2, defaultLimit = 2))
+            publish(relay, *(1..5).map { note(alice, "note $it", at = 1_764_000_000L + it) }.toTypedArray())
+            serving(mcp(relay, maxLimit = 2))
+            val answer = client.call("events_search", """{"query":"include:spam","limit":4}""").answer()
+            assertEquals(2, answer["returned"]!!.jsonPrimitive.int)
+            assertTrue(answer["notes"]!!.jsonArray.any { "limit 4 is above" in it.jsonPrimitive.content }, "$answer")
+        }
+
+    @Test
+    fun `an answer too large to show whole shows what fits with a summary and an export link`(): Unit =
+        testApplication {
+            val relay = relay()
+            val notes = (1..200).map { note(if (it % 3 == 0) bob else alice, "word ".repeat(80) + it, at = 1_764_000_000L + it) }
+            publish(relay, *notes.toTypedArray())
+            serving(mcp(relay))
+            val result = client.call("events_search", """{"query":"include:spam","limit":200,"format":"full"}""", version = "2025-06-18")
+            val answer = result.answer()
+            assertTrue(result.text().length <= ANSWER_CHARS, "the answer keeps to its budget")
+            assertEquals(200, answer["returned"]!!.jsonPrimitive.int)
+            val shown = answer["shown"]!!.jsonPrimitive.int
+            assertTrue(shown in 1 until 200, "shown: $shown")
+            assertEquals(shown, answer["results"]!!.jsonArray.size)
+            val summary = answer["summary"]!!.jsonObject
+            assertEquals(200, summary["by_kind"]!!.jsonObject["1"]!!.jsonPrimitive.int)
+            assertEquals(
+                NPub.create(alice.pubKey),
+                summary["top_authors"]!!
+                    .jsonArray
+                    .first()
+                    .jsonObject["author"]!!
+                    .jsonPrimitive.content,
+            )
+            val url = answer["export"]!!.jsonObject["url"]!!.jsonPrimitive.content
+            assertTrue(url.startsWith("https://search.example/mcp/export?q=include%3Aspam"), url)
+            val link = result["content"]!!.jsonArray[1].jsonObject
+            assertEquals("resource_link", link["type"]!!.jsonPrimitive.content)
+            assertEquals(url, link["uri"]!!.jsonPrimitive.content)
+            val older = client.call("events_search", """{"query":"include:spam","limit":200,"format":"full"}""", version = "2025-03-26")
+            assertEquals(1, older["content"]!!.jsonArray.size, "a client older than resource links gets the URL in the text only")
+        }
+
+    @Test
+    fun `the export streams every event of the search as NDJSON`(): Unit =
+        testApplication {
+            val relay = relay()
+            val notes = (1..30).map { note(alice, "exported $it", at = 1_764_000_000L + it) }
+            publish(relay, *notes.toTypedArray())
+            serving(mcp(relay))
+            val response = client.get("/mcp/export?q=${URLEncoder.encode("include:spam", Charsets.UTF_8)}&kinds=1&limit=30")
+            assertEquals(HttpStatusCode.OK, response.status)
+            assertContains(response.headers[HttpHeaders.ContentDisposition].orEmpty(), "events.ndjson")
+            val lines = response.bodyAsText().lines().filter { it.isNotEmpty() }
+            assertEquals(
+                notes.map { it.id }.toSet(),
+                lines
+                    .map {
+                        Json
+                            .parseToJsonElement(it)
+                            .jsonObject["id"]!!
+                            .jsonPrimitive.content
+                    }.toSet(),
+            )
+            assertTrue(lines.all { Event.fromJsonOrNull(it) != null }, "each line is a signed event")
+            assertEquals(HttpStatusCode.BadRequest, client.get("/mcp/export").status)
+            assertEquals(HttpStatusCode.BadRequest, client.get("/mcp/export?q=x&kinds=one").status)
+        }
+
+    @Test
+    fun `past its concurrency a call is told busy and an export is a 503 with Retry-After`(): Unit =
+        testApplication {
+            serving(mcp(concurrency = 1))
+            coroutineScope {
+                val stalled = async { client.call("events_search", """{"query":"include:spam kind:$STALLED_KIND"}""") }
+                delay(300)
+                val busy = client.call("events_search", """{"query":"include:spam"}""")
+                assertTrue(busy.isError())
+                assertContains(busy.text(), "busy")
+                val export = client.get("/mcp/export?q=include%3Aspam")
+                assertEquals(HttpStatusCode.ServiceUnavailable, export.status)
+                assertNotNull(export.headers[HttpHeaders.RetryAfter])
+                val timedOut = stalled.await()
+                assertTrue(timedOut.isError(), "a read that never answers ends at the call's deadline")
+                assertContains(timedOut.text(), "did not answer")
+            }
+        }
+
+    @Test
+    fun `a count is the NIP-45 count through the same lens and its groups say they are unranked`(): Unit =
+        testApplication {
+            val relay = relay()
+            publish(relay, *(1..7).map { note(alice, "counted $it", at = 1_764_000_000L + it) }.toTypedArray())
+            val asked = mutableListOf<StatsYql.Scope>()
+            val fake =
+                object : StatsQueries {
+                    override suspend fun group(
+                        pipeline: String,
+                        scope: StatsYql.Scope,
+                        source: EngineReads.Source,
+                    ): JsonObject {
+                        asked += scope
+                        return Json
+                            .parseToJsonElement(
+                                """{"children":[{"id":"group:root:0","children":[{"id":"grouplist:kind","children":[{"id":"group:long:1","value":"1","fields":{"count()":7}}]}]}]}""",
+                            ).jsonObject
+                    }
+                }
+            serving(mcp(relay, groupings = fake))
+            val total = client.call("events_count", """{"query":"include:spam","kinds":[1]}""").answer()
+            assertEquals(7, total["total"]!!.jsonPrimitive.int)
+            assertTrue(total["asked"]!!.jsonArray.none { "limit" in it.jsonObject }, "a count is asked whole")
+            val grouped = client.call("events_count", """{"query":"include:spam","kinds":[1],"group_by":"kind","since":"2025-11-01","until":"2025-11-30"}""").answer()
+            assertEquals("""[{"key":"1","count":7}]""", grouped["groups"].toString())
+            assertContains(grouped["grouped_over"]!!.jsonPrimitive.content, "unranked")
+            assertEquals(listOf(1), asked.single().kinds)
+            val unguarded = client.call("events_count", """{"query":"include:spam","group_by":"kind"}""")
+            assertTrue(unguarded.isError())
+            assertEquals(1, asked.size, "a refused grouping reads nothing")
+        }
+
+    @Test
+    fun `a search's events reach the agent in the relay's order`(): Unit =
+        testApplication {
+            val relay = relay()
+            val notes = (1..5).map { note(alice, "ordered $it", at = 1_764_000_000L + it) }
+            publish(relay, *notes.toTypedArray())
+            serving(mcp(relay))
+            val answer = client.call("events_search", """{"query":"include:spam"}""").answer()
+            assertEquals(notes.reversed().map { it.id }, answer["results"]!!.jsonArray.map { it.jsonObject["id"]!!.jsonPrimitive.content }, "newest first, as a REQ answers")
+            assertEquals(
+                1_764_000_005L,
+                java.time.Instant
+                    .parse(
+                        answer["results"]!!
+                            .jsonArray
+                            .first()
+                            .jsonObject["created_at"]!!
+                            .jsonPrimitive.content,
+                    ).epochSecond,
+            )
+            assertEquals(5, answer["returned"]!!.jsonPrimitive.long.toInt())
+        }
+
+    private companion object {
+        const val STALLED_KIND = 7_777
+    }
+}
