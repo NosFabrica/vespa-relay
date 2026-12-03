@@ -76,19 +76,55 @@ query and the resolved observer in its URL, so any instance behind the load
 balancer can serve it and nothing has to be stored or expired; the price is that
 it runs the search again, and the answer says a newer event may appear. A
 `resource_link` content item carries it for clients from `2025-06-18`; the plain
-URL is in the text for every client. An export that stops after its first line
-is closed without the chunked terminator rather than ended cleanly, since NDJSON
-has no trailer that could say "incomplete".
+URL is in the text for every client.
+
+**An export cut short says so on its last line.** The first version closed the
+connection without the chunked terminator, since NDJSON has no trailer; but a
+transfer error reads, to most clients and to an agent's tool, as a network
+fault to retry, and gzip made it worse (a cut deflate stream is just "corrupt").
+The contract now ends such an export with `{"truncated":true,"reason":…,
+"returned":n}` and a clean end: no `id`, so no NDJSON reader takes it for an
+event, and a complete export never has one, so its absence means whole. A
+refusal before the first line is still an HTTP status. A reader that stops
+reading needs no guard of ours: measured with eight sockets that sent the request
+and never read, Ktor's own response write timeout (10 s) dropped each after about
+4 MB, and the slots freed; `McpOnRelayPortTest` pins that.
 
 **What is honest about deep ranked results.** A termless read streams from the
-store in granules of about 2,000 rows; a ranked one (`search` words) is one
-Vespa request of `hits = limit`, materialised whole, and only the top 1,000 per
-content node get the profile's second-phase rerank. Below that the order is the
-first phase's. The tool description and every answer with a ranked `limit` past
-1,000 say so, rather than presenting result 15,000 as ranked like result 15. A
-search also returns the records its hits point at (a list's members, a label's
-subjects; `SEARCH_EXPAND_*`), so `returned` can exceed `limit`, and the answer
-says that too.
+store in granules of about 2,000 rows; a ranked one (`search` words, or a
+recognised `sort:`) is one Vespa request of `hits = limit`, materialised whole,
+and the `search` profile's second phase reranks only its top 1,000 per content
+node (`rerank-count: 1000`). Measured on a real Vespa (below), reranking a
+20,000-hit page to its full depth moved 7,027 of its positions, the first at 987,
+and cost nothing measurable: 15.6 s against 16.0 s median and the same ~15 s of
+proton CPU per query for long-form, 1.1 s and ~1 s for notes, because returning a
+hit already pays its match-features and summary. So the order can be made
+precise, but only by the store: the relay sends a REQ, and only `EventQuery`
+carries `ranking.rerankCount`. The change, proposed to vespa-eventstore against
+`fe5a581` (EventYql sends `rerankCount = limit` for a two-phase profile past its window;
+tests pin the profiles and the window to `event.sd`), is small. Until
+the pin carries it, an answer whose ranked `limit` passes 1,000 states
+`precise_rank_depth: 1000` and a note saying past it the order is coarser, rather
+than presenting result 15,000 as ranked like result 15. A search also returns
+the records its hits point at (a list's members, a label's subjects;
+`SEARCH_EXPAND_*`), so `returned` can exceed `limit`, and the answer says that
+too.
+
+**A deep ranked read takes one of a few slots of its own.** On the real Vespa a
+20,000-hit ranked page of long-form articles took 16-18 s and ~15 s of content
+node CPU, against 1-7 s for the same depth newest-first, which streams; and four
+or eight of them at once OOM-killed proton in a 6 GB single-node Vespa (twice
+each: the cgroup killed `vespa-proton-bin`, and the cluster went down for the
+minutes its transaction log took to replay), where eight newest-first 20,000
+reads of the same articles added about 260 MB to it. The bound that matters is
+therefore the engine's, per kind of read: `MCP_DEEP_CONCURRENCY` (default 2, at
+most `MCP_CONCURRENCY`) slots for ranked reads past the rerank window, calls and
+exports together, refused past a 2 s wait with "busy … or ask for limit 1000 or
+less". Shallow ranked reads and newest-first reads of any depth pass it. The
+call deadline went from 30 s to 55 s in the same change: a ranked page arrives
+whole, so a deadline under its engine time returns nothing at all while the
+engine finishes the work anyway, and two deep reads at once took 23-31 s each;
+55 s stays inside the 60 s request timeout MCP clients commonly use.
 
 **A count is the NIP-45 count; a grouping is guarded hard.** The total goes
 through `COUNT` on a session, so it is lensed like the search and counts each
@@ -107,7 +143,8 @@ roots would over-count anyway, so the pipelines carry neither and the top 100
 are cut in relay code. Each grouping has 20 s (`StatsVespa`'s request timeout,
 which the dashboard leaves at 20 minutes).
 
-**Concurrency is one semaphore for calls and exports.** As for ORE, a burst
+**Concurrency is one semaphore for calls and exports**, with the deep reads' own
+inside it (above). As for ORE, a burst
 waits up to 2 s for a slot and is then refused: a call as a tool error the
 agent can read ("busy, retry in 5 s"), an export as a `503` with `Retry-After`.
 JSON-RPC errors are kept for protocol faults, so an agent never has to parse a
@@ -117,3 +154,23 @@ transport error to learn it should slow down. `initialize`, `ping` and
 **Nothing an agent searched is logged.** As on the ORE route, a failure is
 logged by class name only, and a grouping's scope logs counts of authors and
 tag values, never the values, since they come from the query.
+
+**Proved on a real Vespa, not only on fakes.** Before the chart ran it, the MCP
+was run against Vespa 8.763.13 (one node, 6 GB) holding 240,000 events read off
+`wss://search.brainstorm.world` through the House observer's lens (90,000 notes,
+30,000 reactions, 10,000 comments, 5,000 labels and listings, 3,000 39999s,
+55,000 long-form articles, 14,000 profiles) with the House's own 10040 and its
+rank service's 15,400 kind-30382 cards for every author sampled, published
+through a writing relay so they landed as production's did; a second,
+`RELAY_READ_ONLY` relay served the MCP as the chart runs it, and `McpLiveProbe`
+holds what that run checked. Besides the deep reads above it found nothing wrong
+in what an agent is told: every search shape, observer as hex, npub and URL,
+`include:spam`, the export identical line for line to the websocket's REQ (plain
+and gzipped), every grouping and every guard. Its heap, under the worst mix the
+slots admit (two deep ranked 20,000-article searches with six 20,000-article
+exports read slowly, then one deep and seven newest-first searches): 1.47 GB at
+most after a young collection at `-Xmx2g`, 1.39 GB at `-Xmx1536m`, both with
+every call answered, and an `OutOfMemoryError` at `-Xmx1g`; resident set 2.4 GB
+at `-Xmx2g`, 3.8 GB at `-Xmx4g` (the collector grows into what it is given), so
+non-heap is about 0.4 GB. The writing relay's small searches went from 154 ms to
+250 ms median while that mix ran: the processes are apart, the engine is not.
