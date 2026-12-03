@@ -57,8 +57,10 @@ internal fun publicReason(e: Throwable): String = (e as? StatsQueryFailed)?.mess
 internal class StatsVespa(
     private val read: suspend (pipeline: String, query: EventQuery, source: EngineReads.Source) -> JsonObject,
     private val requestTimeout: Duration = REQUEST_TIMEOUT,
+    /** Whether a failure's log line quotes the store's own message, which can echo the query's values; off where a reader asked them. */
+    private val logDetail: Boolean = true,
 ) : StatsQueries {
-    constructor(engine: EngineReads, requestTimeout: Duration = REQUEST_TIMEOUT) : this(engine::group, requestTimeout)
+    constructor(engine: EngineReads, requestTimeout: Duration = REQUEST_TIMEOUT, logDetail: Boolean = true) : this(engine::group, requestTimeout, logDetail)
 
     override suspend fun group(
         pipeline: String,
@@ -72,7 +74,7 @@ internal class StatsVespa(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                failed("the store's grouping read failed (${e::class.simpleName})", pipeline, scope, e.toString())
+                failed("the store's grouping read failed (${e::class.simpleName})", pipeline, scope, if (logDetail) e.toString() else e::class.simpleName.orEmpty())
             }
         return root ?: failed("vespa did not answer within $requestTimeout", pipeline, scope, "timed out")
     }
@@ -89,8 +91,8 @@ internal class StatsVespa(
 
     companion object {
         /**
-         * Far past any aggregation that finishes, since Vespa's own deadline is what keeps a slow one
-         * whole: this catches an engine that stopped answering, which would otherwise hold the tier.
+         * Far past any aggregation that finishes. It only stops this caller waiting: the store sends Vespa
+         * no deadline of its own (the query profile's is days), so the engine finishes the grouping anyway.
          */
         val REQUEST_TIMEOUT: Duration = 20.minutes
     }

@@ -44,7 +44,6 @@ import com.nosfabrica.vespa.relay.maintenance.parseReindexKinds
 import com.nosfabrica.vespa.relay.maintenance.reconcileTrustWithRetry
 import com.nosfabrica.vespa.relay.maintenance.trustVerifyRepair
 import com.nosfabrica.vespa.relay.maintenance.verifyTrustOnStart
-import com.nosfabrica.vespa.relay.mcp.EventGroupings
 import com.nosfabrica.vespa.relay.mcp.EventsMcp
 import com.nosfabrica.vespa.relay.mcp.McpConfig
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
@@ -145,7 +144,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.system.exitProcess
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * The relay process: open the store, serve the NIP-50 relay and the NIP-11 doc, and block.
@@ -707,7 +705,8 @@ private fun eventsMcp(
         relay = relay,
         defaultLimit = boot.limits.defaultLimit ?: boot.limits.maxLimit ?: DEFAULT_PAGE,
         maxLimit = boot.limits.maxLimit ?: Int.MAX_VALUE,
-        groupings = StatsVespa(store.engine, requestTimeout = EventGroupings.TIME_LIMIT_SECONDS.seconds),
+        // The 20 s is EventGroupings' answer; this bounds how long a grouping past it may run on, holding its slots.
+        groupings = StatsVespa(store.engine, requestTimeout = EventsMcp.LINGER_MAX, logDetail = false),
         expansionPerRead = boot.searchExpansion.takeIf { it.enabled }?.maxPerRequest ?: 0,
     ).also {
         println(

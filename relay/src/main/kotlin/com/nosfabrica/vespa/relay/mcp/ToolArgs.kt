@@ -50,6 +50,8 @@ internal sealed class ArgSchema(
     class WholeList(
         description: String,
         val minimum: Long? = null,
+        val maximum: Long? = null,
+        val maxItems: Int? = null,
     ) : ArgSchema(description)
 
     fun json(): JsonObject =
@@ -73,8 +75,10 @@ internal sealed class ArgSchema(
                         buildJsonObject {
                             put("type", "integer")
                             minimum?.let { put("minimum", it) }
+                            maximum?.let { put("maximum", it) }
                         },
                     )
+                    maxItems?.let { put("maxItems", it) }
                 }
             }
             put("description", description)
@@ -139,9 +143,10 @@ internal class ToolInput(
 
             is ArgSchema.WholeList -> {
                 val items = value as? JsonArray ?: return "$name is a list of whole numbers"
+                if (schema.maxItems != null && items.size > schema.maxItems) return "$name holds at most ${schema.maxItems} values"
                 items.withIndex().firstNotNullOfOrNull { (i, item) ->
                     val n = whole(item) ?: return@firstNotNullOfOrNull "$name[$i] is a whole number"
-                    bounds("$name[$i]", n, schema.minimum, null)
+                    bounds("$name[$i]", n, schema.minimum, schema.maximum)
                 }
             }
         }

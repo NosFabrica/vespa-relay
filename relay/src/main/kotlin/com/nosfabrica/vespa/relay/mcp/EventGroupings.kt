@@ -24,11 +24,21 @@ import com.nosfabrica.vespa.relay.maintenance.StatsQueries
 import com.nosfabrica.vespa.relay.maintenance.StatsQueryFailed
 import com.nosfabrica.vespa.relay.maintenance.StatsYql
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** What `events_count` may group by. */
 internal enum class GroupBy(
@@ -57,6 +67,8 @@ internal class Grouped(
     val shown: List<CountedGroup>,
     val total: Int,
     val scope: StatsYql.Scope,
+    /** The engine stopped at [EventGroupings.MAX_FETCHED] groups, so [total] is a floor. */
+    val totalAtLeast: Boolean = false,
 )
 
 /**
@@ -65,6 +77,10 @@ internal class Grouped(
  */
 internal class EventGroupings(
     private val queries: StatsQueries,
+    /** Where a grouping the caller stopped waiting for runs on to its end, holding its slots ([lingerOn]). */
+    private val background: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val lingerMax: Duration = EventsMcp.LINGER_MAX,
+    private val timeLimit: Duration = TIME_LIMIT_SECONDS.seconds,
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
     /** The scope [query]'s first filter reads as a grouping, or [AgentQuery.Refused] saying which guard it fails. */
@@ -90,9 +106,20 @@ internal class EventGroupings(
         if (kinds.isEmpty() && authors.isEmpty() && listOf("e", "a", "p").none { it in tags }) {
             throw AgentQuery.Refused("group_by needs kinds named (kinds, or kind: in the query), or a from:/to: scope, so the store walks a bounded set.")
         }
+        if (kinds.size > MAX_KINDS) throw AgentQuery.Refused("group_by takes at most $MAX_KINDS kinds; this asks ${kinds.size}. Group one kind at a time.")
         if (by == GroupBy.AUTHOR || by == GroupBy.HASHTAG) {
             if (kinds.isEmpty()) throw AgentQuery.Refused("group_by ${by.arg} needs kinds named (kinds, or kind: in the query).")
             if (days > MAX_DAYS_PER_VALUE) throw AgentQuery.Refused("group_by ${by.arg} counts one group per ${by.arg} and takes at most $MAX_DAYS_PER_VALUE days; this window is $days.")
+        }
+        // Every author or tag value in scope is a group the engine holds, so these two need a scope that bounds the values, not only the walk.
+        if (by == GroupBy.AUTHOR && listOf("t", "e", "a", "p").none { it in tags }) {
+            throw AgentQuery.Refused("group_by author needs a #hashtag or a to: (a person, note or address) in the query, so the authors counted are a bounded set.")
+        }
+        if (by == GroupBy.HASHTAG && authors.isEmpty() && listOf("e", "a", "p").none { it in tags } && (days > HASHTAG_DAYS_UNSCOPED || kinds.size > 1)) {
+            throw AgentQuery.Refused(
+                "group_by hashtag needs a from: or a to: in the query, or else one kind and at most $HASHTAG_DAYS_UNSCOPED days " +
+                    "(this asks ${kinds.size} kind(s) over $days days).",
+            )
         }
         return StatsYql.Scope(kinds = kinds, since = since, until = until, authors = authors, tags = tags)
     }
@@ -106,11 +133,12 @@ internal class EventGroupings(
             when (by) {
                 GroupBy.KIND -> StatsYql.countsBy("kind")
                 GroupBy.DAY -> StatsYql.countsBy(StatsYql.DAY)
-                GroupBy.AUTHOR -> StatsYql.countsBy("pubkey")
-                GroupBy.HASHTAG -> StatsYql.countsBy(StatsYql.TAG)
+                GroupBy.AUTHOR -> StatsYql.largestBy("pubkey", MAX_FETCHED)
+                GroupBy.HASHTAG -> StatsYql.largestBy(StatsYql.TAG, MAX_FETCHED, matching = HASHTAG_VALUES)
             }
+        val fetched = StatsYql.topGroups(answered(pipeline, scope))
         val raw =
-            StatsYql.topGroups(queries.group(pipeline, scope)).mapNotNull { g ->
+            fetched.mapNotNull { g ->
                 val value = StatsYql.valueOf(g) ?: return@mapNotNull null
                 val count = StatsYql.aggOf(g, "count()") ?: return@mapNotNull null
                 val key =
@@ -124,8 +152,37 @@ internal class EventGroupings(
             }
         val merged = raw.groupBy({ it.first }, { it.second }).map { (key, counts) -> CountedGroup(key, counts.sum()) }
         val ordered = if (by == GroupBy.DAY) merged.sortedBy { it.key } else merged.sortedWith(compareByDescending<CountedGroup> { it.count }.thenBy { it.key })
-        return Grouped(by, ordered.take(MAX_GROUPS), merged.size, scope)
+        val capped = (by == GroupBy.AUTHOR || by == GroupBy.HASHTAG) && fetched.size >= MAX_FETCHED
+        return Grouped(by, ordered.take(MAX_GROUPS), merged.size, scope, totalAtLeast = capped)
     }
+
+    /**
+     * The grouping's root within [timeLimit]. Past it the caller is answered, but the engine is still grouping, so the
+     * read runs on in [background], within [lingerMax], and the caller's slots wait for it.
+     */
+    private suspend fun answered(
+        pipeline: String,
+        scope: StatsYql.Scope,
+    ): JsonObject {
+        val asked = background.async { queries.group(pipeline, scope) }
+        val root =
+            try {
+                withTimeoutOrNull(timeLimit) { asked.await() }
+            } catch (e: CancellationException) {
+                if (asked.isActive) lingerOn(runOn(asked))
+                throw e
+            }
+        return root ?: run {
+            lingerOn(runOn(asked))
+            throw StatsQueryFailed("vespa did not answer within ${timeLimit.inWholeSeconds}s")
+        }
+    }
+
+    private fun runOn(asked: Job): Job =
+        background.launch {
+            withTimeoutOrNull(lingerMax) { asked.join() }
+            asked.cancel()
+        }
 
     /** A failure an agent can read: the store's own words stay in the relay log. */
     fun failure(e: Exception): String =
@@ -145,6 +202,18 @@ internal class EventGroupings(
         const val MAX_DAYS = 90L
         const val MAX_DAYS_PER_VALUE = 31L
         const val MAX_GROUPS = 100
+
+        /** The most groups an author or hashtag grouping asks the engine for: its answer is bounded there, before anything parses it. */
+        const val MAX_FETCHED = 2_000
+
+        /** Kinds a grouping may name: each is a walk of its own events. */
+        const val MAX_KINDS = 3
+
+        /** A hashtag grouping with no from:/to: scope takes one kind over at most this many days. */
+        const val HASHTAG_DAYS_UNSCOPED = 7L
+
+        /** The tag index's hashtag values, `t:<tag>`: the index also holds every p, e and a reference, which a hashtag grouping must not walk. */
+        private const val HASHTAG_VALUES = "t:.*"
         const val TIME_LIMIT_SECONDS = 20L
         private const val DAY_SECONDS = 86_400L
     }

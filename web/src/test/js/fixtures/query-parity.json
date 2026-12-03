@@ -265,6 +265,17 @@
   ]
  },
  {
+  "text": "since:0099-01-01 until:0001-12-31 years before 100",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "since:0099-01-01 until:0001-12-31 years before 100",
+    "limit": 20
+   }
+  ]
+ },
+ {
   "text": "#bitcoin",
   "kinds": null,
   "limit": 20,

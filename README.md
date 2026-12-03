@@ -324,8 +324,9 @@ in turn sends event questions here.
   search matches (NIP-45 `COUNT`, ranked through the same view), optionally broken
   down by `kind`, `day`, `author` or `hashtag`. A breakdown counts every stored
   event in its scope, unranked, and needs a bounded one: `since` and a window of
-  at most 90 days, plus kinds or a `from:`/`to:`; `author` and `hashtag` need kinds
-  and at most 31 days.
+  at most 90 days, at most 3 kinds, plus kinds or a `from:`/`to:`; `author` and
+  `hashtag` need kinds and at most 31 days, `author` also a `#hashtag` or `to:`, and
+  `hashtag` a `from:`/`to:` or else one kind over at most 7 days.
 
 **The query** is the search box's language: words, `"phrases"`, `-word`,
 `from:<npub>`, `to:<npub|note|nevent|naddr>`, `#hashtag`, `since:`/`until:YYYY-MM-DD`

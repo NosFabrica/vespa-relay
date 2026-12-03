@@ -47,7 +47,7 @@ internal fun eventsTools(mcp: EventsMcp): List<McpTool> =
                 ToolInput(
                     mapOf(
                         "query" to ArgSchema.Text(QUERY_HELP),
-                        "kinds" to ArgSchema.WholeList("Only these event kinds, e.g. [1] for notes, [30023] for long-form articles, [0] for profiles.", minimum = 0),
+                        "kinds" to kindsArg("Only these event kinds, e.g. [1] for notes, [30023] for long-form articles, [0] for profiles."),
                         "limit" to ArgSchema.Whole("How many events, at most ${mcp.maxLimit}; ${mcp.defaultLimit} when not given.", minimum = 1),
                         "since" to ArgSchema.Text("Only events written on or after this UTC day, YYYY-MM-DD (the same as since: in the query)."),
                         "until" to ArgSchema.Text("Only events written on or before this UTC day, YYYY-MM-DD (the same as until: in the query)."),
@@ -64,10 +64,12 @@ internal fun eventsTools(mcp: EventsMcp): List<McpTool> =
                 ToolInput(
                     mapOf(
                         "query" to ArgSchema.Text(QUERY_HELP),
-                        "kinds" to ArgSchema.WholeList("Only these event kinds.", minimum = 0),
+                        "kinds" to kindsArg("Only these event kinds."),
                         "group_by" to
                             ArgSchema.Text(
-                                "Also break the count down: kind, day (UTC), author or hashtag. Needs since (and at most a ${EventGroupings.MAX_DAYS}-day window) and kinds or a from:/to: scope; author and hashtag need kinds and at most ${EventGroupings.MAX_DAYS_PER_VALUE} days.",
+                                "Also break the count down: kind, day (UTC), author or hashtag. Needs since (and at most a ${EventGroupings.MAX_DAYS}-day window), at most " +
+                                    "${EventGroupings.MAX_KINDS} kinds, and kinds or a from:/to: scope; author and hashtag need kinds and at most ${EventGroupings.MAX_DAYS_PER_VALUE} days; " +
+                                    "author also needs a #hashtag or to:, hashtag a from:/to: or else one kind and at most ${EventGroupings.HASHTAG_DAYS_UNSCOPED} days.",
                                 GroupBy.entries.map { it.arg },
                             ),
                         "since" to ArgSchema.Text("Only events written on or after this UTC day, YYYY-MM-DD."),
@@ -77,6 +79,8 @@ internal fun eventsTools(mcp: EventsMcp): List<McpTool> =
                 ),
         ) { args, ctx -> mcp.count(args, ctx) },
     )
+
+private fun kindsArg(description: String) = ArgSchema.WholeList(description, minimum = 0, maximum = AgentQuery.MAX_KIND.toLong(), maxItems = AgentQuery.MAX_KINDS)
 
 private const val QUERY_HELP =
     "The search, in Brainstorm's search-box language: words, \"phrases\", -word, from:<npub>, to:<npub|note|nevent|naddr>, #hashtag, " +
@@ -101,8 +105,10 @@ private fun countDescription(): String =
     "Counts the nostr events a search matches (NIP-45 COUNT), through the same web of trust as events_search, so the total is what that search could " +
         "return. group_by breaks it down by kind, UTC day, author or hashtag: the groups count every stored event in the filter's scope, unranked (the trust " +
         "lens does not apply to them, and neither do words, so a grouped query has none), largest first, at most ${EventGroupings.MAX_GROUPS}. A grouping " +
-        "walks every event in scope, so it needs since and a window of at most ${EventGroupings.MAX_DAYS} days, plus kinds or a from:/to: scope; author and " +
-        "hashtag groupings need kinds and at most ${EventGroupings.MAX_DAYS_PER_VALUE} days; each has ${EventGroupings.TIME_LIMIT_SECONDS} s. It reads only."
+        "walks every event in scope, so it needs since and a window of at most ${EventGroupings.MAX_DAYS} days, at most ${EventGroupings.MAX_KINDS} kinds, " +
+        "plus kinds or a from:/to: scope; author and hashtag groupings need kinds and at most ${EventGroupings.MAX_DAYS_PER_VALUE} days, an author grouping a " +
+        "#hashtag or to: in the query, and a hashtag grouping a from:/to:, or else one kind over at most ${EventGroupings.HASHTAG_DAYS_UNSCOPED} days; each has " +
+        "${EventGroupings.TIME_LIMIT_SECONDS} s. It reads only."
 
 /** The answer budget: past it a search shows its first rows, a summary and an export link. */
 internal const val ANSWER_CHARS = 60_000
@@ -112,6 +118,9 @@ private const val ROWS_CONSIDERED = 500
 
 /** Authors whose names one extra kind-0 read looks up: those of the first rows, and the summary's top authors. */
 private const val NAMED_ROWS = 100
+
+/** The most event JSON one read takes, however many events it is: past it the read ends, said so. */
+internal const val READ_BYTES = 64L * 1024 * 1024
 
 /** Frames a read may hold beyond its hits and expansions: its notices and its end. */
 private const val ROOM_SLACK = 64
@@ -129,49 +138,59 @@ private suspend fun EventsMcp.search(
             return ToolResult.text(e.message!!)
         }
     val full = args.string("format") == "full"
-    // Only the first rows keep their text: past them an event is a line of the summary, however many there are.
-    val head = mutableListOf<Pair<Event, String>>()
+    // Rows are built as events arrive and only while they could still be shown; past that an event is a line of the summary.
+    val head = HeadRows(full)
     val events = mutableListOf<Seen>()
     val ids = HashSet<String>()
     val notices = mutableListOf<String>()
-    val end =
+    val read =
         inDeepSlot(q) {
-            reads.req(q.filters, room(q), callDeadline, onNotice = { notices += it }) { json ->
+            reads.req(q.filters, room(q), callDeadline, readBytes, onNotice = { notices += it }) { json ->
                 val event = Event.fromJsonOrNull(json) ?: return@req
                 if (!ids.add(event.id)) return@req
                 events += Seen(event)
-                if (head.size < ROWS_CONSIDERED) head += event to json
+                head.offer(event, json)
             }
-        } ?: return ToolResult.text(deepBusy(), isError = true)
+        }
+    val end =
+        when (read) {
+            is Slotted.Ran -> read.value
+            is Slotted.Busy -> return ToolResult.text(read.reason, isError = true)
+        }
     if (events.isEmpty() && end != ReadEnd.Answered) return ToolResult.text(refusal(end), isError = true)
-    val names = authorNames(head.map { it.first }, events)
-    val rows = head.map { (event, json) -> EventRows.row(event, json, names, full) }
+    val names = authorNames(head.authors, head.profileNames, events)
+    val rows = head.rows.mapIndexed { i, row -> EventRows.named(row, names[head.authors[i]]) }
     val summary = EventRows.summary(events, names)
     val export = exportUrl(args, q)
-    val notes = searchNotes(q, events.size, end, notices)
+    val notes = searchNotes(q, events.size, end, notices) + listOfNotNull(TOO_LONG_FOR_A_LINK.takeIf { export == null && rows.size < events.size })
 
-    fun render(shown: Int): String =
+    fun render(
+        shown: Int,
+        withRows: Boolean = true,
+    ): String =
         buildJsonObject {
             put("query", q.text)
             put("ranked_through", q.lens.describe())
             put("returned", events.size)
             put("complete", end == ReadEnd.Answered)
             if (q.deep) put("precise_rank_depth", AgentQuery.RERANK_WINDOW)
-            put("results", JsonArray(rows.take(shown)))
+            put("results", JsonArray(if (withRows) rows.take(shown) else emptyList()))
             if (shown < events.size) {
                 put("shown", shown)
                 put("summary", summary)
-                putJsonObject("export") {
-                    put("url", export)
-                    put("note", "All ${events.size} events as NDJSON, one signed event per line. It runs the search again, so a newer event can appear; if it is cut short, its last line is {\"truncated\":true,…} instead of an event.")
+                if (export != null) {
+                    putJsonObject("export") {
+                        put("url", export)
+                        put("note", "All ${events.size} events as NDJSON, one signed event per line. It runs the search again, so a newer event can appear; if it is cut short, its last line is {\"truncated\":true,…} instead of an event.")
+                    }
                 }
             }
             if (notes.isNotEmpty()) putJsonArray("notes") { notes.forEach { add(JsonPrimitive(it)) } }
             put("asked", JsonArray(q.filters))
         }.toString()
-    val shown = mostThatFit(rows.size) { render(it).length <= ANSWER_CHARS }
+    val shown = mostThatFit(rows.map { it.toString().length }, whole = rows.size == events.size, emptyWhole = render(events.size, withRows = false), emptyCut = render(0))
     val text = render(shown)
-    if (shown >= events.size || ctx.protocolVersion == null || ctx.protocolVersion < EventsMcp.RESOURCE_LINKS_SINCE) return ToolResult.text(text)
+    if (shown >= events.size || export == null || ctx.protocolVersion == null || ctx.protocolVersion < EventsMcp.RESOURCE_LINKS_SINCE) return ToolResult.text(text)
     return ToolResult(
         listOf(
             ToolResult.textItem(text),
@@ -185,6 +204,43 @@ private suspend fun EventsMcp.search(
             },
         ),
     )
+}
+
+/**
+ * The rows an answer may show, built as events arrive: at most [ROWS_CONSIDERED], and only while their text together
+ * fits [ANSWER_CHARS], so a read of large events keeps none of them past what could be shown.
+ */
+private class HeadRows(
+    private val full: Boolean,
+) {
+    val rows = mutableListOf<JsonObject>()
+    val authors = mutableListOf<String>()
+
+    /** A profile among the rows names its own author. */
+    val profileNames = HashMap<String, String>()
+    private var chars = 0L
+    private var closed = false
+
+    fun offer(
+        event: Event,
+        json: String,
+    ) {
+        if (closed || rows.size >= ROWS_CONSIDERED) return
+        val row = EventRows.row(event, json, emptyMap(), full)
+        chars += row.toString().length + NAME_ROOM
+        if (chars > ANSWER_CHARS) {
+            closed = true
+            return
+        }
+        rows += row
+        authors += event.pubKey
+        if (event.kind == 0) EventRows.nameOf(event)?.let { profileNames.putIfAbsent(event.pubKey, it) }
+    }
+
+    private companion object {
+        /** What an author_name may add to a row once names are known. */
+        const val NAME_ROOM = EventRows.NAME_CHARS * 4 + 20
+    }
 }
 
 private suspend fun EventsMcp.count(
@@ -240,6 +296,7 @@ private suspend fun EventsMcp.count(
                     }
                 }
                 put("groups_total", g.total)
+                if (g.totalAtLeast) put("groups_total_is_a_floor", true)
                 put("grouped_over", scopeWords(g))
             }
             val notes = q.notes + counted.notices + listOfNotNull(groups?.let { multiFilterNote(q) })
@@ -276,32 +333,38 @@ private fun EventsMcp.compile(
 /** The frames a read of [q] may queue: every filter's page, the expansion's most, and the read's own frames. */
 internal fun EventsMcp.room(q: AgentQuery): Int = q.filters.sumOf { (it["limit"] as? JsonPrimitive)?.intOrNull ?: q.limit } + expansionPerRead + ROOM_SLACK
 
-/** The export link that streams what [args] asked: the query as typed, and the observer it was ranked through. */
+/** The export link that streams what [args] asked: the query as typed, and the observer it was ranked through; null when too long to follow. */
 private fun EventsMcp.exportUrl(
     args: JsonObject,
     q: AgentQuery,
-): String {
+): String? {
     val params =
         listOfNotNull(
             "q" to q.text,
             (q.lens as? Lens.Path ?: q.lens as? Lens.Default)?.observer?.let { "observer" to it },
-            (args["kinds"] as? JsonArray)?.let { k -> "kinds" to k.joinToString(",") { it.toString() } },
+            q.kinds?.let { k -> "kinds" to k.joinToString(",") },
             "limit" to q.limit.toString(),
             args.string("since")?.let { "since" to it },
             args.string("until")?.let { "until" to it },
         )
-    return "${config.publicUrl}/export?" + params.joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, Charsets.UTF_8)}" }
+    return ("${config.publicUrl}/export?" + params.joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, Charsets.UTF_8)}" }).takeIf { it.length <= MAX_LINK_CHARS }
 }
+
+/** Under the 4,096-byte request line the server and most proxies take, with room for the method and the version. */
+internal const val MAX_LINK_CHARS = 3_500
+
+private const val TOO_LONG_FOR_A_LINK =
+    "The query is too long for an export link (it would pass $MAX_LINK_CHARS characters once encoded): shorten it, or narrow it so the answer " +
+        "fits, or read it from the relay with a REQ over its websocket."
 
 /** Display names for the authors of the first rows and the summary's top authors, in one extra kind-0 read. */
 private suspend fun EventsMcp.authorNames(
-    head: List<Event>,
+    headAuthors: List<String>,
+    profileNames: Map<String, String>,
     events: List<Seen>,
 ): Map<String, String> {
-    val names = HashMap<String, String>()
-    // A profile in the results names its own author.
-    head.filter { it.kind == 0 }.forEach { p -> EventRows.nameOf(p)?.let { names.putIfAbsent(p.pubKey, it) } }
-    val wanted = (head.take(NAMED_ROWS).map { it.pubKey } + EventRows.topAuthors(events).map { it.first }).distinct().filter { it !in names }
+    val names = HashMap(profileNames)
+    val wanted = (headAuthors.take(NAMED_ROWS) + EventRows.topAuthors(events).map { it.first }).distinct().filter { it !in names }
     if (wanted.isEmpty()) return names
     val ask =
         buildJsonObject {
@@ -339,6 +402,7 @@ private fun EventsMcp.searchNotes(
             is ReadEnd.Closed -> add("The relay ended the read early (${end.reason}); these are the events it sent before.")
             ReadEnd.Deadline -> add("The read did not finish within ${callDeadline.inWholeSeconds} s; these are the events sent before it stopped. Narrow the query for all of them.")
             ReadEnd.Cut -> add("The read was cut short; these are the events sent before it stopped.")
+            ReadEnd.TooLarge -> add("The read passed ${readBytes / (1024 * 1024)} MB of events and stopped there; these are the events within it. Narrow the query, or lower limit.")
         }
         addAll(notices)
         if (q.deep) add(DEEP_RANK_NOTE)
@@ -367,6 +431,10 @@ private fun EventsMcp.refusal(end: ReadEnd): String =
             "The read was cut short before anything came back; try again with a smaller limit."
         }
 
+        ReadEnd.TooLarge -> {
+            "The read's first events passed ${readBytes / (1024 * 1024)} MB; narrow the query or lower limit."
+        }
+
         ReadEnd.Answered -> {
             "The read ended without an answer."
         }
@@ -383,7 +451,7 @@ private fun scopeWords(g: Grouped): String {
             "${EventRows.iso(s.since ?: 0)} to ${EventRows.iso(s.until ?: 0)}",
         )
     return "every stored event with ${parts.joinToString(", ")}, unranked: the trust lens does not apply to groups, so they can add up to more than total." +
-        (if (g.total > g.shown.size) " ${g.total} groups; the ${g.shown.size} largest are shown." else "")
+        (if (g.total > g.shown.size) " ${if (g.totalAtLeast) "At least " else ""}${g.total} groups; the ${g.shown.size} largest are shown." else "")
 }
 
 /** A grouped union counts its first filter only; the total counts them all. */
@@ -391,16 +459,28 @@ private fun multiFilterNote(q: AgentQuery): String? = if (q.filters.size > 1) "T
 
 private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-/** The largest n in 0..[max] for which [fits] holds, assuming it holds for every smaller n; 0 when none does. */
+/**
+ * How many of the rows, of [lengths], fit the answer: [emptyWhole] and [emptyCut] are the answer rendered with no rows
+ * when every event is a row ([whole]) and when they are not, so each row only adds its length and a comma. The cut
+ * answer carries the summary and link, so it is what applies below all of them.
+ */
 internal fun mostThatFit(
-    max: Int,
-    fits: (Int) -> Boolean,
+    lengths: List<Int>,
+    whole: Boolean,
+    emptyWhole: String,
+    emptyCut: String,
 ): Int {
-    var lo = 0
-    var hi = max
-    while (lo < hi) {
-        val mid = (lo + hi + 1) / 2
-        if (fits(mid)) lo = mid else hi = mid - 1
+    fun size(
+        base: String,
+        n: Int,
+        sum: Long,
+    ) = base.length + sum + maxOf(n - 1, 0)
+    val total = lengths.sumOf { it.toLong() }
+    if (whole && size(emptyWhole, lengths.size, total) <= ANSWER_CHARS) return lengths.size
+    var sum = 0L
+    lengths.forEachIndexed { i, len ->
+        if (size(emptyCut, i + 1, sum + len) > ANSWER_CHARS) return i
+        sum += len
     }
-    return lo
+    return lengths.size.let { if (whole) it - 1 else it }.coerceAtLeast(0)
 }

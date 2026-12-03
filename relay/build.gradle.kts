@@ -82,7 +82,7 @@ tasks.test {
         "itCorpus",
         "itRelay",
         "itVespa",
-        "mcpLiveConcurrency",
+        "mcpLiveClientSlots",
         "mcpLiveDeep",
         "mcpLiveKind",
         "mcpLiveObserver",

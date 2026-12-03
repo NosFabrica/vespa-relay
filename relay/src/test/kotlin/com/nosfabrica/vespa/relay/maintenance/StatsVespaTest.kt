@@ -59,6 +59,23 @@ class StatsVespaTest {
         assertEquals("IllegalArgumentException (detail in the relay log)", publicReason(IllegalArgumentException("/var/lib/secret")))
     }
 
+    /** An agent's grouping: the store's message can echo the query, and the query's values are what an agent searched for. */
+    @Test
+    fun `a grouping read for a reader logs no word of the store's message`() {
+        val searched = "a:30023:${"b".repeat(64)}:secret-plans"
+        val logged = java.io.ByteArrayOutputStream()
+        val before = System.err
+        System.setErr(java.io.PrintStream(logged, true))
+        try {
+            val vespa = StatsVespa({ _, _, _ -> throw IllegalStateException("vespa 400: in yql `tag_index contains \"$searched\"`") }, logDetail = false)
+            assertFailsWith<StatsQueryFailed> { runBlocking { vespa.group(StatsYql.TOTAL) } }
+        } finally {
+            System.setErr(before)
+        }
+        assertFalse(searched in logged.toString(), "logged: $logged")
+        assertContains(logged.toString(), "IllegalStateException")
+    }
+
     @Test
     fun `a shutdown is not a failed statistic`() {
         val vespa = StatsVespa({ _, _, _ -> throw CancellationException("shutting down") })

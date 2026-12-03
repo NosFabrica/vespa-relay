@@ -87,6 +87,22 @@ internal object EventRows {
             if (full) put("event", Json.parseToJsonElement(json))
         }
 
+    /** [row] with its author's display [name] placed after its author, as [row] places one. */
+    fun named(
+        row: JsonObject,
+        name: String?,
+    ): JsonObject {
+        if (name == null || "author_name" in row) return row
+        return JsonObject(
+            buildMap {
+                row.forEach { (k, v) ->
+                    put(k, v)
+                    if (k == "author") put("author_name", JsonPrimitive(name))
+                }
+            },
+        )
+    }
+
     /** What the events say together: how many of each kind, who wrote most of them, and the span they cover. */
     fun summary(
         events: List<Seen>,

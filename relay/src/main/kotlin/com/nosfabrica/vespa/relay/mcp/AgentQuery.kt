@@ -102,6 +102,12 @@ internal class AgentQuery(
         /** Long past any search a person types; the REQ frame it becomes stays far under the engine's message cap. */
         const val MAX_QUERY_CHARS = 2_000
 
+        /** The highest event kind. */
+        const val MAX_KIND = 65_535
+
+        /** Kinds one search may name, `kinds` and `kind:` together: each rides every filter the query becomes. */
+        const val MAX_KINDS = 20
+
         /** The second phase's window in the store's rank profiles, per content node. */
         const val RERANK_WINDOW = 1_000
 
@@ -145,6 +151,8 @@ internal class AgentQuery(
                     else -> kinds?.distinct()
                 }
             if (asked != null && asked.isEmpty()) throw Empty("kinds and the query's kind: share no kind, so there is nothing to ask for.")
+            asked?.firstOrNull { it !in KIND_RANGE }?.let { throw Refused("$it is no event kind; a kind is 0 to $MAX_KIND.") }
+            if ((asked?.size ?: 0) > MAX_KINDS) throw Refused("a search names at most $MAX_KINDS kinds; this names ${asked!!.size}.")
 
             val terms = SearchBox.parseQuery(text).terms
             val shape = ReadShape.of(terms)
@@ -183,7 +191,7 @@ internal class AgentQuery(
             "This search names no observer, so there is no web of trust to rank it through. Add observer:<npub> to the query " +
                 "(whose trust should rank it), connect through this server's /mcp/<npub> URL, or add include:spam to read the corpus unranked."
 
-        private val KIND_RANGE = 0..65_535
+        private val KIND_RANGE = 0..MAX_KIND
         private const val WS = SearchBox.WS
         private val KIND_TOKEN = Regex("(^|[$WS])kind:(\\d{1,10})(?=[$WS]|\\z)", RegexOption.IGNORE_CASE)
         private val OBSERVER_NPUB = Regex("(^|[$WS])observer:(npub1[0-9a-z]+)(?=[$WS]|\\z)", RegexOption.IGNORE_CASE)

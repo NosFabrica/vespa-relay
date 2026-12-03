@@ -304,10 +304,15 @@ relay/src/main/kotlin/com/nosfabrica/vespa/relay/
     SearchBox.kt        query.js's parseQuery and buildFilters, ported; the
                         parity fixture in web/src/test/js/fixtures keeps them one
     SessionReads.kt     every read as a session of the relay: REQ to EOSE,
-                        COUNT, through every policy a socket meets
+                        COUNT, through every policy a socket meets; a read its
+                        caller left runs on, holding its slots, to its end
+    Slots.kt            the client's, the server's, the deep reads' and the
+                        exports' permits, and the lingering reads that hold them
+    ExportPages.kt      a newest-first export a page at a time, one cursor per
+                        filter, merged as the REQ merges them
     EventRows.kt        a stored event as an answer row, and the summary
     EventGroupings.kt   group_by over StatsVespa, refused unless its scope is
-                        bounded; sorted and cut here, never in the engine
+                        bounded; author and hashtag groups capped in the engine
     ToolArgs.kt         a call checked against the tool's own schema
   maintenance/          background jobs behind the server
     ExpirationSweeper.kt  NIP-40

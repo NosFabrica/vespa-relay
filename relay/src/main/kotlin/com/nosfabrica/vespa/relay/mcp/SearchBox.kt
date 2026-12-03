@@ -147,6 +147,9 @@ internal object SearchBox {
         return filters
     }
 
+    /** The first year a JavaScript `Date` keeps as written. */
+    private const val JS_FULL_YEARS_FROM = 100
+
     /** `YYYY-MM-DD` as the unix second that bound means in UTC, `until` inclusive, or null if it is not a day. */
     fun dayBound(
         day: String,
@@ -154,6 +157,8 @@ internal object SearchBox {
     ): Long? {
         val m = DAY_ONLY.matchEntire(day) ?: return null
         val (y, mo, d) = m.destructured
+        // query.js's Date reads years 0 to 99 as 1900 to 1999, so its round trip refuses them.
+        if (y.toInt() < JS_FULL_YEARS_FROM) return null
         val at = runCatching { LocalDate.of(y.toInt(), mo.toInt(), d.toInt()) }.getOrNull() ?: return null
         val start = at.atStartOfDay(ZoneOffset.UTC).toEpochSecond()
         return if (field != "until") start else at.plusDays(1).atStartOfDay(ZoneOffset.UTC).toEpochSecond() - 1

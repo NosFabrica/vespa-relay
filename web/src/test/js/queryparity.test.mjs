@@ -47,6 +47,7 @@ const CASES = [
   ["since:2026-02-31 bad day", null, 20],
   ["since:2026-01-01 since:2026-03-01 until:2026-12-31 until:2026-06-30", null, 20],
   ["since:2024-02-29", null, 20],
+  ["since:0099-01-01 until:0001-12-31 years before 100", null, 20],
   ["#bitcoin", null, 20],
   ["#Bitcoin #nostr", [1], 40],
   ["#bitcoin.", null, 20],

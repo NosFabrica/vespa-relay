@@ -233,7 +233,7 @@ Reach for it first.
   store: every search shape, the observer as hex, npub and URL, the export line for line
   against the websocket's REQ (plain and gzipped), every grouping and guard, the slots
   (each held by an export read slowly, then one call and one export more), the read-only
-  refusal, and with `-DmcpLiveDeep=true` the 20,000-hit ranked reads. 54 checks; it only
+  refusal, and with `-DmcpLiveDeep=true` the 20,000-hit ranked reads. 58 checks; it only
   reads. The local setup it was written against: a Vespa (`docker run -d --memory 6g -p
   127.0.0.1:8080:8080 -p 127.0.0.1:19071:19071 vespaengine/vespa:8.763.13`), a writing relay
   (`./gradlew :relay:installDist`, then `relay/build/install/vespa-relay/bin/vespa-relay`

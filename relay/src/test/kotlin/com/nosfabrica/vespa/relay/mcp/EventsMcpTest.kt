@@ -72,6 +72,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -121,10 +122,23 @@ class EventsMcpTest {
         defaultObserver: String? = house,
         concurrency: Int = 4,
         deepConcurrency: Int = 2,
+        clientConcurrency: Int = concurrency,
         groupings: StatsQueries? = null,
         maxLimit: Int = 5_000,
+        lingerMax: Duration = 2.seconds,
+        readBytes: Long = READ_BYTES,
+        trustedProxyHops: Int = 0,
     ) = EventsMcp(
-        config = McpConfig(defaultObserver = defaultObserver, concurrency = concurrency, deepConcurrency = deepConcurrency, publicUrl = "https://search.example/mcp"),
+        config =
+            McpConfig(
+                defaultObserver = defaultObserver,
+                concurrency = concurrency,
+                deepConcurrency = deepConcurrency,
+                clientConcurrency = clientConcurrency,
+                exportConcurrency = concurrency,
+                trustedProxyHops = trustedProxyHops,
+                publicUrl = "https://search.example/mcp",
+            ),
         relay = relay,
         defaultLimit = 50,
         maxLimit = maxLimit,
@@ -133,6 +147,8 @@ class EventsMcpTest {
         slotWait = 200.milliseconds,
         callDeadline = 5.seconds,
         exportDeadline = 5.seconds,
+        lingerMax = lingerMax,
+        readBytes = readBytes,
         log = {},
     )
 
@@ -414,6 +430,119 @@ class EventsMcpTest {
         }
 
     @Test
+    fun `one client holds at most its own share of the slots and another client is still served`(): Unit =
+        testApplication {
+            serving(mcp(concurrency = 4, clientConcurrency = 1, trustedProxyHops = 1))
+
+            suspend fun HttpClient.callAs(
+                address: String,
+                args: String,
+            ): JsonObject {
+                val response =
+                    post("/mcp") {
+                        header(HttpHeaders.ContentType, "application/json")
+                        // A spoofed entry to the left is the client's own word; the right-most is what the one trusted proxy saw.
+                        header(HttpHeaders.XForwardedFor, "203.0.113.99, $address")
+                        setBody("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"events_search","arguments":$args}}""")
+                    }
+                return Json.parseToJsonElement(response.bodyAsText()).jsonObject["result"]!!.jsonObject
+            }
+            coroutineScope {
+                val stalled = async { client.callAs("198.51.100.1", """{"query":"include:spam kind:$STALLED_KIND"}""") }
+                delay(300)
+                val refused = client.callAs("198.51.100.1", """{"query":"include:spam"}""")
+                assertTrue(refused.isError())
+                assertContains(refused.text(), "this client")
+                assertFalse(client.callAs("198.51.100.2", """{"query":"include:spam"}""").isError(), "another client has slots of its own")
+                stalled.await()
+            }
+        }
+
+    @Test
+    fun `exports have a smaller pool of their own and calls pass it`(): Unit =
+        testApplication {
+            serving(
+                mcp(concurrency = 4).let {
+                    EventsMcp(
+                        config = McpConfig(defaultObserver = house, concurrency = 4, exportConcurrency = 1, clientConcurrency = 4, publicUrl = "https://search.example/mcp"),
+                        relay = relay(),
+                        defaultLimit = 50,
+                        maxLimit = 5_000,
+                        groupings = null,
+                        expansionPerRead = 1_000,
+                        slotWait = 200.milliseconds,
+                        exportDeadline = 4.seconds,
+                        lingerMax = 1.seconds,
+                        log = {},
+                    )
+                },
+            )
+            coroutineScope {
+                val stalled = async { client.get("/mcp/export?q=lora+include%3Aspam+kind%3A$STALLED_KIND") }
+                delay(1_000)
+                val refused = client.get("/mcp/export?q=include%3Aspam")
+                assertEquals(HttpStatusCode.ServiceUnavailable, refused.status)
+                assertContains(refused.bodyAsText(), "exports at once")
+                assertFalse(client.call("events_search", """{"query":"include:spam"}""").isError(), "a call is not an export")
+                stalled.await()
+            }
+        }
+
+    @Test
+    fun `a read of large events keeps only what an answer can show and stops at its byte budget`(): Unit =
+        testApplication {
+            val relay = relay(RelayLimits(maxMessageLength = 15 * 1024 * 1024, maxContentLength = 4 * 1024 * 1024, maxLimit = 5_000, defaultLimit = 500))
+            val big = "x".repeat(1_500_000)
+            publish(relay, *(1..6).map { note(alice, "$it lora $big", at = 1_764_000_000L + it) }.toTypedArray())
+            serving(mcp(relay, readBytes = 5L * 1024 * 1024))
+            for (format in listOf("compact", "full")) {
+                val result = client.call("events_search", """{"query":"include:spam","format":"$format"}""")
+                assertTrue(result.text().length <= ANSWER_CHARS, "$format: the answer stays inside its budget")
+                val a = result.answer()
+                assertEquals(3, a["returned"]!!.jsonPrimitive.int, "$format: the read stopped once it passed 5 MB of events")
+                assertFalse(a["complete"]!!.jsonPrimitive.boolean)
+                assertTrue(a["notes"]!!.jsonArray.any { "MB of events" in it.jsonPrimitive.content }, "$format: and says why")
+            }
+        }
+
+    @Test
+    fun `a query too long to link is answered without an export link and says how to narrow it`(): Unit =
+        testApplication {
+            val relay = relay()
+            val words = "\u7d75".repeat(1_500)
+            publish(relay, *(1..300).map { note(alice, "$it " + "y".repeat(400), at = 1_764_000_000L + it) }.toTypedArray())
+            serving(mcp(relay))
+            // An exclusion no event carries: every note matches, and the query is as long as the words make it.
+            val result = client.call("events_search", """{"query":"include:spam -$words","limit":300}""", version = "2025-06-18")
+            val a = result.answer()
+            assertTrue(a["shown"]!!.jsonPrimitive.int < a["returned"]!!.jsonPrimitive.int, "the answer is cut")
+            assertNull(a["export"], "no link a server would refuse")
+            assertEquals(1, result["content"]!!.jsonArray.size, "and no resource_link")
+            assertTrue(a["notes"]!!.jsonArray.any { "too long for an export link" in it.jsonPrimitive.content })
+            val short = client.call("events_search", """{"query":"include:spam","limit":300}""", version = "2025-06-18").answer()
+            assertTrue(
+                short["export"]!!
+                    .jsonObject["url"]!!
+                    .jsonPrimitive.content.length <= MAX_LINK_CHARS,
+            )
+        }
+
+    @Test
+    fun `a search's kinds are kinds, at most twenty, and the export link carries them as parsed`(): Unit =
+        testApplication {
+            serving(mcp())
+            for (bad in listOf("[65536]", "[4294967297]", "[2147483648]", "[-1]", (0..20).toList().toString())) {
+                val r = client.call("events_search", """{"query":"include:spam","kinds":$bad}""")
+                assertTrue(r.isError(), "kinds $bad is refused: ${r.text()}")
+            }
+            assertTrue(client.call("events_search", """{"query":"include:spam ${(1..21).joinToString(" ") { "kind:$it" }}"}""").isError(), "kind: tokens count too")
+            val relay = relay()
+            publish(relay, *(1..120).map { note(alice, "n$it " + "z".repeat(600), at = 1_764_000_000L + it) }.toTypedArray())
+            val linked = client.call("events_search", """{"query":"include:spam","kinds":[1.0],"limit":120}""").answer()
+            assertContains(linked["export"]!!.jsonObject["url"]!!.jsonPrimitive.content, "kinds=1&", message = "the link names the kind as parsed, not as sent")
+        }
+
+    @Test
     fun `ranked reads deeper than the rerank window share their own few slots and shallow reads pass them`(): Unit =
         testApplication {
             serving(mcp(concurrency = 4, deepConcurrency = 1))
@@ -431,7 +560,9 @@ class EventsMcpTest {
                 assertFalse(client.call("events_search", """{"query":"include:spam","limit":5000}""").isError(), "a read without words, however deep")
                 assertTrue(deep.await().isError(), "the stalled read ends at its deadline")
             }
-            assertFalse(client.call("events_search", """{"query":"lora include:spam","limit":2000}""").isError(), "the slot is free again")
+            assertTrue(client.call("events_search", """{"query":"lora include:spam","limit":2000}""").isError(), "the deadline answered the agent, but the read runs on and keeps its slot")
+            delay(2_500)
+            assertFalse(client.call("events_search", """{"query":"lora include:spam","limit":2000}""").isError(), "the slot is free once the read has run its course")
         }
 
     @Test

@@ -69,7 +69,7 @@ first and says so in the answer; an agent that asked for 30,000 and got 20,000
 must not conclude there were only 20,000.
 
 **Answers fit a context window; the rest is an export link.** Inline answers are
-held to about 60 KB of text, found by bisection over how many rows fit. Past
+held to about 60 KB of text, sized by prefix sums over the rows' lengths (each row adds its length and a comma). Past
 that the answer is the rows that fit, a summary (kinds, top authors, span) and
 a link that streams the whole search as NDJSON. The link is stateless, the
 query and the resolved observer in its URL, so any instance behind the load
@@ -133,27 +133,115 @@ filter whole (quartz never gives a COUNT the default page). Groupings go through
 (`ModuleBoundariesTest.ENGINE_ALLOWED`), whose scope grew authors and tags for
 it; they are unlensed, which the answer says. `group(pubkey)` and
 `group(tag_index)` over broad scopes are the shapes that OOMKilled the engine
-twice (relay-maintenance.md), and a kind filter bounds the group set but not the
-walk, so every grouping needs a window of at most 90 days and kinds or an
-author, `#e`, `#a` or `#p` scope, and author and hashtag groupings need kinds and
-at most 31 days. Words are refused rather than silently dropped, since a
-grouping cannot apply them. On an author-sharded cluster a group limit or an
-order outside `each()` of `group(pubkey)` is refused by the store, and merged
-roots would over-count anyway, so the pipelines carry neither and the top 100
-are cut in relay code. Each grouping has 20 s (`StatsVespa`'s request timeout,
-which the dashboard leaves at 20 minutes).
+twice (relay-maintenance.md). The first version assumed a kind filter bounds the
+group set; for `tag_index` it does not: the index holds every `p:`, `e:`, `a:`
+and `r:` reference beside the `t:` hashtags, so a hashtag grouping grouped them
+all (on the local sample, 69,186 groups and 13.8 MB for one day of notes, of
+which 13,238 were hashtags). Now every grouping needs a window of at most 90
+days, at most 3 kinds, and kinds or an author, `#e`, `#a` or `#p` scope; author
+and hashtag groupings need kinds and at most 31 days; an author grouping needs a
+`#t`, `#p`, `#e` or `#a` scope, and a hashtag grouping an author, `#p`, `#e` or
+`#a` scope or else one kind over at most 7 days. Those two ask the engine for
+their 2,000 largest groups only (`max(2000) order(-count())`, and the hashtag
+one `filter(regex("t:.*", tag_index))`, both checked on Vespa 8.763: 200 KB
+for the day above), so the answer is bounded where it is built, before anything
+parses it; the answer says when the cap was reached. A group limit outside
+`each()` is refused on an author-sharded store, so there these two groupings
+fail, saying so, rather than run unbounded. Words are refused rather than
+silently dropped, since a grouping cannot apply them. Kind and day groupings
+carry no limit (3 kinds, 90 days), so they work on any topology. Each grouping
+answers within 20 s; the engine's own deadline is the store patch below.
 
-**Concurrency is one semaphore for calls and exports**, with the deep reads' own
-inside it (above). As for ORE, a burst
+**A slot is held for as long as the engine works.** The first version gave a
+slot back when its caller stopped waiting: at the call's deadline the session was
+closed, and at a grouping's 20 s `StatsVespa` stopped waiting; but the store
+sends Vespa the query profile's timeout (999,999,999 ms) and Vespa does not stop
+for a client that left, so the slots bounded answers, not engine work, and an
+agent retrying a slow read stacked them. Measured on the local Vespa: a ranked
+20,000-hit long-form read abandoned at 3 s went on burning 8.1 s of proton CPU,
+a tag grouping abandoned at 300 ms the whole 2.3 s. Now a read the caller stopped
+waiting for (the deadline, or the client gone) runs on in the background, its
+frames dropped, and every slot its call held (the client's, the server's, the
+deep or export pool's) waits until it ends, up to 300 s, when it is closed.
+The agent is still answered at the deadline. The lasting fix is the engine's own
+deadline (vespa-eventstore `EngineDeadline`, below), with which the background
+wait is the engine's own few hundred milliseconds of overrun.
+
+**Memory is bounded by bytes, not by counts.** Counts were the only bounds: a
+call kept 500 events and their JSON for its rows and rendered the answer about
+nine times to fit it, an export queued up to the sum of its filters' limits
+(105,000 frames for a 20,000-limit hashtag query of 9 filters) because the
+session's buffer takes frames without waiting (the "rendezvous" was only the
+last hop), and the writer accepts 10 MB events. Now a call builds its rows as
+events arrive and only while their text could still be shown (60 KB), sizes the
+answer by prefix sums over row lengths, and stops a read past 64 MB of event
+JSON, saying so; a newest-first export reads page by page, each filter on its
+own `until` cursor merged as the REQ merges them, a page starting at 16 events
+and growing while its events are small, so a slow reader holds a page (measured
+in `McpOnRelayPortTest`: under 1,000 of 2,000 20 KB events read for a reader
+that took three); a ranked export, whose order no cursor can resume, is one read
+held to 64 MB. What remains unbounded is the store's own materialisation of a
+ranked page, which it builds whole before the relay sees a frame.
+
+**Slots per client, and a pool for exports.** Every slot could be taken by one
+anonymous client. `MCP_CLIENT_CONCURRENCY` (default 2) bounds what one address
+holds, keyed by the socket's peer or, behind `MCP_TRUSTED_PROXY_HOPS` proxies,
+the `X-Forwarded-For` entry that many from the right (what the outermost trusted
+proxy saw; entries left of it are the client's own word). This goes against the
+relay's own choice for NIP-FE (`HTTP_RELAY_PER_CLIENT` was removed because Tor,
+the `.onion`, carrier NAT and proxies put many people behind one address); for an
+MCP whose every call can cost seconds of engine time the operator decided the
+other way, and people behind one address share 2 slots. Exports have their own
+pool (`MCP_EXPORT_CONCURRENCY`, default 2) inside `MCP_CONCURRENCY`, and an
+export whose reader takes less than 256 KB over 30 s of waiting on its socket is
+ended with the truncation line, which frees the slot a trickling reader would
+otherwise hold for the whole 300 s; a reader that stops entirely is dropped by
+Ktor's 10 s write timeout.
+
+**Concurrency is one semaphore for calls and exports**, with the client's, the
+deep reads' and the exports' own around and inside it. As for ORE, a burst
 waits up to 2 s for a slot and is then refused: a call as a tool error the
 agent can read ("busy, retry in 5 s"), an export as a `503` with `Retry-After`.
 JSON-RPC errors are kept for protocol faults, so an agent never has to parse a
 transport error to learn it should slow down. `initialize`, `ping` and
 `tools/list` take no slot, since they read nothing.
 
+**Arguments are what they say.** `kinds` is at most 20 integers from 0 to
+65,535 (the schema says so and the call checks it, `kind:` tokens counted with
+them), since `[1.0]` became a link of `kinds=1.0` that the export refused,
+`4294967297` read as kind 1 and 11,000 kinds rode every one of a query's 9
+filters. The export link is built from the kinds as parsed. A link over 3,500
+characters is not offered (Netty's request line is 4,096 bytes, so 600 encoded
+CJK characters made a link that answered 400); the answer says the query is too
+long to link and how to narrow it. `since:`/`until:` years before 100 are not
+days, as query.js reads them (its `Date` maps them to 19xx and the round trip
+refuses them); the parity fixture holds the case.
+
 **Nothing an agent searched is logged.** As on the ORE route, a failure is
 logged by class name only, and a grouping's scope logs counts of authors and
-tag values, never the values, since they come from the query.
+tag values, never the values, since they come from the query; the MCP's
+`StatsVespa` logs a store failure by its class alone, since the store's message
+can echo the query. The pulse page's slow-read ring quotes slow queries, so
+`PULSE_SLOW_READ_MS` stops the boot where `MCP_ENABLED` is on. The export URL
+carries the query, so an ingress access log on `/mcp*` records what agents
+searched: the chart turns that log off for those paths.
+
+**The engine's own deadline, in two steps.** The relay builds against the
+pinned vespa-eventstore, which has no way to give a read a Vespa `timeout`.
+`eventstore-timeout.patch` (against `fe5a581`, with or after
+`eventstore-rerank.patch`) adds `EngineDeadline`, a coroutine context element
+the engine sends as each request's `timeout` (`ReadDeadline` in the store's
+package, `EngineReads.group(timeout =)` for groupings). Measured on the local
+Vespa: the ranked read above stopped at a 3 s deadline with 2.9 s of proton CPU
+and 0.3 s after, against 16.1 s unbounded and 11.1 s when only the caller gave
+up; the tag grouping stopped within about a second of a 300 ms deadline (proton
+checks it coarsely while grouping), against running to the end. The relay half
+is `vespa-relay-timeout.patch`: the MCP's sessions read under their deadline
+(55 s a call, what is left of 300 s an export) and its groupings under 20 s. The
+sequence: merge the store patch upstream, pin that commit here
+(`docs/upgrading.md`'s bump, the store's integration gate first), apply the relay
+patch, and lower `EventsMcp.LINGER_MAX` to the deadline plus a margin, since a
+read can then only outlive its caller by the engine's overrun.
 
 **Proved on a real Vespa, not only on fakes.** Before the chart ran it, the MCP
 was run against Vespa 8.763.13 (one node, 6 GB) holding 240,000 events read off
@@ -166,11 +254,20 @@ through a writing relay so they landed as production's did; a second,
 holds what that run checked. Besides the deep reads above it found nothing wrong
 in what an agent is told: every search shape, observer as hex, npub and URL,
 `include:spam`, the export identical line for line to the websocket's REQ (plain
-and gzipped), every grouping and every guard. Its heap, under the worst mix the
-slots admit (two deep ranked 20,000-article searches with six 20,000-article
-exports read slowly, then one deep and seven newest-first searches): 1.47 GB at
-most after a young collection at `-Xmx2g`, 1.39 GB at `-Xmx1536m`, both with
-every call answered, and an `OutOfMemoryError` at `-Xmx1g`; resident set 2.4 GB
-at `-Xmx2g`, 3.8 GB at `-Xmx4g` (the collector grows into what it is given), so
-non-heap is about 0.4 GB. The writing relay's small searches went from 154 ms to
-250 ms median while that mix ran: the processes are apart, the engine is not.
+and gzipped), every grouping and every guard. Its heap, under the worst mix
+the slots then admitted (two deep ranked 20,000-article searches with six
+20,000-article exports read slowly, then one deep and seven newest-first
+searches): 1.47 GB at most after a young collection at `-Xmx2g`, 1.39 GB at
+`-Xmx1536m`, and an `OutOfMemoryError` at `-Xmx1g`. After the byte budgets,
+paged exports and the export pool, the worst mix is two deep ranked article
+searches (each now stopping at 64 MB, about 10,500 articles), two slow
+newest-first 20,000-article exports and four newest-first searches, then eight
+searches over 1-2 MB synthetic notes: every call answered at `-Xmx2g`, `1536m`,
+`1g` and `768m`; at most about 1.0 GB after a young collection or marking, no
+full collection at `1536m` and above, one at `1g` (to 634 MB) and two at `768m`
+(to 272 and 428 MB); resident set 2.2 GB at `2g`, 1.8 GB at `1536m`, 1.27 GB at
+`1g`. Notes of 5 and 9.5 MB were refused by the 6 GB Vespa itself (its container
+restarted, and the writing relay saw a broken pipe), so the store's practical
+ceiling is below the writer's 10 MB `MAX_CONTENT_LENGTH`. The writing relay's
+small searches went from 154 ms to 250 ms median while that mix ran: the
+processes are apart, the engine is not.

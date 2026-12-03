@@ -453,6 +453,9 @@ nothing it does writes. The server names itself `brainstorm-events`.
 | `MCP_ENABLED` | mount the three routes. `true`/`1`/`yes`/`on` turns them on; anything else that is not a switch stops the boot | off |
 | `MCP_DEFAULT_OBSERVER` | whose web of trust ranks a query that names no `observer:` on a URL that names no npub: a 64-character hex pubkey (as the store's `observer:` token takes it) or an npub; anything else stops the boot. Unset, such a query is a tool error that tells the agent how to name one | unset |
 | `MCP_CONCURRENCY` | tool calls and exports running at once, `1` or more. The next waits up to 2 s for a slot, then a call answers a tool error (`busy … retry in 5 s`) and an export a `503` with `Retry-After: 5`. It is the whole bound: there is no per-client cap. Each call is also one session on the relay, so `REPLAY_CONCURRENCY` and the per-connection search gate apply to it as to a socket | `8` |
+| `MCP_CLIENT_CONCURRENCY` | of those, the most one client holds, calls and exports together, keyed by its address (see `MCP_TRUSTED_PROXY_HOPS`); one past it is refused at once ("this client already runs …"). People behind one address (carrier NAT, Tor, a company proxy) share it. At most `MCP_CONCURRENCY` | `2` (or `MCP_CONCURRENCY` if lower) |
+| `MCP_EXPORT_CONCURRENCY` | of those, the exports running at once; past it an export is a `503` with `Retry-After`. At most `MCP_CONCURRENCY` | `2` (or `MCP_CONCURRENCY` if lower) |
+| `MCP_TRUSTED_PROXY_HOPS` | proxies in front of this server that each append the address they saw to `X-Forwarded-For` (an nginx ingress is 1). `0` keys a client by the socket's peer; `N` by the entry `N` from the right, what the outermost trusted proxy saw, since entries left of it are the client's own word. Set it to the real count: too high and clients pick their own key, too low and every client is the proxy, `0` to `8` | `0` |
 | `MCP_DEEP_CONCURRENCY` | of those, the ranked reads (words, or a `sort:`) with a `limit` above 1,000, the profiles' rerank window, running at once, calls and exports together; at most `MCP_CONCURRENCY`, anything above it stops the boot. The store asks Vespa for such a page in one request: a 20,000-hit page of long-form articles cost a content node about 15 s of CPU and, four at once, OOM-killed a 6 GB single-node Vespa (docs/decisions/mcp.md). The next waits up to 2 s, then is refused like a busy call, saying to retry or to ask for 1,000 or fewer. Reads without words stream in small pages and are not bounded by it | `2` (or `MCP_CONCURRENCY` if lower) |
 | `MCP_BRAINSTORM_URL` | the Brainstorm MCP, which the server's instructions send trust scores, follows, paths, alerts and account questions to | `https://mcp.brainstorm.world` |
 | `MCP_PUBLIC_URL` | this server's own public MCP URL, which export links are built under (`<MCP_PUBLIC_URL>/export?…`). An `http(s)` url with a host and no query | `RELAY_HTTP_URL` (or the http form of `RELAY_URL`) plus `/mcp` |
@@ -481,10 +484,16 @@ link, as a `resource_link` item for clients from `2025-06-18` and as plain text
 in the answer for all. `events_count` totals through NIP-45 `COUNT`, through the
 same lens; its `group_by` (`kind`, `day`, `author`, `hashtag`) runs through the
 store's grouping seam, unranked, and is refused unless its scope is bounded: a
-`since` and a window of at most 90 days, and kinds named or a `from:`/`to:`
-scope; `author` and `hashtag` also need kinds and at most 31 days. A grouping
-has 20 s, shows at most the 100 largest groups, and never asks the engine
-to sort. Why each bound: [decisions/mcp.md](decisions/mcp.md).
+`since` and a window of at most 90 days, at most 3 kinds, and kinds named or a
+`from:`/`to:` scope; `author` and `hashtag` also need kinds and at most 31 days,
+`author` a `#hashtag` or `to:` in the query, and `hashtag` a `from:`/`to:` or else
+one kind over at most 7 days. Those two ask the engine for their 2,000 largest
+groups only (the hashtag one only the index's `t:` values), so their answer is
+bounded before it is built; on an author-sharded store that limit is refused, and
+so are they. A grouping answers within 20 s and shows at most the 100 largest
+groups. A read the caller stopped waiting for (a deadline, a client gone) keeps
+its slots until it ends on the engine, up to 300 s. A call's read stops past 64 MB
+of event JSON and says so. Why each bound: [decisions/mcp.md](decisions/mcp.md).
 
 **The export** is `GET /mcp/export?q=<query>&observer=<hex|npub>&kinds=1,30023&limit=N&since=YYYY-MM-DD&until=YYYY-MM-DD`
 (only `q` is required): `application/x-ndjson`, one signed event per line,
@@ -496,7 +505,12 @@ an export that stops after its first line (a deadline, a relay that ends the
 read) ends with one more line, `{"truncated":true,"reason":"…","returned":n}`,
 and then a clean end of stream; it has no `id`, so it cannot be read as an
 event, and a complete export never carries it. A reader that stops reading is
-dropped by the server's write timeout (Ktor's 10 s), which frees its slot.
+dropped by the server's write timeout (Ktor's 10 s), and one that takes less than
+256 KB over 30 s of waiting on it is ended with the truncation line, which frees
+its slot. A newest-first export is read page by page, so a slow reader holds a
+page and not the answer; a ranked one is one read held to 64 MB. A query too long
+to put in a link (over 3,500 characters encoded) gets no export link, and the
+answer says so.
 
 ## A read-only relay
 
@@ -964,6 +978,9 @@ anything outside the range. "Any" is a whole number of any size; a switch is
 | `AUTO_DEPLOY` | relay | a switch |
 | `MCP_ENABLED` / `RELAY_READ_ONLY` | relay | a switch |
 | `MCP_CONCURRENCY` | relay | `1` or more |
+| `MCP_CLIENT_CONCURRENCY` / `MCP_EXPORT_CONCURRENCY` | relay | `1` to `MCP_CONCURRENCY` |
+| `MCP_TRUSTED_PROXY_HOPS` | relay | `0` to `8` |
+| `PULSE_SLOW_READ_MS` | relay, with `MCP_ENABLED` | unset: the ring would quote what agents searched |
 | `MCP_DEEP_CONCURRENCY` | relay | `1` to `MCP_CONCURRENCY` |
 | `MCP_DEFAULT_OBSERVER` | relay | a 64-character hex pubkey or an npub, or unset |
 | `MCP_PUBLIC_URL` / `MCP_BRAINSTORM_URL` | relay | an `http`/`https` url with a host and no query, or unset |

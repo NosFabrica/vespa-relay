@@ -45,6 +45,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -59,20 +60,26 @@ import kotlin.time.Duration.Companion.seconds
 class McpOnRelayPortTest {
     private val relayUrl = RelayUrlNormalizer.normalize("ws://localhost:7777")
 
-    /** Answers what it holds, then never finishes a read that asks for [TRICKLE_KIND]: a store mid-page. */
+    /** Answers what it holds, then never finishes a read that asks for [TRICKLE_KIND]: a store mid-page. Counts what it served. */
     private class TrickleStore(
         private val inner: IEventStore,
     ) : IEventStore by inner {
+        val served = AtomicInteger()
+
         override suspend fun rawQuery(
             filters: List<Filter>,
             onEach: (RawEvent) -> Unit,
         ) {
-            inner.rawQuery(filters, onEach)
+            inner.rawQuery(filters) { e ->
+                served.incrementAndGet()
+                onEach(e)
+            }
             if (filters.any { it.kinds?.contains(TRICKLE_KIND) == true }) awaitCancellation()
         }
     }
 
-    private val relay = NostrRelayServer(TrickleStore(NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl)), relayUrl)
+    private val store = TrickleStore(NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl))
+    private val relay = NostrRelayServer(store, relayUrl)
     private val alice = NostrSignerSync()
     private val client = HttpClient.newHttpClient()
 
@@ -194,6 +201,24 @@ class McpOnRelayPortTest {
                 assertEquals(5, trailer["returned"]?.jsonPrimitive?.int)
                 assertContains(trailer["reason"]!!.jsonPrimitive.content, "deadline")
                 assertNull(trailer["id"], "the trailer can never be read as an event")
+            }
+        }
+    }
+
+    @Test
+    fun `a slow reader of an export holds a page of it, not the whole answer`() {
+        val wide = "w".repeat(20_000)
+        publish(*(1..2_000).map { alice.sign<Event>(1_764_000_000L + it, 1, emptyArray(), "$it $wide") }.toTypedArray())
+        serving { base ->
+            Socket("127.0.0.1", URI(base).port).use { slow ->
+                slow.receiveBufferSize = 4_096
+                slow.getOutputStream().write("GET /mcp/export?q=include%3Aspam&limit=5000 HTTP/1.1\r\nHost: x\r\n\r\n".encodeToByteArray())
+                slow.getOutputStream().flush()
+                val got = slow.getInputStream().readNBytes(64 * 1024)
+                assertTrue(got.size == 64 * 1024, "the export started")
+                Thread.sleep(2_000)
+                val served = store.served.get()
+                assertTrue(served < 1_000, "the relay read $served of 2000 events for a reader that took about 3 of them")
             }
         }
     }

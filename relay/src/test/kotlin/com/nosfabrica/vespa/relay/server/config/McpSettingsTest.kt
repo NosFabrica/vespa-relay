@@ -40,6 +40,9 @@ class McpSettingsTest {
         assertEquals("https://mcp.brainstorm.world", on.brainstormUrl)
         assertEquals(8, on.concurrency)
         assertEquals(2, on.deepConcurrency)
+        assertEquals(2, on.clientConcurrency)
+        assertEquals(2, on.exportConcurrency)
+        assertEquals(0, on.trustedProxyHops)
         assertNull(on.defaultObserver)
     }
 
@@ -66,6 +69,10 @@ class McpSettingsTest {
                 mapOf("MCP_ENABLED" to "true", "MCP_CONCURRENCY" to "eight"),
                 mapOf("MCP_ENABLED" to "true", "MCP_DEEP_CONCURRENCY" to "0"),
                 mapOf("MCP_ENABLED" to "true", "MCP_CONCURRENCY" to "4", "MCP_DEEP_CONCURRENCY" to "5"),
+                mapOf("MCP_ENABLED" to "true", "MCP_CONCURRENCY" to "4", "MCP_CLIENT_CONCURRENCY" to "5"),
+                mapOf("MCP_ENABLED" to "true", "MCP_EXPORT_CONCURRENCY" to "0"),
+                mapOf("MCP_ENABLED" to "true", "MCP_TRUSTED_PROXY_HOPS" to "-1"),
+                mapOf("MCP_ENABLED" to "true", "PULSE_SLOW_READ_MS" to "500"),
                 mapOf("MCP_ENABLED" to "true", "MCP_DEFAULT_OBSERVER" to hex.dropLast(1)),
                 mapOf("MCP_ENABLED" to "true", "MCP_PUBLIC_URL" to "search.example/mcp"),
                 mapOf("MCP_ENABLED" to "true", "MCP_BRAINSTORM_URL" to "https://mcp.example/?x=1"),

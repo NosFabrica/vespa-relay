@@ -23,8 +23,9 @@ package com.nosfabrica.vespa.relay.mcp
 import com.nosfabrica.vespa.relay.maintenance.StatsQueries
 import com.nosfabrica.vespa.relay.server.BUILD_VERSION
 import com.vitorpamplona.quartz.nip01Core.relay.server.RelayServerBase
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -44,6 +45,12 @@ class McpConfig(
     val concurrency: Int = DEFAULT_CONCURRENCY,
     /** Of those, the deep ranked reads (see [AgentQuery.deep]) running at once: each is one engine request the size of its page. */
     val deepConcurrency: Int = minOf(DEFAULT_DEEP_CONCURRENCY, concurrency),
+    /** Of those, the ones one client (its address, see [trustedProxyHops]) may hold. */
+    val clientConcurrency: Int = minOf(DEFAULT_CLIENT_CONCURRENCY, concurrency),
+    /** Of those, the exports running at once. */
+    val exportConcurrency: Int = minOf(DEFAULT_EXPORT_CONCURRENCY, concurrency),
+    /** Proxies in front of this server that each append the address they saw to `X-Forwarded-For`; 0 reads the socket's peer. */
+    val trustedProxyHops: Int = 0,
     /** The Brainstorm MCP, which the instructions send trust and account questions to. */
     val brainstormUrl: String = DEFAULT_BRAINSTORM_URL,
     /** This server's own public MCP URL; export links are built under it. */
@@ -52,15 +59,30 @@ class McpConfig(
     companion object {
         const val DEFAULT_CONCURRENCY = 8
         const val DEFAULT_DEEP_CONCURRENCY = 2
+        const val DEFAULT_CLIENT_CONCURRENCY = 2
+        const val DEFAULT_EXPORT_CONCURRENCY = 2
         const val DEFAULT_BRAINSTORM_URL = "https://mcp.brainstorm.world"
     }
 }
 
-/** What one call knows about who is calling: the URL's npub, and the protocol version its client announced. */
+/** What one call knows about who is calling: the URL's npub, the protocol version its client announced, and its address. */
 internal class CallContext(
     val pathObserver: String? = null,
     val protocolVersion: String? = null,
+    /** The client's address as this server trusts it, the key its own slots are counted by; null counts it with every unnamed one. */
+    val client: String? = null,
 )
+
+/** What a read's slots answered: it ran, or every slot of a kind was taken and why. */
+internal sealed interface Slotted<out T> {
+    class Ran<T>(
+        val value: T,
+    ) : Slotted<T>
+
+    class Busy(
+        val reason: String,
+    ) : Slotted<Nothing>
+}
 
 /** A tool's answer to `tools/call`: content items, and whether it is an error the agent should act on. */
 internal class ToolResult(
@@ -128,13 +150,21 @@ class EventsMcp internal constructor(
     internal val slotWait: Duration = SLOT_WAIT,
     internal val callDeadline: Duration = CALL_DEADLINE,
     internal val exportDeadline: Duration = EXPORT_DEADLINE,
+    /** The longest a read may run on after its caller stopped waiting for it, holding its slots. */
+    internal val lingerMax: Duration = LINGER_MAX,
+    /** The most event JSON a call's read takes, whatever its count. */
+    internal val readBytes: Long = READ_BYTES,
     /** Where a failure is reported; never with what was searched. */
     internal val log: (String) -> Unit = { System.err.println(it) },
 ) {
-    internal val reads = SessionReads(relay)
-    internal val groupings = groupings?.let { EventGroupings(it) }
-    internal val slots = Semaphore(config.concurrency)
-    private val deepSlots = Semaphore(config.deepConcurrency)
+    /** Where the reads a call stopped waiting for run on, holding their slots, until they end. */
+    internal val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val reads = SessionReads(relay, background, lingerMax)
+    internal val groupings = groupings?.let { EventGroupings(it, background, lingerMax) }
+    internal val slots = SharedPermits(config.concurrency)
+    private val deepSlots = SharedPermits(config.deepConcurrency)
+    private val exportSlots = SharedPermits(config.exportConcurrency)
+    private val clients = ClientPermits(config.clientConcurrency)
     internal val tools: List<McpTool> = eventsTools(this)
 
     internal val instructions: String =
@@ -143,32 +173,31 @@ class EventsMcp internal constructor(
             "). For trust scores, followers, paths between people, alerts, or your own Brainstorm account, use the Brainstorm MCP at ${config.brainstormUrl} (sign-in); " +
             "if it isn't connected, tell the person to add it."
 
-    /** Runs [block] holding one of the [McpConfig.concurrency] slots, or returns null when none frees within [slotWait]. */
-    internal suspend fun <T> inSlot(block: suspend () -> T): T? = slots.holding(slotWait, block)
+    /**
+     * Runs [block] holding one of [client]'s own slots, one of the [McpConfig.concurrency], and for an [export] one of
+     * the exports'; each waits up to [slotWait]. Every slot is held until the reads [block] left running end ([lingerOn]).
+     */
+    internal suspend fun <T> inSlot(
+        client: String?,
+        export: Boolean = false,
+        block: suspend () -> T,
+    ): Slotted<T> =
+        clients.of(client ?: UNNAMED_CLIENT).holding(slotWait, background) {
+            slots.holding(slotWait, background) {
+                if (!export) {
+                    Slotted.Ran(block())
+                } else {
+                    exportSlots.holding(slotWait, background) { Slotted.Ran(block()) }
+                        ?: Slotted.Busy("busy: this server runs at most ${config.exportConcurrency} exports at once; retry in $RETRY_SECONDS s.")
+                }
+            } ?: Slotted.Busy("busy: this server is running its limit of ${config.concurrency} calls and exports; retry in $RETRY_SECONDS s.")
+        } ?: Slotted.Busy("busy: this client already runs ${config.clientConcurrency} calls or exports here, the most one client may; retry when one has finished.")
 
-    /** Runs [block], a read of [q], holding a deep slot too when [q] is deep; null when none frees within [slotWait]. */
+    /** Runs [block], a read of [q], holding a deep slot too when [q] is deep. */
     internal suspend fun <T> inDeepSlot(
         q: AgentQuery,
         block: suspend () -> T,
-    ): T? = if (q.deep) deepSlots.holding(slotWait, block) else block()
-
-    private suspend fun <T> Semaphore.holding(
-        wait: Duration,
-        block: suspend () -> T,
-    ): T? {
-        // The flag, not the timeout's result: the timeout can land after acquire() returned, and the permit would leak.
-        var acquired = false
-        withTimeoutOrNull(wait) {
-            acquire()
-            acquired = true
-        }
-        if (!acquired) return null
-        try {
-            return block()
-        } finally {
-            release()
-        }
-    }
+    ): Slotted<T> = if (!q.deep) Slotted.Ran(block()) else deepSlots.holding(slotWait, background) { Slotted.Ran(block()) } ?: Slotted.Busy(deepBusy())
 
     /** What an agent reads when every deep slot is taken. */
     internal fun deepBusy(): String =
@@ -220,8 +249,10 @@ class EventsMcp internal constructor(
         val args = params["arguments"]
         tool.input.problem(name, args)?.let { return ToolResult.text(it, isError = true) }
         val given = JsonObject((args as? JsonObject).orEmpty().filterValues { it != JsonNull })
-        return inSlot { tool.run(given, ctx) }
-            ?: ToolResult.text("busy: this server is running its limit of ${config.concurrency} calls; retry in $RETRY_SECONDS s.", isError = true)
+        return when (val ran = inSlot(ctx.client) { tool.run(given, ctx) }) {
+            is Slotted.Ran -> ran.value
+            is Slotted.Busy -> ToolResult.text(ran.reason, isError = true)
+        }
     }
 
     companion object {
@@ -243,6 +274,12 @@ class EventsMcp internal constructor(
 
         /** An export streams up to `MAX_LIMIT` events to a reader that may be slow. */
         val EXPORT_DEADLINE: Duration = 300.seconds
+
+        /** Past any read that ends: a deep ranked page took 16-31 s on a real engine. */
+        val LINGER_MAX: Duration = 300.seconds
+
+        /** The key of clients whose address the transport did not give. */
+        private const val UNNAMED_CLIENT = ""
         private const val INVALID_REQUEST = -32600
         private const val METHOD_NOT_FOUND = -32601
 

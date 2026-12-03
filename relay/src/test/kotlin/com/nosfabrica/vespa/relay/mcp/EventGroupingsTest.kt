@@ -32,6 +32,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -104,9 +105,32 @@ class EventGroupingsTest {
     fun `author and hashtag groupings need kinds and at most a month`() {
         for (by in listOf(GroupBy.AUTHOR, GroupBy.HASHTAG)) {
             assertContains(refused(query("from:${NPub.create(alice)}", since = "2026-11-15"), by), "needs kinds")
-            assertContains(refused(query("", kinds = listOf(1), since = "2026-10-01", until = "2026-11-01"), by), "at most 31 days")
-            grouper.scope(query("", kinds = listOf(1), since = "2026-10-01", until = "2026-10-31"), by)
+            assertContains(refused(query("to:${NPub.create(alice)}", kinds = listOf(1), since = "2026-10-01", until = "2026-11-01"), by), "at most 31 days")
+            grouper.scope(query("to:${NPub.create(alice)}", kinds = listOf(1), since = "2026-10-01", until = "2026-10-31"), by)
         }
+    }
+
+    @Test
+    fun `a grouping names at most three kinds`() {
+        assertContains(refused(query("", kinds = listOf(1, 6, 7, 16), since = "2026-11-25"), GroupBy.DAY), "at most 3 kinds")
+        grouper.scope(query("", kinds = listOf(1, 6, 7), since = "2026-11-25"), GroupBy.KIND)
+    }
+
+    @Test
+    fun `an author grouping needs a hashtag or a to scope because every author in scope is a group`() {
+        assertContains(refused(query("", kinds = listOf(1), since = "2026-11-25"), GroupBy.AUTHOR), "#hashtag or a to:")
+        assertContains(refused(query("from:${NPub.create(alice)}", kinds = listOf(1), since = "2026-11-25"), GroupBy.AUTHOR), "#hashtag or a to:")
+        grouper.scope(query("#bitcoin", kinds = listOf(1), since = "2026-11-25"), GroupBy.AUTHOR)
+        grouper.scope(query("to:${NPub.create(alice)}", kinds = listOf(1), since = "2026-11-25"), GroupBy.AUTHOR)
+    }
+
+    @Test
+    fun `a hashtag grouping with no from or to takes one kind over a week`() {
+        assertContains(refused(query("", kinds = listOf(1), since = "2026-11-24"), GroupBy.HASHTAG), "one kind and at most 7 days")
+        assertContains(refused(query("", kinds = listOf(1, 1111), since = "2026-11-25"), GroupBy.HASHTAG), "one kind and at most 7 days")
+        assertContains(refused(query("#bitcoin", kinds = listOf(1), since = "2026-11-20"), GroupBy.HASHTAG), "one kind and at most 7 days")
+        grouper.scope(query("", kinds = listOf(1), since = "2026-11-25"), GroupBy.HASHTAG)
+        grouper.scope(query("from:${NPub.create(alice)}", kinds = listOf(1, 1111), since = "2026-11-02"), GroupBy.HASHTAG)
     }
 
     @Test
@@ -116,27 +140,40 @@ class EventGroupingsTest {
     }
 
     @Test
-    fun `authors are counted largest first and cut in relay code and never sorted by the engine`(): Unit =
+    fun `authors are counted largest first and the engine is asked for a bounded number of groups`(): Unit =
         runBlocking {
             val leaves = (1..150).map { i -> "%064x".format(i) to i.toLong() }.toTypedArray()
             val store = Recording { groups(*leaves) }
             val g = EventGroupings(store) { now }
-            val q = query("", kinds = listOf(1), since = "2026-11-15")
+            val q = query("#bitcoin", kinds = listOf(1), since = "2026-11-15")
             val grouped = g.group(g.scope(q, GroupBy.AUTHOR), GroupBy.AUTHOR)
             assertEquals(EventGroupings.MAX_GROUPS, grouped.shown.size)
             assertEquals(150, grouped.total)
+            assertFalse(grouped.totalAtLeast)
             assertEquals(NPub.create("%064x".format(150)), grouped.shown.first().key)
             assertEquals(150L, grouped.shown.first().count)
             val (pipeline, scope) = store.asked.single()
-            assertTrue("max(" !in pipeline && "order(" !in pipeline, "the author-sharded store refuses a group limit or an order outside each(): $pipeline")
+            assertContains(pipeline, "max(${EventGroupings.MAX_FETCHED})", message = "the engine's answer is bounded before it is parsed")
+            assertContains(pipeline, "order(-count())", message = "and keeps the largest")
             assertEquals(listOf(1), scope.kinds)
+        }
+
+    @Test
+    fun `a hashtag grouping groups only the t values of the tag index and says when it hit the cap`(): Unit =
+        runBlocking {
+            val leaves = (1..EventGroupings.MAX_FETCHED).map { i -> "t:tag$i" to i.toLong() }.toTypedArray()
+            val store = Recording { groups(*leaves) }
+            val g = EventGroupings(store) { now }
+            val grouped = g.group(g.scope(query("", kinds = listOf(1), since = "2026-11-25"), GroupBy.HASHTAG), GroupBy.HASHTAG)
+            assertContains(store.asked.single().first, """filter(regex("t:.*", tag_index))""")
+            assertTrue(grouped.totalAtLeast, "the engine stopped at the cap, so the total is a floor")
         }
 
     @Test
     fun `hashtags are the t pairs of the tag index merged across case`(): Unit =
         runBlocking {
             val g = EventGroupings(Recording { groups("t:Bitcoin" to 2, "t:bitcoin" to 3, "p:${"b".repeat(64)}" to 9, "t:nostr" to 4) }) { now }
-            val grouped = g.group(g.scope(query("", kinds = listOf(1), since = "2026-11-15"), GroupBy.HASHTAG), GroupBy.HASHTAG)
+            val grouped = g.group(g.scope(query("", kinds = listOf(1), since = "2026-11-25"), GroupBy.HASHTAG), GroupBy.HASHTAG)
             assertEquals(listOf("bitcoin" to 5L, "nostr" to 4L), grouped.shown.map { it.key to it.count })
         }
 

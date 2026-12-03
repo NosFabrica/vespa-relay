@@ -55,7 +55,7 @@ import kotlin.test.fail
  * corpus with the observer's 10040 and its rank service's cards; docs/instrumentation.md has the local setup.
  * `-DmcpLiveObserver=<hex>` names a ranking observer, `-DmcpLiveWord` a word the corpus is full of,
  * `-DmcpLiveKind` a kind it holds thousands of; `-DmcpLiveDeep=true` adds the 20,000-hit ranked reads, which
- * cost the engine seconds each; `-DmcpLiveVespa=<url>` checks that the run wrote no document. It only reads.
+ * cost the engine seconds each; `-DmcpLiveClientSlots` the server's `MCP_CLIENT_CONCURRENCY` (2); `-DmcpLiveVespa=<url>` checks that the run wrote no document. It only reads.
  */
 class McpLiveProbe {
     private val base = System.getProperty("mcpLiveUrl")?.trimEnd('/')
@@ -171,10 +171,24 @@ class McpLiveProbe {
                 .minusSeconds(25 * DAY)
                 .toString()
                 .take(10)
-        for (by in listOf("kind", "day", "author", "hashtag")) {
-            val g = answer("events_count", """{"query":"","kinds":[$kind],"group_by":"$by","since":"$month"}""")
+        val week =
+            Instant
+                .now()
+                .minusSeconds(6 * DAY)
+                .toString()
+                .take(10)
+        val queries =
+            mapOf(
+                "kind" to """{"query":"","kinds":[$kind],"group_by":"kind","since":"$month"}""",
+                "day" to """{"query":"","kinds":[$kind],"group_by":"day","since":"$month"}""",
+                "author" to """{"query":"#$word","kinds":[$kind],"group_by":"author","since":"$month"}""",
+                "hashtag" to """{"query":"","kinds":[$kind],"group_by":"hashtag","since":"$week"}""",
+            )
+        queries.forEach { (by, args) ->
+            val g = answer("events_count", args)
             check("group_by $by answers groups", g["groups"]!!.jsonArray.isNotEmpty())
             check("group_by $by says it is unranked", "unranked" in g["grouped_over"]!!.jsonPrimitive.content)
+            if (by == "hashtag") check("group_by hashtag counts hashtags only", g["groups"]!!.jsonArray.none { ':' in it.jsonObject["key"]!!.jsonPrimitive.content })
         }
         val refusals =
             mapOf(
@@ -185,19 +199,22 @@ class McpLiveProbe {
                 "author over 31 days" to """{"query":"","kinds":[$kind],"group_by":"author","since":"${Instant.now().minusSeconds(40 * DAY).toString().take(10)}"}""",
                 "an empty window" to """{"query":"","kinds":[$kind],"group_by":"day","since":"$today","until":"$month"}""",
                 "no such grouping" to """{"query":"","kinds":[$kind],"group_by":"month","since":"$month"}""",
+                "four kinds" to """{"query":"","kinds":[1,6,7,16],"group_by":"kind","since":"$month"}""",
+                "authors with no tag scope" to """{"query":"","kinds":[$kind],"group_by":"author","since":"$week"}""",
+                "hashtags over a month unscoped" to """{"query":"","kinds":[$kind],"group_by":"hashtag","since":"$month"}""",
             )
         refusals.forEach { (what, args) -> check("group_by refuses $what", tool("events_count", args).second?.isError() == true) }
     }
 
-    /** Every slot held by an export read slowly, then one call and one export more. */
+    /** This client's every slot held by an export read slowly, then one call and one export more. */
     private fun concurrency() {
-        val slots = (System.getProperty("mcpLiveConcurrency") ?: "8").toInt()
+        val slots = (System.getProperty("mcpLiveClientSlots") ?: "2").toInt()
         val url = "$base/mcp/export?q=&kinds=$kind&limit=$EXPORT_LIMIT&observer=$observer"
         val held = (1..slots).map { http.send(HttpRequest.newBuilder(URI(url)).build(), HttpResponse.BodyHandlers.ofInputStream()).body() }
         try {
             held.forEach { it.read(ByteArray(1024)) }
             val busy = tool("events_search", """{"query":"$word","limit":1}""").second
-            check("one call past the slots is told busy", busy?.isError() == true && "busy" in busy.text()) { busy?.text().orEmpty() }
+            check("one call past this client's slots is told busy", busy?.isError() == true && "busy" in busy.text()) { busy?.text().orEmpty() }
             val refused = get(url)
             check("one export past the slots is a 503 with Retry-After", refused.statusCode() == 503 && refused.headers().firstValue("Retry-After").isPresent)
         } finally {

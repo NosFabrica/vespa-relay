@@ -57,6 +57,17 @@ internal object StatsYql {
     /** One leaf group per [field] value, each carrying its document count. */
     fun countsBy(field: String) = "all(group($field) each(output(count())))"
 
+    /**
+     * The [max] largest groups of [field] by document count, and only values [matching] the regex when given: the engine
+     * keeps no more than [max], so the answer is bounded before it is sent. A group limit outside `each()` is refused on
+     * an author-sharded store, so only a reader that must bound its groups uses this.
+     */
+    fun largestBy(
+        field: String,
+        max: Int,
+        matching: String? = null,
+    ) = "all(group($field)" + (matching?.let { " filter(regex(\"$it\", $field))" } ?: "") + " max($max) order(-count()) each(output(count())))"
+
     /** Oldest and newest `created_at` per [field] value. */
     fun spanBy(field: String) = "all(group($field) each(output(min(created_at), max(created_at))))"
 

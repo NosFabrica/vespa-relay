@@ -415,16 +415,24 @@ fun mcpFromEnv(
     relayHttpUrl: String,
 ): McpConfig? {
     if (env.strictFlag("MCP_ENABLED") != true) return null
+    // The pulse page's slow-read ring quotes each slow query, and here those are what agents searched for.
+    check(env["PULSE_SLOW_READ_MS"].isNullOrBlank()) { "PULSE_SLOW_READ_MS quotes slow queries on the pulse page, which on an MCP server are what agents searched for; unset it where MCP_ENABLED is on." }
     val concurrency = env.strictInt("MCP_CONCURRENCY", 1..Int.MAX_VALUE) ?: McpConfig.DEFAULT_CONCURRENCY
     return McpConfig(
         defaultObserver = observerKeyFromEnv(env, "MCP_DEFAULT_OBSERVER"),
         concurrency = concurrency,
         // Above the calls' own bound it could never bind, so it is refused rather than left inert.
         deepConcurrency = env.strictInt("MCP_DEEP_CONCURRENCY", 1..concurrency) ?: minOf(McpConfig.DEFAULT_DEEP_CONCURRENCY, concurrency),
+        clientConcurrency = env.strictInt("MCP_CLIENT_CONCURRENCY", 1..concurrency) ?: minOf(McpConfig.DEFAULT_CLIENT_CONCURRENCY, concurrency),
+        exportConcurrency = env.strictInt("MCP_EXPORT_CONCURRENCY", 1..concurrency) ?: minOf(McpConfig.DEFAULT_EXPORT_CONCURRENCY, concurrency),
+        trustedProxyHops = env.strictInt("MCP_TRUSTED_PROXY_HOPS", 0..MAX_PROXY_HOPS) ?: 0,
         brainstormUrl = httpUrlFromEnv(env, "MCP_BRAINSTORM_URL") ?: McpConfig.DEFAULT_BRAINSTORM_URL,
         publicUrl = httpUrlFromEnv(env, "MCP_PUBLIC_URL") ?: (relayHttpUrl.trimEnd('/') + "/mcp"),
     )
 }
+
+/** More proxies than any deployment stacks in front of a relay. */
+private const val MAX_PROXY_HOPS = 8
 
 /** An observer key: 64 hex, as the store's `observer:` token takes it, or an npub; anything else stops the boot. */
 private fun observerKeyFromEnv(
