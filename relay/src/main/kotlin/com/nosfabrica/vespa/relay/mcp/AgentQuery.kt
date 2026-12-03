@@ -82,6 +82,9 @@ internal class AgentQuery(
     /** What the compilation changed and the agent should hear about: a clamped limit. */
     val notes: List<String>,
 ) {
+    /** A ranked read past the rerank window: the store asks the engine for the whole page in one request. */
+    val deep: Boolean get() = ranked && limit > RERANK_WINDOW
+
     /** The filters as a COUNT takes them: no `limit`, so each is counted whole. */
     val countFilters: List<JsonObject> get() = filters.map { JsonObject(it - "limit") }
 
@@ -98,6 +101,9 @@ internal class AgentQuery(
     companion object {
         /** Long past any search a person types; the REQ frame it becomes stays far under the engine's message cap. */
         const val MAX_QUERY_CHARS = 2_000
+
+        /** The second phase's window in the store's rank profiles, per content node. */
+        const val RERANK_WINDOW = 1_000
 
         /**
          * Compiles [query]. The lens is the query's `observer:` (hex or npub), else [pathObserver], else

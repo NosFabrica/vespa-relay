@@ -34,7 +34,12 @@ import com.vitorpamplona.quartz.nip01Core.store.RawEvent
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
-import java.io.IOException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.net.Socket
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -45,7 +50,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
@@ -76,10 +81,13 @@ class McpOnRelayPortTest {
         relay.close()
     }
 
-    private fun serving(block: (base: String) -> Unit) {
+    private fun serving(
+        concurrency: Int = McpConfig.DEFAULT_CONCURRENCY,
+        block: (base: String) -> Unit,
+    ) {
         val mcp =
             EventsMcp(
-                config = McpConfig(defaultObserver = null, publicUrl = "https://search.example/mcp"),
+                config = McpConfig(defaultObserver = null, concurrency = concurrency, publicUrl = "https://search.example/mcp"),
                 relay = relay,
                 defaultLimit = 500,
                 maxLimit = 5_000,
@@ -169,12 +177,52 @@ class McpOnRelayPortTest {
     }
 
     @Test
-    fun `an export that stops before its end is cut off and never ended as if whole`() {
+    fun `an export that stops before its end says so on its last line and ends cleanly`() {
         publish(*(1..5).map { note(it, kind = TRICKLE_KIND) }.toTypedArray())
         serving { base ->
-            val request = HttpRequest.newBuilder(URI("$base/mcp/export?q=include%3Aspam&kinds=$TRICKLE_KIND")).build()
-            val failure = assertFailsWith<IOException> { client.send(request, HttpResponse.BodyHandlers.ofString()) }
-            assertTrue(failure.message != null || failure.cause != null, "the transfer fails rather than ends: $failure")
+            for (gzip in listOf(false, true)) {
+                val request = HttpRequest.newBuilder(URI("$base/mcp/export?q=include%3Aspam&kinds=$TRICKLE_KIND"))
+                if (gzip) request.header("Accept-Encoding", "gzip")
+                val response = client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray())
+                assertEquals(200, response.statusCode())
+                val body = if (gzip) GZIPInputStream(response.body().inputStream()).readBytes() else response.body()
+                val lines = body.decodeToString().lines().filter { it.isNotEmpty() }
+                assertEquals(6, lines.size, "five events and the trailer: $lines")
+                assertTrue(lines.dropLast(1).all { Event.fromJsonOrNull(it) != null }, "every line before the last is an event")
+                val trailer = Json.parseToJsonElement(lines.last()).jsonObject
+                assertEquals(true, trailer["truncated"]?.jsonPrimitive?.boolean)
+                assertEquals(5, trailer["returned"]?.jsonPrimitive?.int)
+                assertContains(trailer["reason"]!!.jsonPrimitive.content, "deadline")
+                assertNull(trailer["id"], "the trailer can never be read as an event")
+            }
+        }
+    }
+
+    @Test
+    fun `an export whose reader stops reading is dropped by the engine's write timeout and frees its slot`() {
+        val wide = "x".repeat(2_000)
+        publish(*(1..4_000).map { alice.sign<Event>(1_764_000_000L + it, 1, emptyArray(), "$it $wide") }.toTypedArray())
+        serving(concurrency = 1) { base ->
+            val port = URI(base).port
+            Socket("127.0.0.1", port).use { stalled ->
+                stalled.receiveBufferSize = 4_096
+                stalled.getOutputStream().write("GET /mcp/export?q=include%3Aspam&limit=5000 HTTP/1.1\r\nHost: x\r\n\r\n".encodeToByteArray())
+                stalled.getOutputStream().flush()
+                Thread.sleep(500)
+                val ping = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"events_search","arguments":{"query":"include:spam","limit":1}}}"""
+
+                fun call() =
+                    client
+                        .send(
+                            HttpRequest.newBuilder(URI("$base/mcp")).POST(HttpRequest.BodyPublishers.ofString(ping)).build(),
+                            HttpResponse.BodyHandlers.ofString(),
+                        ).body()
+                assertContains(call(), "busy", message = "the stalled export holds the one slot")
+                val deadline = System.currentTimeMillis() + 15_000
+                while ("busy" in call()) {
+                    if (System.currentTimeMillis() > deadline) fail("a reader that stopped reading kept its slot")
+                }
+            }
         }
     }
 

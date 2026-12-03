@@ -39,7 +39,14 @@ class McpSettingsTest {
         assertEquals("https://search.example/mcp", on.publicUrl)
         assertEquals("https://mcp.brainstorm.world", on.brainstormUrl)
         assertEquals(8, on.concurrency)
+        assertEquals(2, on.deepConcurrency)
         assertNull(on.defaultObserver)
+    }
+
+    @Test
+    fun `the deep reads' bound defaults within the calls' bound`() {
+        assertEquals(1, mcpFromEnv(mapOf("MCP_ENABLED" to "true", "MCP_CONCURRENCY" to "1"), "https://s.example")?.deepConcurrency)
+        assertEquals(4, mcpFromEnv(mapOf("MCP_ENABLED" to "true", "MCP_DEEP_CONCURRENCY" to "4"), "https://s.example")?.deepConcurrency)
     }
 
     @Test
@@ -57,6 +64,8 @@ class McpSettingsTest {
                 mapOf("MCP_ENABLED" to "maybe"),
                 mapOf("MCP_ENABLED" to "true", "MCP_CONCURRENCY" to "0"),
                 mapOf("MCP_ENABLED" to "true", "MCP_CONCURRENCY" to "eight"),
+                mapOf("MCP_ENABLED" to "true", "MCP_DEEP_CONCURRENCY" to "0"),
+                mapOf("MCP_ENABLED" to "true", "MCP_CONCURRENCY" to "4", "MCP_DEEP_CONCURRENCY" to "5"),
                 mapOf("MCP_ENABLED" to "true", "MCP_DEFAULT_OBSERVER" to hex.dropLast(1)),
                 mapOf("MCP_ENABLED" to "true", "MCP_PUBLIC_URL" to "search.example/mcp"),
                 mapOf("MCP_ENABLED" to "true", "MCP_BRAINSTORM_URL" to "https://mcp.example/?x=1"),

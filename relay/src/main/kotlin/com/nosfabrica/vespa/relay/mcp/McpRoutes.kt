@@ -36,7 +36,6 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -123,7 +122,7 @@ private suspend fun ApplicationCall.respondJson(
 /**
  * `GET /mcp/export`: a search's every event as NDJSON, one signed event per line, streamed with gzip when
  * accepted. Stateless, so it runs the search again under a call's own limits; an answer cut short after
- * its first line ends without the chunked terminator, so a reader cannot take it for a whole one.
+ * its first line ends with a [truncation] line, which a whole one never carries.
  */
 private suspend fun ApplicationCall.export(mcp: EventsMcp) {
     val q =
@@ -134,11 +133,21 @@ private suspend fun ApplicationCall.export(mcp: EventsMcp) {
         } catch (_: AgentQuery.Empty) {
             return respondEmptyExport()
         }
-    mcp.inSlot { streamExport(mcp, q) } ?: run {
+    val outcome =
+        mcp.inSlot {
+            mcp.inDeepSlot(q) {
+                streamExport(mcp, q)
+                EXPORTED
+            } ?: mcp.deepBusy()
+        } ?: "busy: this server is running its limit of ${mcp.config.concurrency} calls and exports; retry in ${EventsMcp.RETRY_SECONDS} s."
+    if (outcome != EXPORTED) {
         response.header(HttpHeaders.RetryAfter, EventsMcp.RETRY_SECONDS.toString())
-        respondPlain(HttpStatusCode.ServiceUnavailable, "busy: this server is running its limit of ${mcp.config.concurrency} calls and exports; retry in ${EventsMcp.RETRY_SECONDS} s.")
+        respondPlain(HttpStatusCode.ServiceUnavailable, outcome)
     }
 }
+
+/** What [export]'s slots answer when the export ran; anything else is the refusal its 503 carries. */
+private const val EXPORTED = ""
 
 /** The query an export link carries, compiled as the call that made the link compiled it. */
 private fun exportQuery(
@@ -189,9 +198,11 @@ private suspend fun ApplicationCall.streamExport(
     exportHeaders()
     streaming { sink ->
         try {
+            var written = 0
             var next: String = first
             while (true) {
                 sink.line(next)
+                written++
                 next = lines.tryReceive().getOrNull() ?: run {
                     sink.flush()
                     lines.receiveCatching().getOrNull()
@@ -199,8 +210,8 @@ private suspend fun ApplicationCall.streamExport(
             }
             val end = read.await()
             if (end != ReadEnd.Answered) {
-                mcp.log("mcp: an export ended early (${end::class.simpleName}); its connection is closed unfinished")
-                throw CancellationException("the export ended early")
+                mcp.log("mcp: an export ended early (${end::class.simpleName}) after $written event(s)")
+                sink.line(truncation(end, written, mcp))
             }
             sink.finish()
         } finally {
@@ -208,6 +219,26 @@ private suspend fun ApplicationCall.streamExport(
         }
     }
 }
+
+/** The last line of an export cut short: no `id`, so it cannot be read as an event, and what stopped it. */
+internal fun truncation(
+    end: ReadEnd,
+    returned: Int,
+    mcp: EventsMcp,
+): String =
+    buildJsonObject {
+        put("truncated", true)
+        put(
+            "reason",
+            when (end) {
+                is ReadEnd.Closed -> end.reason
+                ReadEnd.Deadline -> "deadline: the export did not finish within ${mcp.exportDeadline.inWholeSeconds} s; narrow the query or lower limit"
+                ReadEnd.Cut -> "cut: the relay sent faster than the export could buffer; lower limit"
+                ReadEnd.Answered -> "answered"
+            },
+        )
+        put("returned", returned)
+    }.toString()
 
 private suspend fun ApplicationCall.respondEmptyExport() {
     exportHeaders()

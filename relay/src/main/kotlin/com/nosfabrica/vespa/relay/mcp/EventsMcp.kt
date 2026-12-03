@@ -42,6 +42,8 @@ class McpConfig(
     val defaultObserver: String? = null,
     /** Tool calls and exports running at once; one past it waits briefly for a slot, then is refused as busy. */
     val concurrency: Int = DEFAULT_CONCURRENCY,
+    /** Of those, the deep ranked reads (see [AgentQuery.deep]) running at once: each is one engine request the size of its page. */
+    val deepConcurrency: Int = minOf(DEFAULT_DEEP_CONCURRENCY, concurrency),
     /** The Brainstorm MCP, which the instructions send trust and account questions to. */
     val brainstormUrl: String = DEFAULT_BRAINSTORM_URL,
     /** This server's own public MCP URL; export links are built under it. */
@@ -49,6 +51,7 @@ class McpConfig(
 ) {
     companion object {
         const val DEFAULT_CONCURRENCY = 8
+        const val DEFAULT_DEEP_CONCURRENCY = 2
         const val DEFAULT_BRAINSTORM_URL = "https://mcp.brainstorm.world"
     }
 }
@@ -131,6 +134,7 @@ class EventsMcp internal constructor(
     internal val reads = SessionReads(relay)
     internal val groupings = groupings?.let { EventGroupings(it) }
     internal val slots = Semaphore(config.concurrency)
+    private val deepSlots = Semaphore(config.deepConcurrency)
     internal val tools: List<McpTool> = eventsTools(this)
 
     internal val instructions: String =
@@ -140,20 +144,36 @@ class EventsMcp internal constructor(
             "if it isn't connected, tell the person to add it."
 
     /** Runs [block] holding one of the [McpConfig.concurrency] slots, or returns null when none frees within [slotWait]. */
-    internal suspend fun <T> inSlot(block: suspend () -> T): T? {
+    internal suspend fun <T> inSlot(block: suspend () -> T): T? = slots.holding(slotWait, block)
+
+    /** Runs [block], a read of [q], holding a deep slot too when [q] is deep; null when none frees within [slotWait]. */
+    internal suspend fun <T> inDeepSlot(
+        q: AgentQuery,
+        block: suspend () -> T,
+    ): T? = if (q.deep) deepSlots.holding(slotWait, block) else block()
+
+    private suspend fun <T> Semaphore.holding(
+        wait: Duration,
+        block: suspend () -> T,
+    ): T? {
         // The flag, not the timeout's result: the timeout can land after acquire() returned, and the permit would leak.
         var acquired = false
-        withTimeoutOrNull(slotWait) {
-            slots.acquire()
+        withTimeoutOrNull(wait) {
+            acquire()
             acquired = true
         }
         if (!acquired) return null
         try {
             return block()
         } finally {
-            slots.release()
+            release()
         }
     }
+
+    /** What an agent reads when every deep slot is taken. */
+    internal fun deepBusy(): String =
+        "busy: this server runs at most ${config.deepConcurrency} ranked reads deeper than ${AgentQuery.RERANK_WINDOW} at once; " +
+            "retry in $RETRY_SECONDS s, or ask for limit ${AgentQuery.RERANK_WINDOW} or less."
 
     /** One JSON-RPC message: its answer, or null for a notification, which the route answers 202. */
     internal suspend fun handle(
@@ -218,12 +238,11 @@ class EventsMcp internal constructor(
         /** Queue a burst briefly, as ORE does, well inside an agent's patience. */
         val SLOT_WAIT: Duration = 2.seconds
 
-        /** A call's read, first frame to EOSE; the NIP-FE deadline's default. */
-        val CALL_DEADLINE: Duration = 30.seconds
+        /** A call's read, first frame to EOSE: a ranked page arrives whole, so this covers its engine time, inside a client's 60 s. */
+        val CALL_DEADLINE: Duration = 55.seconds
 
         /** An export streams up to `MAX_LIMIT` events to a reader that may be slow. */
         val EXPORT_DEADLINE: Duration = 300.seconds
-
         private const val INVALID_REQUEST = -32600
         private const val METHOD_NOT_FOUND = -32601
 

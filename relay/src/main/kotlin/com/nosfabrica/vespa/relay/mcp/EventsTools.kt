@@ -88,10 +88,13 @@ private fun searchDescription(mcp: EventsMcp): String =
         "else the npub in this server's URL (/mcp/<npub>)" + (if (mcp.config.defaultObserver != null) ", else Brainstorm's default view" else "") +
         "; include:spam with no observer reads the corpus unranked. The query's prefixes become relay filters, so from:<npub> lora finds that person's notes " +
         "mentioning lora. Each result gives the event id and its nevent/naddr, kind, author (npub) and author_name, created_at (UTC), an excerpt, an addressable " +
-        "event's address (kind:pubkey:d), d, title, hashtags, and counts of the people, events and addresses it references. Words are ranked by relevance; " +
-        "only the top 1,000 or so per index node get the full re-rank, so a deep page past that keeps the engine's first-phase order. A search can also " +
+        "event's address (kind:pubkey:d), d, title, hashtags, and counts of the people, events and addresses it references. Words are ranked by relevance, " +
+        "precisely to the first ${AgentQuery.RERANK_WINDOW} or so (the answer's precise_rank_depth) and more coarsely past that; a ranked search with a limit " +
+        "over ${AgentQuery.RERANK_WINDOW} is a heavy read, of which the server runs ${mcp.config.deepConcurrency} at once. A search without words (from:, #tag, kind:) " +
+        "is newest first and streams, so it is the cheap way to read thousands. A search can also " +
         "return the records its hits point at (a list's members, a label's subjects), so returned can exceed limit. When the answer is too large to show " +
-        "whole, it shows the first results, a summary (counts by kind, top authors, time span) and an export link that streams every event as NDJSON. " +
+        "whole, it shows the first results, a summary (counts by kind, top authors, time span) and an export link that streams every event as NDJSON; an export cut short ends with a line " +
+        "{\"truncated\":true,\"reason\":…,\"returned\":n}, which a complete one never has. " +
         "It reads only: nothing is published or signed."
 
 private fun countDescription(): String =
@@ -109,9 +112,6 @@ private const val ROWS_CONSIDERED = 500
 
 /** Authors whose names one extra kind-0 read looks up: those of the first rows, and the summary's top authors. */
 private const val NAMED_ROWS = 100
-
-/** The second phase's window in the store's rank profiles, per content node. */
-private const val RERANK_WINDOW = 1_000
 
 /** Frames a read may hold beyond its hits and expansions: its notices and its end. */
 private const val ROOM_SLACK = 64
@@ -135,12 +135,14 @@ private suspend fun EventsMcp.search(
     val ids = HashSet<String>()
     val notices = mutableListOf<String>()
     val end =
-        reads.req(q.filters, room(q), callDeadline, onNotice = { notices += it }) { json ->
-            val event = Event.fromJsonOrNull(json) ?: return@req
-            if (!ids.add(event.id)) return@req
-            events += Seen(event)
-            if (head.size < ROWS_CONSIDERED) head += event to json
-        }
+        inDeepSlot(q) {
+            reads.req(q.filters, room(q), callDeadline, onNotice = { notices += it }) { json ->
+                val event = Event.fromJsonOrNull(json) ?: return@req
+                if (!ids.add(event.id)) return@req
+                events += Seen(event)
+                if (head.size < ROWS_CONSIDERED) head += event to json
+            }
+        } ?: return ToolResult.text(deepBusy(), isError = true)
     if (events.isEmpty() && end != ReadEnd.Answered) return ToolResult.text(refusal(end), isError = true)
     val names = authorNames(head.map { it.first }, events)
     val rows = head.map { (event, json) -> EventRows.row(event, json, names, full) }
@@ -154,13 +156,14 @@ private suspend fun EventsMcp.search(
             put("ranked_through", q.lens.describe())
             put("returned", events.size)
             put("complete", end == ReadEnd.Answered)
+            if (q.deep) put("precise_rank_depth", AgentQuery.RERANK_WINDOW)
             put("results", JsonArray(rows.take(shown)))
             if (shown < events.size) {
                 put("shown", shown)
                 put("summary", summary)
                 putJsonObject("export") {
                     put("url", export)
-                    put("note", "All ${events.size} events as NDJSON, one signed event per line. It runs the search again, so a newer event can appear.")
+                    put("note", "All ${events.size} events as NDJSON, one signed event per line. It runs the search again, so a newer event can appear; if it is cut short, its last line is {\"truncated\":true,…} instead of an event.")
                 }
             }
             if (notes.isNotEmpty()) putJsonArray("notes") { notes.forEach { add(JsonPrimitive(it)) } }
@@ -318,6 +321,11 @@ private suspend fun EventsMcp.authorNames(
 
 private val NAMES_DEADLINE = 10.seconds
 
+/** Remove when the pinned vespa-eventstore reranks a page deeper than its profile's window (docs/decisions/mcp.md). */
+private val DEEP_RANK_NOTE =
+    "Ranked by relevance, precisely to about ${AgentQuery.RERANK_WINDOW} results per index node (precise_rank_depth): past that the store keeps " +
+        "the engine's coarser first-phase order, so result ${AgentQuery.RERANK_WINDOW * 5} is not exactly the next best after result ${AgentQuery.RERANK_WINDOW * 5 - 1}."
+
 private fun EventsMcp.searchNotes(
     q: AgentQuery,
     returned: Int,
@@ -333,9 +341,7 @@ private fun EventsMcp.searchNotes(
             ReadEnd.Cut -> add("The read was cut short; these are the events sent before it stopped.")
         }
         addAll(notices)
-        if (q.ranked && q.limit > RERANK_WINDOW) {
-            add("Ranked by relevance: the top $RERANK_WINDOW or so per index node get the full re-rank; results below that keep the engine's first-phase order.")
-        }
+        if (q.deep) add(DEEP_RANK_NOTE)
         if (returned > q.limit) add("A search also returns the records its hits point at (a list's members, a label's subjects), so more than limit came back.")
         if (end == ReadEnd.Answered && returned >= q.limit) {
             add("The relay sent as many as limit (${q.limit}), so there may be more: narrow the query, or raise limit (at most $maxLimit).")

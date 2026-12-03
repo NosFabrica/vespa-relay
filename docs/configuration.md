@@ -453,6 +453,7 @@ nothing it does writes. The server names itself `brainstorm-events`.
 | `MCP_ENABLED` | mount the three routes. `true`/`1`/`yes`/`on` turns them on; anything else that is not a switch stops the boot | off |
 | `MCP_DEFAULT_OBSERVER` | whose web of trust ranks a query that names no `observer:` on a URL that names no npub: a 64-character hex pubkey (as the store's `observer:` token takes it) or an npub; anything else stops the boot. Unset, such a query is a tool error that tells the agent how to name one | unset |
 | `MCP_CONCURRENCY` | tool calls and exports running at once, `1` or more. The next waits up to 2 s for a slot, then a call answers a tool error (`busy … retry in 5 s`) and an export a `503` with `Retry-After: 5`. It is the whole bound: there is no per-client cap. Each call is also one session on the relay, so `REPLAY_CONCURRENCY` and the per-connection search gate apply to it as to a socket | `8` |
+| `MCP_DEEP_CONCURRENCY` | of those, the ranked reads (words, or a `sort:`) with a `limit` above 1,000, the profiles' rerank window, running at once, calls and exports together; at most `MCP_CONCURRENCY`, anything above it stops the boot. The store asks Vespa for such a page in one request: a 20,000-hit page of long-form articles cost a content node about 15 s of CPU and, four at once, OOM-killed a 6 GB single-node Vespa (docs/decisions/mcp.md). The next waits up to 2 s, then is refused like a busy call, saying to retry or to ask for 1,000 or fewer. Reads without words stream in small pages and are not bounded by it | `2` (or `MCP_CONCURRENCY` if lower) |
 | `MCP_BRAINSTORM_URL` | the Brainstorm MCP, which the server's instructions send trust scores, follows, paths, alerts and account questions to | `https://mcp.brainstorm.world` |
 | `MCP_PUBLIC_URL` | this server's own public MCP URL, which export links are built under (`<MCP_PUBLIC_URL>/export?…`). An `http(s)` url with a host and no query | `RELAY_HTTP_URL` (or the http form of `RELAY_URL`) plus `/mcp` |
 
@@ -462,7 +463,7 @@ sends the frame a client would (`REQ` or `COUNT`), so the engine's limits
 ([Reads before AUTH](#reads-before-auth)), the replay gate and the partial
 notice apply exactly as on the websocket. A call's `limit` follows
 `DEFAULT_LIMIT` and `MAX_LIMIT`; one above `MAX_LIMIT` is cut to it and the
-answer says so. A read has 30 s, an export 300 s.
+answer says so. A read has 55 s (a ranked page arrives whole, so this covers its engine time, inside the 60 s an MCP client commonly waits), an export 300 s.
 
 **Whose trust ranks it.** An `observer:` in the query (hex or npub; the npub is
 converted, since the store reads hex only) wins; else the npub in the URL
@@ -492,8 +493,10 @@ that accepts it. It runs the search again under the same limits and the same
 slots, so it needs no key and holds no state. A refusal before the first line is
 an HTTP status with the reason as text (`400` for a query the agent can fix);
 an export that stops after its first line (a deadline, a relay that ends the
-read) closes the connection without the chunked terminator, so no client can
-take a cut answer for a whole one (`curl` reports a transfer error).
+read) ends with one more line, `{"truncated":true,"reason":"…","returned":n}`,
+and then a clean end of stream; it has no `id`, so it cannot be read as an
+event, and a complete export never carries it. A reader that stops reading is
+dropped by the server's write timeout (Ktor's 10 s), which frees its slot.
 
 ## A read-only relay
 
@@ -961,6 +964,7 @@ anything outside the range. "Any" is a whole number of any size; a switch is
 | `AUTO_DEPLOY` | relay | a switch |
 | `MCP_ENABLED` / `RELAY_READ_ONLY` | relay | a switch |
 | `MCP_CONCURRENCY` | relay | `1` or more |
+| `MCP_DEEP_CONCURRENCY` | relay | `1` to `MCP_CONCURRENCY` |
 | `MCP_DEFAULT_OBSERVER` | relay | a 64-character hex pubkey or an npub, or unset |
 | `MCP_PUBLIC_URL` / `MCP_BRAINSTORM_URL` | relay | an `http`/`https` url with a host and no query, or unset |
 | `AUTO_DEPLOY` / `TRUST_RECONCILE_ON_START` / `REINDEX_FTS_ON_START` / `STATS_INTERVAL_SECONDS` / `EXPIRATION_SWEEP_SECONDS` / `SWEEP_ORPHAN_SCORES_ON_START` / `VERIFY_TRUST_ON_START` | relay, with `RELAY_READ_ONLY=true` | off, `0` or unset (see [A read-only relay](#a-read-only-relay)) |

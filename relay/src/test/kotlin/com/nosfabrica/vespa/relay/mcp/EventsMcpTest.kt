@@ -120,10 +120,11 @@ class EventsMcpTest {
         relay: NostrRelayServer = relay(),
         defaultObserver: String? = house,
         concurrency: Int = 4,
+        deepConcurrency: Int = 2,
         groupings: StatsQueries? = null,
         maxLimit: Int = 5_000,
     ) = EventsMcp(
-        config = McpConfig(defaultObserver = defaultObserver, concurrency = concurrency, publicUrl = "https://search.example/mcp"),
+        config = McpConfig(defaultObserver = defaultObserver, concurrency = concurrency, deepConcurrency = deepConcurrency, publicUrl = "https://search.example/mcp"),
         relay = relay,
         defaultLimit = 50,
         maxLimit = maxLimit,
@@ -410,6 +411,40 @@ class EventsMcpTest {
                 assertTrue(timedOut.isError(), "a read that never answers ends at the call's deadline")
                 assertContains(timedOut.text(), "did not answer")
             }
+        }
+
+    @Test
+    fun `ranked reads deeper than the rerank window share their own few slots and shallow reads pass them`(): Unit =
+        testApplication {
+            serving(mcp(concurrency = 4, deepConcurrency = 1))
+            coroutineScope {
+                val deep = async { client.call("events_search", """{"query":"lora include:spam kind:$STALLED_KIND","limit":2000}""") }
+                delay(300)
+                val refused = client.call("events_search", """{"query":"lora include:spam","limit":1001}""")
+                assertTrue(refused.isError())
+                assertContains(refused.text(), "busy")
+                assertContains(refused.text(), "limit 1000 or less")
+                val export = client.get("/mcp/export?q=lora+include%3Aspam&limit=5000")
+                assertEquals(HttpStatusCode.ServiceUnavailable, export.status)
+                assertContains(export.bodyAsText(), "1000 or less")
+                assertFalse(client.call("events_search", """{"query":"lora include:spam","limit":1000}""").isError(), "a ranked read inside the window")
+                assertFalse(client.call("events_search", """{"query":"include:spam","limit":5000}""").isError(), "a read without words, however deep")
+                assertTrue(deep.await().isError(), "the stalled read ends at its deadline")
+            }
+            assertFalse(client.call("events_search", """{"query":"lora include:spam","limit":2000}""").isError(), "the slot is free again")
+        }
+
+    @Test
+    fun `a deep ranked answer states how deep its order is precise`(): Unit =
+        testApplication {
+            val relay = relay()
+            publish(relay, note(alice, "lora mesh"))
+            serving(mcp(relay))
+            val deep = client.call("events_search", """{"query":"lora include:spam","limit":2000}""").answer()
+            assertEquals(1000, deep["precise_rank_depth"]?.jsonPrimitive?.int)
+            assertTrue(deep["notes"]!!.jsonArray.any { "precise_rank_depth" in it.jsonPrimitive.content })
+            assertNull(client.call("events_search", """{"query":"lora include:spam","limit":1000}""").answer()["precise_rank_depth"])
+            assertNull(client.call("events_search", """{"query":"include:spam","limit":2000}""").answer()["precise_rank_depth"], "newest first is exact")
         }
 
     @Test

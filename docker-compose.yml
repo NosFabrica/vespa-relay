@@ -197,6 +197,7 @@ services:
       MCP_ENABLED: ${MCP_ENABLED:-}
       MCP_DEFAULT_OBSERVER: ${MCP_DEFAULT_OBSERVER:-}
       MCP_CONCURRENCY: ${MCP_CONCURRENCY:-}
+      MCP_DEEP_CONCURRENCY: ${MCP_DEEP_CONCURRENCY:-}
       MCP_BRAINSTORM_URL: ${MCP_BRAINSTORM_URL:-}
       MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
       # A relay that only reads a store another relay writes; off by default.

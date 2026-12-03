@@ -415,9 +415,12 @@ fun mcpFromEnv(
     relayHttpUrl: String,
 ): McpConfig? {
     if (env.strictFlag("MCP_ENABLED") != true) return null
+    val concurrency = env.strictInt("MCP_CONCURRENCY", 1..Int.MAX_VALUE) ?: McpConfig.DEFAULT_CONCURRENCY
     return McpConfig(
         defaultObserver = observerKeyFromEnv(env, "MCP_DEFAULT_OBSERVER"),
-        concurrency = env.strictInt("MCP_CONCURRENCY", 1..Int.MAX_VALUE) ?: McpConfig.DEFAULT_CONCURRENCY,
+        concurrency = concurrency,
+        // Above the calls' own bound it could never bind, so it is refused rather than left inert.
+        deepConcurrency = env.strictInt("MCP_DEEP_CONCURRENCY", 1..concurrency) ?: minOf(McpConfig.DEFAULT_DEEP_CONCURRENCY, concurrency),
         brainstormUrl = httpUrlFromEnv(env, "MCP_BRAINSTORM_URL") ?: McpConfig.DEFAULT_BRAINSTORM_URL,
         publicUrl = httpUrlFromEnv(env, "MCP_PUBLIC_URL") ?: (relayHttpUrl.trimEnd('/') + "/mcp"),
     )

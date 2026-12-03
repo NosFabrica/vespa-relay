@@ -348,9 +348,16 @@ when asked), up to the relay's `MAX_LIMIT`:
 curl -sS --compressed 'https://search.brainstorm.world/mcp/export?q=%23permaculture&kinds=1&limit=5000' > events.ndjson
 ```
 
-Honest limits: a search with words is ranked by relevance, and only about the
-top 1,000 per index node get the full re-rank, so a very deep page keeps the
-engine's first-phase order; a search can return the records its hits point at
+An export cut short (its deadline, or the relay ending the read) ends with one
+line that is not an event, `{"truncated":true,"reason":"…","returned":n}`; a
+complete one ends with the last event.
+
+Honest limits: a search with words is ranked by relevance, precisely to about
+the first 1,000 per index node (`precise_rank_depth` in the answer) and by the
+engine's coarser first phase past that; such a search with a `limit` above
+1,000 is a heavy read for the engine, so a server runs only a few at once
+(`MCP_DEEP_CONCURRENCY`) and answers "busy" past them, while a search without
+words (`from:`, `#tag`, `kind:`) streams newest first at any depth; a search can return the records its hits point at
 (a list's members), so it may return more than `limit`; a `limit` above the
 relay's `MAX_LIMIT` is cut to it and the answer says so; and a busy server
 answers "retry in 5 s" rather than queueing. Settings and the wire details:
