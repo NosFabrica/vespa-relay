@@ -232,9 +232,15 @@ Reach for it first.
 - **`McpLiveProbe`** — the Events MCP on the wire against a running relay over a real
   store: every search shape, the observer as hex, npub and URL, the export line for line
   against the websocket's REQ (plain and gzipped), every grouping and guard, the slots
-  (each held by an export read slowly, then one call and one export more), the read-only
-  refusal, and with `-DmcpLiveDeep=true` the 20,000-hit ranked reads. 58 checks; it only
-  reads. The local setup it was written against: a Vespa (`docker run -d --memory 6g -p
+  (each held by an export read slowly, then one call and one export more, on the URL those
+  exports count against), an npub no 10040 names answered empty with the reason, the read-only
+  refusal, and with `-DmcpLiveDeep=true` the 20,000-hit ranked reads. 55-59 checks; it only
+  reads. Pointed at an ingress that routes only `/mcp` to the MCP process (as
+  search.brainstorm.world does), the base's websocket is the writable serving relay: the
+  probe then skips the read-only refusal, saying so, and publishes nothing. Through such an
+  ingress a slow reader's export can also sit whole in socket buffers (loopback autotunes
+  them to 32 MB), freeing its slot early; use a kind of large events (`-DmcpLiveKind=30023`)
+  so the held exports outgrow them. The local setup it was written against: a Vespa (`docker run -d --memory 6g -p
   127.0.0.1:8080:8080 -p 127.0.0.1:19071:19071 vespaengine/vespa:8.763.13`), a writing relay
   (`./gradlew :relay:installDist`, then `relay/build/install/vespa-relay/bin/vespa-relay`
   with `RELAY_PORT=7777 AUTO_DEPLOY=true MAX_CONTENT_LENGTH=10485760`), a corpus read off

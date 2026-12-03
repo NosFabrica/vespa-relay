@@ -134,6 +134,11 @@ class McpLiveProbe {
         check("full rows carry the signed event, and it verifies", rows(full).isNotEmpty() && rows(full).all { r -> Event.fromJson(r["event"].toString()).verify() })
         val none = tool("events_search", """{"query":"$word","limit":5}""", path = "/mcp/npub1notanpub")
         check("a URL that is not an npub is a 404", none.first == 404)
+        // A key nobody ranks: an agent on its URL must hear why every ranked answer is empty, not just that it is.
+        val stranger = answer("events_search", """{"query":"$word","limit":5}""", path = "/mcp/${NPub.create(NostrSignerSync().pubKey)}")
+        check("an npub with no kind 10040 here is answered empty, saying why", stranger["returned"]!!.jsonPrimitive.int == 0 && "no kind 10040" in stranger["notes"].toString()) {
+            stranger["notes"].toString()
+        }
     }
 
     private fun export() {
@@ -206,14 +211,20 @@ class McpLiveProbe {
         refusals.forEach { (what, args) -> check("group_by refuses $what", tool("events_count", args).second?.isError() == true) }
     }
 
-    /** This client's every slot held by an export read slowly, then one call and one export more. */
+    /**
+     * This client's every slot held by an export read slowly, then one call and one export more. A client is its address
+     * and the npub of the URL it calls; an export link counts as the URL of its `observer`, or the bare URL when that is
+     * the server's default, so the call goes where those exports count.
+     */
     private fun concurrency() {
         val slots = (System.getProperty("mcpLiveClientSlots") ?: "2").toInt()
         val url = "$base/mcp/export?q=&kinds=$kind&limit=$EXPORT_LIMIT&observer=$observer"
+        val default = answer("events_search", """{"query":"$word","limit":1}""")["ranked_through"]!!.jsonPrimitive.content
+        val path = if ("default observer, ${NPub.create(observer)}" in default) "/mcp" else "/mcp/${NPub.create(observer)}"
         val held = (1..slots).map { http.send(HttpRequest.newBuilder(URI(url)).build(), HttpResponse.BodyHandlers.ofInputStream()).body() }
         try {
             held.forEach { it.read(ByteArray(1024)) }
-            val busy = tool("events_search", """{"query":"$word","limit":1}""").second
+            val busy = tool("events_search", """{"query":"$word","limit":1}""", path).second
             check("one call past this client's slots is told busy", busy?.isError() == true && "busy" in busy.text()) { busy?.text().orEmpty() }
             val refused = get(url)
             check("one export past the slots is a 503 with Retry-After", refused.statusCode() == 503 && refused.headers().firstValue("Retry-After").isPresent)
@@ -222,19 +233,28 @@ class McpLiveProbe {
         }
     }
 
+    /**
+     * The read-only refusal, asked only of a relay whose NIP-11 says its writes are restricted. Behind an ingress that
+     * routes only `/mcp` to the MCP process (search.brainstorm.world), the websocket at the base is the WRITABLE serving
+     * relay, and a probe that "only reads" must not publish its test note there.
+     */
     private fun readOnly() {
-        val note = NostrSignerSync().sign<Event>(System.currentTimeMillis() / 1000, 1, emptyArray(), "mcp live probe")
-        val answer = socket(listOf("""["EVENT",${note.toJson()}]"""), until = { it.startsWith("[\"OK\"") }).last()
-        check("a publish is refused as read-only", "blocked: read-only" in answer) { answer }
         val nip11 = Json.parseToJsonElement(http.send(HttpRequest.newBuilder(URI(base!!)).header("Accept", "application/nostr+json").build(), HttpResponse.BodyHandlers.ofString()).body()).jsonObject
-        check(
-            "NIP-11 says writes are restricted",
+        val restricted =
             nip11["limitation"]
                 ?.jsonObject
                 ?.get("restricted_writes")
                 ?.jsonPrimitive
-                ?.booleanOrNull == true,
-        )
+                ?.booleanOrNull == true
+        if (!restricted) {
+            // Not a failure of the MCP: the base's websocket is another process here, and the probe publishes nothing to it.
+            println("MCP-LIVE skip the read-only refusal: NIP-11 at $base says writes are open, so its websocket is not the /mcp process; nothing was published")
+            return
+        }
+        check("NIP-11 says writes are restricted", restricted)
+        val note = NostrSignerSync().sign<Event>(System.currentTimeMillis() / 1000, 1, emptyArray(), "mcp live probe")
+        val answer = socket(listOf("""["EVENT",${note.toJson()}]"""), until = { it.startsWith("[\"OK\"") }).last()
+        check("a publish is refused as read-only", "blocked: read-only" in answer) { answer }
     }
 
     private fun deepReads() {
