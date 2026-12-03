@@ -180,6 +180,8 @@ class EventsMcp internal constructor(
     private val trustChain: (suspend (String) -> TrustChain?)? = null,
     /** Where a failure is reported; never with what was searched. */
     internal val log: (String) -> Unit = { System.err.println(it) },
+    /** The tools it serves: [eventsTools], or a test's own. */
+    toolsOf: (EventsMcp) -> List<McpTool> = ::eventsTools,
 ) {
     /** Where the reads a call stopped waiting for run on, holding their slots, until they end. */
     internal val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -189,7 +191,7 @@ class EventsMcp internal constructor(
     private val deepSlots = SharedPermits(config.deepConcurrency)
     private val exportSlots = SharedPermits(config.exportConcurrency)
     private val clients = ClientPermits(config.clientConcurrency)
-    internal val tools: List<McpTool> = eventsTools(this)
+    internal val tools: List<McpTool> = toolsOf(this)
 
     /** What a read naming no lens is refused with. */
     internal val noLens: String = AgentQuery.noLens(config.publicUrl, config.brainstormUrl)
@@ -333,11 +335,26 @@ class EventsMcp internal constructor(
         tool.input.problem(name, args)?.let { return ToolResult.text(it, isError = true) }
         val given = JsonObject((args as? JsonObject).orEmpty().filterValues { it != JsonNull })
         val timed = CallContext(ctx.pathObserver, ctx.protocolVersion, ctx.client, due = TimeSource.Monotonic.markNow() + callDeadline)
-        return when (val ran = inSlot(timed.client) { tool.run(given, timed) }) {
+        return when (val ran = inSlot(timed.client) { runCaught(tool, given, timed) }) {
             is Slotted.Ran -> ran.value
             is Slotted.Busy -> ToolResult.text(ran.reason, isError = true)
         }
     }
+
+    /** [tool] on [args], a failure it did not expect answered as a tool error and logged by its class alone, since its message can echo the query. */
+    private suspend fun runCaught(
+        tool: McpTool,
+        args: JsonObject,
+        ctx: CallContext,
+    ): ToolResult =
+        try {
+            tool.run(args, ctx)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("mcp: ${tool.name} failed (${e::class.simpleName})")
+            ToolResult.text("This server failed to answer that call; try again, or narrow the query.", isError = true)
+        }
 
     companion object {
         /** The MCP versions this server speaks, newest first. */

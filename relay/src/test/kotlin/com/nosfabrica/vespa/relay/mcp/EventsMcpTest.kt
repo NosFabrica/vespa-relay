@@ -984,6 +984,33 @@ class EventsMcpTest {
             }
         }
 
+    @Test
+    fun `a tool that fails unexpectedly is a tool error and the log names only the failure's class`(): Unit =
+        testApplication {
+            val logged = Collections.synchronizedList(mutableListOf<String>())
+            val failing = McpTool("events_search", "Search", "", ToolInput(mapOf("query" to ArgSchema.Text("q")), required = listOf("query"))) { _, _ -> error("the words searched") }
+            serving(
+                EventsMcp(
+                    config = McpConfig(publicUrl = "https://search.example/mcp"),
+                    relay = relay(),
+                    defaultLimit = 50,
+                    maxLimit = 5_000,
+                    groupings = null,
+                    expansionPerRead = 1_000,
+                    log = { logged += it },
+                    toolsOf = { listOf(failing) },
+                ),
+            )
+            val response = client.rpc("tools/call", """{"name":"events_search","arguments":{"query":"the words searched"}}""")
+            assertEquals(HttpStatusCode.OK, response.status)
+            val result = Json.parseToJsonElement(response.bodyAsText()).jsonObject["result"]!!.jsonObject
+            assertTrue(result.isError(), result.toString())
+            assertFalse("the words searched" in result.text())
+            assertEquals(1, logged.size, "$logged")
+            assertContains(logged.single(), "IllegalStateException")
+            assertFalse("the words searched" in logged.single(), "nothing an agent searched is logged")
+        }
+
     private companion object {
         const val SLOW_KIND = 7_779
         const val TRICKLE_KIND = 7_778

@@ -295,7 +295,8 @@ days, as query.js reads them (its `Date` maps them to 19xx and the round trip
 refuses them); the parity fixture holds the case.
 
 **Nothing an agent searched is logged.** As on the ORE route, a failure is
-logged by class name only, and a grouping's scope logs counts of authors and
+logged by class name only (a tool that throws what it did not expect is answered
+as a tool error, not an HTTP 500, and logged so), and a grouping's scope logs counts of authors and
 tag values, never the values, since they come from the query; the MCP's
 `StatsVespa` logs a store failure by its class alone, since the store's message
 can echo the query. The pulse page's slow-read ring quotes slow queries, so
