@@ -1,0 +1,1308 @@
+[
+ {
+  "text": "bitcoin",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "bitcoin",
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "   ",
+  "kinds": [
+   1
+  ],
+  "limit": 20,
+  "filters": [
+   {
+    "kinds": [
+     1
+    ],
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "\"exact phrase\" -excluded words",
+  "kinds": null,
+  "limit": 50,
+  "filters": [
+   {
+    "search": "\"exact phrase\" -excluded words",
+    "limit": 50
+   }
+  ]
+ },
+ {
+  "text": "from:npub1424242424242424242424242424242424242424242424242424qamrcaj lora",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "lora",
+    "authors": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "FROM:npub1424242424242424242424242424242424242424242424242424qamrcaj To:npub1hwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwasxw04hu",
+  "kinds": [
+   1
+  ],
+  "limit": 20,
+  "filters": [
+   {
+    "kinds": [
+     1
+    ],
+    "authors": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "#p": [
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "to:npub1424242424242424242424242424242424242424242424242424qamrcaj",
+  "kinds": [
+   1,
+   7
+  ],
+  "limit": 100,
+  "filters": [
+   {
+    "kinds": [
+     1,
+     7
+    ],
+    "#p": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "limit": 100
+   }
+  ]
+ },
+ {
+  "text": "npub1424242424242424242424242424242424242424242424242424qamrcaj",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "npub1424242424242424242424242424242424242424242424242424qamrcaj",
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "from:npub1424242424242424242424242424242424242424242424242424qamrcaq lora",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "from:npub1424242424242424242424242424242424242424242424242424qamrcaq lora",
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "hi from:npub1424242424242424242424242424242424242424242424242424qamrcaj!",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "hi",
+    "authors": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "to:note1424242424242424242424242424242424242424242424242424qv3q9y6 replies",
+  "kinds": [
+   1
+  ],
+  "limit": 20,
+  "filters": [
+   {
+    "search": "replies",
+    "kinds": [
+     1
+    ],
+    "#e": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "to:nevent1qqsthwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwcpzdmhxue69uhhyetvv9ujuetcv9khqmr9qgs242424242424242424242424242424242424242424242424242srqsqqqqqpykq0r0",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "#e": [
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "to:naddr1qq9x67fdv9e8g6trd3jsyg9mhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhvpsgqqqw4rswgtkye comments",
+  "kinds": [
+   1111
+  ],
+  "limit": 20,
+  "filters": [
+   {
+    "search": "comments",
+    "kinds": [
+     1111
+    ],
+    "#a": [
+     "30023:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:my-article"
+    ],
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "to:naddr1qqqqyg924242424242424242424242424242424242424242424242424gpsgqqqyufqdah3kr",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "#a": [
+     "10002:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:"
+    ],
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "to:note1424242424242424242424242424242424242424242424242424qv3q9yq",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "to:note1424242424242424242424242424242424242424242424242424qv3q9yq",
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "since:2026-01-01 until:2026-01-31 nostr",
+  "kinds": [
+   1
+  ],
+  "limit": 500,
+  "filters": [
+   {
+    "search": "nostr",
+    "kinds": [
+     1
+    ],
+    "since": 1767225600,
+    "until": 1769903999,
+    "limit": 500
+   }
+  ]
+ },
+ {
+  "text": "since:2026-02-31 bad day",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "since:2026-02-31 bad day",
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "since:2026-01-01 since:2026-03-01 until:2026-12-31 until:2026-06-30",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "since": 1772323200,
+    "until": 1782863999,
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "since:2024-02-29",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "since": 1709164800,
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "#bitcoin",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "#t": [
+     "bitcoin",
+     "Bitcoin",
+     "BITCOIN"
+    ],
+    "limit": 20
+   },
+   {
+    "#l": [
+     "bitcoin",
+     "Bitcoin",
+     "BITCOIN"
+    ],
+    "limit": 5
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "#bitcoin",
+     "bitcoin"
+    ],
+    "limit": 5
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "#bitcoin",
+     "bitcoin"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "#Bitcoin #nostr",
+  "kinds": [
+   1
+  ],
+  "limit": 40,
+  "filters": [
+   {
+    "kinds": [
+     1
+    ],
+    "#t": [
+     "bitcoin",
+     "Bitcoin",
+     "BITCOIN",
+     "nostr",
+     "Nostr",
+     "NOSTR"
+    ],
+    "limit": 40
+   },
+   {
+    "kinds": [
+     1
+    ],
+    "#l": [
+     "bitcoin",
+     "Bitcoin",
+     "BITCOIN",
+     "nostr",
+     "Nostr",
+     "NOSTR"
+    ],
+    "limit": 10
+   }
+  ]
+ },
+ {
+  "text": "#bitcoin.",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "#t": [
+     "bitcoin",
+     "Bitcoin",
+     "BITCOIN"
+    ],
+    "limit": 20
+   },
+   {
+    "#l": [
+     "bitcoin",
+     "Bitcoin",
+     "BITCOIN"
+    ],
+    "limit": 5
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "#bitcoin",
+     "bitcoin"
+    ],
+    "limit": 5
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "#bitcoin",
+     "bitcoin"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "#--- not a tag",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "#--- not a tag",
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "#café #日本語 #a-b- #🏳️‍🌈x",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "#t": [
+     "café",
+     "Café",
+     "CAFÉ",
+     "日本語",
+     "a-b",
+     "A-b",
+     "A-B",
+     "🏳️‍🌈x",
+     "🏳️‍🌈X"
+    ],
+    "limit": 20
+   },
+   {
+    "#l": [
+     "café",
+     "Café",
+     "CAFÉ",
+     "日本語",
+     "a-b",
+     "A-b",
+     "A-B",
+     "🏳️‍🌈x",
+     "🏳️‍🌈X"
+    ],
+    "limit": 5
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "#café",
+     "café",
+     "#日本語",
+     "日本語",
+     "#a-b",
+     "a-b",
+     "#🏳️‍🌈x",
+     "🏳️‍🌈x"
+    ],
+    "limit": 5
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "#café",
+     "café",
+     "#日本語",
+     "日本語",
+     "#a-b",
+     "a-b",
+     "#🏳️‍🌈x",
+     "🏳️‍🌈x"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "foo#notatag (#tag) x",
+  "kinds": [
+   1
+  ],
+  "limit": 20,
+  "filters": [
+   {
+    "search": "foo#notatag x",
+    "kinds": [
+     1
+    ],
+    "#t": [
+     "tag",
+     "Tag",
+     "TAG"
+    ],
+    "limit": 20
+   },
+   {
+    "search": "foo#notatag x",
+    "kinds": [
+     1
+    ],
+    "#l": [
+     "tag",
+     "Tag",
+     "TAG"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "#bitcoin",
+  "kinds": [
+   30023
+  ],
+  "limit": 20,
+  "filters": [
+   {
+    "kinds": [
+     30023
+    ],
+    "#t": [
+     "bitcoin",
+     "Bitcoin",
+     "BITCOIN"
+    ],
+    "limit": 20
+   },
+   {
+    "kinds": [
+     30023
+    ],
+    "#l": [
+     "bitcoin",
+     "Bitcoin",
+     "BITCOIN"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "#bitcoin",
+  "kinds": [
+   1111,
+   1
+  ],
+  "limit": 7,
+  "filters": [
+   {
+    "kinds": [
+     1111,
+     1
+    ],
+    "#t": [
+     "bitcoin",
+     "Bitcoin",
+     "BITCOIN"
+    ],
+    "limit": 7
+   },
+   {
+    "kinds": [
+     1111,
+     1
+    ],
+    "#l": [
+     "bitcoin",
+     "Bitcoin",
+     "BITCOIN"
+    ],
+    "limit": 4
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "#bitcoin",
+     "bitcoin"
+    ],
+    "limit": 4
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "#bitcoin",
+     "bitcoin"
+    ],
+    "limit": 4
+   }
+  ]
+ },
+ {
+  "text": "label:review/app",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "kinds": [
+     1985
+    ],
+    "#l": [
+     "review/app",
+     "Review/app",
+     "REVIEW/APP"
+    ],
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "label:en label:en",
+  "kinds": [
+   1
+  ],
+  "limit": 20,
+  "filters": [
+   {
+    "kinds": [
+     1985
+    ],
+    "#l": [
+     "en",
+     "En",
+     "EN"
+    ],
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "group:General",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "#h": [
+     "General"
+    ],
+    "limit": 20
+   },
+   {
+    "kinds": [
+     39000
+    ],
+    "#d": [
+     "General"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "group:general group:General",
+  "kinds": null,
+  "limit": 3,
+  "filters": [
+   {
+    "#h": [
+     "general",
+     "General"
+    ],
+    "limit": 3
+   },
+   {
+    "kinds": [
+     39000
+    ],
+    "#d": [
+     "general",
+     "General"
+    ],
+    "limit": 4
+   }
+  ]
+ },
+ {
+  "text": "site:example.com/Path/",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "https://example.com/Path/",
+     "https://example.com/Path",
+     "http://example.com/Path/",
+     "http://example.com/Path"
+    ],
+    "limit": 20
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "https://example.com/Path/",
+     "https://example.com/Path",
+     "http://example.com/Path/",
+     "http://example.com/Path"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "site:https://Example.COM/a#frag",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "https://example.com/a",
+     "https://example.com/a/",
+     "https://Example.COM/a",
+     "https://Example.COM/a/"
+    ],
+    "limit": 20
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "https://example.com/a",
+     "https://example.com/a/",
+     "https://Example.COM/a",
+     "https://Example.COM/a/"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "site:#top",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "site:",
+    "#t": [
+     "top",
+     "Top",
+     "TOP"
+    ],
+    "limit": 20
+   },
+   {
+    "search": "site:",
+    "#l": [
+     "top",
+     "Top",
+     "TOP"
+    ],
+    "limit": 5
+   },
+   {
+    "search": "site:",
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "#top",
+     "top"
+    ],
+    "limit": 5
+   },
+   {
+    "search": "site:",
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "#top",
+     "top"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "isbn:978-3-16-148410-0",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "isbn:9783161484100",
+     "isbn:978-3-16-148410-0"
+    ],
+    "limit": 20
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "isbn:9783161484100",
+     "isbn:978-3-16-148410-0"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "geo:9Q8YY",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "geo:9q8yy",
+     "geo:9Q8YY"
+    ],
+    "limit": 20
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "geo:9q8yy",
+     "geo:9Q8YY"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "isan:0000-0000-3A8D-0000-Z-0000-0000-6",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "isan:0000-0000-3A8D-0000-Z",
+     "isan:0000-0000-3A8D-0000-Z-0000-0000-6"
+    ],
+    "limit": 20
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "isan:0000-0000-3A8D-0000-Z",
+     "isan:0000-0000-3A8D-0000-Z-0000-0000-6"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "doi:10.1000/XYZ123.",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "doi:10.1000/xyz123",
+     "doi:10.1000/XYZ123"
+    ],
+    "limit": 20
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "doi:10.1000/xyz123",
+     "doi:10.1000/XYZ123"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "podcast:guid:ABC-123",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "podcast:guid:ABC-123",
+     "podcast:guid:abc-123"
+    ],
+    "limit": 20
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "podcast:guid:ABC-123",
+     "podcast:guid:abc-123"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "podcast:item:guid:XyZ",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "podcast:item:guid:XyZ",
+     "podcast:item:guid:xyz"
+    ],
+    "limit": 20
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "podcast:item:guid:XyZ",
+     "podcast:item:guid:xyz"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "podcast:publisher:Some-Pub",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "podcast:publisher:guid:Some-Pub",
+     "podcast:publisher:guid:some-pub",
+     "podcast:publisher:Some-Pub",
+     "podcast:publisher:some-pub"
+    ],
+    "limit": 20
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "podcast:publisher:guid:Some-Pub",
+     "podcast:publisher:guid:some-pub",
+     "podcast:publisher:Some-Pub",
+     "podcast:publisher:some-pub"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "podcast:publisher:guid:abc",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "podcast:publisher:guid:abc"
+    ],
+    "limit": 20
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "podcast:publisher:guid:abc"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "#podcasting site:fountain.fm",
+  "kinds": [
+   1111
+  ],
+  "limit": 20,
+  "filters": [
+   {
+    "kinds": [
+     1111
+    ],
+    "#t": [
+     "podcasting",
+     "Podcasting",
+     "PODCASTING"
+    ],
+    "limit": 20
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#l": [
+     "podcasting",
+     "Podcasting",
+     "PODCASTING"
+    ],
+    "limit": 5
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "#podcasting",
+     "podcasting"
+    ],
+    "limit": 5
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "#podcasting",
+     "podcasting"
+    ],
+    "limit": 5
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "https://fountain.fm",
+     "https://fountain.fm/",
+     "http://fountain.fm",
+     "http://fountain.fm/"
+    ],
+    "limit": 20
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "https://fountain.fm",
+     "https://fountain.fm/",
+     "http://fountain.fm",
+     "http://fountain.fm/"
+    ],
+    "limit": 5
+   }
+  ]
+ },
+ {
+  "text": "nostr observer:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "kinds": [
+   1
+  ],
+  "limit": 20,
+  "filters": [
+   {
+    "search": "nostr observer:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "kinds": [
+     1
+    ],
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "nostr observer:npub1424242424242424242424242424242424242424242424242424qamrcaj",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "nostr observer:npub1424242424242424242424242424242424242424242424242424qamrcaj",
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "include:spam sort:recent",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "include:spam sort:recent",
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "sort:rank filter:rank:gte:10 coffee",
+  "kinds": [
+   1
+  ],
+  "limit": 20,
+  "filters": [
+   {
+    "search": "sort:rank filter:rank:gte:10 coffee",
+    "kinds": [
+     1
+    ],
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "kind:30023 long reads",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "kind:30023 long reads",
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "a , ; b . c",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "a b c",
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "tabs\tand nbsp em",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "tabs and nbsp em",
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "from:npub1424242424242424242424242424242424242424242424242424qamrcaj to:npub1hwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwasxw04hu",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "authors": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "#p": [
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "e-mail me @ bob",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "e-mail me bob",
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "https://example.com/to:npub",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "https://example.com/to:npub",
+    "limit": 20
+   }
+  ]
+ },
+ {
+  "text": "#bitcoin from:npub1424242424242424242424242424242424242424242424242424qamrcaj since:2025-06-01 label:x group:g site:a.b",
+  "kinds": [
+   1
+  ],
+  "limit": 30,
+  "filters": [
+   {
+    "kinds": [
+     1985
+    ],
+    "authors": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "since": 1748736000,
+    "#l": [
+     "x",
+     "X"
+    ],
+    "limit": 30
+   },
+   {
+    "kinds": [
+     1
+    ],
+    "authors": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "since": 1748736000,
+    "#h": [
+     "g"
+    ],
+    "limit": 30
+   },
+   {
+    "kinds": [
+     39000
+    ],
+    "authors": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "since": 1748736000,
+    "#d": [
+     "g"
+    ],
+    "limit": 8
+   },
+   {
+    "kinds": [
+     1
+    ],
+    "authors": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "since": 1748736000,
+    "#t": [
+     "bitcoin",
+     "Bitcoin",
+     "BITCOIN"
+    ],
+    "limit": 30
+   },
+   {
+    "kinds": [
+     1
+    ],
+    "authors": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "since": 1748736000,
+    "#l": [
+     "bitcoin",
+     "Bitcoin",
+     "BITCOIN"
+    ],
+    "limit": 8
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "authors": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "since": 1748736000,
+    "#I": [
+     "https://a.b",
+     "https://a.b/",
+     "http://a.b",
+     "http://a.b/"
+    ],
+    "limit": 30
+   },
+   {
+    "kinds": [
+     1111
+    ],
+    "authors": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "since": 1748736000,
+    "#i": [
+     "https://a.b",
+     "https://a.b/",
+     "http://a.b",
+     "http://a.b/"
+    ],
+    "limit": 8
+   }
+  ]
+ }
+]

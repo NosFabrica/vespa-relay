@@ -63,6 +63,11 @@ tasks.test {
         .files(rootProject.file(".env.example"), rootProject.file("docker-compose.yml"))
         .withPropertyName("deploymentDescriptors")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+    // SearchBoxParityTest reads the search language's fixture, which query.js's own suite writes in :web.
+    inputs
+        .file(rootProject.file("web/src/test/js/fixtures/query-parity.json"))
+        .withPropertyName("searchLanguageFixture")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     // ProbeSwitchesAreForwardedTest checks this list; it runs under `:common:archTest`.
     forwardProbeSwitches(
         "deflateBench",
