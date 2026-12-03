@@ -118,11 +118,14 @@ class NostrRelayServer(
     private val mirrorLane: MirrorLane? = null,
     // Publishes one connection may have unanswered on the clients' lane; see PublishSlots.
     private val publishSlots: PublishSlots = PublishSlots(),
+    // RELAY_READ_ONLY: every EVENT refused, before any other policy reads it.
+    readOnly: Boolean = false,
 ) : RelayServerBase(
         // Cheap rejections first; only the policies an operator configured are installed.
         policyBuilder = {
             PolicyStack(
                 *listOfNotNull(
+                    if (readOnly) ReadOnlyPolicy() else null,
                     banStore?.let(::BanListPolicy),
                     if (pubkeyAllow.isNotEmpty() || pubkeyDeny.isNotEmpty()) PubkeyAllowDenyPolicy(pubkeyAllow, pubkeyDeny) else null,
                     if (kindAllow.isNotEmpty() || kindDeny.isNotEmpty()) KindAllowDenyPolicy(kindAllow, kindDeny) else null,

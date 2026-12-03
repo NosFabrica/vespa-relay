@@ -96,6 +96,25 @@ fun relayLimitsFromEnv(env: Map<String, String>): RelayLimits {
     return limits
 }
 
+/** [this] as a read-only relay advertises it: NIP-11's `restricted_writes`, since it refuses every EVENT. */
+fun RelayLimits.withRestrictedWrites(): RelayLimits =
+    RelayLimits(
+        maxMessageLength = maxMessageLength,
+        maxSubscriptions = maxSubscriptions,
+        maxFilters = maxFilters,
+        maxLimit = maxLimit,
+        defaultLimit = defaultLimit,
+        maxSubidLength = maxSubidLength,
+        maxEventTags = maxEventTags,
+        maxContentLength = maxContentLength,
+        minPowDifficulty = minPowDifficulty,
+        authRequired = authRequired,
+        paymentRequired = paymentRequired,
+        restrictedWrites = true,
+        createdAtLowerLimit = createdAtLowerLimit,
+        createdAtUpperLimit = createdAtUpperLimit,
+    )
+
 /** The most UTF-8 bytes a message of the engine's length can take: three per character, as the HTTP body cap counts it. */
 fun messageBytes(limits: RelayLimits): Long = (limits.maxMessageLength ?: defaultRelayLimits().maxMessageLength ?: 262_144) * 3L
 
