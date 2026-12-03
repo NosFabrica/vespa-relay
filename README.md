@@ -331,7 +331,7 @@ in turn sends event questions here.
   kind, top authors, time span) and an export link.
 - `events_count` `{query, kinds?, group_by?, since?, until?}`: how many events the
   search matches (NIP-45 `COUNT`, ranked through the same view), optionally broken
-  down by `kind`, `day`, `author` or `hashtag`. A breakdown counts every stored
+  down by `kind`, `day`, `author` or `hashtag` (each spelling apart). A breakdown counts every stored
   event in its scope, unranked, and needs a bounded one: `since` and a window of
   at most 90 days, at most 3 kinds, plus kinds or a `from:`/`to:`; `author` and
   `hashtag` need kinds and at most 31 days, `author` also a `#hashtag` or `to:`, and

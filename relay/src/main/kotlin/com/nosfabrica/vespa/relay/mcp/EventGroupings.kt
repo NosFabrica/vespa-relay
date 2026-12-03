@@ -134,8 +134,8 @@ internal class EventGroupings(
             when (by) {
                 GroupBy.KIND -> StatsYql.countsBy("kind")
                 GroupBy.DAY -> StatsYql.countsBy(StatsYql.DAY)
-                GroupBy.AUTHOR -> StatsYql.largestBy("pubkey", MAX_FETCHED)
-                GroupBy.HASHTAG -> StatsYql.largestBy(StatsYql.TAG, MAX_FETCHED, matching = HASHTAG_VALUES)
+                GroupBy.AUTHOR -> StatsYql.largestBy("pubkey", MAX_FETCHED, precision = NODE_GROUPS)
+                GroupBy.HASHTAG -> StatsYql.largestBy(StatsYql.TAG, MAX_FETCHED, matching = HASHTAG_VALUES, precision = NODE_GROUPS)
             }
         val fetched = StatsYql.topGroups(answered(pipeline, scope, minOf(timeLimit, within)))
         val raw =
@@ -147,10 +147,11 @@ internal class EventGroupings(
                         GroupBy.KIND -> value
                         GroupBy.DAY -> StatsYql.isoDay(value)
                         GroupBy.AUTHOR -> value.takeIf { it.length == 64 }?.let { NPub.create(it) }
-                        GroupBy.HASHTAG -> StatsYql.tagValue(value, 't')?.lowercase()
+                        GroupBy.HASHTAG -> StatsYql.tagValue(value, 't')
                     } ?: return@mapNotNull null
                 key to count
             }
+        // Each stored spelling is its own group: an event tagged both Bitcoin and bitcoin is in both, so a sum would count it twice.
         val merged = raw.groupBy({ it.first }, { it.second }).map { (key, counts) -> CountedGroup(key, counts.sum()) }
         val ordered = if (by == GroupBy.DAY) merged.sortedBy { it.key } else merged.sortedWith(compareByDescending<CountedGroup> { it.count }.thenBy { it.key })
         val capped = (by == GroupBy.AUTHOR || by == GroupBy.HASHTAG) && fetched.size >= MAX_FETCHED
@@ -208,6 +209,9 @@ internal class EventGroupings(
 
         /** The most groups an author or hashtag grouping asks the engine for: its answer is bounded there, before anything parses it. */
         const val MAX_FETCHED = 2_000
+
+        /** The groups each content node returns toward [MAX_FETCHED]; the engine's own default, about twice it, miscounted kept groups. */
+        private const val NODE_GROUPS = MAX_FETCHED * 5
 
         /** Kinds a grouping may name: each is a walk of its own events. */
         const val MAX_KINDS = 3

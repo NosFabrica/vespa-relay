@@ -211,6 +211,27 @@ silently dropped, since a grouping cannot apply them. Kind and day groupings
 carry no limit (3 kinds, 90 days), so they work on any topology. Each grouping
 answers within 20 s; the engine's own deadline is the store patch below.
 
+**Hashtag groups are counted as spelled, and each node returns 10,000.**
+`tag_index` keeps tag values cased, and grouping an array puts an event in one
+group per element, so summing a hashtag's case variants (as the first version
+did) counted an event tagged both `Bitcoin` and `bitcoin` twice. On the local
+Vespa (8.763.13, two content nodes, the 240,000-event sample): 36 notes carry
+both; the three spellings of bitcoin summed to 56,752 against 56,687 events
+carrying any of them. Each spelling is now its own group, which is exactly what
+a tag filter on that spelling matches; the answer says so, and that an event
+repeating one hashtag counts once per repeat (18 of the 53,984 `t:bitcoin`
+events do, so that group says 54,002). A count of distinct events per merged
+spelling would take a grouping per group, and was not worth it. The cut is per
+node too: `max(2000) order(-count())` keeps each node's largest groups, about
+twice `max` by Vespa's default, so a group one node cut loses that node's count.
+Against an exact answer (`precision(1000000)`) over the 90,000 notes, the default
+miscounted 129 of the 2,000 hashtag groups from rank 237 (5 author groups from
+rank 1,488), and `precision(2000)` 587 from rank 146, near the 100 shown; at
+`precision(10000)` 2 were off, at ranks 1,998 and 1,999, and no author group,
+for no time measurable on that sample (0.18-0.37 s either way). Both groupings
+now ask `precision(10000)`; more nodes cut each node's share thinner, which the
+margin is for.
+
 **A slot is held for as long as the engine works.** The first version gave a
 slot back when its caller stopped waiting: at the call's deadline the session was
 closed, and at a grouping's 20 s `StatsVespa` stopped waiting; but the store

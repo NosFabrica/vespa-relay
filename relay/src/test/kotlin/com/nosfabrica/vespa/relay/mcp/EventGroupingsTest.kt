@@ -170,11 +170,29 @@ class EventGroupingsTest {
         }
 
     @Test
-    fun `hashtags are the t pairs of the tag index merged across case`(): Unit =
+    fun `hashtags are the t pairs of the tag index counted as spelled, never summed across case`(): Unit =
         runBlocking {
+            // An event tagged both Bitcoin and bitcoin is in both groups: a sum would count it twice.
             val g = EventGroupings(Recording { groups("t:Bitcoin" to 2, "t:bitcoin" to 3, "p:${"b".repeat(64)}" to 9, "t:nostr" to 4) }) { now }
             val grouped = g.group(g.scope(query("", kinds = listOf(1), since = "2026-11-25"), GroupBy.HASHTAG), GroupBy.HASHTAG)
-            assertEquals(listOf("bitcoin" to 5L, "nostr" to 4L), grouped.shown.map { it.key to it.count })
+            assertEquals(listOf("nostr" to 4L, "bitcoin" to 3L, "Bitcoin" to 2L), grouped.shown.map { it.key to it.count })
+        }
+
+    @Test
+    fun `each content node is asked for well past the groups kept, so the kept counts are whole`(): Unit =
+        runBlocking {
+            for (by in listOf(GroupBy.AUTHOR, GroupBy.HASHTAG)) {
+                val store = Recording { groups() }
+                val g = EventGroupings(store) { now }
+                g.group(g.scope(query("#bitcoin", kinds = listOf(1), since = "2026-11-25"), by), by)
+                val precision =
+                    Regex("""precision\((\d+)\)""")
+                        .find(store.asked.single().first)
+                        ?.groupValues
+                        ?.get(1)
+                        ?.toInt()
+                assertTrue((precision ?: 0) >= EventGroupings.MAX_FETCHED * 5, "${by.arg}: ${store.asked.single().first}")
+            }
         }
 
     @Test

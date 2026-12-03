@@ -106,7 +106,7 @@ private fun searchDescription(mcp: EventsMcp): String =
 
 private fun countDescription(): String =
     "Counts the nostr events a search matches (NIP-45 COUNT), through the same web of trust as events_search, so the total is what that search could " +
-        "return. group_by breaks it down by kind, UTC day, author or hashtag: the groups count every stored event in the filter's scope, unranked (the trust " +
+        "return. group_by breaks it down by kind, UTC day, author or hashtag (as spelled, case apart): the groups count every stored event in the filter's scope, unranked (the trust " +
         "lens does not apply to them, and neither do words, so a grouped query has none), largest first, at most ${EventGroupings.MAX_GROUPS}. A grouping " +
         "walks every event in scope, so it needs since and a window of at most ${EventGroupings.MAX_DAYS} days, at most ${EventGroupings.MAX_KINDS} kinds, " +
         "plus kinds or a from:/to: scope; author and hashtag groupings need kinds and at most ${EventGroupings.MAX_DAYS_PER_VALUE} days, an author grouping a " +
@@ -470,6 +470,7 @@ private fun scopeWords(g: Grouped): String {
             "${EventRows.iso(s.since ?: 0)} to ${EventRows.iso(s.until ?: 0)}",
         )
     return "every stored event with ${parts.joinToString(", ")}, unranked: the trust lens does not apply to groups, so they can add up to more than total." +
+        (if (g.by == GroupBy.HASHTAG) " A hashtag is counted as each event spells it (#Bitcoin apart from #bitcoin), and an event that repeats one counts once per repeat." else "") +
         (if (g.total > g.shown.size) " ${if (g.totalAtLeast) "At least " else ""}${g.total} groups; the ${g.shown.size} largest are shown." else "")
 }
 

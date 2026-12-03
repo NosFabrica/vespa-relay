@@ -491,8 +491,9 @@ store's grouping seam, unranked, and is refused unless its scope is bounded: a
 `from:`/`to:` scope; `author` and `hashtag` also need kinds and at most 31 days,
 `author` a `#hashtag` or `to:` in the query, and `hashtag` a `from:`/`to:` or else
 one kind over at most 7 days. Those two ask the engine for their 2,000 largest
-groups only (the hashtag one only the index's `t:` values), so their answer is
-bounded before it is built; on an author-sharded store that limit is refused, and
+groups only (the hashtag one only the index's `t:` values, each spelling its own
+group), each content node returning its 10,000 largest so the kept counts are
+whole, so their answer is bounded before it is built; on an author-sharded store that limit is refused, and
 so are they. A grouping runs beside the count and answers within 20 s, or what is left of the call, and shows at most the 100 largest
 groups. A read the caller stopped waiting for (a deadline, a client gone) keeps
 its slots until it ends on the engine, up to 300 s. A call's read stops past 64 MB

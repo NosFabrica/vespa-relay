@@ -59,14 +59,17 @@ internal object StatsYql {
 
     /**
      * The [max] largest groups of [field] by document count, and only values [matching] the regex when given: the engine
-     * keeps no more than [max], so the answer is bounded before it is sent. A group limit outside `each()` is refused on
-     * an author-sharded store, so only a reader that must bound its groups uses this.
+     * keeps no more than [max], so the answer is bounded before it is sent. Each content node returns its own [precision]
+     * largest (the engine's default when null), so a group one node cuts is still counted from the others. A group limit outside `each()` is refused on an
+     * author-sharded store, so only a reader that must bound its groups uses this.
      */
     fun largestBy(
         field: String,
         max: Int,
         matching: String? = null,
-    ) = "all(group($field)" + (matching?.let { " filter(regex(\"$it\", $field))" } ?: "") + " max($max) order(-count()) each(output(count())))"
+        precision: Int? = null,
+    ) = "all(group($field)" + (matching?.let { " filter(regex(\"$it\", $field))" } ?: "") + " max($max)" + (precision?.let { " precision($it)" } ?: "") +
+        " order(-count()) each(output(count())))"
 
     /** Oldest and newest `created_at` per [field] value. */
     fun spanBy(field: String) = "all(group($field) each(output(min(created_at), max(created_at))))"
