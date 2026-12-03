@@ -140,6 +140,19 @@ the records its hits point at (a list's members, a label's subjects;
 `SEARCH_EXPAND_*`), so `returned` can exceed `limit`, and the answer says that
 too.
 
+**`sort:recent` is chronological, not ranked.** The store counts every
+recognised `sort:` as a ranked read, `recent` included, but `recent` is its
+gated-recall profile, whose score is `created_at`, re-sorted into NIP-01 order:
+no rerank window, no first-phase approximation. Keyed on the store's flag,
+`bitcoin sort:recent include:spam` at limit 2,000 took a deep slot, said
+`precise_rank_depth` and "ranked by relevance", and a termless
+`include:spam sort:recent` export was one 64 MB read instead of pages. The MCP
+now reads the effective sort as the page does (`effectiveSort`: the last `sort:`
+outside quotes, ported and held to the parity fixture): relevance is text or a
+`sort:` other than `recent`, and an export pages whenever its order is
+chronological and it has no words (whose reference expansion every page would
+add again).
+
 **A deep ranked read takes one of a few slots of its own.** On the real Vespa a
 20,000-hit ranked page of long-form articles took 16-18 s and ~15 s of content
 node CPU, against 1-7 s for the same depth newest-first, which streams; and four

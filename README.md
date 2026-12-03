@@ -362,7 +362,8 @@ An export cut short (its deadline, or the relay ending the read) ends with one
 line that is not an event, `{"truncated":true,"reason":"…","returned":n}`; a
 complete one ends with the last event.
 
-Honest limits: a search with words is ranked by relevance, precisely to about
+Honest limits: a search with words is ranked by relevance (unless it says
+`sort:recent`, which orders it newest first), precisely to about
 the first 1,000 per index node (`precise_rank_depth` in the answer) and by the
 engine's coarser first phase past that; such a search with a `limit` above
 1,000 is a heavy read for the engine, so a server runs only a few at once

@@ -92,9 +92,10 @@ class EventsMcpTest {
         val inner = InMemoryEventIndex()
         val observers: MutableList<String?> = Collections.synchronizedList(mutableListOf<String?>())
 
-        /** The engine reads made and the documents they returned. */
+        /** The engine reads made, the documents they returned, and the most any one asked for. */
         val reads = AtomicInteger()
         val docs = AtomicInteger()
+        val largestAsk = AtomicInteger()
 
         override suspend fun get(id: String) = inner.get(id)
 
@@ -105,6 +106,7 @@ class EventsMcpTest {
         override suspend fun search(query: EventQuery): List<EventDoc> {
             if (query.kinds.contains(STALLED_KIND) == true) awaitCancellation()
             if ((query.search != null || query.ranking != null) && query.ranking != EventYql.RANK_UNRANKED) observers += query.observer
+            query.limit?.let { asked -> largestAsk.accumulateAndGet(asked, ::maxOf) }
             return inner.search(query).also {
                 reads.incrementAndGet()
                 docs.addAndGet(it.size)
@@ -1027,6 +1029,27 @@ class EventsMcpTest {
                     .jsonObject
             assertTrue(row["nostr"]!!.jsonPrimitive.content.startsWith("nevent1"), "$row")
             assertEquals("30023:${alice.pubKey}:${"x".repeat(300)}", row["address"]!!.jsonPrimitive.content)
+        }
+
+    @Test
+    fun `a chronological sort is not a deep ranked read and a termless one exports page by page`(): Unit =
+        testApplication {
+            val relay = relay()
+            publish(relay, *(1..300).map { note(alice, "lora $it", at = 1_764_000_000L + it) }.toTypedArray())
+            serving(mcp(relay, deepConcurrency = 1))
+            coroutineScope {
+                val deep = async { client.call("events_search", """{"query":"lora include:spam kind:$STALLED_KIND","limit":2000}""") }
+                delay(300)
+                val recent = client.call("events_search", """{"query":"lora sort:recent include:spam","limit":2000}""").answer()
+                assertNull(recent["precise_rank_depth"], "newest first is exact")
+                assertFalse(recent["notes"].toString().contains("Ranked by relevance"), "${recent["notes"]}")
+                assertEquals(300, recent["returned"]!!.jsonPrimitive.int, "and it took no deep slot")
+                deep.await()
+            }
+            index.largestAsk.set(0)
+            val export = client.get("/mcp/export?q=${URLEncoder.encode("include:spam sort:recent", Charsets.UTF_8)}&kinds=1&limit=300")
+            assertEquals(300, export.bodyAsText().lines().count { it.isNotEmpty() })
+            assertTrue(index.largestAsk.get() < 300, "the export was read in pages, the largest asking ${index.largestAsk.get()}")
         }
 
     private companion object {

@@ -35,7 +35,8 @@ import kotlin.test.assertTrue
 
 /**
  * The port answers every case query.js recorded in the shared fixture (`queryparity.test.mjs`
- * writes it and checks query.js still does), so an agent's query compiles to the page's filters.
+ * writes it and checks query.js still does), so an agent's query compiles to the page's filters
+ * and reads the sort the page reads.
  */
 class SearchBoxParityTest {
     private val fixture: File =
@@ -56,7 +57,14 @@ class SearchBoxParityTest {
                 val limit = case["limit"]!!.jsonPrimitive.int
                 val expected = case["filters"]!!.jsonArray
                 val built = JsonArray(SearchBox.buildFilters(text, kinds, limit))
-                if (built == expected) null else "case $i ${Json.encodeToString(JsonArray.serializer(), JsonArray(listOf(case["text"] ?: JsonNull)))}:\n  query.js: $expected\n  port:     $built"
+                val sort = SearchBox.effectiveSort(text)
+                if (sort != case["sort"]!!.jsonPrimitive.content) {
+                    "case $i: query.js reads its sort as '${case["sort"]!!.jsonPrimitive.content}', the port as '$sort'"
+                } else if (built == expected) {
+                    null
+                } else {
+                    "case $i ${Json.encodeToString(JsonArray.serializer(), JsonArray(listOf(case["text"] ?: JsonNull)))}:\n  query.js: $expected\n  port:     $built"
+                }
             }
         assertTrue(wrong.isEmpty(), "the port disagrees with query.js:\n" + wrong.joinToString("\n"))
     }

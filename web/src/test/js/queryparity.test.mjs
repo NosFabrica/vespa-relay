@@ -1,7 +1,7 @@
 // The search box's language has a second reader: the Events MCP's Kotlin port
 // (relay/…/mcp/SearchBox.kt) compiles an agent's query into the same filters the page sends.
 // This suite writes and checks the fixture both are held to: query.js must still produce every
-// recorded answer, and SearchBoxParityTest asserts the port does. Days are read in UTC on both
+// recorded answer (the filters, and the sort effectiveSort reads), and SearchBoxParityTest asserts the port does. Days are read in UTC on both
 // sides. After a deliberate change to query.js, regenerate with
 //   node web/src/test/js/queryparity.test.mjs --write
 // and the Kotlin test then says whether the port still agrees.
@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync } from "fs";
 
 process.env.TZ = "UTC";
 
-const { buildFilters } = await import(new URL("../../main/resources/web/shared/query.js", import.meta.url));
+const { buildFilters, effectiveSort } = await import(new URL("../../main/resources/web/shared/query.js", import.meta.url));
 const { noteId, nevent, naddr } = await import(new URL("../../main/resources/web/shared/nip19.js", import.meta.url));
 
 const FIXTURE = new URL("fixtures/query-parity.json", import.meta.url);
@@ -83,6 +83,10 @@ const CASES = [
   ["e-mail me @ bob", null, 20],
   ["https://example.com/to:npub", null, 20],
   [`#bitcoin from:${A} since:2025-06-01 label:x group:g site:a.b`, [1], 30],
+  ["coffee sort:recent sort:rank", null, 20],
+  ['"sort:recent" coffee', null, 20],
+  ['coffee sort:recent "unclosed sort:rank', null, 20],
+  ['a"b"sort:text c sort:', null, 20],
 ];
 
 const answers = CASES.map(([text, kinds, limit]) => ({
@@ -90,6 +94,7 @@ const answers = CASES.map(([text, kinds, limit]) => ({
   kinds,
   limit,
   filters: buildFilters(text, { kinds, limit }),
+  sort: effectiveSort(text),
 }));
 
 if (process.argv.includes("--write")) {

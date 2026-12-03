@@ -70,13 +70,15 @@ internal class AgentQuery(
     val limit: Int,
     /** Words left for the NIP-50 search once every token is lifted, ranking tokens excluded. */
     val words: List<String>,
-    /** Whether the store ranks the read by relevance (text or a recognised `sort:`), rather than by recency. */
-    val ranked: Boolean,
+    /** Whether the store orders the read by relevance: text, or a recognised `sort:` other than `recent`, which is chronological. */
+    val byRelevance: Boolean,
+    /** Whether a newest-first cursor can page the read: chronological and without words, whose expansion each page would repeat. */
+    val pageable: Boolean,
     /** What the compilation changed and the agent should hear about: a clamped limit. */
     val notes: List<String>,
 ) {
     /** A ranked read past the rerank window: the store asks the engine for the whole page in one request. */
-    val deep: Boolean get() = ranked && limit > RERANK_WINDOW
+    val deep: Boolean get() = byRelevance && limit > RERANK_WINDOW
 
     /** The filters as a COUNT takes them: no `limit`, so each is counted whole. */
     val countFilters: List<JsonObject> get() = filters.map { JsonObject(it - "limit") }
@@ -164,6 +166,8 @@ internal class AgentQuery(
             // First, so an unclosed quote in the words cannot swallow it.
             val inject = (lens as? Lens.Path)?.hex
             val filters = SearchBox.buildFilters(text, asked, served) { t -> if (inject == null) t else SearchBox.jsTrim("observer:$inject $t") }
+            val searches = filters.map { (it["search"] as? JsonPrimitive)?.content.orEmpty() }
+            val byRelevance = searches.any { ReadShape.of(it).ranked && SearchBox.effectiveSort(it) != RECENT }
             return AgentQuery(
                 text = query,
                 filters = filters,
@@ -171,7 +175,8 @@ internal class AgentQuery(
                 kinds = asked,
                 limit = served,
                 words = wordsOf(terms),
-                ranked = filters.any { f -> ReadShape.of((f["search"] as? JsonPrimitive)?.content).ranked },
+                byRelevance = byRelevance,
+                pageable = !byRelevance && searches.none { ReadShape.of(SORT_ANY.replaceOutsideQuotes(it) { m -> m.groupValues[1] }).ranked },
                 notes = notes,
             )
         }
@@ -206,6 +211,10 @@ internal class AgentQuery(
         private const val WS = SearchBox.WS
         private val KIND_TOKEN = Regex("(^|[$WS])kind:(\\d{1,10})(?=[$WS]|\\z)", RegexOption.IGNORE_CASE)
         private val OBSERVER_NPUB = Regex("(^|[$WS])observer:(npub1[0-9a-z]+)(?=[$WS]|\\z)", RegexOption.IGNORE_CASE)
+
+        /** The `sort:` the store reads as NIP-01 order. */
+        private const val RECENT = "recent"
+        private val SORT_ANY = Regex("(^|[$WS])sort:[^$WS]*")
         private val RANKING_TOKEN = Regex("^-?(observer|sort|filter|include):", RegexOption.IGNORE_CASE)
         private val SPACE = Regex("[$WS]+")
     }

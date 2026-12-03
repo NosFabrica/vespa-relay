@@ -172,8 +172,22 @@ class AgentQueryTest {
     fun `ranking tokens are not words and words are`() {
         assertTrue(compile("sort:rank filter:rank:gte:10 include:spam observer:$named").words.isEmpty())
         assertEquals(listOf("coffee"), compile("from:${NPub.create(path)} coffee sort:recent").words)
-        assertTrue(compile("coffee").ranked)
-        assertTrue(!compile("").ranked, "a termless read is recency, not relevance")
+        assertTrue(compile("coffee").byRelevance)
+        assertTrue(!compile("").byRelevance, "a termless read is recency, not relevance")
+    }
+
+    @Test
+    fun `sort recent is chronological, so it is never a deep ranked read, and the last sort outside quotes is the one`() {
+        assertTrue(!compile("bitcoin sort:recent include:spam", limit = 2_000).deep)
+        assertTrue(!compile("include:spam sort:recent", limit = 2_000).deep)
+        assertTrue(compile("bitcoin sort:recent sort:rank", limit = 2_000).deep, "the last sort: wins")
+        assertTrue(!compile("bitcoin sort:rank sort:recent", limit = 2_000).deep)
+        assertTrue(compile("bitcoin \"sort:recent\"", limit = 2_000).deep, "a quoted sort: is a phrase")
+        assertTrue(compile("bitcoin", limit = 2_000).deep)
+        assertTrue(compile("include:spam sort:recent").pageable, "termless and chronological")
+        assertTrue(compile("include:spam -spam sort:recent").pageable, "an exclusion alone is no text")
+        assertTrue(!compile("bitcoin sort:recent").pageable, "words expand on every page")
+        assertTrue(!compile("include:spam sort:rank").pageable, "a reputation order no cursor resumes")
     }
 
     @Test

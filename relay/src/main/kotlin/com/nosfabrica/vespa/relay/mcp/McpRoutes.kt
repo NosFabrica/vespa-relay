@@ -184,8 +184,8 @@ private fun exportQuery(
 }
 
 /**
- * The export's lines: a newest-first search page by page ([ExportPages]), so a slow reader holds one page; a ranked one
- * in one read, since no cursor resumes a relevance order, held to [EXPORT_RANKED_BYTES].
+ * The export's lines: a newest-first search page by page ([ExportPages]), so a slow reader holds one page; any other
+ * in one read (no cursor resumes a relevance order, and words expand on every page), held to [EXPORT_RANKED_BYTES].
  */
 private suspend fun ApplicationCall.streamExport(
     mcp: EventsMcp,
@@ -194,7 +194,7 @@ private suspend fun ApplicationCall.streamExport(
     val due = TimeSource.Monotonic.markNow() + mcp.exportDeadline
     val lines = Channel<String>(Channel.RENDEZVOUS)
     val read: Deferred<ReadEnd> =
-        if (q.ranked) {
+        if (!q.pageable) {
             val seen = HashSet<String>()
             async {
                 try {

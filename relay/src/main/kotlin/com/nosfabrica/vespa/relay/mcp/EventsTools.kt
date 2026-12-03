@@ -97,8 +97,8 @@ private fun searchDescription(mcp: EventsMcp): String =
         "mentioning lora. Each result gives the event id and its nevent/naddr, kind, author (npub) and author_name, created_at (UTC), an excerpt, an addressable " +
         "event's address (kind:pubkey:d), d, title, hashtags, and counts of the people, events and addresses it references. Words are ranked by relevance, " +
         "precisely to the first ${AgentQuery.RERANK_WINDOW} or so (the answer's precise_rank_depth) and more coarsely past that; a ranked search with a limit " +
-        "over ${AgentQuery.RERANK_WINDOW} is a heavy read, of which the server runs ${mcp.config.deepConcurrency} at once. A search without words (from:, #tag, kind:) " +
-        "is newest first and streams, so it is the cheap way to read thousands. A search can also " +
+        "over ${AgentQuery.RERANK_WINDOW} is a heavy read, of which the server runs ${mcp.config.deepConcurrency} at once; sort:recent orders words newest first instead. " +
+        "A search without words (from:, #tag, kind:) is newest first and streams, so it is the cheap way to read thousands. A search can also " +
         "return the records its hits point at (a list's members, a label's subjects), so returned can exceed limit. When the answer is too large to show " +
         "whole, it shows the first results, a summary (counts by kind, top authors, time span) and an export link that streams every event as NDJSON; an export cut short ends with a line " +
         "{\"truncated\":true,\"reason\":…,\"returned\":n}, which a complete one never has. " +

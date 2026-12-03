@@ -164,6 +164,16 @@ internal object SearchBox {
             }
         }
 
+    /** query.js's `effectiveSort`: the value of the last `sort:` outside quotes, or "" when there is none. */
+    fun effectiveSort(search: String): String =
+        unquoted(search).fold("") { out, r ->
+            SORT_TOKEN
+                .findAll(search.substring(r))
+                .lastOrNull()
+                ?.groupValues
+                ?.get(1) ?: out
+        }
+
     /** The first year a JavaScript `Date` keeps as written. */
     private const val JS_FULL_YEARS_FROM = 100
 
@@ -467,6 +477,7 @@ internal object SearchBox {
     private val ORPHAN =
         java.util.regex.Pattern
             .compile("(^|[$WS])[^$WORD$EMOJI#\"-]+(?=[$WS]|\\z)")
+    private val SORT_TOKEN = Regex("(?:^|[$WS])sort:([^$WS]+)")
     private val TRAILING_HYPHENS = Regex("-+\\z")
     private val WHITESPACE_RUN = Regex("[$WS]+")
     private val EDGE_WHITESPACE = Regex("^[$WS]+|[$WS]+\\z")
