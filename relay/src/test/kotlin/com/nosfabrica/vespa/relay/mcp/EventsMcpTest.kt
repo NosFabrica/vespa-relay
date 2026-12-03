@@ -1011,6 +1011,24 @@ class EventsMcpTest {
             assertFalse("the words searched" in logged.single(), "nothing an agent searched is logged")
         }
 
+    @Test
+    fun `an addressable event whose d tag no naddr can hold is still a row, pointed at by its id`(): Unit =
+        testApplication {
+            val relay = relay()
+            val long = note(alice, "a long d", tags = arrayOf(arrayOf("d", "x".repeat(300))), kind = 30023)
+            publish(relay, long)
+            serving(mcp(relay))
+            val row =
+                client
+                    .call("events_search", """{"query":"include:spam","kinds":[30023]}""")
+                    .answer()["results"]!!
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            assertTrue(row["nostr"]!!.jsonPrimitive.content.startsWith("nevent1"), "$row")
+            assertEquals("30023:${alice.pubKey}:${"x".repeat(300)}", row["address"]!!.jsonPrimitive.content)
+        }
+
     private companion object {
         const val SLOW_KIND = 7_779
         const val TRICKLE_KIND = 7_778

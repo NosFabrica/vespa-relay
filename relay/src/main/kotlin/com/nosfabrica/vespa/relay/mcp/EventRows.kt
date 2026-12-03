@@ -153,9 +153,12 @@ internal object EventRows {
         return cut(picked, NAME_CHARS)
     }
 
-    /** `nevent1…` for a regular event, `naddr1…` for a replaceable or addressable one: the pointer clients open. */
+    /**
+     * `nevent1…` for a regular event, `naddr1…` for a replaceable or addressable one: the pointer clients open. A `d`
+     * tag past the 255 bytes an naddr holds gets the nevent of this version instead.
+     */
     fun pointer(event: Event): String =
-        if (replaceable(event.kind)) {
+        if (replaceable(event.kind) && (tag(event, "d") ?: "").encodeToByteArray().size <= NADDR_D_BYTES) {
             NAddress.create(event.kind, event.pubKey, tag(event, "d") ?: "", emptyList<NormalizedRelayUrl>())
         } else {
             NEvent.create(event.id, event.pubKey, event.kind, emptyList<NormalizedRelayUrl>())
@@ -201,6 +204,8 @@ internal object EventRows {
         max: Int,
     ): String = if (s.codePointCount(0, s.length) <= max) s else s.substring(0, s.offsetByCodePoints(0, max - 1)) + "…"
 
+    /** A TLV entry's most: one length byte. */
+    private const val NADDR_D_BYTES = 255
     private const val SUMMARY_KINDS = 20
     private const val SUMMARY_AUTHORS = 10
     private val WHITESPACE = Regex("\\s+")
