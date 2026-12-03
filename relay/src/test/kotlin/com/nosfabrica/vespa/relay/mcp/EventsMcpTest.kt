@@ -65,6 +65,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import java.net.URLEncoder
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -87,6 +88,10 @@ class EventsMcpTest {
         val inner = InMemoryEventIndex()
         val observers: MutableList<String?> = Collections.synchronizedList(mutableListOf<String?>())
 
+        /** The engine reads made and the documents they returned. */
+        val reads = AtomicInteger()
+        val docs = AtomicInteger()
+
         override suspend fun get(id: String) = inner.get(id)
 
         override suspend fun put(doc: EventDoc) = inner.put(doc)
@@ -96,7 +101,10 @@ class EventsMcpTest {
         override suspend fun search(query: EventQuery): List<EventDoc> {
             if (query.kinds.contains(STALLED_KIND) == true) awaitCancellation()
             if ((query.search != null || query.ranking != null) && query.ranking != EventYql.RANK_UNRANKED) observers += query.observer
-            return inner.search(query)
+            return inner.search(query).also {
+                reads.incrementAndGet()
+                docs.addAndGet(it.size)
+            }
         }
 
         override suspend fun count(query: EventQuery) = inner.count(query)
@@ -782,6 +790,40 @@ class EventsMcpTest {
                     ).epochSecond,
             )
             assertEquals(5, answer["returned"]!!.jsonPrimitive.long.toInt())
+        }
+
+    @Test
+    fun `an export reads a busy second once and still answers what the REQ answers`(): Unit =
+        testApplication {
+            val relay = relay()
+            val busy = 1_764_000_000L
+            val notes =
+                (1..30).map { note(alice, "newer $it", at = busy + it) } +
+                    (1..1_500).map { note(alice, "busy $it", at = busy) } +
+                    (1..30).map { note(alice, "older $it", at = busy - it) }
+            publish(relay, *notes.toTypedArray())
+            val mcp = mcp(relay)
+            serving(mcp)
+            index.reads.set(0)
+            index.docs.set(0)
+            val response = client.get("/mcp/export?q=include%3Aspam&kinds=1&limit=${notes.size}")
+            assertEquals(HttpStatusCode.OK, response.status)
+            val reads = index.reads.get()
+            val docs = index.docs.get()
+            val lines =
+                response
+                    .bodyAsText()
+                    .lines()
+                    .filter { it.isNotEmpty() }
+                    .map { Event.fromJson(it) }
+            assertEquals(lines.size, lines.map { it.id }.distinct().size, "no event twice")
+            assertEquals(lines.map { it.createdAt }.sortedDescending(), lines.map { it.createdAt }, "newest first")
+            val req = mutableSetOf<String>()
+            val q = AgentQuery.compile("include:spam", listOf(1), notes.size, null, null, null, "", 50, 5_000)
+            assertEquals(ReadEnd.Answered, mcp.reads.req(q.filters, mcp.room(q), 5.seconds) { req += Event.fromJson(it).id })
+            assertEquals(req, lines.map { it.id }.toSet(), "the export is the REQ's answer")
+            assertEquals(notes.size, req.size)
+            assertTrue(docs <= notes.size * 3 / 2, "the engine returned $docs documents in $reads reads for ${notes.size} events")
         }
 
     private companion object {

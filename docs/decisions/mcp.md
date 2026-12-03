@@ -207,6 +207,19 @@ that took three); a ranked export, whose order no cursor can resume, is one read
 held to 64 MB. What remains unbounded is the store's own materialisation of a
 ranked page, which it builds whole before the relay sees a frame.
 
+**A busy second is read once.** A page is cursored by `until`, inclusive, so the
+events of the second it stopped in come back on the next page, and were skipped by
+id; a second holding more events than a page was paged by growing the page by
+everything already taken there, each page re-reading the second from its top.
+The branch meant to read such a second whole could never run (the page asked was
+always larger than what it had taken). Measured in `EventsMcpTest`, 1,500 events
+of one second exported at limit 1,500 cost 7 engine reads returning 3,420
+documents, and the cost grows with the square of the second (about 211,000 for
+20,000). Now a full page whose events all share one second reads that second
+whole (`since = until`, at most `MAX_LIMIT`), once, and steps below it: 2 reads,
+1,516 documents. No page asks past `MAX_LIMIT`, which the relay would cut
+silently and the export would take for its end.
+
 **Slots per client, and a pool for exports.** Every slot could be taken by one
 anonymous client. `MCP_CLIENT_CONCURRENCY` (default 2) bounds what one address
 holds, keyed by the socket's peer or, behind `MCP_TRUSTED_PROXY_HOPS` proxies,

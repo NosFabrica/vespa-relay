@@ -35,7 +35,7 @@ import kotlin.time.TimeSource
 internal class ExportPages(
     private val reads: SessionReads,
     filters: List<JsonObject>,
-    /** The most one second's events can be: the whole of a second is read at once when a page cannot step past it. */
+    /** The relay's most per filter: no page asks past it, and a second holding more than it can be read only that far. */
     private val maxLimit: Int,
     private val due: TimeSource.Monotonic.ValueTimeMark,
 ) {
@@ -91,25 +91,17 @@ internal class ExportPages(
     }
 
     private suspend fun fill(c: Cursor) {
-        val asked = minOf(c.page, c.remaining) + c.atUntil.size
+        val asked = minOf(minOf(c.page, c.remaining) + c.atUntil.size, maxLimit)
         val got = read(c, c.until, c.since, asked) ?: return
-        val fresh = got.filter { it.id !in c.atUntil }
-        if (fresh.isEmpty() && got.size >= asked) {
-            // More events share the cursor's second than a page holds: that second whole, then on below it.
-            val second = c.until ?: return stepPast(c, got)
-            val whole = read(c, second, second, maxLimit) ?: return
-            take(c, whole.filter { it.id !in c.atUntil })
-            c.until = second - 1
-            c.atUntil.clear()
-            if (c.since != null && c.until!! < c.since) c.exhausted = true
-            return
-        }
-        take(c, fresh)
         val oldest = got.minOfOrNull { it.createdAt }
         if (got.size < asked || oldest == null) {
+            take(c, got.filter { it.id !in c.atUntil })
             c.exhausted = true
             return
         }
+        // A full page all of one second cannot step past it: that second is read whole, once, then the cursor goes below it.
+        if (got.all { it.createdAt == oldest }) return wholeSecond(c, oldest)
+        take(c, got.filter { it.id !in c.atUntil })
         if (oldest != c.until) c.atUntil.clear()
         c.until = oldest
         got.filter { it.createdAt == oldest }.forEach { c.atUntil += it.id }
@@ -124,13 +116,16 @@ internal class ExportPages(
             }
     }
 
-    /** A page that came back full of events already taken and with no cursor to step from: nothing more can be read. */
-    private fun stepPast(
+    private suspend fun wholeSecond(
         c: Cursor,
-        got: List<Row>,
+        second: Long,
     ) {
-        take(c, got.filter { it.id !in c.atUntil })
-        c.exhausted = true
+        if (c.until != second) c.atUntil.clear()
+        val whole = read(c, second, second, minOf(c.remaining + c.atUntil.size, maxLimit)) ?: return
+        take(c, whole.filter { it.id !in c.atUntil })
+        c.atUntil.clear()
+        c.until = second - 1
+        if (c.since != null && second - 1 < c.since) c.exhausted = true
     }
 
     private fun take(
