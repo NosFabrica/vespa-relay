@@ -708,6 +708,8 @@ private fun eventsMcp(
         // The 20 s is EventGroupings' answer; this bounds how long a grouping past it may run on, holding its slots.
         groupings = StatsVespa(store.engine, requestTimeout = EventsMcp.LINGER_MAX, logDetail = false),
         expansionPerRead = boot.searchExpansion.takeIf { it.enabled }?.maxPerRequest ?: 0,
+        // What TrustNotice tells a websocket reader at sign-in, asked here only behind an empty ranked answer.
+        trustChain = { observer -> store.lensOf(observer) },
     ).also {
         println(
             "vespa-relay MCP at ${config.publicUrl}  [${config.concurrency} slot(s), default observer " +

@@ -50,6 +50,16 @@ census it asks for. The default observer takes hex, against this repo's
 npub-only rule for pubkey settings, because the deployment contract names it
 in hex; an npub is accepted too.
 
+**An empty answer through an unrankable observer says why.** The Brainstorm MCP sends every signed-in person to
+`/mcp/<their npub>`, and anyone can sign in with any key, so many such URLs name someone this relay cannot rank
+through: no kind 10040 here, a 10040 naming no `30382:rank` service, or a service whose cards are not mirrored yet.
+Every ranked read through them is empty, and the first end-to-end run (2026-12-03) found the answer said only
+`"returned":0,"complete":true`, which an agent reads as "there is nothing". The websocket says so at sign-in
+(`TrustNotice`, from the store's `lensOf`); the MCP has no sign-in, so it asks the same question of the store, only
+behind an empty search or a zero count (a few small reads, 5 s at most, a failure saying nothing), and adds a note
+naming the missing link and the ways out: the bare URL's default view, another `observer:`, or `include:spam`.
+Falling back to the default observer silently was rejected: the URL promises a ranking through that npub.
+
 **The search box's language, ported, with a parity fixture.** Agents should
 type what people type in the box, so the query compiles with `query.js`'s own
 rules. There is no Kotlin parser of it, so `SearchBox` is a port; the risk of a

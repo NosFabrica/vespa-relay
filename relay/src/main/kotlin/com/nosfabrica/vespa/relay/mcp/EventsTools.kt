@@ -162,7 +162,9 @@ private suspend fun EventsMcp.search(
     val rows = head.rows.mapIndexed { i, row -> EventRows.named(row, names[head.authors[i]]) }
     val summary = EventRows.summary(events, names)
     val export = exportUrl(args, q)
-    val notes = searchNotes(q, events.size, end, notices) + listOfNotNull(TOO_LONG_FOR_A_LINK.takeIf { export == null && rows.size < events.size })
+    val notes =
+        listOfNotNull(if (events.isEmpty() && end == ReadEnd.Answered) trustGapNote(q.lens) else null) +
+            searchNotes(q, events.size, end, notices) + listOfNotNull(TOO_LONG_FOR_A_LINK.takeIf { export == null && rows.size < events.size })
 
     fun render(
         shown: Int,
@@ -279,6 +281,7 @@ private suspend fun EventsMcp.count(
                 return ToolResult.text("The total is $total, but ${p.grouper.failure(e)}", isError = true)
             }
         }
+    val gap = if (total == 0) trustGapNote(q.lens) else null
     val text =
         buildJsonObject {
             put("query", q.text)
@@ -299,7 +302,7 @@ private suspend fun EventsMcp.count(
                 if (g.totalAtLeast) put("groups_total_is_a_floor", true)
                 put("grouped_over", scopeWords(g))
             }
-            val notes = q.notes + counted.notices + listOfNotNull(groups?.let { multiFilterNote(q) })
+            val notes = listOfNotNull(gap) + q.notes + counted.notices + listOfNotNull(groups?.let { multiFilterNote(q) })
             if (notes.isNotEmpty()) putJsonArray("notes") { notes.forEach { add(JsonPrimitive(it)) } }
             put("asked", JsonArray(q.countFilters))
         }.toString()

@@ -20,12 +20,16 @@
  */
 package com.nosfabrica.vespa.relay.mcp
 
+import com.nosfabrica.vespa.eventstore.TrustChain
 import com.nosfabrica.vespa.relay.maintenance.StatsQueries
 import com.nosfabrica.vespa.relay.server.BUILD_VERSION
 import com.vitorpamplona.quartz.nip01Core.relay.server.RelayServerBase
+import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -165,6 +169,11 @@ class EventsMcp internal constructor(
     internal val lingerMax: Duration = LINGER_MAX,
     /** The most event JSON a call's read takes, whatever its count. */
     internal val readBytes: Long = READ_BYTES,
+    /**
+     * The store's view of an observer's trust chain (vespa-eventstore `LensedEventStore.lensOf`), asked only when a read
+     * ranked through that observer came back empty, so the answer can say which link is missing; null where there is none.
+     */
+    private val trustChain: (suspend (String) -> TrustChain?)? = null,
     /** Where a failure is reported; never with what was searched. */
     internal val log: (String) -> Unit = { System.err.println(it) },
 ) {
@@ -222,6 +231,49 @@ class EventsMcp internal constructor(
                     ""
                 }
             )
+
+    /**
+     * Why a read ranked through [lens] came back empty, when the store cannot follow that observer's trust chain: an
+     * agent sent to `/mcp/<npub>` for a person Brainstorm has not ranked would otherwise read an empty answer as "there
+     * is nothing". Null when the chain is whole, the read was unranked, or the check failed or took too long.
+     */
+    internal suspend fun trustGapNote(lens: Lens): String? {
+        val observer = lens.observer ?: return null
+        val ask = trustChain ?: return null
+        val chain =
+            try {
+                withTimeoutOrNull(TRUST_CHECK) { ask(observer) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("mcp: a trust-chain check failed (${e::class.simpleName})")
+                null
+            } ?: return null
+        val who = NPub.create(observer)
+        val why =
+            when (chain.gap ?: return null) {
+                TrustChain.Gap.NO_PROVIDER_LIST -> {
+                    "$who has no kind 10040 on this relay (the list naming who computes their web of trust)"
+                }
+
+                TrustChain.Gap.NO_RANK_SERVICE -> {
+                    "the kind 10040 of $who names no 30382:rank service this relay can use"
+                }
+
+                TrustChain.Gap.NO_RANK_CARDS -> {
+                    "the rank service the kind 10040 of $who names" + ((chain.storedRankService ?: chain.rankService)?.let { " (${NPub.create(it)})" } ?: "") +
+                        " has no scores on this relay yet"
+                }
+            }
+        val elsewhere =
+            listOfNotNull(
+                "search ${config.publicUrl} for Brainstorm's default view".takeIf { config.defaultObserver != null && lens !is Lens.Default },
+                "name another observer:<npub> in the query",
+                "add include:spam to read every event unranked",
+            )
+        return "Nothing can be ranked through $who here yet: $why, so every search ranked through them comes back empty, whatever it asks. " +
+            "To read events anyway, " + elsewhere.joinToString("; or ") + "."
+    }
 
     /** What an agent reads when every deep slot is taken. */
     internal fun deepBusy(): String =
@@ -301,6 +353,9 @@ class EventsMcp internal constructor(
 
         /** Past any read that ends: a deep ranked page took 16-31 s on a real engine. */
         val LINGER_MAX: Duration = 300.seconds
+
+        /** The trust-chain check behind an empty answer: a few small store reads, and only a note rides on it. */
+        val TRUST_CHECK: Duration = 5.seconds
 
         /** The key of clients whose address the transport did not give. */
         private const val UNNAMED_CLIENT = ""

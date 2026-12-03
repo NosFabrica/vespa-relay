@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.mcp
 
 import com.nosfabrica.vespa.eventstore.EngineReads
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
+import com.nosfabrica.vespa.eventstore.TrustChain
 import com.nosfabrica.vespa.eventstore.engine.EventIndex
 import com.nosfabrica.vespa.eventstore.engine.doc.EventDoc
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
@@ -128,6 +129,7 @@ class EventsMcpTest {
         lingerMax: Duration = 2.seconds,
         readBytes: Long = READ_BYTES,
         trustedProxyHops: Int = 0,
+        trustChain: (suspend (String) -> TrustChain?)? = null,
     ) = EventsMcp(
         config =
             McpConfig(
@@ -149,6 +151,7 @@ class EventsMcpTest {
         exportDeadline = 5.seconds,
         lingerMax = lingerMax,
         readBytes = readBytes,
+        trustChain = trustChain,
         log = {},
     )
 
@@ -329,6 +332,97 @@ class EventsMcpTest {
             index.observers.clear()
             client.call("events_search", """{"query":"permaculture"}""").answer()
             assertEquals(listOf<String?>(house), index.observers.filterNotNull().distinct(), "the default observer ranks a read nobody names")
+        }
+
+    /** A chain for [pubkey] as the store reports it: no 10040, a 10040 naming no rank service, a service with no cards here, or whole. */
+    private fun chain(
+        pubkey: String,
+        gap: TrustChain.Gap?,
+        service: String = "5e".repeat(32),
+    ) = TrustChain(
+        pubkey = pubkey,
+        hasProviderList = gap != TrustChain.Gap.NO_PROVIDER_LIST,
+        rankService = service.takeIf { gap == null || gap == TrustChain.Gap.NO_RANK_CARDS },
+        followersService = null,
+        storedRankService = service.takeIf { gap == null || gap == TrustChain.Gap.NO_RANK_CARDS },
+        storedFollowersService = null,
+        rankServiceHasCards =
+            if (gap == null) {
+                true
+            } else if (gap == TrustChain.Gap.NO_RANK_CARDS) {
+                false
+            } else {
+                null
+            },
+        passAgeSecs = null,
+    )
+
+    private fun JsonObject.notes(): String = this["notes"]?.toString().orEmpty()
+
+    @Test
+    fun `an empty answer through an observer whose trust chain the store cannot follow says why and where else to look`(): Unit =
+        testApplication {
+            val gaps = mapOf(alice.pubKey to TrustChain.Gap.NO_PROVIDER_LIST, bob.pubKey to TrustChain.Gap.NO_RANK_CARDS, house to TrustChain.Gap.NO_RANK_SERVICE)
+            val asked = Collections.synchronizedList(mutableListOf<String>())
+            serving(
+                mcp(trustChain = { hex ->
+                    asked += hex
+                    chain(hex, gaps[hex])
+                }),
+            )
+            val ann = "/mcp/${NPub.create(alice.pubKey)}"
+
+            val search = client.call("events_search", """{"query":"permaculture"}""", path = ann).answer()
+            assertEquals(0, search["returned"]!!.jsonPrimitive.int)
+            assertContains(search.notes(), "${NPub.create(alice.pubKey)} has no kind 10040 on this relay")
+            assertContains(search.notes(), "https://search.example/mcp", message = "it names the bare URL, ranked through the default observer")
+            assertContains(search.notes(), "include:spam")
+            assertContains(client.call("events_count", """{"query":""}""", path = ann).answer().notes(), "has no kind 10040 on this relay", message = "a zero count says so too")
+
+            val viaBob = client.call("events_search", """{"query":"permaculture observer:${NPub.create(bob.pubKey)}"}""").answer()
+            assertContains(viaBob.notes(), "has no scores on this relay yet", message = "a named observer's service without cards")
+            assertContains(viaBob.notes(), NPub.create("5e".repeat(32)))
+
+            val viaDefault = client.call("events_search", """{"query":"permaculture"}""").answer()
+            assertContains(viaDefault.notes(), "names no 30382:rank service")
+            assertFalse(viaDefault.notes().contains("search.example/mcp "), "the default view is not offered as the way out of itself")
+
+            assertFalse(
+                client
+                    .call("events_search", """{"query":"include:spam permaculture"}""")
+                    .answer()
+                    .notes()
+                    .contains("10040"),
+                "an unranked read has no lens to explain",
+            )
+        }
+
+    @Test
+    fun `a whole trust chain, a non-empty answer or a failed check adds no trust note`(): Unit =
+        testApplication {
+            val relay = relay()
+            publish(relay, note(alice, "permaculture notes"))
+            val asked = Collections.synchronizedList(mutableListOf<String>())
+            serving(
+                mcp(relay, trustChain = { hex ->
+                    asked += hex
+                    if (hex == bob.pubKey) error("vespa unreachable") else chain(hex, null)
+                }),
+            )
+            val found = client.call("events_search", """{"query":"permaculture"}""", path = "/mcp/${NPub.create(alice.pubKey)}").answer()
+            assertTrue(found["returned"]!!.jsonPrimitive.int > 0)
+            assertTrue(asked.isEmpty(), "an answer with events never asks about the chain: $asked")
+            assertFalse(
+                client
+                    .call("events_search", """{"query":"zzzz"}""", path = "/mcp/${NPub.create(alice.pubKey)}")
+                    .answer()
+                    .notes()
+                    .contains("10040"),
+                "a whole chain",
+            )
+            val failed = client.call("events_search", """{"query":"zzzz"}""", path = "/mcp/${NPub.create(bob.pubKey)}")
+            assertFalse(failed.isError(), "a failed check never fails the search")
+            assertFalse(failed.answer().notes().contains("10040"))
         }
 
     @Test
