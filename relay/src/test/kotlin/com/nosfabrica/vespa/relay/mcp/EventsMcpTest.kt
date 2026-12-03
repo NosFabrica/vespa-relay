@@ -1052,6 +1052,24 @@ class EventsMcpTest {
             assertTrue(index.largestAsk.get() < 300, "the export was read in pages, the largest asking ${index.largestAsk.get()}")
         }
 
+    @Test
+    fun `a union's growth past limit is the union's, and a filter that reached its own limit is named`(): Unit =
+        testApplication {
+            val relay = relay()
+            val notes = (1..3).map { note(alice, "tagged $it", at = 1_764_000_000L + it, tags = arrayOf(arrayOf("t", "lora"))) }
+            val labels = (1..4).map { note(bob, "", at = 1_764_000_100L + it, tags = arrayOf(arrayOf("L", "#t"), arrayOf("l", "lora", "#t"), arrayOf("e", "%064x".format(it))), kind = 1985) }
+            publish(relay, *(notes + labels).toTypedArray())
+            serving(mcp(relay))
+            val a = client.call("events_search", """{"query":"include:spam #lora","limit":5}""").answer()
+            assertEquals(7, a["returned"]!!.jsonPrimitive.int, "${a["asked"]}")
+            val notesSaid = a["notes"]!!.jsonArray.map { it.jsonPrimitive.content }
+            assertTrue(notesSaid.none { "records its hits point at" in it }, "nothing was expanded: $notesSaid")
+            assertTrue(notesSaid.any { "filters together" in it }, "$notesSaid")
+            val reached = notesSaid.single { "there may be more" in it }
+            assertContains(reached, "#l")
+            assertFalse("#t" in reached, "the #t filter sent 3 of its 5: $reached")
+        }
+
     private companion object {
         const val SLOW_KIND = 7_779
         const val TRICKLE_KIND = 7_778

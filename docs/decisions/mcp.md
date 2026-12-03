@@ -138,7 +138,13 @@ the pin carries it, an answer whose ranked `limit` passes 1,000 states
 than presenting result 15,000 as ranked like result 15. A search also returns
 the records its hits point at (a list's members, a label's subjects;
 `SEARCH_EXPAND_*`), so `returned` can exceed `limit`, and the answer says that
-too.
+too. So can a union: a `#hashtag` asks `#t` at `limit` and `#l`, `#I` and `#i` at
+a quarter of it (at least 4), each with its own limit, and the first version
+blamed that growth on the expansion and judged "there may be more" on the union
+against `limit` alone. The answer now counts the events each filter matches by
+its fields, says the query asks its filters together when they are several,
+blames the expansion only for events no filter matches, and names each filter
+that sent as many as its own limit.
 
 **`sort:recent` is chronological, not ranked.** The store counts every
 recognised `sort:` as a ranked read, `recent` included, but `recent` is its

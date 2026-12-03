@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.mcp
 
 import com.nosfabrica.vespa.relay.maintenance.StatsYql
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.relay.filters.FilterMatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -32,6 +33,7 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -143,6 +145,7 @@ private suspend fun EventsMcp.search(
     val full = args.string("format") == "full"
     // Rows are built as events arrive and only while they could still be shown; past that an event is a line of the summary.
     val head = HeadRows(full)
+    val tally = FilterTally(q.filters)
     val events = mutableListOf<Seen>()
     val ids = HashSet<String>()
     val notices = mutableListOf<String>()
@@ -152,6 +155,7 @@ private suspend fun EventsMcp.search(
                 val event = Event.fromJsonOrNull(json) ?: return@req
                 if (!ids.add(event.id)) return@req
                 events += Seen(event)
+                tally.count(event)
                 head.offer(event, json)
             }
         }
@@ -168,7 +172,7 @@ private suspend fun EventsMcp.search(
     val export = exportUrl(args, q)
     val notes =
         listOfNotNull(if (events.isEmpty() && end == ReadEnd.Answered) trustGapNote(q.lens, ctx.left()) else null) +
-            searchNotes(q, events.size, end, notices)
+            searchNotes(q, events.size, tally, end, notices)
 
     fun render(
         shown: Int,
@@ -408,9 +412,65 @@ private val DEEP_RANK_NOTE =
     "Ranked by relevance, precisely to about ${AgentQuery.RERANK_WINDOW} results per index node (precise_rank_depth): past that the store keeps " +
         "the engine's coarser first-phase order, so result ${AgentQuery.RERANK_WINDOW * 5} is not exactly the next best after result ${AgentQuery.RERANK_WINDOW * 5 - 1}."
 
+/**
+ * How many of a read's events each of its filters matches by its fields (its words aside), and how many match none: the
+ * records a search's hits point at. A filter of a union has its own limit, so the union can pass the query's.
+ */
+internal class FilterTally(
+    filters: List<JsonObject>,
+) {
+    private class Shape(
+        val name: String,
+        val limit: Int?,
+        val ids: List<String>?,
+        val authors: List<String>?,
+        val kinds: List<Int>?,
+        val tags: Map<String, List<String>>?,
+        val since: Long?,
+        val until: Long?,
+    )
+
+    private val shapes =
+        filters.map { f ->
+            val tags = f.keys.filter { it.length == 2 && it[0] == '#' }.associate { it.substring(1) to f.strings(it).orEmpty() }
+            Shape(
+                name = tags.keys.firstOrNull()?.let { "#$it" } ?: "the filter",
+                limit = (f["limit"] as? JsonPrimitive)?.intOrNull,
+                ids = f.strings("ids"),
+                authors = f.strings("authors"),
+                kinds = (f["kinds"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.intOrNull },
+                tags = tags.ifEmpty { null },
+                since = (f["since"] as? JsonPrimitive)?.longOrNull,
+                until = (f["until"] as? JsonPrimitive)?.longOrNull,
+            )
+        }
+    private val matched = IntArray(shapes.size)
+
+    /** Events no filter matches by its fields. */
+    var unmatched = 0
+        private set
+
+    fun count(event: Event) {
+        var any = false
+        shapes.forEachIndexed { i, s ->
+            if (FilterMatcher.match(event, s.ids, s.authors, s.kinds, s.tags, null, s.since, s.until)) {
+                matched[i]++
+                any = true
+            }
+        }
+        if (!any) unmatched++
+    }
+
+    /** The filters that sent as many as their own limit, each as "#t (5 of 5)". */
+    fun reachedLimit(): List<String> = shapes.indices.filter { i -> shapes[i].limit?.let { matched[i] >= it } == true }.map { i -> "${shapes[i].name} (${matched[i]} of ${shapes[i].limit})" }
+
+    private fun JsonObject.strings(key: String): List<String>? = (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }
+}
+
 private fun EventsMcp.searchNotes(
     q: AgentQuery,
     returned: Int,
+    tally: FilterTally,
     end: ReadEnd,
     notices: List<String>,
 ): List<String> =
@@ -425,9 +485,16 @@ private fun EventsMcp.searchNotes(
         }
         addAll(notices)
         if (q.deep) add(DEEP_RANK_NOTE)
-        if (returned > q.limit) add("A search also returns the records its hits point at (a list's members, a label's subjects), so more than limit came back.")
-        if (end == ReadEnd.Answered && returned >= q.limit) {
-            add("The relay sent as many as limit (${q.limit}), so there may be more: narrow the query, or raise limit (at most $maxLimit).")
+        if (returned > q.limit && q.filters.size > 1) {
+            add("The query asks ${q.filters.size} filters together (a #hashtag also asks labels and comments), each with its own limit, so more than limit came back.")
+        }
+        if (returned > q.limit && (q.filters.size == 1 || tally.unmatched > 0)) {
+            add("A search also returns the records its hits point at (a list's members, a label's subjects), so more than limit came back.")
+        }
+        val reached = tally.reachedLimit()
+        if (end == ReadEnd.Answered && reached.isNotEmpty()) {
+            val which = if (q.filters.size == 1) "as many as limit (${q.limit})" else "as many as its own limit for ${reached.joinToString(", ")}"
+            add("The relay sent $which, so there may be more: narrow the query, or raise limit (at most $maxLimit).")
         }
     }
 
