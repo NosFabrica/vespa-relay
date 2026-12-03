@@ -228,12 +228,18 @@ class McpOnRelayPortTest {
         val wide = "x".repeat(2_000)
         publish(*(1..4_000).map { alice.sign<Event>(1_764_000_000L + it, 1, emptyArray(), "$it $wide") }.toTypedArray())
         serving(concurrency = 1) { base ->
+            store.served.set(0)
             val port = URI(base).port
             Socket("127.0.0.1", port).use { stalled ->
                 stalled.receiveBufferSize = 4_096
                 stalled.getOutputStream().write("GET /mcp/export?q=include%3Aspam&limit=5000 HTTP/1.1\r\nHost: x\r\n\r\n".encodeToByteArray())
                 stalled.getOutputStream().flush()
-                Thread.sleep(500)
+                val started = System.currentTimeMillis() + 10_000
+                // The export holds its slot from its first read on.
+                while (store.served.get() == 0) {
+                    if (System.currentTimeMillis() > started) fail("the stalled export never started reading")
+                    Thread.sleep(10)
+                }
                 val ping = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"events_search","arguments":{"query":"include:spam","limit":1}}}"""
 
                 fun call() =

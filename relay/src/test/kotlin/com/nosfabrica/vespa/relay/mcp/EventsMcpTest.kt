@@ -59,6 +59,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -144,13 +145,19 @@ class EventsMcpTest {
 
         @Volatile var namesStall = false
 
+        /** Reads of [SLOW_KIND] that reached the store. */
+        val slowStarted = AtomicInteger()
+
         override suspend fun rawQuery(
             filters: List<Filter>,
             onEach: (RawEvent) -> Unit,
         ) {
             val kinds = filters.flatMap { it.kinds.orEmpty() }
             if (namesStall && kinds == listOf(0)) awaitCancellation()
-            if (SLOW_KIND in kinds) delay(slow)
+            if (SLOW_KIND in kinds) {
+                slowStarted.incrementAndGet()
+                delay(slow)
+            }
             inner.rawQuery(filters, onEach)
             if (TRICKLE_KIND in kinds) awaitCancellation()
         }
@@ -235,9 +242,14 @@ class EventsMcpTest {
         kind: Int = 1,
     ) = by.sign<Event>(at, kind, tags, content)
 
-    /** Waits, at most 10 s, until a read of [STALLED_KIND] has reached the engine: its call holds its slots from then on. */
-    private suspend fun untilStalled() {
-        withTimeout(10.seconds) { while (index.stalled.get() == 0) delay(10) }
+    /** Waits, at most 10 s, until [n] reads of [STALLED_KIND] have reached the engine: their calls hold their slots from then on. */
+    private suspend fun untilStalled(n: Int = 1) {
+        withTimeout(10.seconds) { while (index.stalled.get() < n) delay(10) }
+    }
+
+    /** Waits, at most 10 s, until a read of [SLOW_KIND] has reached the store: its call holds its slots from then on. */
+    private suspend fun untilSlowStarted() {
+        withTimeout(10.seconds) { while (store.slowStarted.get() == 0) delay(10) }
     }
 
     private fun ApplicationTestBuilder.serving(mcp: EventsMcp) = application { routing { eventsMcp(mcp) } }
@@ -582,7 +594,7 @@ class EventsMcpTest {
             serving(mcp(concurrency = 1))
             coroutineScope {
                 val stalled = async { client.call("events_search", """{"query":"include:spam kind:$STALLED_KIND"}""") }
-                delay(300)
+                untilStalled()
                 val busy = client.call("events_search", """{"query":"include:spam"}""")
                 assertTrue(busy.isError())
                 assertContains(busy.text(), "busy")
@@ -615,7 +627,7 @@ class EventsMcpTest {
             }
             coroutineScope {
                 val stalled = async { client.callAs("198.51.100.1", """{"query":"include:spam kind:$STALLED_KIND"}""") }
-                delay(300)
+                untilStalled()
                 val refused = client.callAs("198.51.100.1", """{"query":"include:spam"}""")
                 assertTrue(refused.isError())
                 assertContains(refused.text(), "this client")
@@ -647,7 +659,7 @@ class EventsMcpTest {
             coroutineScope {
                 val stalledAnn = async { client.callOn(ann, """{"query":"include:spam kind:$STALLED_KIND"}""") }
                 val stalledBare = async { client.callOn("/mcp", """{"query":"include:spam kind:$STALLED_KIND"}""") }
-                delay(500)
+                untilStalled(2)
                 val annAgain = client.callOn(ann, """{"query":"include:spam"}""")
                 assertTrue(annAgain.isError() && "this client" in annAgain.text(), "one npub URL's allowance is its own: ${annAgain.text()}")
                 assertFalse(annAgain.text().contains("your own URL"), "it is already on one")
@@ -756,7 +768,7 @@ class EventsMcpTest {
             serving(mcp(concurrency = 4, deepConcurrency = 1))
             coroutineScope {
                 val deep = async { client.call("events_search", """{"query":"lora include:spam kind:$STALLED_KIND","limit":2000}""") }
-                delay(300)
+                untilStalled()
                 val refused = client.call("events_search", """{"query":"lora include:spam","limit":1001}""")
                 assertTrue(refused.isError())
                 assertContains(refused.text(), "busy")
@@ -769,8 +781,11 @@ class EventsMcpTest {
                 assertTrue(deep.await().isError(), "the stalled read ends at its deadline")
             }
             assertTrue(client.call("events_search", """{"query":"lora include:spam","limit":2000}""").isError(), "the deadline answered the agent, but the read runs on and keeps its slot")
-            delay(2_500)
-            assertFalse(client.call("events_search", """{"query":"lora include:spam","limit":2000}""").isError(), "the slot is free once the read has run its course")
+            val freed =
+                withTimeoutOrNull(10.seconds) {
+                    while (client.call("events_search", """{"query":"lora include:spam","limit":2000}""").isError()) delay(100)
+                }
+            assertNotNull(freed, "the slot is free once the read has run its course")
         }
 
     @Test
@@ -988,7 +1003,7 @@ class EventsMcpTest {
             client.call("events_search", """{"query":"include:spam"}""")
             coroutineScope {
                 val first = async { client.call("events_search", """{"query":"include:spam kind:$SLOW_KIND"}""") }
-                delay(500)
+                untilSlowStarted()
                 val t0 = System.nanoTime()
                 val second = client.call("events_search", """{"query":"include:spam kind:$STALLED_KIND"}""")
                 val took = (System.nanoTime() - t0).nanoseconds
@@ -1051,7 +1066,7 @@ class EventsMcpTest {
             serving(mcp(relay, deepConcurrency = 1))
             coroutineScope {
                 val deep = async { client.call("events_search", """{"query":"lora include:spam kind:$STALLED_KIND","limit":2000}""") }
-                delay(300)
+                untilStalled()
                 val recent = client.call("events_search", """{"query":"lora sort:recent include:spam","limit":2000}""").answer()
                 assertNull(recent["precise_rank_depth"], "newest first is exact")
                 assertFalse(recent["notes"].toString().contains("Ranked by relevance"), "${recent["notes"]}")
