@@ -58,10 +58,9 @@ internal object StatsYql {
     fun countsBy(field: String) = "all(group($field) each(output(count())))"
 
     /**
-     * The [max] largest groups of [field] by document count, and only values [matching] the regex when given: the engine
-     * keeps no more than [max], so the answer is bounded before it is sent. Each content node returns its own [precision]
-     * largest (the engine's default when null), so a group one node cuts is still counted from the others. A group limit outside `each()` is refused on an
-     * author-sharded store, so only a reader that must bound its groups uses this.
+     * The [max] largest groups of [field] by document count, only values [matching] the regex when given, so the answer is
+     * bounded before it is sent; each content node returns its own [precision] largest (the engine's default when null).
+     * A group limit outside `each()` is refused on an author-sharded store, so only a reader that must bound its groups uses this.
      */
     fun largestBy(
         field: String,
