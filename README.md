@@ -305,6 +305,10 @@ trust, with `MCP_ENABLED`. On Brainstorm's relay:
 | `https://search.brainstorm.world/mcp` | Brainstorm's default view, unless the query names an `observer:` |
 | `https://search.brainstorm.world/mcp/<npub>` | that npub's web of trust: add yours, and every search is ranked as you see the network |
 
+Use your own `/mcp/<npub>` URL: besides ranking every search through you, it
+gives you an allowance of reads of your own, where everyone calling the bare
+`/mcp` from one address (an AI app's servers) shares one.
+
 Add it as a remote MCP server (Streamable HTTP); there is no sign-in, and
 nothing it does writes or signs. For trust scores, followers, paths between
 people, alerts or your own Brainstorm account, the server's instructions send the

@@ -69,8 +69,19 @@ class McpConfig(
 internal class CallContext(
     val pathObserver: String? = null,
     val protocolVersion: String? = null,
-    /** The client's address as this server trusts it, the key its own slots are counted by; null counts it with every unnamed one. */
-    val client: String? = null,
+    /** Who is calling, the key its own slots are counted by; null counts it with every unnamed one. */
+    val client: McpClient? = null,
+)
+
+/**
+ * Whose allowance a call or export draws on: the address it came from as this server trusts it, and the npub of the
+ * `/mcp/<npub>` URL it was made on. Hosted AI apps call from a few shared addresses, so their users would otherwise
+ * share one allowance; the npub is unproven, and a client can name many, which [McpConfig.concurrency] still bounds.
+ */
+internal data class McpClient(
+    val address: String,
+    /** Hex; null for the bare `/mcp` URL, whose callers from one address share. */
+    val npub: String? = null,
 )
 
 /** What a read's slots answered: it ran, or every slot of a kind was taken and why. */
@@ -171,18 +182,19 @@ class EventsMcp internal constructor(
         "Reads nostr events from Brainstorm's search relay, ranked through an npub's web of trust (" +
             (if (config.defaultObserver != null) "this URL's npub, an `observer:` in the query, or Brainstorm's default view" else "this URL's npub, or an `observer:` in the query") +
             "). For trust scores, followers, paths between people, alerts, or your own Brainstorm account, use the Brainstorm MCP at ${config.brainstormUrl} (sign-in); " +
-            "if it isn't connected, tell the person to add it."
+            "if it isn't connected, tell the person to add it. On a shared URL, everyone calling from one address (an AI app's servers) " +
+            "shares a small allowance of reads at once; the person's own URL, ${config.publicUrl}/<their npub>, gives them their own."
 
     /**
      * Runs [block] holding one of [client]'s own slots, one of the [McpConfig.concurrency], and for an [export] one of
      * the exports'; each waits up to [slotWait]. Every slot is held until the reads [block] left running end ([lingerOn]).
      */
     internal suspend fun <T> inSlot(
-        client: String?,
+        client: McpClient?,
         export: Boolean = false,
         block: suspend () -> T,
     ): Slotted<T> =
-        clients.of(client ?: UNNAMED_CLIENT).holding(slotWait, background) {
+        clients.of(client?.let { "${it.address} ${it.npub.orEmpty()}" } ?: UNNAMED_CLIENT).holding(slotWait, background) {
             slots.holding(slotWait, background) {
                 if (!export) {
                     Slotted.Ran(block())
@@ -191,13 +203,25 @@ class EventsMcp internal constructor(
                         ?: Slotted.Busy("busy: this server runs at most ${config.exportConcurrency} exports at once; retry in $RETRY_SECONDS s.")
                 }
             } ?: Slotted.Busy("busy: this server is running its limit of ${config.concurrency} calls and exports; retry in $RETRY_SECONDS s.")
-        } ?: Slotted.Busy("busy: this client already runs ${config.clientConcurrency} calls or exports here, the most one client may; retry when one has finished.")
+        } ?: Slotted.Busy(clientBusy(client))
 
     /** Runs [block], a read of [q], holding a deep slot too when [q] is deep. */
     internal suspend fun <T> inDeepSlot(
         q: AgentQuery,
         block: suspend () -> T,
     ): Slotted<T> = if (!q.deep) Slotted.Ran(block()) else deepSlots.holding(slotWait, background) { Slotted.Ran(block()) } ?: Slotted.Busy(deepBusy())
+
+    /** What a client at its own limit reads: on the bare URL, how to get an allowance of its own. */
+    private fun clientBusy(client: McpClient?): String =
+        "busy: this client already runs ${config.clientConcurrency} calls or exports here, the most one may; retry when one has finished." +
+            (
+                if (client?.npub == null) {
+                    " Everyone calling ${config.publicUrl} from the same address shares that allowance: use your own URL, " +
+                        "${config.publicUrl}/<your npub>, for one of your own (it also ranks every search through you)."
+                } else {
+                    ""
+                }
+            )
 
     /** What an agent reads when every deep slot is taken. */
     internal fun deepBusy(): String =

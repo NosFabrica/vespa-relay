@@ -191,7 +191,19 @@ proxy saw; entries left of it are the client's own word). This goes against the
 relay's own choice for NIP-FE (`HTTP_RELAY_PER_CLIENT` was removed because Tor,
 the `.onion`, carrier NAT and proxies put many people behind one address); for an
 MCP whose every call can cost seconds of engine time the operator decided the
-other way, and people behind one address share 2 slots. Exports have their own
+other way. A client is (address, the npub of the `/mcp/<npub>` URL it calls),
+because hosted AI apps (Claude.ai, ChatGPT) call MCP servers from a few shared
+egress addresses, and keyed by address alone every one of their users would share
+2 slots; an export link from an npub URL names that npub as its `observer`, so the
+export draws on the same allowance. Bare-URL callers from one address share, and
+are told to use their own URL. The npub is unproven, so a client can rotate npubs
+for more slots; `MCP_CONCURRENCY` per replica and the deep and export pools still
+bound what the engine sees, which is the bound that matters. Behind the F5 NGINX
+ingress (`externalTrafficPolicy: Local`, so nginx sees the caller's own address)
+the controller appends that address to `X-Forwarded-For`, so the right-most entry
+is it and `MCP_TRUSTED_PROXY_HOPS=1` is right, as the connector's
+`CONNECTOR_TRUST_PROXY=1` already assumes; a CDN or any L7 proxy put in front of
+the ingress adds a hop and needs `2`. Exports have their own
 pool (`MCP_EXPORT_CONCURRENCY`, default 2) inside `MCP_CONCURRENCY`, and an
 export whose reader takes less than 256 KB over 30 s of waiting on its socket is
 ended with the truncation line, which frees the slot a trickling reader would

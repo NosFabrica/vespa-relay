@@ -109,7 +109,7 @@ private suspend fun ApplicationCall.answerRpc(
     val message =
         runCatching { Json.parseToJsonElement(body.decodeToString()) }.getOrNull()
             ?: return respondJson(HttpStatusCode.BadRequest, EventsMcp.failure(JsonNull, PARSE_ERROR, "The request body is not valid JSON."))
-    val answer = mcp.handle(message, CallContext(pathObserver, version, clientOf(mcp.config.trustedProxyHops)))
+    val answer = mcp.handle(message, CallContext(pathObserver, version, McpClient(clientOf(mcp.config.trustedProxyHops), pathObserver)))
     if (answer == null) return respond(HttpStatusCode.Accepted)
     respondJson(if (message is JsonArray) HttpStatusCode.BadRequest else HttpStatusCode.OK, answer)
 }
@@ -136,8 +136,10 @@ private suspend fun ApplicationCall.export(mcp: EventsMcp) {
         } catch (_: AgentQuery.Empty) {
             return respondEmptyExport()
         }
+    // The link of a call made on an npub URL carries that npub as its observer, so the export counts against the same allowance.
+    val npub = request.queryParameters["observer"]?.let { observerHex(it) }?.takeIf { it != mcp.config.defaultObserver }
     val ran =
-        mcp.inSlot(clientOf(mcp.config.trustedProxyHops), export = true) {
+        mcp.inSlot(McpClient(clientOf(mcp.config.trustedProxyHops), npub), export = true) {
             mcp.inDeepSlot(q) { streamExport(mcp, q) }
         }
     val busy = (ran as? Slotted.Busy) ?: ((ran as? Slotted.Ran)?.value as? Slotted.Busy) ?: return
@@ -163,16 +165,16 @@ internal fun ApplicationCall.clientOf(hops: Int): String {
     return chain.getOrNull(chain.size - hops) ?: peer
 }
 
+/** An export link's observer, hex or npub, as hex; null when it is neither. */
+private fun observerHex(raw: String): String? = raw.lowercase().takeIf(Hex::isHexKey) ?: SearchBox.npubHex(raw)
+
 /** The query an export link carries, compiled as the call that made the link compiled it. */
 private fun exportQuery(
     mcp: EventsMcp,
     p: Parameters,
 ): AgentQuery {
     val text = p["q"] ?: throw AgentQuery.Refused("q is required: the search, as events_search took it.")
-    val observer =
-        p["observer"]?.let { raw ->
-            raw.lowercase().takeIf(Hex::isHexKey) ?: SearchBox.npubHex(raw) ?: throw AgentQuery.Refused("observer is a 64-character hex key or an npub.")
-        }
+    val observer = p["observer"]?.let { raw -> observerHex(raw) ?: throw AgentQuery.Refused("observer is a 64-character hex key or an npub.") }
     val kinds =
         p["kinds"]?.takeIf { it.isNotBlank() }?.split(',')?.map { k ->
             k.trim().toIntOrNull()?.takeIf { it >= 0 } ?: throw AgentQuery.Refused("kinds is a comma-separated list of kind numbers.")

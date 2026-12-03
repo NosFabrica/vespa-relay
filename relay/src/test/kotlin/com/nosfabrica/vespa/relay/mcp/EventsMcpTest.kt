@@ -459,6 +459,48 @@ class EventsMcpTest {
         }
 
     @Test
+    fun `behind one shared address each npub URL has an allowance of its own and the bare URL shares one`(): Unit =
+        testApplication {
+            serving(mcp(concurrency = 6, clientConcurrency = 1, trustedProxyHops = 1))
+            val shared = "198.51.100.7"
+
+            suspend fun HttpClient.callOn(
+                path: String,
+                args: String,
+            ): JsonObject {
+                val response =
+                    post(path) {
+                        header(HttpHeaders.ContentType, "application/json")
+                        header(HttpHeaders.XForwardedFor, shared)
+                        setBody("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"events_search","arguments":$args}}""")
+                    }
+                return Json.parseToJsonElement(response.bodyAsText()).jsonObject["result"]!!.jsonObject
+            }
+            val ann = "/mcp/${NPub.create(alice.pubKey)}"
+            val bea = "/mcp/${NPub.create(bob.pubKey)}"
+            coroutineScope {
+                val stalledAnn = async { client.callOn(ann, """{"query":"include:spam kind:$STALLED_KIND"}""") }
+                val stalledBare = async { client.callOn("/mcp", """{"query":"include:spam kind:$STALLED_KIND"}""") }
+                delay(500)
+                val annAgain = client.callOn(ann, """{"query":"include:spam"}""")
+                assertTrue(annAgain.isError() && "this client" in annAgain.text(), "one npub URL's allowance is its own: ${annAgain.text()}")
+                assertFalse(annAgain.text().contains("your own URL"), "it is already on one")
+                assertFalse(client.callOn(bea, """{"query":"include:spam"}""").isError(), "another npub behind the same address has its own")
+                val bareAgain = client.callOn("/mcp", """{"query":"include:spam"}""")
+                assertTrue(bareAgain.isError(), "bare-URL callers from one address share one")
+                assertContains(bareAgain.text(), "your own URL, https://search.example/mcp/<your npub>")
+                val annExport =
+                    client.get("/mcp/export?q=include%3Aspam&observer=${alice.pubKey}") { header(HttpHeaders.XForwardedFor, shared) }
+                assertEquals(HttpStatusCode.ServiceUnavailable, annExport.status, "an export from that npub's link draws on its allowance")
+                val beaExport =
+                    client.get("/mcp/export?q=include%3Aspam&observer=${bob.pubKey}") { header(HttpHeaders.XForwardedFor, shared) }
+                assertEquals(HttpStatusCode.OK, beaExport.status, beaExport.bodyAsText())
+                stalledAnn.await()
+                stalledBare.await()
+            }
+        }
+
+    @Test
     fun `exports have a smaller pool of their own and calls pass it`(): Unit =
         testApplication {
             serving(
