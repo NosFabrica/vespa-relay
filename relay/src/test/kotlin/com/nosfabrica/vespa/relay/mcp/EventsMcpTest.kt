@@ -58,6 +58,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -97,6 +98,9 @@ class EventsMcpTest {
         val docs = AtomicInteger()
         val largestAsk = AtomicInteger()
 
+        /** Reads of [STALLED_KIND] that reached the engine, so hold every slot their call took. */
+        val stalled = AtomicInteger()
+
         override suspend fun get(id: String) = inner.get(id)
 
         override suspend fun put(doc: EventDoc) = inner.put(doc)
@@ -104,7 +108,10 @@ class EventsMcpTest {
         override suspend fun remove(id: String) = inner.remove(id)
 
         override suspend fun search(query: EventQuery): List<EventDoc> {
-            if (query.kinds.contains(STALLED_KIND) == true) awaitCancellation()
+            if (query.kinds.contains(STALLED_KIND) == true) {
+                stalled.incrementAndGet()
+                awaitCancellation()
+            }
             if ((query.search != null || query.ranking != null) && query.ranking != EventYql.RANK_UNRANKED) observers += query.observer
             query.limit?.let { asked -> largestAsk.accumulateAndGet(asked, ::maxOf) }
             return inner.search(query).also {
@@ -227,6 +234,11 @@ class EventsMcpTest {
         tags: Array<Array<String>> = emptyArray(),
         kind: Int = 1,
     ) = by.sign<Event>(at, kind, tags, content)
+
+    /** Waits, at most 10 s, until a read of [STALLED_KIND] has reached the engine: its call holds its slots from then on. */
+    private suspend fun untilStalled() {
+        withTimeout(10.seconds) { while (index.stalled.get() == 0) delay(10) }
+    }
 
     private fun ApplicationTestBuilder.serving(mcp: EventsMcp) = application { routing { eventsMcp(mcp) } }
 
@@ -675,7 +687,7 @@ class EventsMcpTest {
             )
             coroutineScope {
                 val stalled = async { client.get("/mcp/export?q=lora+include%3Aspam+kind%3A$STALLED_KIND") }
-                delay(1_000)
+                untilStalled()
                 val refused = client.get("/mcp/export?q=include%3Aspam")
                 assertEquals(HttpStatusCode.ServiceUnavailable, refused.status)
                 assertContains(refused.bodyAsText(), "exports at once")
