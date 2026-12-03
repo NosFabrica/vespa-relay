@@ -154,7 +154,9 @@ and hashtag groupings need kinds and at most 31 days; an author grouping needs a
 `#a` scope or else one kind over at most 7 days. Those two ask the engine for
 their 2,000 largest groups only (`max(2000) order(-count())`, and the hashtag
 one `filter(regex("t:.*", tag_index))`, both checked on Vespa 8.763: 200 KB
-for the day above), so the answer is bounded where it is built, before anything
+for the day above; and on 8.733.3, production's pin, on 2026-12-03: the same
+grouping over a day of notes gave 2,000 `t:` groups with the filter and 562
+among 2,000 of every prefix without it), so the answer is bounded where it is built, before anything
 parses it; the answer says when the cap was reached. A group limit outside
 `each()` is refused on an author-sharded store, so there these two groupings
 fail, saying so, rather than run unbounded. Words are refused rather than
