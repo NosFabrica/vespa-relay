@@ -1,10 +1,19 @@
-# Events MCP decisions
+# Relay MCP decisions
 
-The history behind `relay/.../mcp/` (EventsMcp, McpEras, McpRoutes, EventsTools,
+The history behind `relay/.../mcp/` (RelayMcp, McpEras, McpRoutes, EventsTools,
 ToolOutputs, AgentQuery, SearchBox, SessionReads, EventRows, EventGroupings, ToolArgs) and
 `RELAY_READ_ONLY` (`server/ReadOnlyPolicy.kt`, `config/ReadOnlySettings.kt`),
 moved out of the source so the code reads on its own. One paragraph per
 decision; `git log -L` on the function finds the commit.
+
+**Renamed the Relay MCP (2026-12-04).** The server was the Events MCP until
+then; the operator renamed it the Relay MCP, as brainstorm-k8s and the
+Brainstorm MCP already called it. `EventsMcp` became `RelayMcp`, `EventsMcpTest`
+`RelayMcpTest`, `serverInfo.name` `brainstorm-events` `brainstorm-relay`, and its
+title `Brainstorm Relay (read-only search)`. The tools keep their names
+(`events_search`, `events_count`, built in `EventsTools`), and so do the `MCP_*`
+settings. The paragraphs below were written before the rename and keep the names
+they used.
 
 **The MCP lives in the relay, not beside it.** Brainstorm splits its agent
 surface by workload: trust, people and accounts are the Brainstorm MCP on the
@@ -359,7 +368,7 @@ is `vespa-relay-timeout.patch`: the MCP's sessions read under their deadline
 (55 s a call, what is left of 300 s an export) and its groupings under 20 s. The
 sequence: merge the store patch upstream, pin that commit here
 (`docs/upgrading.md`'s bump, the store's integration gate first), apply the relay
-patch, and lower `EventsMcp.LINGER_MAX` to the deadline plus a margin, since a
+patch, and lower `RelayMcp.LINGER_MAX` to the deadline plus a margin, since a
 read can then only outlive its caller by the engine's overrun.
 
 **Proved on a real Vespa, not only on fakes.** Before the chart ran it, the MCP

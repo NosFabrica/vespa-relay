@@ -49,7 +49,7 @@ import kotlin.test.Test
 import kotlin.test.fail
 
 /**
- * The Events MCP on the wire, against a running relay over a real store: what an agent sends and is told, the
+ * The Relay MCP on the wire, against a running relay over a real store: what an agent sends and is told, the
  * export, the guards, the concurrency bound and the read-only refusal. Selected by `-DmcpLiveUrl=<the relay's
  * http base>`, a relay with `MCP_ENABLED` (and, as the chart runs it, `RELAY_READ_ONLY`) over a Vespa holding a
  * corpus with the observer's 10040 and its rank service's cards; docs/instrumentation.md has the local setup.
@@ -93,11 +93,11 @@ class McpLiveProbe {
             val r = rpc("initialize", """{"protocolVersion":"$v","capabilities":{},"clientInfo":{"name":"probe","version":"1"}}""")
             check("initialize echoes $v", r["result"]!!.jsonObject["protocolVersion"]!!.jsonPrimitive.content == v)
             check(
-                "serverInfo names brainstorm-events",
+                "serverInfo names brainstorm-relay",
                 r["result"]!!
                     .jsonObject["serverInfo"]!!
                     .jsonObject["name"]!!
-                    .jsonPrimitive.content == "brainstorm-events",
+                    .jsonPrimitive.content == "brainstorm-relay",
             )
         }
         val old = rpc("initialize", """{"protocolVersion":"2024-11-05"}""")

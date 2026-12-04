@@ -407,7 +407,7 @@ fun openRankingFromEnv(env: Map<String, String>): OpenRankingConfig? {
 }
 
 /**
- * The Events MCP's settings (`MCP_ENABLED`, off by default), or null when it is off. `MCP_PUBLIC_URL` defaults to
+ * The Relay MCP's settings (`MCP_ENABLED`, off by default), or null when it is off. `MCP_PUBLIC_URL` defaults to
  * [relayHttpUrl] under `/mcp`. Anything set that does not parse stops the boot.
  */
 fun mcpFromEnv(

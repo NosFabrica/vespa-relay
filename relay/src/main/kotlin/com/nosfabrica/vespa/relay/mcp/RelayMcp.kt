@@ -44,7 +44,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
-/** The Events MCP's settings, from the `MCP_*` env vars; see docs/configuration.md. */
+/** The Relay MCP's settings, from the `MCP_*` env vars; see docs/configuration.md. */
 class McpConfig(
     /** Tool calls and exports running at once; one past it waits briefly for a slot, then is refused as busy. */
     val concurrency: Int = DEFAULT_CONCURRENCY,
@@ -77,13 +77,13 @@ internal class CallContext(
     /** Who is calling, the key its own slots are counted by; null counts it with every unnamed one. */
     val client: McpClient? = null,
     /** When the call must be answered by: every wait and read it makes comes out of the time to it. */
-    val due: TimeSource.Monotonic.ValueTimeMark = TimeSource.Monotonic.markNow() + EventsMcp.CALL_DEADLINE,
+    val due: TimeSource.Monotonic.ValueTimeMark = TimeSource.Monotonic.markNow() + RelayMcp.CALL_DEADLINE,
 ) {
     /** What is left of the call's time, never negative. */
     fun left(): Duration = (-due.elapsedNow()).coerceAtLeast(Duration.ZERO)
 
     /** Whether the client's version reads a tool's `outputSchema` and `structuredContent`. */
-    val structured: Boolean get() = protocolVersion != null && protocolVersion >= EventsMcp.STRUCTURED_SINCE
+    val structured: Boolean get() = protocolVersion != null && protocolVersion >= RelayMcp.STRUCTURED_SINCE
 }
 
 /**
@@ -170,10 +170,10 @@ internal class McpTool(
 }
 
 /**
- * The Events MCP: stateless JSON-RPC over Streamable HTTP, one message per POST, answered as JSON. Its tools read
+ * The Relay MCP: stateless JSON-RPC over Streamable HTTP, one message per POST, answered as JSON. Its tools read
  * through [relay]'s own sessions, so every limit and policy of a socket's read applies; nothing here writes.
  */
-class EventsMcp internal constructor(
+class RelayMcp internal constructor(
     val config: McpConfig,
     relay: RelayServerBase,
     /** The relay's page bounds: a call's `limit` follows them, and one above `MAX_LIMIT` is cut and said so. */
@@ -198,7 +198,7 @@ class EventsMcp internal constructor(
     /** Where a failure is reported; never with what was searched. */
     internal val log: (String) -> Unit = { System.err.println(it) },
     /** The tools it serves: [eventsTools], or a test's own. */
-    toolsOf: (EventsMcp) -> List<McpTool> = ::eventsTools,
+    toolsOf: (RelayMcp) -> List<McpTool> = ::eventsTools,
 ) {
     /** Where the reads a call stopped waiting for run on, holding their slots, until they end. */
     internal val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -484,8 +484,8 @@ class EventsMcp internal constructor(
         /** How long a client may hold `server/discover` and `tools/list`: they change only with a deploy. */
         val CACHE_TTL: Duration = 1.hours
 
-        const val SERVER_NAME = "brainstorm-events"
-        const val SERVER_TITLE = "Brainstorm events"
+        const val SERVER_NAME = "brainstorm-relay"
+        const val SERVER_TITLE = "Brainstorm Relay (read-only search)"
         internal const val RETRY_SECONDS = 5
 
         /** Queue a burst briefly, as ORE does, well inside an agent's patience. */

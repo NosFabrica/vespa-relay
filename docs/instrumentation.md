@@ -229,7 +229,7 @@ Reach for it first.
   array past half a G1 region (1 MiB at 2 MiB regions), a whole response or a batch body held as
   a string, each starting a concurrent cycle. What it found on 2026-10-26, and the fixes, are in
   vespa-eventstore's `benchmark/README.md`, "Allocation and GC on a production corpus".
-- **`McpLiveProbe`** — the Events MCP on the wire against a running relay over a real
+- **`McpLiveProbe`** — the Relay MCP on the wire against a running relay over a real
   store: both protocol eras (a 2026-07-28 discover and search with no initialize, and the
   `-32022` refusal of a version it does not speak), every search shape, the observer as hex,
   npub and URL, the export line for line

@@ -43,7 +43,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /** `events_search` and `events_count`, the two tools; each reads, neither writes. */
-internal fun eventsTools(mcp: EventsMcp): List<McpTool> =
+internal fun eventsTools(mcp: RelayMcp): List<McpTool> =
     listOf(
         McpTool(
             name = "events_search",
@@ -95,7 +95,7 @@ private const val QUERY_HELP =
         "since:/until:YYYY-MM-DD, kind:N, label:, group:, site:/isbn:/doi:/geo:, and the ranking tokens observer:<npub|hex>, sort:rank|recent|followers, " +
         "filter:rank:gte:N, include:spam. Empty is everything, newest first."
 
-private fun searchDescription(mcp: EventsMcp): String =
+private fun searchDescription(mcp: RelayMcp): String =
     "Searches the nostr events Brainstorm's search relay holds, ranked through an npub's web of trust: an observer: in the query wins, " +
         "else include:spam, which reads the corpus unranked, else the npub in this server's URL (/mcp/<npub>); a search naming none of them is refused, " +
         "as this server has no default. The query's prefixes become relay filters, so from:<npub> lora finds that person's notes " +
@@ -136,7 +136,7 @@ internal const val READ_BYTES = 64L * 1024 * 1024
 /** Frames a read may hold beyond its hits and expansions: its notices and its end. */
 private const val ROOM_SLACK = 64
 
-private suspend fun EventsMcp.search(
+private suspend fun RelayMcp.search(
     args: JsonObject,
     ctx: CallContext,
 ): ToolResult {
@@ -214,7 +214,7 @@ private suspend fun EventsMcp.search(
         }
     val shown = rowsThatFit(events.size, rows.map { it.toString().length }, budget) { s, r -> render(s, r).toString() }
     val answer = render(shown, shown)
-    if (shown >= events.size || export == null || ctx.protocolVersion == null || ctx.protocolVersion < EventsMcp.RESOURCE_LINKS_SINCE) return ToolResult.answer(answer)
+    if (shown >= events.size || export == null || ctx.protocolVersion == null || ctx.protocolVersion < RelayMcp.RESOURCE_LINKS_SINCE) return ToolResult.answer(answer)
     return ToolResult.answer(
         answer,
         buildJsonObject {
@@ -275,7 +275,7 @@ private class HeadRows(
     }
 }
 
-private suspend fun EventsMcp.count(
+private suspend fun RelayMcp.count(
     args: JsonObject,
     ctx: CallContext,
 ): ToolResult {
@@ -340,7 +340,7 @@ private suspend fun EventsMcp.count(
 }
 
 /** [p]'s groups within [time], or the failure an agent is told of; logged by class only, never with what was asked. */
-private suspend fun EventsMcp.grouped(
+private suspend fun RelayMcp.grouped(
     p: GroupingPlan,
     time: Duration,
 ): Result<Grouped> =
@@ -361,7 +361,7 @@ private class GroupingPlan(
 )
 
 /** The query in [args] compiled as this server reads it, through [CallContext.pathObserver] when the query names no lens. */
-private fun EventsMcp.compile(
+private fun RelayMcp.compile(
     args: JsonObject,
     ctx: CallContext,
 ): AgentQuery =
@@ -378,10 +378,10 @@ private fun EventsMcp.compile(
     )
 
 /** The frames a read of [q] may queue: every filter's page, the expansion's most, and the read's own frames. */
-internal fun EventsMcp.room(q: AgentQuery): Int = q.filters.sumOf { (it["limit"] as? JsonPrimitive)?.intOrNull ?: q.limit } + expansionPerRead + ROOM_SLACK
+internal fun RelayMcp.room(q: AgentQuery): Int = q.filters.sumOf { (it["limit"] as? JsonPrimitive)?.intOrNull ?: q.limit } + expansionPerRead + ROOM_SLACK
 
 /** The export link that streams what [args] asked: the query as typed, and the observer it was ranked through; null when too long to follow. */
-private fun EventsMcp.exportUrl(
+private fun RelayMcp.exportUrl(
     args: JsonObject,
     q: AgentQuery,
 ): String? {
@@ -405,7 +405,7 @@ private const val TOO_LONG_FOR_A_LINK =
         "fits, or read it from the relay with a REQ over its websocket."
 
 /** Display names for the authors of the first rows and the summary's top authors, in one extra kind-0 read. */
-private suspend fun EventsMcp.authorNames(
+private suspend fun RelayMcp.authorNames(
     headAuthors: List<String>,
     profileNames: Map<String, String>,
     events: List<Seen>,
@@ -492,7 +492,7 @@ internal class FilterTally(
     private fun JsonObject.strings(key: String): List<String>? = (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }
 }
 
-private fun EventsMcp.searchNotes(
+private fun RelayMcp.searchNotes(
     q: AgentQuery,
     returned: Int,
     tally: FilterTally,
@@ -524,7 +524,7 @@ private fun EventsMcp.searchNotes(
     }
 
 /** What an agent can do about a read that returned nothing and did not end cleanly. */
-private fun EventsMcp.refusal(end: ReadEnd): String =
+private fun RelayMcp.refusal(end: ReadEnd): String =
     when (end) {
         is ReadEnd.Closed -> {
             when {

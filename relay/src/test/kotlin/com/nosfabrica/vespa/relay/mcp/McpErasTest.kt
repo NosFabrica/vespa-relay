@@ -74,7 +74,7 @@ class McpErasTest {
 
     private fun ApplicationTestBuilder.serving() {
         val mcp =
-            EventsMcp(
+            RelayMcp(
                 config = McpConfig(publicUrl = "https://search.example/mcp", brainstormUrl = "https://mcp.example"),
                 relay = relay,
                 defaultLimit = 50,
@@ -83,7 +83,7 @@ class McpErasTest {
                 expansionPerRead = 1_000,
                 log = {},
             )
-        application { routing { eventsMcp(mcp) } }
+        application { routing { relayMcp(mcp) } }
     }
 
     private fun publish(vararg events: Event) {
@@ -163,14 +163,14 @@ class McpErasTest {
                     .json()
                     .result()
             assertEquals("complete", tools["resultType"]!!.jsonPrimitive.content)
-            assertEquals("brainstorm-events", tools.serverName())
+            assertEquals("brainstorm-relay", tools.serverName())
             assertEquals(listOf("events_search", "events_count"), tools["tools"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content })
             assertTrue(tools["ttlMs"]!!.jsonPrimitive.long > 0, "$tools")
             assertEquals("public", tools["cacheScope"]!!.jsonPrimitive.content)
             assertEquals(tools["tools"], client.modern("tools/list").json().result()["tools"], "the list is the same on every request")
             val call = client.modern("tools/call", """{"name":"events_search","arguments":{"query":"include:spam"}}""").json().result()
             assertEquals("complete", call["resultType"]!!.jsonPrimitive.content)
-            assertEquals("brainstorm-events", call.serverName())
+            assertEquals("brainstorm-relay", call.serverName())
             assertEquals(1, call["structuredContent"]!!.jsonObject["returned"]!!.jsonPrimitive.int)
         }
 
@@ -184,7 +184,7 @@ class McpErasTest {
                     .also { assertEquals(HttpStatusCode.OK, it.status) }
                     .json()
                     .result()
-            assertEquals(EventsMcp.PROTOCOL_VERSIONS, discover["supportedVersions"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(RelayMcp.PROTOCOL_VERSIONS, discover["supportedVersions"]!!.jsonArray.map { it.jsonPrimitive.content })
             assertNotNull(discover["capabilities"]!!.jsonObject["tools"])
             val instructions = discover["instructions"]!!.jsonPrimitive.content
             assertContains(instructions, "observer:")
@@ -193,7 +193,7 @@ class McpErasTest {
             assertContains(instructions, "https://mcp.example")
             assertEquals("public", discover["cacheScope"]!!.jsonPrimitive.content)
             assertTrue(discover["ttlMs"]!!.jsonPrimitive.long > 0)
-            assertEquals("brainstorm-events", discover.serverName())
+            assertEquals("brainstorm-relay", discover.serverName())
             assertEquals("complete", discover["resultType"]!!.jsonPrimitive.content)
         }
 
@@ -211,7 +211,7 @@ class McpErasTest {
                 assertEquals(HttpStatusCode.BadRequest, response.status)
                 val (code, error) = response.error()
                 assertEquals(-32022, code)
-                assertEquals(EventsMcp.PROTOCOL_VERSIONS, error["data"]!!.jsonObject["supported"]!!.jsonArray.map { it.jsonPrimitive.content })
+                assertEquals(RelayMcp.PROTOCOL_VERSIONS, error["data"]!!.jsonObject["supported"]!!.jsonArray.map { it.jsonPrimitive.content })
                 assertNotNull(error["data"]!!.jsonObject["requested"])
                 assertEquals(7, response.json()["id"]!!.jsonPrimitive.int, "the request's id is echoed")
             }

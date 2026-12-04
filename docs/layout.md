@@ -294,9 +294,9 @@ relay/src/main/kotlin/com/nosfabrica/vespa/relay/
     ReadOnlyPolicy.kt   RELAY_READ_ONLY: every EVENT refused by id, first in
                         the stack; config/ReadOnlySettings.kt turns off the
                         defaults that write and refuses one set to write
-  mcp/                  the Events MCP (MCP_ENABLED), an AI agent's tools on the
+  mcp/                  the Relay MCP (MCP_ENABLED), an AI agent's tools on the
                         relay's port; decisions/mcp.md
-    EventsMcp.kt        McpConfig, the JSON-RPC handler, the tools' slots
+    RelayMcp.kt        McpConfig, the JSON-RPC handler, the tools' slots
     McpEras.kt          which protocol era serves a request (2026-07-28 per
                         request, or the 2025 versions after initialize), and
                         its headers checked against its body

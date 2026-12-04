@@ -86,7 +86,7 @@ internal sealed interface Era {
             val header = headers.protocolVersion
             val meta = params["_meta"] as? JsonObject
             val named = meta?.get(PROTOCOL_VERSION_KEY).string()
-            if (header != null && header !in EventsMcp.PROTOCOL_VERSIONS) return unsupported(header)
+            if (header != null && header !in RelayMcp.PROTOCOL_VERSIONS) return unsupported(header)
             if (named != null && named != header) {
                 return mismatch(
                     if (header == null) "MCP-Protocol-Version header is missing; it must carry _meta's $PROTOCOL_VERSION_KEY, $named" else "MCP-Protocol-Version header '$header' does not match _meta's $PROTOCOL_VERSION_KEY '$named'",
@@ -95,7 +95,7 @@ internal sealed interface Era {
             headers.method?.let { if (decoded(it) != method) return mismatch("Mcp-Method header '${it.take(64)}' does not match the body's method '${method.take(64)}'") }
             val name = if (method in NAMED_METHODS) params["name"].string() ?: params["uri"].string() else null
             if (name != null) headers.name?.let { if (decoded(it) != name) return mismatch("Mcp-Name header '${it.take(64)}' does not match the body's name '${name.take(64)}'") }
-            if (header == null || header !in EventsMcp.MODERN_VERSIONS) return Legacy(header)
+            if (header == null || header !in RelayMcp.MODERN_VERSIONS) return Legacy(header)
             if (named == null) return Rejected(INVALID_PARAMS, "A $header request carries its version in params._meta's $PROTOCOL_VERSION_KEY.")
             if (meta?.get(CLIENT_CAPABILITIES_KEY) !is JsonObject) return Rejected(INVALID_PARAMS, "A $header request carries its client's capabilities in params._meta's $CLIENT_CAPABILITIES_KEY, {} for none.")
             if (headers.method == null) return mismatch("Mcp-Method header is missing; it must carry the body's method, $method")
@@ -107,9 +107,9 @@ internal sealed interface Era {
         fun unsupported(requested: String): Rejected =
             Rejected(
                 UNSUPPORTED_PROTOCOL_VERSION,
-                "Unsupported protocol version: this server speaks MCP ${ToolInput.list(EventsMcp.PROTOCOL_VERSIONS)}, not ${requested.take(32)}.",
+                "Unsupported protocol version: this server speaks MCP ${ToolInput.list(RelayMcp.PROTOCOL_VERSIONS)}, not ${requested.take(32)}.",
                 buildJsonObject {
-                    putJsonArray("supported") { EventsMcp.PROTOCOL_VERSIONS.forEach { add(JsonPrimitive(it)) } }
+                    putJsonArray("supported") { RelayMcp.PROTOCOL_VERSIONS.forEach { add(JsonPrimitive(it)) } }
                     put("requested", requested.take(32))
                 },
             )

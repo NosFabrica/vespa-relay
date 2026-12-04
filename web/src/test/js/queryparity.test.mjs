@@ -1,4 +1,4 @@
-// The search box's language has a second reader: the Events MCP's Kotlin port
+// The search box's language has a second reader: the Relay MCP's Kotlin port
 // (relay/…/mcp/SearchBox.kt) compiles an agent's query into the same filters the page sends.
 // This suite writes and checks the fixture both are held to: query.js must still produce every
 // recorded answer (the filters, and the sort effectiveSort reads), and SearchBoxParityTest asserts the port does. Days are read in UTC on both

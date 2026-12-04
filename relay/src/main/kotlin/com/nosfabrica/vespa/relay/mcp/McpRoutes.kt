@@ -50,7 +50,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.time.TimeSource
 
-/** Where the Events MCP is mounted on the relay's port. */
+/** Where the Relay MCP is mounted on the relay's port. */
 internal const val MCP_PATH = "/mcp"
 
 /** A JSON-RPC message is a few hundred bytes; one still arriving past this is not coming. */
@@ -64,10 +64,10 @@ private const val METHOD_HEADER = "Mcp-Method"
 private const val NAME_HEADER = "Mcp-Name"
 
 /**
- * The Events MCP on the relay's port: `POST /mcp`, `POST /mcp/{npub}` (ranked through that npub) and `GET
+ * The Relay MCP on the relay's port: `POST /mcp`, `POST /mcp/{npub}` (ranked through that npub) and `GET
  * /mcp/export`. Any other method on an MCP URL is a 405. Public: nothing signs in and nothing writes.
  */
-internal fun Route.eventsMcp(mcp: EventsMcp) {
+internal fun Route.relayMcp(mcp: RelayMcp) {
     post(MCP_PATH) { call.answerRpc(mcp, pathObserver = null) }
     post("$MCP_PATH/{npub}") {
         val hex = SearchBox.npubHex(call.parameters["npub"].orEmpty()) ?: return@post call.respondJson(HttpStatusCode.NotFound, notAnNpub())
@@ -89,21 +89,21 @@ private suspend fun ApplicationCall.postOnly() {
 private fun notAnNpub() = buildJsonObject { put("error", "Not an MCP URL: /mcp/<npub> takes an npub, the person whose web of trust ranks the searches.") }
 
 private suspend fun ApplicationCall.answerRpc(
-    mcp: EventsMcp,
+    mcp: RelayMcp,
     pathObserver: String?,
 ) {
     val headers = McpHeaders(request.headers[PROTOCOL_HEADER], request.headers[METHOD_HEADER], request.headers[NAME_HEADER])
     val body =
         try {
             withTimeout(BODY_WAIT_MILLIS) { receiveBounded(MAX_BODY_BYTES) }
-                ?: return respondJson(HttpStatusCode.PayloadTooLarge, EventsMcp.failure(JsonNull, INVALID_REQUEST, "The request body is over $MAX_BODY_BYTES bytes."))
+                ?: return respondJson(HttpStatusCode.PayloadTooLarge, RelayMcp.failure(JsonNull, INVALID_REQUEST, "The request body is over $MAX_BODY_BYTES bytes."))
         } catch (_: TimeoutCancellationException) {
             response.header(HttpHeaders.Connection, "close")
-            return respondJson(HttpStatusCode.RequestTimeout, EventsMcp.failure(JsonNull, INVALID_REQUEST, "The request body did not arrive."))
+            return respondJson(HttpStatusCode.RequestTimeout, RelayMcp.failure(JsonNull, INVALID_REQUEST, "The request body did not arrive."))
         }
     val message =
         runCatching { Json.parseToJsonElement(body.decodeToString()) }.getOrNull()
-            ?: return respondJson(HttpStatusCode.BadRequest, EventsMcp.failure(JsonNull, PARSE_ERROR, "The request body is not valid JSON."))
+            ?: return respondJson(HttpStatusCode.BadRequest, RelayMcp.failure(JsonNull, PARSE_ERROR, "The request body is not valid JSON."))
     val reply = mcp.handle(message, CallContext(pathObserver, headers.protocolVersion, McpClient(clientOf(mcp.config.trustedProxyHops), pathObserver)), headers)
     val status = HttpStatusCode.fromValue(reply.status)
     when {
@@ -136,7 +136,7 @@ private suspend fun ApplicationCall.respondJson(
  * accepted. Stateless, so it runs the search again under a call's own limits; an answer cut short after
  * its first line ends with a [truncation] line, which a whole one never carries.
  */
-private suspend fun ApplicationCall.export(mcp: EventsMcp) {
+private suspend fun ApplicationCall.export(mcp: RelayMcp) {
     val q =
         try {
             exportQuery(mcp, request.queryParameters)
@@ -152,7 +152,7 @@ private suspend fun ApplicationCall.export(mcp: EventsMcp) {
             mcp.inDeepSlot(q) { streamExport(mcp, q) }
         }
     val busy = (ran as? Slotted.Busy) ?: ((ran as? Slotted.Ran)?.value as? Slotted.Busy) ?: return
-    response.header(HttpHeaders.RetryAfter, EventsMcp.RETRY_SECONDS.toString())
+    response.header(HttpHeaders.RetryAfter, RelayMcp.RETRY_SECONDS.toString())
     respondPlain(HttpStatusCode.ServiceUnavailable, busy.reason)
 }
 
@@ -179,7 +179,7 @@ private fun observerHex(raw: String): String? = raw.lowercase().takeIf(Hex::isHe
 
 /** The query an export link carries, compiled as the call that made the link compiled it. */
 private fun exportQuery(
-    mcp: EventsMcp,
+    mcp: RelayMcp,
     p: Parameters,
 ): AgentQuery {
     val text = p["q"] ?: throw AgentQuery.Refused("q is required: the search, as events_search took it.")
@@ -197,7 +197,7 @@ private fun exportQuery(
  * in one read (no cursor resumes a relevance order, and words expand on every page), held to [EXPORT_RANKED_BYTES].
  */
 private suspend fun ApplicationCall.streamExport(
-    mcp: EventsMcp,
+    mcp: RelayMcp,
     q: AgentQuery,
 ) = coroutineScope {
     val due = TimeSource.Monotonic.markNow() + mcp.exportDeadline
@@ -309,7 +309,7 @@ internal const val EXPORT_RANKED_BYTES = 64L * 1024 * 1024
 internal fun truncation(
     end: ReadEnd?,
     returned: Int,
-    mcp: EventsMcp,
+    mcp: RelayMcp,
 ): String =
     buildJsonObject {
         put("truncated", true)

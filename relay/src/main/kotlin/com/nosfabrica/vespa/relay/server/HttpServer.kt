@@ -20,8 +20,8 @@
  */
 package com.nosfabrica.vespa.relay.server
 
-import com.nosfabrica.vespa.relay.mcp.EventsMcp
-import com.nosfabrica.vespa.relay.mcp.eventsMcp
+import com.nosfabrica.vespa.relay.mcp.RelayMcp
+import com.nosfabrica.vespa.relay.mcp.relayMcp
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.server.config.defaultMaxFrameBytes
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
@@ -106,8 +106,8 @@ fun serveRelay(
     trustExplain: (suspend (String) -> kotlinx.serialization.json.JsonObject)? = null,
     // When set, POST /search/pubkeys: the ORE-05 backend Brainstorm's server proxies to.
     openRanking: OpenRanking? = null,
-    // When set, the Events MCP on /mcp: tools that read through this relay's own sessions.
-    mcp: EventsMcp? = null,
+    // When set, the Relay MCP on /mcp: tools that read through this relay's own sessions.
+    mcp: RelayMcp? = null,
     // Null, or never yet published, makes GET /stats.json a 503.
     statsJson: StatsSnapshot? = null,
     // When set, GET /pressure serves the mean read latency the sync process throttles on.
@@ -224,7 +224,7 @@ fun serveRelay(
             corpusStats(stats, statsJson)
             trustHealth(trust, trustJson, trustExplain?.let(::ExplainGate))
             openRanking?.let { openRanking(it) }
-            mcp?.let { eventsMcp(it) }
+            mcp?.let { relayMcp(it) }
             relayPosts(commands = httpRelay?.let { httpRelayAnswer(relay, it) }, rpc = admin?.let { nip86Answer(it, info) })
         }
     }.start(wait = wait)

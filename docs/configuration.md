@@ -438,7 +438,7 @@ NIP-50 search, on every address the relay answers at.
 | `ORE_ENABLED` | mount the route. `true`/`1`/`yes`/`on` turns it on; anything else that is not a boolean stops the boot | off |
 | `ORE_CONCURRENCY` | searches the relay may run at once, `1` or more; the next waits up to 2 s for a slot, then is a `503`. Each is a ranked read. It is the whole bound: there is no per-client cap, so one busy caller can hold every slot | `8` |
 
-## The Events MCP for AI agents
+## The Relay MCP for AI agents
 
 `POST /mcp`, `POST /mcp/<npub>` and `GET /mcp/export` (README, "MCP for AI
 agents"): an [MCP](https://modelcontextprotocol.io) server on the relay's own
@@ -453,7 +453,7 @@ instructions; `subscriptions/listen` is acknowledged with nothing to send and en
 at once, the one answer sent as an SSE stream. A 2025 client is served as before,
 after its `initialize`. A version this server does not speak is a `400` whose
 `-32022` error lists those it does. Public: there is no sign-in, and nothing it
-does writes. The server names itself `brainstorm-events`.
+does writes. The server names itself `brainstorm-relay`.
 
 | var | meaning | default |
 |---|---|---|

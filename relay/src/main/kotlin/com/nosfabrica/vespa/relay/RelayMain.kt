@@ -44,8 +44,8 @@ import com.nosfabrica.vespa.relay.maintenance.parseReindexKinds
 import com.nosfabrica.vespa.relay.maintenance.reconcileTrustWithRetry
 import com.nosfabrica.vespa.relay.maintenance.trustVerifyRepair
 import com.nosfabrica.vespa.relay.maintenance.verifyTrustOnStart
-import com.nosfabrica.vespa.relay.mcp.EventsMcp
 import com.nosfabrica.vespa.relay.mcp.McpConfig
+import com.nosfabrica.vespa.relay.mcp.RelayMcp
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.pulse.PulseDocument
 import com.nosfabrica.vespa.relay.pulse.StoreMetricsLog
@@ -675,7 +675,7 @@ private fun serve(
         trustJson = TrustDocument.reader(store, "This relay's trust projection"),
         trustExplain = { key -> TrustDocument.explain(store, key) },
         openRanking = boot.openRanking?.let { config -> OpenRanking({ q, observer, limit -> withContext(AcceptPartial) { store.scoredProfileSearch(q, observer, limit) } }, config, pressure = pressure) },
-        mcp = boot.mcp?.let { config -> eventsMcp(boot, config, relay, store) },
+        mcp = boot.mcp?.let { config -> relayMcp(boot, config, relay, store) },
         statsJson = statsSnapshot,
         selfIconUrl = boot.endpoint.selfIconUrl,
         httpRelay = boot.httpRelay,
@@ -693,20 +693,20 @@ private fun serve(
     )
 }
 
-/** The Events MCP over [relay]'s sessions, its groupings through the store's metered seam under their own time limit. */
-private fun eventsMcp(
+/** The Relay MCP over [relay]'s sessions, its groupings through the store's metered seam under their own time limit. */
+private fun relayMcp(
     boot: Boot,
     config: McpConfig,
     relay: NostrRelayServer,
     store: VespaEventStore,
-): EventsMcp =
-    EventsMcp(
+): RelayMcp =
+    RelayMcp(
         config = config,
         relay = relay,
         defaultLimit = boot.limits.defaultLimit ?: boot.limits.maxLimit ?: DEFAULT_PAGE,
         maxLimit = boot.limits.maxLimit ?: Int.MAX_VALUE,
         // The 20 s is EventGroupings' answer; this bounds how long a grouping past it may run on, holding its slots.
-        groupings = StatsVespa(store.engine, requestTimeout = EventsMcp.LINGER_MAX, logDetail = false),
+        groupings = StatsVespa(store.engine, requestTimeout = RelayMcp.LINGER_MAX, logDetail = false),
         expansionPerRead = boot.searchExpansion.takeIf { it.enabled }?.maxPerRequest ?: 0,
         // What TrustNotice tells a websocket reader at sign-in, asked here only behind an empty ranked answer.
         trustChain = { observer -> store.lensOf(observer) },

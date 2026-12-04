@@ -79,7 +79,7 @@ internal class EventGroupings(
     private val queries: StatsQueries,
     /** Where a grouping the caller stopped waiting for runs on to its end, holding its slots ([lingerOn]). */
     private val background: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-    private val lingerMax: Duration = EventsMcp.LINGER_MAX,
+    private val lingerMax: Duration = RelayMcp.LINGER_MAX,
     private val timeLimit: Duration = TIME_LIMIT_SECONDS.seconds,
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {

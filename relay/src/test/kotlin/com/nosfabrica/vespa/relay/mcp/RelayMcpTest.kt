@@ -90,8 +90,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
-/** The Events MCP over a real relay session and an in-memory store: what an agent sends, and what it is told. */
-class EventsMcpTest {
+/** The Relay MCP over a real relay session and an in-memory store: what an agent sends, and what it is told. */
+class RelayMcpTest {
     private val relayUrl = RelayUrlNormalizer.normalize("ws://localhost:7777")
 
     /** Records the lens each ranked read ran through; a read for [STALLED_KIND] never answers. */
@@ -204,7 +204,7 @@ class EventsMcpTest {
                 trustedProxyHops = trustedProxyHops,
                 publicUrl = "https://search.example/mcp",
             ),
-    ) = EventsMcp(
+    ) = RelayMcp(
         config = config,
         relay = relay,
         defaultLimit = 50,
@@ -257,7 +257,7 @@ class EventsMcpTest {
         withTimeout(10.seconds) { while (store.slowStarted.get() == 0) delay(10) }
     }
 
-    private fun ApplicationTestBuilder.serving(mcp: EventsMcp) = application { routing { eventsMcp(mcp) } }
+    private fun ApplicationTestBuilder.serving(mcp: RelayMcp) = application { routing { relayMcp(mcp) } }
 
     private suspend fun HttpClient.rpc(
         method: String,
@@ -303,8 +303,8 @@ class EventsMcpTest {
             serving(mcp())
             val known = Json.parseToJsonElement(client.rpc("initialize", """{"protocolVersion":"2025-06-18"}""").bodyAsText()).jsonObject["result"]!!.jsonObject
             assertEquals("2025-06-18", known["protocolVersion"]!!.jsonPrimitive.content)
-            assertEquals("brainstorm-events", known["serverInfo"]!!.jsonObject["name"]!!.jsonPrimitive.content)
-            assertEquals("Brainstorm events", known["serverInfo"]!!.jsonObject["title"]!!.jsonPrimitive.content)
+            assertEquals("brainstorm-relay", known["serverInfo"]!!.jsonObject["name"]!!.jsonPrimitive.content)
+            assertEquals("Brainstorm Relay (read-only search)", known["serverInfo"]!!.jsonObject["title"]!!.jsonPrimitive.content)
             assertContains(known["instructions"]!!.jsonPrimitive.content, "https://mcp.brainstorm.world")
             val unknown = Json.parseToJsonElement(client.rpc("initialize", """{"protocolVersion":"2024-01-01"}""").bodyAsText()).jsonObject["result"]!!.jsonObject
             assertEquals("2025-11-25", unknown["protocolVersion"]!!.jsonPrimitive.content, "the newest version an initialize negotiates")
@@ -688,7 +688,7 @@ class EventsMcpTest {
         testApplication {
             serving(
                 mcp(concurrency = 4).let {
-                    EventsMcp(
+                    RelayMcp(
                         config = McpConfig(concurrency = 4, exportConcurrency = 1, clientConcurrency = 4, publicUrl = "https://search.example/mcp"),
                         relay = relay(),
                         defaultLimit = 50,
@@ -1133,7 +1133,7 @@ class EventsMcpTest {
             val logged = Collections.synchronizedList(mutableListOf<String>())
             val failing = McpTool("events_search", "Search", "", ToolInput(mapOf("query" to ArgSchema.Text("q")), required = listOf("query"))) { _, _ -> error("the words searched") }
             serving(
-                EventsMcp(
+                RelayMcp(
                     config = McpConfig(publicUrl = "https://search.example/mcp"),
                     relay = relay(),
                     defaultLimit = 50,

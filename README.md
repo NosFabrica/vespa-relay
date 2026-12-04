@@ -296,9 +296,9 @@ Settings: [`docs/configuration.md`](docs/configuration.md#search-backend-for-bra
 
 ## MCP for AI agents
 
-An AI agent (Claude, or any [MCP](https://modelcontextprotocol.io) client) can
-search, count and export the events this relay holds, ranked through a web of
-trust, with `MCP_ENABLED`. On Brainstorm's relay:
+An AI agent (Claude, or any [MCP](https://modelcontextprotocol.io) client) can,
+through the Relay MCP, search, count and export the events this relay holds,
+ranked through a web of trust, with `MCP_ENABLED`. On Brainstorm's relay:
 
 | URL | ranks through |
 |---|---|
@@ -377,7 +377,7 @@ words (`from:`, `#tag`, `kind:`) streams newest first at any depth; a search can
 (a list's members), so it may return more than `limit`; a `limit` above the
 relay's `MAX_LIMIT` is cut to it and the answer says so; and a busy server
 answers "retry in 5 s" rather than queueing. Settings and the wire details:
-[`docs/configuration.md`](docs/configuration.md#the-events-mcp-for-ai-agents);
+[`docs/configuration.md`](docs/configuration.md#the-relay-mcp-for-ai-agents);
 why it is built this way: [`docs/decisions/mcp.md`](docs/decisions/mcp.md).
 
 ## The router: mirror from upstream relays

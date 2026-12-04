@@ -193,7 +193,7 @@ services:
       # ORE-05 search backend for Brainstorm's server, public; off by default.
       ORE_ENABLED: ${ORE_ENABLED:-}
       ORE_CONCURRENCY: ${ORE_CONCURRENCY:-}
-      # The Events MCP for AI agents, public; off by default.
+      # The Relay MCP for AI agents, public; off by default.
       MCP_ENABLED: ${MCP_ENABLED:-}
       MCP_CONCURRENCY: ${MCP_CONCURRENCY:-}
       MCP_DEEP_CONCURRENCY: ${MCP_DEEP_CONCURRENCY:-}

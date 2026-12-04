@@ -93,7 +93,7 @@ class McpOnRelayPortTest {
         block: (base: String) -> Unit,
     ) {
         val mcp =
-            EventsMcp(
+            RelayMcp(
                 config = McpConfig(concurrency = concurrency, publicUrl = "https://search.example/mcp"),
                 relay = relay,
                 defaultLimit = 500,
