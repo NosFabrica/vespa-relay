@@ -81,6 +81,9 @@ internal class CallContext(
 ) {
     /** What is left of the call's time, never negative. */
     fun left(): Duration = (-due.elapsedNow()).coerceAtLeast(Duration.ZERO)
+
+    /** Whether the client's version reads a tool's `outputSchema` and `structuredContent`. */
+    val structured: Boolean get() = protocolVersion != null && protocolVersion >= EventsMcp.STRUCTURED_SINCE
 }
 
 /**
@@ -105,14 +108,17 @@ internal sealed interface Slotted<out T> {
     ) : Slotted<Nothing>
 }
 
-/** A tool's answer to `tools/call`: content items, and whether it is an error the agent should act on. */
+/** A tool's answer to `tools/call`: content items, whether it is an error the agent should act on, and the answer as data. */
 internal class ToolResult(
     val content: List<JsonObject>,
     val isError: Boolean = false,
+    /** What the tool's `outputSchema` describes, sent as `structuredContent` to a client that reads it. */
+    val structured: JsonObject? = null,
 ) {
-    fun json(): JsonObject =
+    fun json(withStructured: Boolean): JsonObject =
         buildJsonObject {
             put("content", JsonArray(content))
+            if (withStructured && structured != null) put("structuredContent", structured)
             if (isError) put("isError", true)
         }
 
@@ -121,6 +127,12 @@ internal class ToolResult(
             text: String,
             isError: Boolean = false,
         ) = ToolResult(listOf(textItem(text)), isError)
+
+        /** [answer] as data, and serialized as the first text item for a client that reads only text; then [more]. */
+        fun answer(
+            answer: JsonObject,
+            vararg more: JsonObject,
+        ) = ToolResult(listOf(textItem(answer.toString())) + more, structured = answer)
 
         fun textItem(text: String): JsonObject =
             buildJsonObject {
@@ -136,14 +148,17 @@ internal class McpTool(
     val title: String,
     val description: String,
     val input: ToolInput,
+    /** The JSON Schema of every answer that is not an error, which a call returns as `structuredContent`; null for none. */
+    val output: JsonObject? = null,
     val run: suspend (args: JsonObject, ctx: CallContext) -> ToolResult,
 ) {
-    fun definition(): JsonObject =
+    fun definition(withOutput: Boolean): JsonObject =
         buildJsonObject {
             put("name", name)
             put("title", title)
             put("description", description)
             put("inputSchema", input.json())
+            if (withOutput) output?.let { put("outputSchema", it) }
             putJsonObject("annotations") {
                 put("title", title)
                 put("readOnlyHint", true)
@@ -330,8 +345,8 @@ class EventsMcp internal constructor(
         when (method) {
             "initialize" -> result(id, initialize(params))
             "ping" -> result(id, JsonObject(emptyMap()))
-            "tools/list" -> result(id, toolList())
-            "tools/call" -> result(id, call(params, ctx).json())
+            "tools/list" -> result(id, toolList(ctx.structured))
+            "tools/call" -> result(id, call(params, ctx).json(ctx.structured))
             else -> failure(id, METHOD_NOT_FOUND, "This server has no method $method; it serves initialize, ping, tools/list and tools/call.")
         }
 
@@ -344,8 +359,8 @@ class EventsMcp internal constructor(
     ): Reply =
         when (method) {
             "server/discover" -> Reply(listOf(result(id, complete(discover()))))
-            "tools/list" -> Reply(listOf(result(id, complete(toolList(), cacheable = true))))
-            "tools/call" -> Reply(listOf(result(id, complete(call(params, ctx).json()))))
+            "tools/list" -> Reply(listOf(result(id, complete(toolList(withOutput = true), cacheable = true))))
+            "tools/call" -> Reply(listOf(result(id, complete(call(params, ctx).json(withStructured = true)))))
             "subscriptions/listen" -> Reply(listen(id), stream = true)
             else -> Reply(listOf(failure(id, METHOD_NOT_FOUND, "This server has no method $method at ${ctx.protocolVersion}; it serves $MODERN_METHODS.")), Reply.NOT_FOUND)
         }
@@ -370,7 +385,7 @@ class EventsMcp internal constructor(
             putCacheHints()
         }
 
-    private fun toolList(): JsonObject = buildJsonObject { put("tools", JsonArray(tools.map { it.definition() })) }
+    private fun toolList(withOutput: Boolean): JsonObject = buildJsonObject { put("tools", JsonArray(tools.map { it.definition(withOutput) })) }
 
     /**
      * A `subscriptions/listen` stream: nothing here changes while it runs, so it acknowledges an empty set and ends at
@@ -462,6 +477,9 @@ class EventsMcp internal constructor(
 
         /** The first version whose clients read a `resource_link` content item. */
         internal const val RESOURCE_LINKS_SINCE = "2025-06-18"
+
+        /** The first version whose tools carry an `outputSchema` and whose results a `structuredContent`. */
+        internal const val STRUCTURED_SINCE = "2025-06-18"
 
         /** How long a client may hold `server/discover` and `tools/list`: they change only with a deploy. */
         val CACHE_TTL: Duration = 1.hours

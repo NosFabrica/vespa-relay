@@ -171,13 +171,7 @@ class McpErasTest {
             val call = client.modern("tools/call", """{"name":"events_search","arguments":{"query":"include:spam"}}""").json().result()
             assertEquals("complete", call["resultType"]!!.jsonPrimitive.content)
             assertEquals("brainstorm-events", call.serverName())
-            assertContains(
-                call["content"]!!
-                    .jsonArray[0]
-                    .jsonObject["text"]!!
-                    .jsonPrimitive.content,
-                "\"returned\":1",
-            )
+            assertEquals(1, call["structuredContent"]!!.jsonObject["returned"]!!.jsonPrimitive.int)
         }
 
     @Test
@@ -309,7 +303,7 @@ class McpErasTest {
         }
 
     @Test
-    fun `a 2025 client is served as before, its results unmarked`(): Unit =
+    fun `a 2025 client is served as before, its results unmarked and its structured content by its version`(): Unit =
         testApplication {
             serving()
             val modernAsked = client.legacy("initialize", """{"protocolVersion":"$MODERN"}""").result()
@@ -322,6 +316,14 @@ class McpErasTest {
                 val call = client.legacy("tools/call", """{"name":"events_search","arguments":{"query":"include:spam"}}""", version).result()
                 assertNull(call["resultType"], "$version")
                 assertNull(call["_meta"], "$version")
+                val schemas = tools["tools"]!!.jsonArray.map { it.jsonObject["outputSchema"] }
+                if (version == null) {
+                    assertTrue(schemas.all { it == null }, "2025-03-26 has no outputSchema")
+                    assertNull(call["structuredContent"], "nor structuredContent")
+                } else {
+                    assertTrue(schemas.all { it != null }, "$version")
+                    assertNotNull(call["structuredContent"], "$version")
+                }
             }
         }
 

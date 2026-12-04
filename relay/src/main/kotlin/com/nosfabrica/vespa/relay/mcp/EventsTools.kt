@@ -28,6 +28,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -60,6 +61,7 @@ internal fun eventsTools(mcp: EventsMcp): List<McpTool> =
                     ),
                     required = listOf("query"),
                 ),
+            output = ToolOutputs.search,
         ) { args, ctx -> mcp.search(args, ctx) },
         McpTool(
             name = "events_count",
@@ -82,6 +84,7 @@ internal fun eventsTools(mcp: EventsMcp): List<McpTool> =
                     ),
                     required = listOf("query"),
                 ),
+            output = ToolOutputs.count,
         ) { args, ctx -> mcp.count(args, ctx) },
     )
 
@@ -118,6 +121,9 @@ private fun countDescription(): String =
 /** The answer budget: past it a search shows its first rows, a summary and an export link. */
 internal const val ANSWER_CHARS = 60_000
 
+/** The budget of each copy of an answer: a client reading `structuredContent` gets it twice, as data and as text. */
+private fun answerChars(ctx: CallContext): Int = if (ctx.structured) ANSWER_CHARS / 2 else ANSWER_CHARS
+
 /** Rows built for the answer; however short a row is, no more than this many fit [ANSWER_CHARS]. */
 private const val ROWS_CONSIDERED = 500
 
@@ -140,11 +146,18 @@ private suspend fun EventsMcp.search(
         } catch (e: AgentQuery.Refused) {
             return ToolResult.text(e.message!!, isError = true)
         } catch (e: AgentQuery.Empty) {
-            return ToolResult.text(e.message!!)
+            return ToolResult.answer(
+                nothingAsked(args, e) {
+                    put("returned", 0)
+                    put("complete", true)
+                    put("results", JsonArray(emptyList()))
+                },
+            )
         }
     val full = args.string("format") == "full"
+    val budget = answerChars(ctx)
     // Rows are built as events arrive and only while they could still be shown; past that an event is a line of the summary.
-    val head = HeadRows(full)
+    val head = HeadRows(full, budget)
     val tally = FilterTally(q.filters)
     val events = mutableListOf<Seen>()
     val ids = HashSet<String>()
@@ -177,7 +190,7 @@ private suspend fun EventsMcp.search(
     fun render(
         shown: Int,
         rowsTaken: Int,
-    ): String =
+    ): JsonObject =
         buildJsonObject {
             put("query", q.text)
             put("ranked_through", q.lens.describe())
@@ -198,32 +211,44 @@ private suspend fun EventsMcp.search(
             val said = notes + listOfNotNull(TOO_LONG_FOR_A_LINK.takeIf { export == null && shown < events.size })
             if (said.isNotEmpty()) putJsonArray("notes") { said.forEach { add(JsonPrimitive(it)) } }
             put("asked", JsonArray(q.filters))
-        }.toString()
-    val shown = rowsThatFit(events.size, rows.map { it.toString().length }, ::render)
-    val text = render(shown, shown)
-    if (shown >= events.size || export == null || ctx.protocolVersion == null || ctx.protocolVersion < EventsMcp.RESOURCE_LINKS_SINCE) return ToolResult.text(text)
-    return ToolResult(
-        listOf(
-            ToolResult.textItem(text),
-            buildJsonObject {
-                put("type", "resource_link")
-                put("uri", export)
-                put("name", "events.ndjson")
-                put("title", "All ${events.size} events of this search")
-                put("description", "The search's events as NDJSON, one signed nostr event per line.")
-                put("mimeType", "application/x-ndjson")
-            },
-        ),
+        }
+    val shown = rowsThatFit(events.size, rows.map { it.toString().length }, budget) { s, r -> render(s, r).toString() }
+    val answer = render(shown, shown)
+    if (shown >= events.size || export == null || ctx.protocolVersion == null || ctx.protocolVersion < EventsMcp.RESOURCE_LINKS_SINCE) return ToolResult.answer(answer)
+    return ToolResult.answer(
+        answer,
+        buildJsonObject {
+            put("type", "resource_link")
+            put("uri", export)
+            put("name", "events.ndjson")
+            put("title", "All ${events.size} events of this search")
+            put("description", "The search's events as NDJSON, one signed nostr event per line.")
+            put("mimeType", "application/x-ndjson")
+        },
     )
 }
 
+/** The answer to a query whose asks leave nothing to read: [rest] says what a read of nothing found, and a note says why. */
+private fun nothingAsked(
+    args: JsonObject,
+    e: AgentQuery.Empty,
+    rest: JsonObjectBuilder.() -> Unit,
+): JsonObject =
+    buildJsonObject {
+        put("query", args.string("query").orEmpty())
+        rest()
+        putJsonArray("notes") { add(JsonPrimitive(e.message!!)) }
+        putJsonArray("asked") {}
+    }
+
 /**
  * The rows an answer may show, built as events arrive: at most [ROWS_CONSIDERED], and only while their text together
- * fits [ANSWER_CHARS], so a read of large events keeps none of them past what could be shown. A name only lengthens a
- * row, so rows measured without one are every row that can be shown; [mostThatFit] cuts them to the answer.
+ * fits the answer's [budget], so a read of large events keeps none of them past what could be shown. A name only lengthens
+ * a row, so rows measured without one are every row that can be shown; [mostThatFit] cuts them to the answer.
  */
 private class HeadRows(
     private val full: Boolean,
+    private val budget: Int,
 ) {
     val rows = mutableListOf<JsonObject>()
     val authors = mutableListOf<String>()
@@ -240,7 +265,7 @@ private class HeadRows(
         if (closed || rows.size >= ROWS_CONSIDERED) return
         val row = EventRows.row(event, json, emptyMap(), full)
         chars += row.toString().length + 1 // and its comma
-        if (chars > ANSWER_CHARS) {
+        if (chars > budget) {
             closed = true
             return
         }
@@ -260,7 +285,7 @@ private suspend fun EventsMcp.count(
         } catch (e: AgentQuery.Refused) {
             return ToolResult.text(e.message!!, isError = true)
         } catch (e: AgentQuery.Empty) {
-            return ToolResult.text(e.message!!)
+            return ToolResult.answer(nothingAsked(args, e) { put("total", 0) })
         }
     // Every guard before any read: a grouping refused must cost nothing.
     val plan =
@@ -287,7 +312,7 @@ private suspend fun EventsMcp.count(
             return ToolResult.text("The total is $total, but ${plan!!.grouper.failure(e as Exception)}", isError = true)
         }
     val gap = if (total == 0) trustGapNote(q.lens, ctx.left()) else null
-    val text =
+    val answer =
         buildJsonObject {
             put("query", q.text)
             put("ranked_through", q.lens.describe())
@@ -310,8 +335,8 @@ private suspend fun EventsMcp.count(
             val notes = listOfNotNull(gap) + q.notes + counted.notices + listOfNotNull(groups?.let { multiFilterNote(q) })
             if (notes.isNotEmpty()) putJsonArray("notes") { notes.forEach { add(JsonPrimitive(it)) } }
             put("asked", JsonArray(q.countFilters))
-        }.toString()
-    return ToolResult.text(text)
+        }
+    return ToolResult.answer(answer)
 }
 
 /** [p]'s groups within [time], or the failure an agent is told of; logged by class only, never with what was asked. */
@@ -548,13 +573,14 @@ private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimiti
 
 /**
  * How many of the rows, of [lengths], fit the answer [render] (shown, rows) makes of [total] events and the first rows.
- * The cut answer is sized saying the widest `shown` it can, so the number it ends up saying never overruns the budget.
+ * The cut answer is sized saying the widest `shown` it can, so the number it ends up saying never overruns the [budget].
  */
 internal fun rowsThatFit(
     total: Int,
     lengths: List<Int>,
+    budget: Int = ANSWER_CHARS,
     render: (shown: Int, rows: Int) -> String,
-): Int = mostThatFit(lengths, whole = lengths.size == total, emptyWhole = render(total, 0), emptyCut = render(maxOf(total - 1, 0), 0))
+): Int = mostThatFit(lengths, whole = lengths.size == total, emptyWhole = render(total, 0), emptyCut = render(maxOf(total - 1, 0), 0), budget)
 
 /**
  * How many of the rows, of [lengths], fit the answer: [emptyWhole] and [emptyCut] are the answer rendered with no rows
@@ -566,6 +592,7 @@ internal fun mostThatFit(
     whole: Boolean,
     emptyWhole: String,
     emptyCut: String,
+    budget: Int = ANSWER_CHARS,
 ): Int {
     fun size(
         base: String,
@@ -573,10 +600,10 @@ internal fun mostThatFit(
         sum: Long,
     ) = base.length + sum + maxOf(n - 1, 0)
     val total = lengths.sumOf { it.toLong() }
-    if (whole && size(emptyWhole, lengths.size, total) <= ANSWER_CHARS) return lengths.size
+    if (whole && size(emptyWhole, lengths.size, total) <= budget) return lengths.size
     var sum = 0L
     lengths.forEachIndexed { i, len ->
-        if (size(emptyCut, i + 1, sum + len) > ANSWER_CHARS) return i
+        if (size(emptyCut, i + 1, sum + len) > budget) return i
         sum += len
     }
     return lengths.size.let { if (whole) it - 1 else it }.coerceAtLeast(0)

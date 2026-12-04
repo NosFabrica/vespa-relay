@@ -111,7 +111,7 @@ class McpLiveProbe {
         val discover = modern("server/discover").second["result"]?.jsonObject
         check("server/discover lists 2026-07-28 and carries the instructions", discover?.get("supportedVersions")?.jsonArray?.any { it.jsonPrimitive.content == "2026-07-28" } == true && "observer:" in discover["instructions"].toString())
         val call = modern("tools/call", """"name":"events_search","arguments":{"query":"$word","limit":3},""", lensPath).second["result"]?.jsonObject
-        check("a 2026-07-28 search needs no initialize", call?.get("resultType")?.jsonPrimitive?.content == "complete" && "returned" in call.text())
+        check("a 2026-07-28 search needs no initialize and its answer is data and text alike", call?.get("resultType")?.jsonPrimitive?.content == "complete" && call["structuredContent"] == call.let { Json.parseToJsonElement(it.text()) })
         val unsupported = modern("tools/list", version = "2099-01-01")
         check("an unknown version is a 400 naming the versions spoken", unsupported.first == 400 && "-32022" in unsupported.second.toString() && "2026-07-28" in unsupported.second.toString())
     }

@@ -61,13 +61,18 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
+import kotlinx.serialization.json.longOrNull
 import java.net.URLEncoder
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
@@ -916,6 +921,115 @@ class EventsMcpTest {
             assertNull(a["export"], "the link would be too long")
             assertTrue(a["notes"]!!.jsonArray.any { "too long for an export link" in it.jsonPrimitive.content }, "${a["notes"]}")
             assertTrue(result.text().length <= ANSWER_CHARS)
+        }
+
+    /** Where [value] departs from [schema], read with the keywords the tools' output schemas use; a property no schema names is one. */
+    private fun departures(
+        value: JsonElement,
+        schema: JsonObject,
+        at: String = "$",
+    ): List<String> =
+        when (schema["type"]?.jsonPrimitive?.content) {
+            "object" -> {
+                val o = value as? JsonObject ?: return listOf("$at is not an object")
+                val props = schema["properties"]?.jsonObject
+                val extra = schema["additionalProperties"] as? JsonObject
+                schema["required"]
+                    ?.jsonArray
+                    .orEmpty()
+                    .map { it.jsonPrimitive.content }
+                    .filter { it !in o }
+                    .map { "$at lacks $it" } +
+                    o.flatMap { (k, v) ->
+                        val sub = props?.get(k) as? JsonObject ?: extra
+                        when {
+                            sub != null -> departures(v, sub, "$at.$k")
+                            props != null -> listOf("$at.$k is not in the schema")
+                            else -> emptyList()
+                        }
+                    }
+            }
+
+            "array" -> {
+                (value as? JsonArray)?.withIndex()?.flatMap { (i, v) -> departures(v, schema["items"]!!.jsonObject, "$at[$i]") } ?: listOf("$at is not an array")
+            }
+
+            "string" -> {
+                listOfNotNull("$at is not a string".takeIf { (value as? JsonPrimitive)?.isString != true })
+            }
+
+            "integer" -> {
+                listOfNotNull("$at is not an integer".takeIf { (value as? JsonPrimitive)?.let { !it.isString && it.longOrNull != null } != true })
+            }
+
+            "boolean" -> {
+                listOfNotNull("$at is not a boolean".takeIf { (value as? JsonPrimitive)?.let { !it.isString && it.booleanOrNull != null } != true })
+            }
+
+            else -> {
+                listOf("$at: the schema names no type")
+            }
+        }
+
+    @Test
+    fun `every answer that is not an error is also data that keeps to its tool's output schema`(): Unit =
+        testApplication {
+            val relay = relay()
+            val article = note(alice, "a long read", tags = arrayOf(arrayOf("d", "perma"), arrayOf("title", "Permaculture"), arrayOf("t", "garden"), arrayOf("p", bob.pubKey)), kind = 30023)
+            publish(relay, article, note(alice, """{"name":"alice"}""", kind = 0), *(1..60).map { note(bob, "word ".repeat(200) + it, at = 1_764_000_000L + it) }.toTypedArray())
+            serving(mcp(relay))
+            val schemas =
+                Json
+                    .parseToJsonElement(client.rpc("tools/list", version = "2025-06-18").bodyAsText())
+                    .jsonObject["result"]!!
+                    .jsonObject["tools"]!!
+                    .jsonArray
+                    .associate { it.jsonObject["name"]!!.jsonPrimitive.content to it.jsonObject["outputSchema"]!!.jsonObject }
+            val calls =
+                listOf(
+                    "events_search" to """{"query":"include:spam","kinds":[30023]}""",
+                    "events_search" to """{"query":"include:spam","kinds":[30023],"format":"full"}""",
+                    "events_search" to """{"query":"include:spam","limit":200}""",
+                    "events_search" to """{"query":"include:spam kind:2","kinds":[1]}""",
+                    "events_search" to """{"query":"nothing like it observer:${NPub.create(alice.pubKey)}"}""",
+                    "events_count" to """{"query":"include:spam"}""",
+                    "events_count" to """{"query":"include:spam kind:2","kinds":[1]}""",
+                )
+            for ((tool, args) in calls) {
+                val result = client.call(tool, args, version = "2025-06-18")
+                val structured = assertNotNull(result["structuredContent"], "$tool $args").jsonObject
+                assertEquals(result.answer(), structured, "$tool $args: the text is the data, serialized")
+                assertEquals(emptyList(), departures(structured, schemas.getValue(tool)), "$tool $args")
+            }
+            assertTrue(client.call("events_search", """{"query":"include:spam","answer":true}""", version = "2025-06-18").let { it.isError() && it["structuredContent"] == null })
+        }
+
+    @Test
+    fun `an answer sent as data and as text keeps both copies inside the one budget`(): Unit =
+        testApplication {
+            val relay = relay()
+            publish(relay, *(1..100).map { note(alice, "$it " + "fit ".repeat(60), at = 1_764_000_000L + it) }.toTypedArray())
+            serving(mcp(relay))
+            assertEquals(
+                100,
+                client
+                    .call("events_search", """{"query":"include:spam","limit":100}""")
+                    .answer()["results"]!!
+                    .jsonArray.size,
+                "text alone has the whole budget",
+            )
+            val both = client.call("events_search", """{"query":"include:spam","limit":100}""", version = "2025-11-25")
+            val shown = both.answer()["shown"]!!.jsonPrimitive.int
+            assertTrue(shown in 1 until 100, "shown: $shown")
+            assertTrue(both.text().length + both["structuredContent"].toString().length <= ANSWER_CHARS, "${both.text().length} characters, twice")
+            assertEquals(
+                "resource_link",
+                both["content"]!!
+                    .jsonArray[1]
+                    .jsonObject["type"]!!
+                    .jsonPrimitive.content,
+                "the rest is a link",
+            )
         }
 
     @Test
