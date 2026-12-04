@@ -65,7 +65,7 @@ class McpConfig(
         const val DEFAULT_DEEP_CONCURRENCY = 2
         const val DEFAULT_CLIENT_CONCURRENCY = 2
         const val DEFAULT_EXPORT_CONCURRENCY = 2
-        const val DEFAULT_BRAINSTORM_URL = "https://mcp.brainstorm.world"
+        const val DEFAULT_BRAINSTORM_URL = "https://brainstorm.world/mcp"
     }
 }
 

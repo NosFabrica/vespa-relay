@@ -34,7 +34,7 @@ class McpSettingsTest {
         assertNull(mcpFromEnv(mapOf("MCP_ENABLED" to "false"), "https://search.example"))
         val on = assertNotNull(mcpFromEnv(mapOf("MCP_ENABLED" to "true"), "https://search.example/"))
         assertEquals("https://search.example/mcp", on.publicUrl)
-        assertEquals("https://mcp.brainstorm.world", on.brainstormUrl)
+        assertEquals("https://brainstorm.world/mcp", on.brainstormUrl)
         assertEquals(8, on.concurrency)
         assertEquals(2, on.deepConcurrency)
         assertEquals(2, on.clientConcurrency)

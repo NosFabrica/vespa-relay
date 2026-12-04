@@ -318,7 +318,7 @@ Add it as a remote MCP server (Streamable HTTP, MCP `2026-07-28` with no
 `initialize`, or the 2025 versions after one); there is no sign-in, and
 nothing it does writes or signs. For trust scores, followers, paths between
 people, alerts or your own Brainstorm account, the server's instructions send the
-agent to the Brainstorm MCP at `https://mcp.brainstorm.world` (sign-in), which
+agent to the Brainstorm MCP at `https://brainstorm.world/mcp` (sign-in), which
 in turn sends event questions here.
 
 **Tools.**
