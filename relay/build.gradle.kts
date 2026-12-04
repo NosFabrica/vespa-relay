@@ -20,6 +20,8 @@ dependencies {
     implementation(libs.ktor.server.netty)
     testImplementation(libs.kotlinx.serialization.json)
     testImplementation(libs.ktor.server.test.host)
+    // McpMetadataTest: server.json against the MCP Registry's schema, the server card against the extension's.
+    testImplementation(libs.json.schema.validator)
 }
 
 application {
@@ -50,8 +52,10 @@ sourceSets.main {
     resources.srcDir(generatedVersionDir)
 }
 
-tasks.named("processResources") {
+tasks.named<ProcessResources>("processResources") {
     dependsOn(generateVersionProperties)
+    // The MCP Registry entry at the repository root is what the Relay MCP says about itself (McpMetadata).
+    from(rootProject.file("server.json")) { into("mcp") }
 }
 
 tasks.test {
@@ -62,6 +66,11 @@ tasks.test {
     inputs
         .files(rootProject.file(".env.example"), rootProject.file("docker-compose.yml"))
         .withPropertyName("deploymentDescriptors")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    // McpMetadataTest reads these: the registry entry is copied into the jar, and the image must not leave it out.
+    inputs
+        .files(rootProject.file("server.json"), rootProject.file(".dockerignore"), rootProject.file("Dockerfile"))
+        .withPropertyName("mcpRegistryEntry")
         .withPathSensitivity(PathSensitivity.RELATIVE)
     // SearchBoxParityTest reads the search language's fixture, which query.js's own suite writes in :web.
     inputs

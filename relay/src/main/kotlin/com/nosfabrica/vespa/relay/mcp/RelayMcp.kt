@@ -22,7 +22,6 @@ package com.nosfabrica.vespa.relay.mcp
 
 import com.nosfabrica.vespa.eventstore.TrustChain
 import com.nosfabrica.vespa.relay.maintenance.StatsQueries
-import com.nosfabrica.vespa.relay.server.BUILD_VERSION
 import com.vitorpamplona.quartz.nip01Core.relay.server.RelayServerBase
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
 import kotlinx.coroutines.CancellationException
@@ -368,10 +367,11 @@ class RelayMcp internal constructor(
     /** The 2025 handshake, which names a 2025 version whatever was asked: a modern client never sends it. */
     private fun initialize(params: JsonObject): JsonObject {
         val asked = (params["protocolVersion"] as? JsonPrimitive)?.content
+        val negotiated = asked?.takeIf { it in LEGACY_VERSIONS } ?: LEGACY_VERSIONS.first()
         return buildJsonObject {
-            put("protocolVersion", if (asked in LEGACY_VERSIONS) asked else LEGACY_VERSIONS.first())
+            put("protocolVersion", negotiated)
             putJsonObject("capabilities") { putJsonObject("tools") { put("listChanged", false) } }
-            put("serverInfo", serverInfo())
+            put("serverInfo", McpMetadata.serverInfo(negotiated))
             put("instructions", instructions)
         }
     }
@@ -415,7 +415,7 @@ class RelayMcp internal constructor(
             put("resultType", "complete")
             result.forEach { (k, v) -> if (k != "_meta") put(k, v) }
             if (cacheable) putCacheHints()
-            put("_meta", JsonObject(((result["_meta"] as? JsonObject).orEmpty()) + (Era.SERVER_INFO_KEY to serverInfo())))
+            put("_meta", JsonObject(((result["_meta"] as? JsonObject).orEmpty()) + (Era.SERVER_INFO_KEY to modernServerInfo)))
         }
 
     /** The tools and the instructions change only with a deploy, and say the same to every caller. */
@@ -424,12 +424,8 @@ class RelayMcp internal constructor(
         put("cacheScope", "public")
     }
 
-    private fun serverInfo(): JsonObject =
-        buildJsonObject {
-            put("name", SERVER_NAME)
-            put("title", SERVER_TITLE)
-            put("version", BUILD_VERSION)
-        }
+    /** Every modern version's `Implementation` has the description, website and icons. */
+    private val modernServerInfo = McpMetadata.serverInfo(MODERN_VERSIONS.first())
 
     private suspend fun call(
         params: JsonObject,
@@ -484,8 +480,8 @@ class RelayMcp internal constructor(
         /** How long a client may hold `server/discover` and `tools/list`: they change only with a deploy. */
         val CACHE_TTL: Duration = 1.hours
 
+        /** `serverInfo`'s short name; the registry's reverse-DNS one, `world.brainstorm/relay`, names the card and the entry. */
         const val SERVER_NAME = "brainstorm-relay"
-        const val SERVER_TITLE = "Brainstorm Relay (read-only search)"
         internal const val RETRY_SECONDS = 5
 
         /** Queue a burst briefly, as ORE does, well inside an agent's patience. */

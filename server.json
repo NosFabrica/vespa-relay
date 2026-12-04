@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "world.brainstorm/relay",
+  "title": "Brainstorm Relay (read-only search)",
+  "description": "Search and count nostr events, ranked through a web of trust. Read-only, no sign-in.",
+  "version": "1.0.0",
+  "websiteUrl": "https://brainstorm.world/developers/mcp",
+  "repository": { "url": "https://github.com/NosFabrica/vespa-relay", "source": "github" },
+  "icons": [
+    { "src": "https://brainstorm.world/favicon-192.png", "mimeType": "image/png", "sizes": ["192x192"] },
+    { "src": "https://brainstorm.world/favicon.svg", "mimeType": "image/svg+xml", "sizes": ["any"] }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://search.brainstorm.world/mcp/{npub}",
+      "variables": {
+        "npub": {
+          "description": "Whose web of trust ranks every search: your npub, or Brainstorm's (the Brainstorm MCP names both)",
+          "isRequired": true
+        }
+      }
+    },
+    { "type": "streamable-http", "url": "https://search.brainstorm.world/mcp" }
+  ]
+}
