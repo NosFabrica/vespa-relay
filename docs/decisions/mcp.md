@@ -1,7 +1,7 @@
 # Events MCP decisions
 
-The history behind `relay/.../mcp/` (EventsMcp, McpRoutes, EventsTools,
-AgentQuery, SearchBox, SessionReads, EventRows, EventGroupings, ToolArgs) and
+The history behind `relay/.../mcp/` (EventsMcp, McpEras, McpRoutes, EventsTools,
+ToolOutputs, AgentQuery, SearchBox, SessionReads, EventRows, EventGroupings, ToolArgs) and
 `RELAY_READ_ONLY` (`server/ReadOnlyPolicy.kt`, `config/ReadOnlySettings.kt`),
 moved out of the source so the code reads on its own. One paragraph per
 decision; `git log -L` on the function finds the commit.
@@ -317,8 +317,9 @@ deep reads' and the exports' own around and inside it. As for ORE, a burst
 waits up to 2 s for a slot and is then refused: a call as a tool error the
 agent can read ("busy, retry in 5 s"), an export as a `503` with `Retry-After`.
 JSON-RPC errors are kept for protocol faults, so an agent never has to parse a
-transport error to learn it should slow down. `initialize`, `ping` and
-`tools/list` take no slot, since they read nothing.
+transport error to learn it should slow down. `initialize`, `ping`,
+`server/discover`, `tools/list` and `subscriptions/listen` take no slot, since
+they read nothing.
 
 **Arguments are what they say.** `kinds` is at most 20 integers from 0 to
 65,535 (the schema says so and the call checks it, `kind:` tokens counted with
@@ -389,3 +390,87 @@ restarted, and the writing relay saw a broken pipe), so the store's practical
 ceiling is below the writer's 10 MB `MAX_CONTENT_LENGTH`. The writing relay's
 small searches went from 154 ms to 250 ms median while that mix ran: the
 processes are apart, the engine is not.
+
+**Two eras on one URL.** MCP `2026-07-28` removed the session and the
+`initialize` handshake: each request names its version and the client's
+capabilities in `_meta`
+([versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning.md)).
+The server is dual-era, as that page allows, on the same URLs: a request whose
+`MCP-Protocol-Version` header names `2026-07-28` is served statelessly as that
+version, and any other (a 2025 header, or none, read as `2025-03-26`) exactly as
+before, `initialize` and `ping` included. The header decides, not the body,
+because a 2025 client repeats its negotiated version there from `2025-06-18` and
+sends no `_meta`; the body must agree with it. `initialize` always negotiates a
+2025 version, `2025-11-25` for one it does not know, since a modern client never
+sends it and naming `2026-07-28` there would invite a session that version does
+not have. What the modern era asks of a request is checked before anything runs,
+with the codes and statuses of the
+[transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http.md#server-validation):
+a missing or different `MCP-Protocol-Version`, `Mcp-Method` or `Mcp-Name` (decoded
+from its `=?base64?…?=` form first) is a `400` with `HeaderMismatch` (`-32020`), a
+missing `_meta` version or client capabilities a `400` with `-32602`, and a
+method the era lacks (`ping`, `initialize`) a `404` with `-32601`. A 2025 request
+is not asked for headers its version never defined, but one it sends must match
+too, since a proxy may route on it. A version the server does not speak is a
+`400` with `UnsupportedProtocolVersion` (`-32022`) listing every version it does,
+in either era, where a 2025 one used to get `-32600` with no request id: a
+dual-era client reads `-32022` as a modern server and retries with a version
+from the list ([backward compatibility](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http.md#backward-compatibility)).
+Every modern result carries `resultType: "complete"` and the server's name in
+`_meta`'s `io.modelcontextprotocol/serverInfo`; a 2025 result carries neither,
+as before.
+
+**The instructions ride `server/discover`.** With no `initialize`, the
+`2026-07-28` [DiscoverResult](https://modelcontextprotocol.io/specification/2026-07-28/server/discover.md)
+is the one place the schema gives a server's instructions, and the lens rule
+(an `observer:`, `include:spam` or the URL's npub, and no default) is what an
+agent most needs from them. Discovery is optional for a client, but the
+TypeScript SDK's 2026 client (`@modelcontextprotocol/client` 2.4.0) calls it at
+connect whenever it negotiates a modern version, and keeps its instructions as
+`initialize`'s were. A client that skips it still reads the rule in each tool's
+description, and a read naming no lens is refused naming the three ways in, so
+nothing depends on the instructions alone. `server/discover` lists all four
+versions, and it and `tools/list` carry the required cache hints, an hour and
+`public`: the tools and the instructions change only with a deploy and say the
+same to every caller, whatever npub the URL names.
+
+**Nothing to subscribe to.** `subscriptions/listen` replaced the GET stream, and
+the base protocol's patterns are not optional, so a request for it is answered
+rather than refused: the stream acknowledges an empty set of notifications (the
+[acknowledgment](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions.md#acknowledgment)
+omits every type a server does not support) and ends at once with the graceful
+result, so the client knows it closed on purpose and no connection is held open
+for notifications that never come. It is the only answer sent as SSE. The
+capabilities say `listChanged: false`, so an SDK client never opens one on its
+own.
+
+**Answers are data too.** Both tools declare an `outputSchema` and return the
+answer object they always built as `structuredContent`, with the same object
+serialized as the text item, which the
+[tools page](https://modelcontextprotocol.io/specification/2026-07-28/server/tools.md#structured-content)
+asks for so a client reading only text loses nothing. Both arrived in
+`2025-06-18`; the `2025-03-26` schema has neither, so a client sending no version
+header gets neither. The schemas use only `type`, `properties`, `required`,
+`items` and `additionalProperties`, read alike as draft-07 and 2020-12, since a
+`2025-06-18` client names no dialect. A host may hand the model both copies (an
+OpenAI app sees `structuredContent` and the text), so the 60 KB answer budget is
+now the two together: each copy of a search answer sent to a client that takes
+`structuredContent` is held to 30 KB, and a `2025-03-26` client still gets 60 KB
+of text. Shortening the text to a summary instead would have cost the rows to
+every client that reads only text, which is most of them. Two answers that were a
+bare sentence (kinds that share no kind with the query's `kind:`) are now the same
+JSON object with that sentence as a note, because an SDK client refuses a
+successful result without `structuredContent` from a tool that declares a schema;
+a tool error stays text alone, which the same clients accept.
+
+**Checked with the official clients.** On 2026-12-04, against a relay run
+locally over Vespa 8.763.13 with 121 notes: `@modelcontextprotocol/client`
+2.4.0, the TypeScript SDK's 2026 line, in its `auto` and `{ pin: "2026-07-28" }`
+negotiation modes, connected with `server/discover` alone and no `initialize`,
+took the instructions and the server's name from it, sent `Mcp-Method`,
+`Mcp-Name` and the version header on every call, validated both tools' answers
+against their `outputSchema` (a whole answer, a cut one with its link at 28 KB, a
+grouped count, the answer that asks nothing) and saw `subscriptions/listen` close
+`graceful`. The same client in its default `legacy` mode, and
+`@modelcontextprotocol/sdk` 1.32.2, negotiated `2025-11-25` through `initialize`
+and validated the same answers; `ping` still answered.

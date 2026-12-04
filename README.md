@@ -314,7 +314,8 @@ gives you an allowance of reads of your own, where everyone calling the bare
 needs your kind 10040 (and its rank service's scores) on the relay; until they
 are there every ranked answer is empty, and says so and what to use instead.
 
-Add it as a remote MCP server (Streamable HTTP); there is no sign-in, and
+Add it as a remote MCP server (Streamable HTTP, MCP `2026-07-28` with no
+`initialize`, or the 2025 versions after one); there is no sign-in, and
 nothing it does writes or signs. For trust scores, followers, paths between
 people, alerts or your own Brainstorm account, the server's instructions send the
 agent to the Brainstorm MCP at `https://mcp.brainstorm.world` (sign-in), which
@@ -327,8 +328,9 @@ in turn sends event questions here.
   author (npub) and display name, `created_at` (UTC), an excerpt, an addressable
   event's address (`kind:pubkey:d`), its `d` and title, its hashtags, and how many
   people, events and addresses it references; `format: "full"` adds the signed
-  event. An answer over about 60 KB shows the first rows, a summary (counts by
-  kind, top authors, time span) and an export link.
+  event. An answer over about 60 KB (30 KB to a client that also takes it as
+  structured data) shows the first rows, a summary (counts by kind, top authors,
+  time span) and an export link.
 - `events_count` `{query, kinds?, group_by?, since?, until?}`: how many events the
   search matches (NIP-45 `COUNT`, ranked through the same view), optionally broken
   down by `kind`, `day`, `author` or `hashtag` (each spelling apart). A breakdown counts every stored
@@ -336,6 +338,9 @@ in turn sends event questions here.
   at most 90 days, at most 3 kinds, plus kinds or a `from:`/`to:`; `author` and
   `hashtag` need kinds and at most 31 days, `author` also a `#hashtag` or `to:`, and
   `hashtag` a `from:`/`to:` or else one kind over at most 7 days.
+
+Both answer with a JSON object, which a client from MCP `2025-06-18` on also
+receives as `structuredContent`, described by the tool's `outputSchema`.
 
 **The query** is the search box's language: words, `"phrases"`, `-word`,
 `from:<npub>`, `to:<npub|note|nevent|naddr>`, `#hashtag`, `since:`/`until:YYYY-MM-DD`

@@ -297,6 +297,9 @@ relay/src/main/kotlin/com/nosfabrica/vespa/relay/
   mcp/                  the Events MCP (MCP_ENABLED), an AI agent's tools on the
                         relay's port; decisions/mcp.md
     EventsMcp.kt        McpConfig, the JSON-RPC handler, the tools' slots
+    McpEras.kt          which protocol era serves a request (2026-07-28 per
+                        request, or the 2025 versions after initialize), and
+                        its headers checked against its body
     McpRoutes.kt        POST /mcp and /mcp/{npub}, GET /mcp/export (NDJSON)
     EventsTools.kt      events_search and events_count: answers held to a
                         budget, summary and export link past it
@@ -314,6 +317,8 @@ relay/src/main/kotlin/com/nosfabrica/vespa/relay/
     EventGroupings.kt   group_by over StatsVespa, refused unless its scope is
                         bounded; author and hashtag groups capped in the engine
     ToolArgs.kt         a call checked against the tool's own schema
+    ToolOutputs.kt      each tool's outputSchema: the answer it returns as
+                        structuredContent and as text
   maintenance/          background jobs behind the server
     ExpirationSweeper.kt  NIP-40
     TrustReconcile.kt   the startup trust-projection repair

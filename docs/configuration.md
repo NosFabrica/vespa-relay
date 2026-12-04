@@ -443,10 +443,17 @@ NIP-50 search, on every address the relay answers at.
 `POST /mcp`, `POST /mcp/<npub>` and `GET /mcp/export` (README, "MCP for AI
 agents"): an [MCP](https://modelcontextprotocol.io) server on the relay's own
 port, so an AI agent can search, count and export the events this relay holds.
-Streamable HTTP, stateless, one JSON-RPC message per POST answered as JSON (no
-SSE stream; a GET or DELETE on an MCP URL is a `405`), protocol versions
-`2025-11-25`, `2025-06-18` and `2025-03-26`. Public: there is no sign-in, and
-nothing it does writes. The server names itself `brainstorm-events`.
+Streamable HTTP, stateless, one JSON-RPC message per POST answered as JSON (a
+GET or DELETE on an MCP URL is a `405`), protocol versions `2026-07-28`,
+`2025-11-25`, `2025-06-18` and `2025-03-26`. A `2026-07-28` client sends no
+`initialize`: each request names its version in `_meta` and the
+`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers, which must match the
+body (`400`, `-32020` otherwise), and `server/discover` carries the server's
+instructions; `subscriptions/listen` is acknowledged with nothing to send and ends
+at once, the one answer sent as an SSE stream. A 2025 client is served as before,
+after its `initialize`. A version this server does not speak is a `400` whose
+`-32022` error lists those it does. Public: there is no sign-in, and nothing it
+does writes. The server names itself `brainstorm-events`.
 
 | var | meaning | default |
 |---|---|---|
@@ -481,10 +488,13 @@ Kotlin and held to it by a shared fixture, with day bounds in UTC, plus `kind:N`
 and the ranking tokens (`sort:`, `observer:`, `include:spam`, `filter:rank:`),
 which pass through into the NIP-50 string.
 
-**Answers.** `events_search` answers inline up to about 60 KB of text; past it,
-the first rows, a summary (counts by kind, top authors, time span) and an export
-link, as a `resource_link` item for clients from `2025-06-18` and as plain text
-in the answer for all. `events_count` totals through NIP-45 `COUNT`, through the
+**Answers.** Each tool's answer is a JSON object, sent as text to every client
+and, from `2025-06-18`, also as `structuredContent` described by the tool's
+`outputSchema` (a tool error is text alone). `events_search` answers inline up
+to about 60 KB of text, half that for each copy when the answer is sent twice;
+past it, the first rows, a summary (counts by kind, top authors, time span) and
+an export link, as a `resource_link` item for clients from `2025-06-18` and as
+plain text in the answer for all. `events_count` totals through NIP-45 `COUNT`, through the
 same lens; its `group_by` (`kind`, `day`, `author`, `hashtag`) runs through the
 store's grouping seam, unranked, and is refused unless its scope is bounded: a
 `since` and a window of at most 90 days, at most 3 kinds, and kinds named or a
