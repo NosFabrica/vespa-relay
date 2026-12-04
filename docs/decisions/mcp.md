@@ -483,3 +483,40 @@ grouped count, the answer that asks nothing) and saw `subscriptions/listen` clos
 `graceful`. The same client in its default `legacy` mode, and
 `@modelcontextprotocol/sdk` 1.32.2, negotiated `2025-11-25` through `initialize`
 and validated the same answers; `ping` still answered.
+
+**`server.json` says what the server is, once.** The MCP Registry entry
+(`world.brainstorm/relay`, validated against the registry's 2025-12-11 schema,
+vendored for `McpMetadataTest`) sits at the repository root, and the build copies
+it into the relay's jar (`mcp/server.json`; the image builds from `COPY . .` and
+`.dockerignore` leaves it in, which the test checks). `serverInfo` and the server
+card read their title, description, version, website and icons from it, so the
+three cannot drift. `serverInfo.version` is the entry's `version` (`1.0.0`) where
+it was the build's (`0.1.0`), so `server/discover` and the card name the same
+version, which the card's
+[consistency rule](https://github.com/modelcontextprotocol/experimental-ext-server-card/blob/main/docs/discovery.md)
+asks for; NIP-11 still reports the build. `serverInfo.name` stays the short
+`brainstorm-relay`. The description, website and icons ride only versions whose
+`Implementation` has them: `2025-11-25` (`initialize`) and `2026-07-28` (every
+result's `_meta`, `server/discover`); `2025-06-18` and `2025-03-26` get what they
+got.
+
+**The server card at `/mcp/server-card`.** The server-card extension (SEP-2127)
+reserves `<endpoint>/server-card` beside a streamable-HTTP endpoint, so
+`https://search.brainstorm.world/mcp/server-card` is the card, and the ingress
+that routes `/mcp/` to the MCP Deployment already reaches it. It holds the
+registry entry's identity and this deployment's remotes, the entry's two URLs
+moved under `MCP_PUBLIC_URL` (staging's card names staging), each with every
+version spoken; no tools, which a card never lists. It is built once and served
+from memory as `application/mcp-server-card+json`, with `Cache-Control: public,
+max-age=3600` and an `ETag` that `If-None-Match` answers `304`. A constant segment
+outranks `{npub}` in Ktor's routing, and no npub holds a `-`, so the card cannot be
+read as an npub URL; any method but GET and OPTIONS is a `405` there, and nothing
+else under `/mcp` changed. The extension's CORS is a MUST: a request with no
+`Origin` gets all four headers from the route, and one with an `Origin` gets
+`Allow-Origin: *` and the exposed headers from the site's CORS (`ETag` and
+`If-None-Match` added there, with `Mcp-Method` and `Mcp-Name`, which a browser
+client of `2026-07-28` sends), since the header twice is refused by browsers. A
+plain OPTIONS is a `204`; a browser's preflight is answered by the site's CORS
+first, with its own `200`. The card takes no MCP slot, being a static document; the
+relay keeps no per-address limit on its GETs (the pages, `/stats.json`), so like
+them it is bounded by the ingress alone.

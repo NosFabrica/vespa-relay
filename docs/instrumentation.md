@@ -236,7 +236,7 @@ Reach for it first.
   against the websocket's REQ (plain and gzipped), every grouping and guard, the slots
   (each held by an export read slowly, then one call and one export more, on the URL those
   exports count against), an npub no 10040 names answered empty with the reason, the read-only
-  refusal, and with `-DmcpLiveDeep=true` the 20,000-hit ranked reads. 60-64 checks; it only
+  refusal, and with `-DmcpLiveDeep=true` the 20,000-hit ranked reads. 61-65 checks; it only
   reads. Pointed at an ingress that routes only `/mcp` to the MCP process (as
   search.brainstorm.world does), the base's websocket is the writable serving relay: the
   probe then skips the read-only refusal, saying so, and publishes nothing. Through such an

@@ -355,6 +355,14 @@ events_count   {"query": "kind:1 #nostr", "group_by": "day", "since": "2026-11-0
 events_count   {"query": "#bitcoin", "kinds": [1], "group_by": "author", "since": "2026-11-15"}
 ```
 
+**Server card.** `GET /mcp/server-card` answers the server's
+[server card](https://github.com/modelcontextprotocol/experimental-ext-server-card)
+(`application/mcp-server-card+json`): its name in the MCP Registry,
+`world.brainstorm/relay`, its title, description, website and icons, and this
+deployment's two URLs with the protocol versions they speak, for a client to read
+before it connects. It and the server's `serverInfo` read
+[`server.json`](server.json), the registry entry, at the repository root.
+
 **Export.** `GET /mcp/export?q=<query>&observer=<npub|hex>&kinds=1,30023&limit=N[&since=…&until=…]`
 streams the search's every event as NDJSON, one signed event per line (gzipped
 when asked), up to the relay's `MAX_LIMIT`:

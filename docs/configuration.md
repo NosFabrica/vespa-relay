@@ -453,7 +453,12 @@ instructions; `subscriptions/listen` is acknowledged with nothing to send and en
 at once, the one answer sent as an SSE stream. A 2025 client is served as before,
 after its `initialize`. A version this server does not speak is a `400` whose
 `-32022` error lists those it does. Public: there is no sign-in, and nothing it
-does writes. The server names itself `brainstorm-relay`.
+does writes. The server names itself `brainstorm-relay`; its title, description,
+website and icons come from `server.json` at the repository root, its MCP Registry
+entry (`world.brainstorm/relay`), copied into the jar at build.
+`GET /mcp/server-card` answers its server card, unauthenticated and taking no
+slot: those fields and the two URLs under `MCP_PUBLIC_URL`, `/<npub>` and the
+bare one, each with the versions above.
 
 | var | meaning | default |
 |---|---|---|

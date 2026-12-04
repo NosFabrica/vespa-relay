@@ -300,7 +300,11 @@ relay/src/main/kotlin/com/nosfabrica/vespa/relay/
     McpEras.kt          which protocol era serves a request (2026-07-28 per
                         request, or the 2025 versions after initialize), and
                         its headers checked against its body
-    McpRoutes.kt        POST /mcp and /mcp/{npub}, GET /mcp/export (NDJSON)
+    McpRoutes.kt        POST /mcp and /mcp/{npub}, GET /mcp/export (NDJSON),
+                        GET /mcp/server-card
+    McpMetadata.kt      what the server says about itself, read from server.json
+                        (the MCP Registry entry, at the root; copied into the jar):
+                        serverInfo by version, and the server card
     EventsTools.kt      events_search and events_count: answers held to a
                         budget, summary and export link past it
     AgentQuery.kt       whose trust ranks a read, kind:, a clamped limit
