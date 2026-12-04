@@ -31,14 +31,24 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.options
 import io.ktor.client.request.post
+import io.ktor.client.request.request
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -48,8 +58,11 @@ import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * What the Relay MCP says about itself: `server.json` (its MCP Registry entry), `serverInfo` in each protocol version,
@@ -171,6 +184,110 @@ class McpMetadataTest {
                     .jsonPrimitive.content,
             )
             assertEquals("https://brainstorm.world/developers/mcp", info["websiteUrl"]!!.jsonPrimitive.content)
+        }
+
+    @Test
+    fun `the card is valid and names this deployment's URLs with every version spoken`(): Unit =
+        testApplication {
+            serving(mcp(publicUrl = "https://staging.example/mcp"))
+            val response = client.get(CARD_PATH)
+            assertEquals(HttpStatusCode.OK, response.status)
+            assertTrue(response.contentType()!!.match(ContentType.parse("application/mcp-server-card+json")), "${response.contentType()}")
+            val text = response.bodyAsText()
+            assertEquals(emptyList(), departures(cardSchema(), text, SpecificationVersion.DRAFT_2020_12))
+            assertTrue(departures(cardSchema(), """{"name":"a/b","version":"1","description":"x"}""", SpecificationVersion.DRAFT_2020_12).isNotEmpty(), "a card without its schema URL is refused")
+            val card = Json.parseToJsonElement(text).jsonObject
+            assertEquals("https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json", card["\$schema"]!!.jsonPrimitive.content)
+            for (key in listOf("name", "version", "description", "title", "websiteUrl", "repository", "icons")) assertEquals(McpMetadata.entry[key], card[key], key)
+            assertNull(card["tools"], "a card lists no tools")
+            val remotes = card["remotes"]!!.jsonArray.map { it.jsonObject }
+            assertEquals(listOf("https://staging.example/mcp/{npub}", "https://staging.example/mcp"), remotes.map { it["url"]!!.jsonPrimitive.content })
+            assertTrue(
+                remotes[0]["variables"]!!
+                    .jsonObject["npub"]!!
+                    .jsonObject["isRequired"]!!
+                    .jsonPrimitive.content == "true",
+            )
+            for (r in remotes) assertEquals(RelayMcp.PROTOCOL_VERSIONS, r["supportedProtocolVersions"]!!.jsonArray.map { it.jsonPrimitive.content })
+        }
+
+    @Test
+    fun `the card is cached for an hour, revalidated by its tag, and readable from any origin`(): Unit =
+        testApplication {
+            serving()
+            val first = client.get(CARD_PATH)
+            assertEquals("public, max-age=3600", first.headers[HttpHeaders.CacheControl])
+            val etag = assertNotNull(first.headers[HttpHeaders.ETag])
+            assertCardCors(first)
+            val again = client.get(CARD_PATH) { header(HttpHeaders.IfNoneMatch, etag) }
+            assertEquals(HttpStatusCode.NotModified, again.status)
+            assertEquals("", again.bodyAsText())
+            assertEquals(etag, again.headers[HttpHeaders.ETag])
+            assertEquals(HttpStatusCode.OK, client.get(CARD_PATH) { header(HttpHeaders.IfNoneMatch, "\"other\"") }.status)
+            val crossOrigin = client.get(CARD_PATH) { header(HttpHeaders.Origin, "https://app.example") }
+            assertEquals(listOf("*"), crossOrigin.headers.getAll(HttpHeaders.AccessControlAllowOrigin), "one Allow-Origin, never two")
+            assertTrue(
+                "ETag" in
+                    crossOrigin.headers
+                        .getAll(HttpHeaders.AccessControlExposeHeaders)
+                        .orEmpty()
+                        .joinToString(),
+                "${crossOrigin.headers}",
+            )
+        }
+
+    private fun assertCardCors(response: HttpResponse) {
+        assertEquals("*", response.headers[HttpHeaders.AccessControlAllowOrigin])
+        assertEquals("GET", response.headers[HttpHeaders.AccessControlAllowMethods])
+        assertEquals("Content-Type, If-None-Match", response.headers[HttpHeaders.AccessControlAllowHeaders])
+        assertEquals("ETag", response.headers[HttpHeaders.AccessControlExposeHeaders])
+    }
+
+    @Test
+    fun `OPTIONS is answered, a browser's preflight passes, and any other method is a 405`(): Unit =
+        testApplication {
+            serving()
+            val plain = client.options(CARD_PATH)
+            assertEquals(HttpStatusCode.NoContent, plain.status)
+            assertCardCors(plain)
+            val preflight =
+                client.options(CARD_PATH) {
+                    header(HttpHeaders.Origin, "https://app.example")
+                    header(HttpHeaders.AccessControlRequestMethod, "GET")
+                    header(HttpHeaders.AccessControlRequestHeaders, "if-none-match")
+                }
+            assertTrue(preflight.status.value in 200..299, "${preflight.status}")
+            assertEquals("*", preflight.headers[HttpHeaders.AccessControlAllowOrigin])
+            for (method in listOf(HttpMethod.Post, HttpMethod.Put, HttpMethod.Delete, HttpMethod.Patch)) {
+                val response = client.request(CARD_PATH) { this.method = method }
+                assertEquals(HttpStatusCode.MethodNotAllowed, response.status, "$method")
+                assertEquals("GET, OPTIONS", response.headers[HttpHeaders.Allow], "$method")
+            }
+        }
+
+    @Test
+    fun `the card takes no slot and leaves every other MCP URL as it was`(): Unit =
+        testApplication {
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val holding =
+                McpTool("hold", "Hold", "", ToolInput(emptyMap(), required = emptyList())) { _, _ ->
+                    started.complete(Unit)
+                    release.await()
+                    ToolResult.text("held")
+                }
+            serving(mcp(toolsOf = { listOf(holding) }, concurrency = 1))
+            coroutineScope {
+                val call = async { client.rpc("tools/call", """{"name":"hold","arguments":{}}""") }
+                withTimeout(10.seconds) { started.await() }
+                assertEquals(HttpStatusCode.OK, client.get(CARD_PATH).status, "served while the only slot is held")
+                release.complete(Unit)
+                assertFalse(call.await().toString().contains("isError"))
+            }
+            assertEquals(HttpStatusCode.MethodNotAllowed, client.get("/mcp").status)
+            assertEquals(HttpStatusCode.MethodNotAllowed, client.get("/mcp/npub1nope").status)
+            assertEquals(HttpStatusCode.NotFound, client.post("/mcp/npub1nope") { setBody("{}") }.status)
+            assertEquals(HttpStatusCode.NotFound, client.get("/mcp/server-card/x").status)
         }
 }
 

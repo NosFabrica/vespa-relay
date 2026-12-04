@@ -194,6 +194,32 @@ class McpOnRelayPortTest {
         }
 
     @Test
+    fun `the server card is served on the port, revalidated by its tag`(): Unit =
+        serving { base ->
+            val card = client.send(HttpRequest.newBuilder(URI("$base/mcp/server-card")).build(), HttpResponse.BodyHandlers.ofString())
+            assertEquals(200, card.statusCode())
+            assertTrue(
+                card
+                    .headers()
+                    .firstValue("Content-Type")
+                    .get()
+                    .startsWith("application/mcp-server-card+json"),
+                "${card.headers().map()}",
+            )
+            assertEquals(
+                "https://search.example/mcp/{npub}",
+                Json
+                    .parseToJsonElement(card.body())
+                    .jsonObject["remotes"]
+                    .toString()
+                    .let { Regex(""""url":"([^"]+)"""").find(it)!!.groupValues[1] },
+            )
+            val etag = card.headers().firstValue("ETag").get()
+            val again = client.send(HttpRequest.newBuilder(URI("$base/mcp/server-card")).header("If-None-Match", etag).build(), HttpResponse.BodyHandlers.ofString())
+            assertEquals(304, again.statusCode())
+        }
+
+    @Test
     fun `an export is gzipped for a client that accepts it`() {
         publish(*(1..40).map { note(it) }.toTypedArray())
         serving { base ->

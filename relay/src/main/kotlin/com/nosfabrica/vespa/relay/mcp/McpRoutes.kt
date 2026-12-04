@@ -32,11 +32,14 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.plugins.origin
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
+import io.ktor.server.routing.options
 import io.ktor.server.routing.post
+import io.ktor.server.routing.route
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -59,15 +62,28 @@ private const val BODY_WAIT_MILLIS = 10_000L
 /** Far past any tools/call an agent writes: the query itself is capped at [AgentQuery.MAX_QUERY_CHARS]. */
 private const val MAX_BODY_BYTES = 64 * 1024L
 
+/** The server card (SEP-2127), at the place the extension reserves beside the endpoint. */
+internal const val CARD_PATH = "$MCP_PATH/server-card"
+
+private val CARD_TYPE = ContentType.parse(McpMetadata.CARD_MEDIA_TYPE)
+private const val CARD_CACHE = "public, max-age=3600"
+private const val CARD_METHODS = "GET, OPTIONS"
+
 private const val PROTOCOL_HEADER = "MCP-Protocol-Version"
 private const val METHOD_HEADER = "Mcp-Method"
 private const val NAME_HEADER = "Mcp-Name"
 
 /**
- * The Relay MCP on the relay's port: `POST /mcp`, `POST /mcp/{npub}` (ranked through that npub) and `GET
- * /mcp/export`. Any other method on an MCP URL is a 405. Public: nothing signs in and nothing writes.
+ * The Relay MCP on the relay's port: `POST /mcp`, `POST /mcp/{npub}` (ranked through that npub), `GET /mcp/export`
+ * and `GET /mcp/server-card`. Any other method on an MCP URL is a 405. Public: nothing signs in and nothing writes.
  */
 internal fun Route.relayMcp(mcp: RelayMcp) {
+    // A constant segment outranks {npub}, and no npub holds a '-'.
+    route(CARD_PATH) {
+        get { call.serverCard(mcp.card) }
+        options { call.cardOptions() }
+        handle { call.cardMethodNotAllowed() }
+    }
     post(MCP_PATH) { call.answerRpc(mcp, pathObserver = null) }
     post("$MCP_PATH/{npub}") {
         val hex = SearchBox.npubHex(call.parameters["npub"].orEmpty()) ?: return@post call.respondJson(HttpStatusCode.NotFound, notAnNpub())
@@ -78,6 +94,40 @@ internal fun Route.relayMcp(mcp: RelayMcp) {
         get(path) { call.postOnly() }
         delete(path) { call.postOnly() }
     }
+}
+
+/**
+ * The server card, unauthenticated and slot-free: a static document built once, answered from memory like the stats
+ * pages. A cross-origin request's `Access-Control-Allow-Origin` and exposed headers come from the site's CORS, once.
+ */
+private suspend fun ApplicationCall.serverCard(card: StaticDocument) {
+    cardCors()
+    response.header(HttpHeaders.CacheControl, CARD_CACHE)
+    response.header(HttpHeaders.ETag, card.etag)
+    if (card.matches(request.headers[HttpHeaders.IfNoneMatch])) return respond(HttpStatusCode.NotModified)
+    respondBytes(card.bytes, CARD_TYPE)
+}
+
+/** A plain OPTIONS; a browser's preflight is answered by the site's CORS before it gets here. */
+private suspend fun ApplicationCall.cardOptions() {
+    cardCors()
+    response.header(HttpHeaders.Allow, CARD_METHODS)
+    respond(HttpStatusCode.NoContent)
+}
+
+private suspend fun ApplicationCall.cardMethodNotAllowed() {
+    response.header(HttpHeaders.Allow, CARD_METHODS)
+    respondJson(HttpStatusCode.MethodNotAllowed, buildJsonObject { put("error", "The server card takes GET only.") })
+}
+
+/** The extension's CORS headers; the site's CORS sets the origin and exposed headers itself when the request names an origin. */
+private fun ApplicationCall.cardCors() {
+    if (request.headers[HttpHeaders.Origin] == null) {
+        response.header(HttpHeaders.AccessControlAllowOrigin, "*")
+        response.header(HttpHeaders.AccessControlExposeHeaders, HttpHeaders.ETag)
+    }
+    response.header(HttpHeaders.AccessControlAllowMethods, "GET")
+    response.header(HttpHeaders.AccessControlAllowHeaders, "${HttpHeaders.ContentType}, ${HttpHeaders.IfNoneMatch}")
 }
 
 /** Stateless Streamable HTTP: no session to open a stream on or to delete. */

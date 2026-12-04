@@ -427,6 +427,9 @@ class RelayMcp internal constructor(
     /** Every modern version's `Implementation` has the description, website and icons. */
     private val modernServerInfo = McpMetadata.serverInfo(MODERN_VERSIONS.first())
 
+    /** The server card of this deployment (`GET /mcp/server-card`): nothing in it changes while the process runs. */
+    internal val card = StaticDocument(McpMetadata.card(config.publicUrl, PROTOCOL_VERSIONS))
+
     private suspend fun call(
         params: JsonObject,
         ctx: CallContext,
