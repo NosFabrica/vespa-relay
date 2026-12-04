@@ -529,3 +529,8 @@ plain OPTIONS is a `204`; a browser's preflight is answered by the site's CORS
 first, with its own `200`. The card takes no MCP slot, being a static document; the
 relay keeps no per-address limit on its GETs (the pages, `/stats.json`), so like
 them it is bounded by the ingress alone.
+
+**The Brainstorm MCP moved to `https://brainstorm.world/mcp` (2026-12-04).** It
+was planned at `https://mcp.brainstorm.world`, which never served; the default
+`MCP_BRAINSTORM_URL`, and so the instructions and the no-lens refusal, now name
+the new URL.

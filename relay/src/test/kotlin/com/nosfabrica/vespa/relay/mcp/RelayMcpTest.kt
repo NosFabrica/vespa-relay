@@ -305,7 +305,7 @@ class RelayMcpTest {
             assertEquals("2025-06-18", known["protocolVersion"]!!.jsonPrimitive.content)
             assertEquals("brainstorm-relay", known["serverInfo"]!!.jsonObject["name"]!!.jsonPrimitive.content)
             assertEquals("Brainstorm Relay (read-only search)", known["serverInfo"]!!.jsonObject["title"]!!.jsonPrimitive.content)
-            assertContains(known["instructions"]!!.jsonPrimitive.content, "https://mcp.brainstorm.world")
+            assertContains(known["instructions"]!!.jsonPrimitive.content, "https://brainstorm.world/mcp")
             val unknown = Json.parseToJsonElement(client.rpc("initialize", """{"protocolVersion":"2024-01-01"}""").bodyAsText()).jsonObject["result"]!!.jsonObject
             assertEquals("2025-11-25", unknown["protocolVersion"]!!.jsonPrimitive.content, "the newest version an initialize negotiates")
         }
