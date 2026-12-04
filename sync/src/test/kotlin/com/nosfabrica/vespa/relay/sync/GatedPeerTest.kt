@@ -170,11 +170,23 @@ class GatedPeerTest {
             assertEquals(cards.size, diff.needIds.size)
         }
 
-    /** One enforcing retraction audit of [store] against the peer, after a first that may be refused. */
+    /**
+     * One enforcing retraction audit of [store] against the peer, after a first that may be refused.
+     *
+     * A refused first pass sets off the NIP-42 sign-in on the responder's own coroutine, and
+     * quartz's reconcile does not wait for it: it ends on the NEG-ERR. With [signsIn], the second
+     * pass waits until the peer has the AUTH (its frames are handled in order, so the next NEG-OPEN
+     * is read signed in), and the socket is held across both passes: a pool that dropped the idle
+     * relay while the signer worked would discard that AUTH with the connection. A loaded CI runner
+     * signed in after the second NEG-OPEN but before the assertions, so both passes were refused
+     * and nothing was withheld. A stall of 40 ms or more injected into the signer fails every run
+     * without the wait (the AUTH then lands after the assertions too) and none with it, up to 1.3 s.
+     */
     private suspend fun audit(
         router: Router,
         store: NostrSemanticsStore,
         scope: CoroutineScope,
+        signsIn: GatedPeer? = null,
     ): RetractionAudit {
         val audit =
             RetractionAudit(
@@ -184,7 +196,16 @@ class GatedPeerTest {
                 IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, null, null).also { it.start() },
                 RefusedIds.disabled(),
             )
-        repeat(2) { audit.reconcileAndDelete(stream, url, ask, emptySet(), verdictWaitMs = 1_000) }
+        router.client.keepConnected(url)
+        try {
+            audit.reconcileAndDelete(stream, url, ask, emptySet(), verdictWaitMs = 1_000)
+            if (signsIn != null) {
+                while (signsIn.auths.get() == 0) delay(20)
+            }
+            audit.reconcileAndDelete(stream, url, ask, emptySet(), verdictWaitMs = 1_000)
+        } finally {
+            router.client.releaseConnection(url)
+        }
         return audit
     }
 
@@ -194,7 +215,7 @@ class GatedPeerTest {
     fun `a signed-in un-waived empty answer deletes nothing and pushes nothing`() =
         withRouter({ GatedPeer(it, cards, membersOnly = true) }) { router, peer, scope ->
             val store = holding(cards)
-            val audit = audit(router, store, scope)
+            val audit = audit(router, store, scope, signsIn = peer)
             assertTrue(peer.auths.get() >= 1, "the premise: signed in for the members-only refusal")
             assertTrue(router.waivers.mayBeLensed(url), "and no waiver was ever named")
             assertEquals(0L, audit.deleted.get(), "the peer answered our key through its lens: nothing")
