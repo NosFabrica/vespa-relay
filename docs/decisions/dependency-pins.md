@@ -3138,3 +3138,13 @@ rather than eyeballing.
 Outbound upstream websockets for the router (quartz's BasicOkHttpWebSocket
 takes an OkHttpClient factory) and the HOCON parser for the streams config.
 ```
+
+## `json-schema-validator` (libraries), `jsonSchemaValidator` (versions)
+
+```text
+Tests only. McpMetadataTest validates server.json, the MCP Registry entry, against
+the registry's 2025-12-11 schema (draft-07) and the server card against the
+server-card extension's generated schema (2020-12), both vendored under
+relay/src/test/resources/mcp. networknt's validator reads both dialects; the 3.x
+line (SchemaRegistry, Jackson 3) was the current one on 2026-12-04.
+```

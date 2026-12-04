@@ -44,6 +44,8 @@ import com.nosfabrica.vespa.relay.maintenance.parseReindexKinds
 import com.nosfabrica.vespa.relay.maintenance.reconcileTrustWithRetry
 import com.nosfabrica.vespa.relay.maintenance.trustVerifyRepair
 import com.nosfabrica.vespa.relay.maintenance.verifyTrustOnStart
+import com.nosfabrica.vespa.relay.mcp.McpConfig
+import com.nosfabrica.vespa.relay.mcp.RelayMcp
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.pulse.PulseDocument
 import com.nosfabrica.vespa.relay.pulse.StoreMetricsLog
@@ -81,11 +83,15 @@ import com.nosfabrica.vespa.relay.server.config.httpFromWs
 import com.nosfabrica.vespa.relay.server.config.httpRelayFromEnv
 import com.nosfabrica.vespa.relay.server.config.maintenanceSwitchesFromEnv
 import com.nosfabrica.vespa.relay.server.config.maxFrameBytesFromEnv
+import com.nosfabrica.vespa.relay.server.config.mcpFromEnv
 import com.nosfabrica.vespa.relay.server.config.mirrorIngestFromEnv
 import com.nosfabrica.vespa.relay.server.config.negentropySettingsFromEnv
 import com.nosfabrica.vespa.relay.server.config.nip11FromEnv
 import com.nosfabrica.vespa.relay.server.config.openRankingFromEnv
 import com.nosfabrica.vespa.relay.server.config.publishSlotsFromEnv
+import com.nosfabrica.vespa.relay.server.config.readOnlyEnv
+import com.nosfabrica.vespa.relay.server.config.readOnlyFromEnv
+import com.nosfabrica.vespa.relay.server.config.readOnlyInertSettings
 import com.nosfabrica.vespa.relay.server.config.refuseSyncConfig
 import com.nosfabrica.vespa.relay.server.config.rejectFutureSecondsFromEnv
 import com.nosfabrica.vespa.relay.server.config.relayAddressesFromEnv
@@ -101,6 +107,7 @@ import com.nosfabrica.vespa.relay.server.config.setUnder
 import com.nosfabrica.vespa.relay.server.config.statsIntervalsFromEnv
 import com.nosfabrica.vespa.relay.server.config.syncPublicUrlFromEnv
 import com.nosfabrica.vespa.relay.server.config.syncSettingsIgnored
+import com.nosfabrica.vespa.relay.server.config.withRestrictedWrites
 import com.nosfabrica.vespa.relay.server.openBanStore
 import com.nosfabrica.vespa.relay.server.serveRelay
 import com.nosfabrica.vespa.relay.store.STORE_WRITERS
@@ -167,12 +174,12 @@ fun main() {
     val servingPressure = ServingPressure(thresholdMs = boot.pressureThresholdMs)
     // Its own scope: shutdown stops the writers after the connections, never before.
     val ingestScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val ingest = startIngest(boot, store, ingestScope)
-    val mirror = startMirrorLane(boot, store, ingestScope, servingPressure)
-    BootClock.mark("relay: ingest started (publishes, mirror lane)")
+    val ingest = if (boot.readOnly) null else startIngest(boot, store, ingestScope)
+    val mirror = if (boot.readOnly) null else startMirrorLane(boot, store, ingestScope, servingPressure)
+    if (!boot.readOnly) BootClock.mark("relay: ingest started (publishes, mirror lane)")
     val relay = buildRelay(boot, store, servingPressure, TrustNotice(store, maintenance), ingest, mirror)
     // The retraction audit's deletes, from a sync that forwards here; see MirrorDelete.
-    boot.identity?.let { relay.eventCommandHandler = MirrorDeleteHandler(it.pubKey, purge = { filter -> store.delete(filter) }) }
+    if (!boot.readOnly) boot.identity?.let { relay.eventCommandHandler = MirrorDeleteHandler(it.pubKey, purge = { filter -> store.delete(filter) }) }
     val sweeper = ExpirationSweeper(store, boot.expirationSweepSeconds).start()
     applyQuartzLogLevel(env)
     val pulseSite = startPulseSite(boot, store, storeOpenedAt)
@@ -244,6 +251,9 @@ private class Boot(
     val pressureThresholdMs: Long,
     val expirationSweepSeconds: Long,
     val pulse: Pulse,
+    /** RELAY_READ_ONLY: the store opens read-only, every EVENT is refused, and nothing that writes is started. */
+    val readOnly: Boolean,
+    val mcp: McpConfig?,
 )
 
 /** The pulse site's settings, resolved with the rest so a port with no administrator stops the boot early. */
@@ -260,8 +270,18 @@ private class Pulse(
 private val REMOVED_HTTP_RELAY_SETTINGS = listOf("HTTP_RELAY_PER_CLIENT", "HTTP_RELAY_CLIENT_HEADER", "HTTP_RELAY_TRUSTED_PROXIES")
 
 /** Reads and checks every setting, saying what is set but inert; a bad value stops the boot here. */
-private fun readSettings(env: Map<String, String>): Boot {
-    refuseSyncConfig(env)
+private fun readSettings(given: Map<String, String>): Boot {
+    refuseSyncConfig(given)
+    val readOnly = readOnlyFromEnv(given)
+    // Before anything reads a default: a read-only relay's defaults write nothing.
+    val env = if (readOnly) readOnlyEnv(given) else given
+    if (readOnly) {
+        System.err.println(
+            "relay: RELAY_READ_ONLY — the store opens read-only and every EVENT is refused; no schema deploy, trust reconcile, " +
+                "stats rollup, expiration sweep, ingest, mirror lane, delete hook or profile publish runs here",
+        )
+        readOnlyInertSettings(env).takeIf { it.isNotEmpty() }?.let { System.err.println("relay: RELAY_READ_ONLY — ${it.joinToString()} configure the write path and do nothing") }
+    }
     syncSettingsIgnored(env).takeIf { it.isNotEmpty() }?.let {
         System.err.println("relay: ${it.joinToString()} — read by the sync process, not the relay; set them on that service or they do nothing")
     }
@@ -282,6 +302,10 @@ private fun readSettings(env: Map<String, String>): Boot {
     val openRanking = openRankingFromEnv(env)
     if (openRanking == null) {
         (env.setUnder("ORE_") - "ORE_ENABLED").takeIf { it.isNotEmpty() }?.let { System.err.println("relay: ORE_ENABLED is off — ${it.joinToString()} do nothing") }
+    }
+    val mcp = mcpFromEnv(env, endpoint.http)
+    if (mcp == null) {
+        (env.setUnder("MCP_") - "MCP_ENABLED").takeIf { it.isNotEmpty() }?.let { System.err.println("relay: MCP_ENABLED is off — ${it.joinToString()} do nothing") }
     }
     // Every address the relay answers at is an origin a NIP-98 token may name.
     val httpRelay = httpRelayFromEnv(env) { listOf(endpoint.http) + addresses.alternates().map { it.url.httpFromWs() } }
@@ -320,7 +344,10 @@ private fun readSettings(env: Map<String, String>): Boot {
     }
     val files = relayFilesFromEnv(env)
     val adminPubkeys = adminPubkeysFromEnv(env)
-    val limits = relayLimitsFromEnv(env)
+    if (readOnly && adminPubkeys.isNotEmpty()) {
+        System.err.println("relay: RELAY_READ_ONLY — no NIP-86 admin rpc here (it bans and deletes); RELAY_ADMIN_PUBKEYS gates only the pulse page")
+    }
+    val limits = relayLimitsFromEnv(env).let { if (readOnly) it.withRestrictedWrites() else it }
     storeTuning.feedBatch?.let { n ->
         System.err.println("relay: the store writes " + (if (n > 1) "$n documents per request through the batch handler" else "one document per request (VESPA_FEED_BATCH=$n)"))
     }
@@ -368,6 +395,8 @@ private fun readSettings(env: Map<String, String>): Boot {
         pressureThresholdMs = env.strictLong("SERVING_PRESSURE_THRESHOLD_MS", 100L..Long.MAX_VALUE) ?: ServingPressure.DEFAULT_THRESHOLD_MS,
         expirationSweepSeconds = expirationSweepSecondsFromEnv(env),
         pulse = pulseFromEnv(env, adminPubkeys),
+        readOnly = readOnly,
+        mcp = mcp,
     )
 }
 
@@ -391,6 +420,11 @@ private fun pulseFromEnv(
 
 /** The convergence check still running for an unchanged package, if any; see [deployBundledSchema]. */
 private fun deploySchema(boot: Boot): BootTask<Boolean>? {
+    if (boot.readOnly) {
+        System.err.println("schema: RELAY_READ_ONLY — not deploying; waiting until an application serves at ${boot.vespaUrl} (the writing relay deploys it)")
+        VespaEventStore.deploySchema(boot.vespaUrl, boot.configUrl, SchemaDeploy.AWAIT, boot.storeTuning)
+        return null
+    }
     if (!boot.autoDeploy) {
         System.err.println("schema: AUTO_DEPLOY=false — not deploying; Vespa serves the application package it already has")
         return null
@@ -403,7 +437,8 @@ private fun openStore(boot: Boot): VespaEventStore =
         boot.vespaUrl,
         relay = boot.endpoint.ws,
         // Deployed, or deliberately not, by deploySchema above.
-        schema = SchemaDeploy.NEVER,
+        schema = if (boot.readOnly) SchemaDeploy.AWAIT else SchemaDeploy.NEVER,
+        readOnly = boot.readOnly,
         feedEndpoints = boot.vespa.feed,
         queryEndpoints = boot.vespa.query,
         configUrl = boot.configUrl,
@@ -447,6 +482,10 @@ private fun startStats(
     scope: CoroutineScope,
 ): StatsSnapshot {
     val charts = boot.stats.chartsSeconds
+    if (boot.readOnly) {
+        println("stats: RELAY_READ_ONLY — no rollup; /stats.json answers 503 and says so")
+        return StatsSnapshot(offBecause = "This is a read-only instance of the relay; its corpus statistics are served by the relay that writes the store.")
+    }
     if (charts == 0L) {
         println("stats: STATS_INTERVAL_SECONDS=0 — no rollup; /stats.json answers 503 and says so")
         return StatsSnapshot(offBecause = "This relay's operator has turned the corpus statistics off (STATS_INTERVAL_SECONDS=0).")
@@ -482,7 +521,8 @@ private fun startProfile(
     scope: CoroutineScope,
 ): Profile =
     Profile(boot.nip11) { source ->
-        boot.identity?.let { RelayProfilePublisher(scope, RelayProfile(store, it, boot.endpoint.ws), source) }
+        // A read-only relay publishes nothing, its own profile included: the writing relay's is the one.
+        boot.identity?.takeUnless { boot.readOnly }?.let { RelayProfilePublisher(scope, RelayProfile(store, it, boot.endpoint.ws), source) }
     }.also { it.publish() }
 
 private fun buildRelay(
@@ -515,6 +555,7 @@ private fun buildRelay(
         ingest = ingest,
         mirrorLane = mirror?.let { pipeline -> boot.identity?.let { MirrorLane(it.pubKey, pipeline) } },
         publishSlots = boot.publishSlots,
+        readOnly = boot.readOnly,
     )
 
 /**
@@ -606,7 +647,7 @@ private fun serve(
     profile: Profile,
 ) {
     val admin =
-        boot.banStore?.let {
+        boot.banStore?.takeUnless { boot.readOnly }?.let {
             Nip86Admin(
                 banStore = it,
                 adminPubkeys = boot.adminPubkeys,
@@ -634,6 +675,7 @@ private fun serve(
         trustJson = TrustDocument.reader(store, "This relay's trust projection"),
         trustExplain = { key -> TrustDocument.explain(store, key) },
         openRanking = boot.openRanking?.let { config -> OpenRanking({ q, observer, limit -> withContext(AcceptPartial) { store.scoredProfileSearch(q, observer, limit) } }, config, pressure = pressure) },
+        mcp = boot.mcp?.let { config -> relayMcp(boot, config, relay, store) },
         statsJson = statsSnapshot,
         selfIconUrl = boot.endpoint.selfIconUrl,
         httpRelay = boot.httpRelay,
@@ -650,6 +692,30 @@ private fun serve(
         },
     )
 }
+
+/** The Relay MCP over [relay]'s sessions, its groupings through the store's metered seam under their own time limit. */
+private fun relayMcp(
+    boot: Boot,
+    config: McpConfig,
+    relay: NostrRelayServer,
+    store: VespaEventStore,
+): RelayMcp =
+    RelayMcp(
+        config = config,
+        relay = relay,
+        defaultLimit = boot.limits.defaultLimit ?: boot.limits.maxLimit ?: DEFAULT_PAGE,
+        maxLimit = boot.limits.maxLimit ?: Int.MAX_VALUE,
+        // The 20 s is EventGroupings' answer; this bounds how long a grouping past it may run on, holding its slots.
+        groupings = StatsVespa(store.engine, requestTimeout = RelayMcp.LINGER_MAX, logDetail = false),
+        expansionPerRead = boot.searchExpansion.takeIf { it.enabled }?.maxPerRequest ?: 0,
+        // What TrustNotice tells a websocket reader at sign-in, asked here only behind an empty ranked answer.
+        trustChain = { observer -> store.lensOf(observer) },
+    ).also {
+        println("vespa-relay MCP at ${config.publicUrl}  [${config.concurrency} slot(s)]")
+    }
+
+/** A REQ's page when the limits name none, as the engine serves one. */
+private const val DEFAULT_PAGE = 500
 
 /** A bundled classpath resource, or null if it isn't there. */
 private fun resourceText(path: String): String? = object {}.javaClass.getResource(path)?.readText()

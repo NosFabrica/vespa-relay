@@ -229,6 +229,38 @@ Reach for it first.
   array past half a G1 region (1 MiB at 2 MiB regions), a whole response or a batch body held as
   a string, each starting a concurrent cycle. What it found on 2026-10-26, and the fixes, are in
   vespa-eventstore's `benchmark/README.md`, "Allocation and GC on a production corpus".
+- **`McpLiveProbe`** — the Relay MCP on the wire against a running relay over a real
+  store: both protocol eras (a 2026-07-28 discover and search with no initialize, and the
+  `-32022` refusal of a version it does not speak), every search shape, the observer as hex,
+  npub and URL, the export line for line
+  against the websocket's REQ (plain and gzipped), every grouping and guard, the slots
+  (each held by an export read slowly, then one call and one export more, on the URL those
+  exports count against), an npub no 10040 names answered empty with the reason, the read-only
+  refusal, and with `-DmcpLiveDeep=true` the 20,000-hit ranked reads. 61-65 checks; it only
+  reads. Pointed at an ingress that routes only `/mcp` to the MCP process (as
+  search.brainstorm.world does), the base's websocket is the writable serving relay: the
+  probe then skips the read-only refusal, saying so, and publishes nothing. Through such an
+  ingress a slow reader's export can also sit whole in socket buffers (loopback autotunes
+  them to 32 MB), freeing its slot early; use a kind of large events (`-DmcpLiveKind=30023`)
+  so the held exports outgrow them. The local setup it was written against: a Vespa (`docker run -d --memory 6g -p
+  127.0.0.1:8080:8080 -p 127.0.0.1:19071:19071 vespaengine/vespa:8.763.13`), a writing relay
+  (`./gradlew :relay:installDist`, then `relay/build/install/vespa-relay/bin/vespa-relay`
+  with `RELAY_PORT=7777 AUTO_DEPLOY=true MAX_CONTENT_LENGTH=10485760`), a corpus read off
+  `wss://search.brainstorm.world` through `observer:<House>` with the House's 10040 and its
+  rank service's 30382 cards for the sampled authors, published into it, and a second relay
+  on the same Vespa as the chart runs it (`RELAY_PORT=7778 RELAY_READ_ONLY=true
+  MCP_ENABLED=true MAX_LIMIT=20000 DEFAULT_LIMIT=500`). Every call names its lens, through
+  `/mcp/<npub>` of `-DmcpLiveObserver` (the House by default) or an `observer:` token, since the
+  server has no default; a bare `/mcp` read naming none is checked to be refused.
+  `./gradlew :relay:test --tests '*McpLiveProbe*' -DmcpLiveUrl=http://localhost:7778
+  -DmcpLiveVespa=http://localhost:8080 --rerun -i`. What that run found is in
+  [decisions/mcp.md](decisions/mcp.md).
+- **`DeepRerankCostBench`** — what a ranked page costs at several `ranking.rerankCount`
+  depths, timed against the engine directly (no relay), and how far each depth's order
+  departs from the profile's. Pair it with the content node's CPU (`/proc/<proton pid>/stat`
+  on the host) to price the depth. `-DdeepRerankBench=<vespa url> -DdeepRerankObserver=<hex>
+  -DdeepRerankService=<its rank service> -DdeepRerankWord=a -DdeepRerankKinds=30023
+  -DdeepRerankLimit=20000 -DdeepRerankDepths=1000,5000,20000`.
 - **`IngestCostBench`** — what one arriving event costs ingest, split by the
   verdict it ends on, end to end through the real pipeline against a real
   Vespa. It lives in `:peers` with the pipeline it measures — this said

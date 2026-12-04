@@ -193,6 +193,17 @@ services:
       # ORE-05 search backend for Brainstorm's server, public; off by default.
       ORE_ENABLED: ${ORE_ENABLED:-}
       ORE_CONCURRENCY: ${ORE_CONCURRENCY:-}
+      # The Relay MCP for AI agents, public; off by default.
+      MCP_ENABLED: ${MCP_ENABLED:-}
+      MCP_CONCURRENCY: ${MCP_CONCURRENCY:-}
+      MCP_DEEP_CONCURRENCY: ${MCP_DEEP_CONCURRENCY:-}
+      MCP_CLIENT_CONCURRENCY: ${MCP_CLIENT_CONCURRENCY:-}
+      MCP_EXPORT_CONCURRENCY: ${MCP_EXPORT_CONCURRENCY:-}
+      MCP_TRUSTED_PROXY_HOPS: ${MCP_TRUSTED_PROXY_HOPS:-}
+      MCP_BRAINSTORM_URL: ${MCP_BRAINSTORM_URL:-}
+      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
+      # A relay that only reads a store another relay writes; off by default.
+      RELAY_READ_ONLY: ${RELAY_READ_ONLY:-}
       # This relay's own public ws url (NIP-42 identity / NIP-62 vanish scope).
       RELAY_URL: ${RELAY_URL:-ws://localhost:7777}
       # Where the pages are served, when not RELAY_URL with the scheme swapped.

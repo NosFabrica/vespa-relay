@@ -291,6 +291,38 @@ relay/src/main/kotlin/com/nosfabrica/vespa/relay/
                         ORE_CONCURRENCY caps it
     BanListFile.kt      NIP-86 ban state that outlives the container
     ConnectionCountListener.kt  LOG_CONNECTIONS
+    ReadOnlyPolicy.kt   RELAY_READ_ONLY: every EVENT refused by id, first in
+                        the stack; config/ReadOnlySettings.kt turns off the
+                        defaults that write and refuses one set to write
+  mcp/                  the Relay MCP (MCP_ENABLED), an AI agent's tools on the
+                        relay's port; decisions/mcp.md
+    RelayMcp.kt        McpConfig, the JSON-RPC handler, the tools' slots
+    McpEras.kt          which protocol era serves a request (2026-07-28 per
+                        request, or the 2025 versions after initialize), and
+                        its headers checked against its body
+    McpRoutes.kt        POST /mcp and /mcp/{npub}, GET /mcp/search (NDJSON),
+                        GET /mcp/server-card
+    McpMetadata.kt      what the server says about itself, read from server.json
+                        (the MCP Registry entry, at the root; copied into the jar):
+                        serverInfo by version, and the server card
+    EventsTools.kt      events_search and events_count: answers held to a
+                        budget, summary and export link past it
+    AgentQuery.kt       whose trust ranks a read, kind:, a clamped limit
+    SearchBox.kt        query.js's parseQuery and buildFilters, ported; the
+                        parity fixture in web/src/test/js/fixtures keeps them one
+    SessionReads.kt     every read as a session of the relay: REQ to EOSE,
+                        COUNT, through every policy a socket meets; a read its
+                        caller left runs on, holding its slots, to its end
+    Slots.kt            the client's, the server's, the deep reads' and the
+                        exports' permits, and the lingering reads that hold them
+    ExportPages.kt      a newest-first export a page at a time, one cursor per
+                        filter, merged as the REQ merges them
+    EventRows.kt        a stored event as an answer row, and the summary
+    EventGroupings.kt   group_by over StatsVespa, refused unless its scope is
+                        bounded; author and hashtag groups capped in the engine
+    ToolArgs.kt         a call checked against the tool's own schema
+    ToolOutputs.kt      each tool's outputSchema: the answer it returns as
+                        structuredContent and as text
   maintenance/          background jobs behind the server
     ExpirationSweeper.kt  NIP-40
     TrustReconcile.kt   the startup trust-projection repair

@@ -24,6 +24,7 @@ import com.nosfabrica.vespa.eventstore.EngineTuning
 import com.nosfabrica.vespa.eventstore.search.SearchExpansionLimits
 import com.nosfabrica.vespa.relay.identity.PubKeys
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
+import com.nosfabrica.vespa.relay.mcp.McpConfig
 import com.nosfabrica.vespa.relay.server.HttpRelay
 import com.nosfabrica.vespa.relay.server.HttpRelayGate
 import com.nosfabrica.vespa.relay.server.OpenRankingConfig
@@ -37,6 +38,7 @@ import com.nosfabrica.vespa.relay.util.strictLong
 import com.vitorpamplona.quartz.nip01Core.relay.server.backend.IngestQueue
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.RelayLimits
 import com.vitorpamplona.quartz.nip77Negentropy.NegentropySettings
+import java.net.URI
 
 /**
  * What one connection may ask for. The engine enforces these and NIP-11 `limitation` is rendered from them.
@@ -95,6 +97,25 @@ fun relayLimitsFromEnv(env: Map<String, String>): RelayLimits {
     if (lower != null && upper != null && lower > upper) error("CREATED_AT_LOWER_LIMIT=$lower is above CREATED_AT_UPPER_LIMIT=$upper; no event could be stored.")
     return limits
 }
+
+/** [this] as a read-only relay advertises it: NIP-11's `restricted_writes`, since it refuses every EVENT. */
+fun RelayLimits.withRestrictedWrites(): RelayLimits =
+    RelayLimits(
+        maxMessageLength = maxMessageLength,
+        maxSubscriptions = maxSubscriptions,
+        maxFilters = maxFilters,
+        maxLimit = maxLimit,
+        defaultLimit = defaultLimit,
+        maxSubidLength = maxSubidLength,
+        maxEventTags = maxEventTags,
+        maxContentLength = maxContentLength,
+        minPowDifficulty = minPowDifficulty,
+        authRequired = authRequired,
+        paymentRequired = paymentRequired,
+        restrictedWrites = true,
+        createdAtLowerLimit = createdAtLowerLimit,
+        createdAtUpperLimit = createdAtUpperLimit,
+    )
 
 /** The most UTF-8 bytes a message of the engine's length can take: three per character, as the HTTP body cap counts it. */
 fun messageBytes(limits: RelayLimits): Long = (limits.maxMessageLength ?: defaultRelayLimits().maxMessageLength ?: 262_144) * 3L
@@ -383,6 +404,46 @@ fun openRankingFromEnv(env: Map<String, String>): OpenRankingConfig? {
     return OpenRankingConfig(
         concurrency = env.strictInt("ORE_CONCURRENCY", 1..Int.MAX_VALUE) ?: OpenRankingConfig.DEFAULT_CONCURRENCY,
     )
+}
+
+/**
+ * The Relay MCP's settings (`MCP_ENABLED`, off by default), or null when it is off. `MCP_PUBLIC_URL` defaults to
+ * [relayHttpUrl] under `/mcp`. Anything set that does not parse stops the boot.
+ */
+fun mcpFromEnv(
+    env: Map<String, String>,
+    relayHttpUrl: String,
+): McpConfig? {
+    if (env.strictFlag("MCP_ENABLED") != true) return null
+    // The pulse page's slow-read ring quotes each slow query, and here those are what agents searched for.
+    check(env["PULSE_SLOW_READ_MS"].isNullOrBlank()) { "PULSE_SLOW_READ_MS quotes slow queries on the pulse page, which on an MCP server are what agents searched for; unset it where MCP_ENABLED is on." }
+    val concurrency = env.strictInt("MCP_CONCURRENCY", 1..Int.MAX_VALUE) ?: McpConfig.DEFAULT_CONCURRENCY
+    return McpConfig(
+        concurrency = concurrency,
+        // Above the calls' own bound it could never bind, so it is refused rather than left inert.
+        deepConcurrency = env.strictInt("MCP_DEEP_CONCURRENCY", 1..concurrency) ?: minOf(McpConfig.DEFAULT_DEEP_CONCURRENCY, concurrency),
+        clientConcurrency = env.strictInt("MCP_CLIENT_CONCURRENCY", 1..concurrency) ?: minOf(McpConfig.DEFAULT_CLIENT_CONCURRENCY, concurrency),
+        exportConcurrency = env.strictInt("MCP_EXPORT_CONCURRENCY", 1..concurrency) ?: minOf(McpConfig.DEFAULT_EXPORT_CONCURRENCY, concurrency),
+        trustedProxyHops = env.strictInt("MCP_TRUSTED_PROXY_HOPS", 0..MAX_PROXY_HOPS) ?: 0,
+        brainstormUrl = httpUrlFromEnv(env, "MCP_BRAINSTORM_URL") ?: McpConfig.DEFAULT_BRAINSTORM_URL,
+        publicUrl = httpUrlFromEnv(env, "MCP_PUBLIC_URL") ?: (relayHttpUrl.trimEnd('/') + "/mcp"),
+    )
+}
+
+/** More proxies than any deployment stacks in front of a relay. */
+private const val MAX_PROXY_HOPS = 8
+
+/** An `http(s)` url with a host and no query or fragment, trailing slash dropped; anything else stops the boot. */
+private fun httpUrlFromEnv(
+    env: Map<String, String>,
+    key: String,
+): String? {
+    val raw = env[key]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val uri = runCatching { URI(raw) }.getOrNull()
+    check(uri != null && (uri.scheme == "https" || uri.scheme == "http") && !uri.host.isNullOrEmpty() && uri.query == null && uri.fragment == null) {
+        "$key=$raw is not an http(s) url with a host and no query, e.g. https://search.example.com/mcp"
+    }
+    return raw.trimEnd('/')
 }
 
 /** An hour: an answer still running past that is a stuck one, not a slow one. */
