@@ -15,6 +15,15 @@ title `Brainstorm Relay (read-only search)`. The tools keep their names
 settings. The paragraphs below were written before the rename and keep the names
 they used.
 
+**The export's route is `GET /mcp/search` (2026-12-04).** It was `/mcp/export`,
+named for what an agent does with it; every other name says what a thing is
+(`events_search`, `/mcp/<npub>`, `/mcp/server-card`), and this route is
+`events_search` itself as a URL: the same parameters, every event. The
+operator renamed it before anything was merged or deployed, so nothing keeps the
+old path. "Export" stays the feature's name inside: the answer's `export` object
+(its `url` now `/mcp/search?…`), `MCP_EXPORT_CONCURRENCY`, `ExportPages`. A
+path that is no npub can't collide with `/mcp/<npub>`.
+
 **The MCP lives in the relay, not beside it.** Brainstorm splits its agent
 surface by workload: trust, people and accounts are the Brainstorm MCP on the
 server cluster (sign-in required), and events are this one, on the cluster that

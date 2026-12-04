@@ -225,7 +225,7 @@ class McpOnRelayPortTest {
         serving { base ->
             val response =
                 client.send(
-                    HttpRequest.newBuilder(URI("$base/mcp/export?q=include%3Aspam&kinds=1")).header("Accept-Encoding", "gzip").build(),
+                    HttpRequest.newBuilder(URI("$base/mcp/search?q=include%3Aspam&kinds=1")).header("Accept-Encoding", "gzip").build(),
                     HttpResponse.BodyHandlers.ofByteArray(),
                 )
             assertEquals(200, response.statusCode())
@@ -253,7 +253,7 @@ class McpOnRelayPortTest {
         publish(*(1..5).map { note(it, kind = TRICKLE_KIND) }.toTypedArray())
         serving { base ->
             for (gzip in listOf(false, true)) {
-                val request = HttpRequest.newBuilder(URI("$base/mcp/export?q=include%3Aspam&kinds=$TRICKLE_KIND"))
+                val request = HttpRequest.newBuilder(URI("$base/mcp/search?q=include%3Aspam&kinds=$TRICKLE_KIND"))
                 if (gzip) request.header("Accept-Encoding", "gzip")
                 val response = client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray())
                 assertEquals(200, response.statusCode())
@@ -277,7 +277,7 @@ class McpOnRelayPortTest {
         serving { base ->
             Socket("127.0.0.1", URI(base).port).use { slow ->
                 slow.receiveBufferSize = 4_096
-                slow.getOutputStream().write("GET /mcp/export?q=include%3Aspam&limit=5000 HTTP/1.1\r\nHost: x\r\n\r\n".encodeToByteArray())
+                slow.getOutputStream().write("GET /mcp/search?q=include%3Aspam&limit=5000 HTTP/1.1\r\nHost: x\r\n\r\n".encodeToByteArray())
                 slow.getOutputStream().flush()
                 val got = slow.getInputStream().readNBytes(64 * 1024)
                 assertTrue(got.size == 64 * 1024, "the export started")
@@ -297,7 +297,7 @@ class McpOnRelayPortTest {
             val port = URI(base).port
             Socket("127.0.0.1", port).use { stalled ->
                 stalled.receiveBufferSize = 4_096
-                stalled.getOutputStream().write("GET /mcp/export?q=include%3Aspam&limit=5000 HTTP/1.1\r\nHost: x\r\n\r\n".encodeToByteArray())
+                stalled.getOutputStream().write("GET /mcp/search?q=include%3Aspam&limit=5000 HTTP/1.1\r\nHost: x\r\n\r\n".encodeToByteArray())
                 stalled.getOutputStream().flush()
                 val started = System.currentTimeMillis() + 10_000
                 // The export holds its slot from its first read on.

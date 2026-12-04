@@ -209,7 +209,7 @@ relay/…/relay/
                               BanListFile, ConnectionCountListener (LOG_CONNECTIONS), ReadOnlyPolicy (RELAY_READ_ONLY: every EVENT refused;
                               config/ReadOnlySettings turns off what writes)
   mcp/                        the Relay MCP (MCP_ENABLED; docs/decisions/mcp.md): RelayMcp (JSON-RPC, tools/list, the slot
-                              semaphore), McpEras (2026-07-28 per request or the 2025 versions, headers against body), McpRoutes (POST /mcp, /mcp/{npub}, GET /mcp/export, GET /mcp/server-card), McpMetadata (serverInfo and the card, off the root server.json, the MCP Registry entry), EventsTools (events_search,
+                              semaphore), McpEras (2026-07-28 per request or the 2025 versions, headers against body), McpRoutes (POST /mcp, /mcp/{npub}, GET /mcp/search, GET /mcp/server-card), McpMetadata (serverInfo and the card, off the root server.json, the MCP Registry entry), EventsTools (events_search,
                               events_count), AgentQuery (observer resolution, kind:), SearchBox (query.js ported; its parity
                               fixture is web/src/test/js/fixtures/query-parity.json), SessionReads (every read a relay session),
                               EventRows, EventGroupings (group_by's guards over StatsVespa), ToolArgs, ToolOutputs (each tool's outputSchema), Slots (the client,

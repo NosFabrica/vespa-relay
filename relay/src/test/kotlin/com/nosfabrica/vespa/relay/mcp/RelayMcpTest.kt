@@ -508,7 +508,7 @@ class RelayMcpTest {
             index.observers.clear()
             val search = client.call("events_search", """{"query":"permaculture"}""")
             val count = client.call("events_count", """{"query":""}""")
-            val export = client.get("/mcp/export?q=permaculture")
+            val export = client.get("/mcp/search?q=permaculture")
             assertTrue(search.isError() && count.isError(), "${search.text()} / ${count.text()}")
             assertEquals(HttpStatusCode.BadRequest, export.status)
             for (refusal in listOf(search.text(), count.text(), export.bodyAsText())) {
@@ -559,7 +559,7 @@ class RelayMcpTest {
                     .jsonPrimitive.content,
             )
             val url = answer["export"]!!.jsonObject["url"]!!.jsonPrimitive.content
-            assertTrue(url.startsWith("https://search.example/mcp/export?q=include%3Aspam"), url)
+            assertTrue(url.startsWith("https://search.example/mcp/search?q=include%3Aspam"), url)
             val link = result["content"]!!.jsonArray[1].jsonObject
             assertEquals("resource_link", link["type"]!!.jsonPrimitive.content)
             assertEquals(url, link["uri"]!!.jsonPrimitive.content)
@@ -574,7 +574,7 @@ class RelayMcpTest {
             val notes = (1..30).map { note(alice, "exported $it", at = 1_764_000_000L + it) }
             publish(relay, *notes.toTypedArray())
             serving(mcp(relay))
-            val response = client.get("/mcp/export?q=${URLEncoder.encode("include:spam", Charsets.UTF_8)}&kinds=1&limit=30")
+            val response = client.get("/mcp/search?q=${URLEncoder.encode("include:spam", Charsets.UTF_8)}&kinds=1&limit=30")
             assertEquals(HttpStatusCode.OK, response.status)
             assertContains(response.headers[HttpHeaders.ContentDisposition].orEmpty(), "events.ndjson")
             val lines = response.bodyAsText().lines().filter { it.isNotEmpty() }
@@ -589,8 +589,8 @@ class RelayMcpTest {
                     }.toSet(),
             )
             assertTrue(lines.all { Event.fromJsonOrNull(it) != null }, "each line is a signed event")
-            assertEquals(HttpStatusCode.BadRequest, client.get("/mcp/export").status)
-            assertEquals(HttpStatusCode.BadRequest, client.get("/mcp/export?q=x&kinds=one").status)
+            assertEquals(HttpStatusCode.BadRequest, client.get("/mcp/search").status)
+            assertEquals(HttpStatusCode.BadRequest, client.get("/mcp/search?q=x&kinds=one").status)
         }
 
     @Test
@@ -603,7 +603,7 @@ class RelayMcpTest {
                 val busy = client.call("events_search", """{"query":"include:spam"}""")
                 assertTrue(busy.isError())
                 assertContains(busy.text(), "busy")
-                val export = client.get("/mcp/export?q=include%3Aspam")
+                val export = client.get("/mcp/search?q=include%3Aspam")
                 assertEquals(HttpStatusCode.ServiceUnavailable, export.status)
                 assertNotNull(export.headers[HttpHeaders.RetryAfter])
                 val timedOut = stalled.await()
@@ -673,10 +673,10 @@ class RelayMcpTest {
                 assertTrue(bareAgain.isError(), "bare-URL callers from one address share one")
                 assertContains(bareAgain.text(), "your own URL, https://search.example/mcp/<your npub>")
                 val annExport =
-                    client.get("/mcp/export?q=include%3Aspam&observer=${alice.pubKey}") { header(HttpHeaders.XForwardedFor, shared) }
+                    client.get("/mcp/search?q=include%3Aspam&observer=${alice.pubKey}") { header(HttpHeaders.XForwardedFor, shared) }
                 assertEquals(HttpStatusCode.ServiceUnavailable, annExport.status, "an export from that npub's link draws on its allowance")
                 val beaExport =
-                    client.get("/mcp/export?q=include%3Aspam&observer=${bob.pubKey}") { header(HttpHeaders.XForwardedFor, shared) }
+                    client.get("/mcp/search?q=include%3Aspam&observer=${bob.pubKey}") { header(HttpHeaders.XForwardedFor, shared) }
                 assertEquals(HttpStatusCode.OK, beaExport.status, beaExport.bodyAsText())
                 stalledAnn.await()
                 stalledBare.await()
@@ -703,9 +703,9 @@ class RelayMcpTest {
                 },
             )
             coroutineScope {
-                val stalled = async { client.get("/mcp/export?q=lora+include%3Aspam+kind%3A$STALLED_KIND") }
+                val stalled = async { client.get("/mcp/search?q=lora+include%3Aspam+kind%3A$STALLED_KIND") }
                 untilStalled()
-                val refused = client.get("/mcp/export?q=include%3Aspam")
+                val refused = client.get("/mcp/search?q=include%3Aspam")
                 assertEquals(HttpStatusCode.ServiceUnavailable, refused.status)
                 assertContains(refused.bodyAsText(), "exports at once")
                 assertFalse(client.call("events_search", """{"query":"include:spam"}""").isError(), "a call is not an export")
@@ -778,7 +778,7 @@ class RelayMcpTest {
                 assertTrue(refused.isError())
                 assertContains(refused.text(), "busy")
                 assertContains(refused.text(), "limit 1000 or less")
-                val export = client.get("/mcp/export?q=lora+include%3Aspam&limit=5000")
+                val export = client.get("/mcp/search?q=lora+include%3Aspam&limit=5000")
                 assertEquals(HttpStatusCode.ServiceUnavailable, export.status)
                 assertContains(export.bodyAsText(), "1000 or less")
                 assertFalse(client.call("events_search", """{"query":"lora include:spam","limit":1000}""").isError(), "a ranked read inside the window")
@@ -876,7 +876,7 @@ class RelayMcpTest {
             serving(mcp)
             index.reads.set(0)
             index.docs.set(0)
-            val response = client.get("/mcp/export?q=include%3Aspam&kinds=1&limit=${notes.size}")
+            val response = client.get("/mcp/search?q=include%3Aspam&kinds=1&limit=${notes.size}")
             assertEquals(HttpStatusCode.OK, response.status)
             val reads = index.reads.get()
             val docs = index.docs.get()
@@ -1188,7 +1188,7 @@ class RelayMcpTest {
                 deep.await()
             }
             index.largestAsk.set(0)
-            val export = client.get("/mcp/export?q=${URLEncoder.encode("include:spam sort:recent", Charsets.UTF_8)}&kinds=1&limit=300")
+            val export = client.get("/mcp/search?q=${URLEncoder.encode("include:spam sort:recent", Charsets.UTF_8)}&kinds=1&limit=300")
             assertEquals(300, export.bodyAsText().lines().count { it.isNotEmpty() })
             assertTrue(index.largestAsk.get() < 300, "the export was read in pages, the largest asking ${index.largestAsk.get()}")
         }

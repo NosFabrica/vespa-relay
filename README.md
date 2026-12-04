@@ -363,12 +363,12 @@ deployment's two URLs with the protocol versions they speak, for a client to rea
 before it connects. It and the server's `serverInfo` read
 [`server.json`](server.json), the registry entry, at the repository root.
 
-**Export.** `GET /mcp/export?q=<query>&observer=<npub|hex>&kinds=1,30023&limit=N[&since=…&until=…]`
+**Export.** `GET /mcp/search?q=<query>&observer=<npub|hex>&kinds=1,30023&limit=N[&since=…&until=…]`
 streams the search's every event as NDJSON, one signed event per line (gzipped
 when asked), up to the relay's `MAX_LIMIT`:
 
 ```bash
-curl -sS --compressed 'https://search.brainstorm.world/mcp/export?q=%23permaculture&kinds=1&limit=5000' > events.ndjson
+curl -sS --compressed 'https://search.brainstorm.world/mcp/search?q=%23permaculture&kinds=1&limit=5000' > events.ndjson
 ```
 
 An export cut short (its deadline, or the relay ending the read) ends with one

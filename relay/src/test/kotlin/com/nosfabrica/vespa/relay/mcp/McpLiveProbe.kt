@@ -189,7 +189,7 @@ class McpLiveProbe {
                 ?.content
         check("an answer past the budget carries an export link", link != null) { "returned $returned, no export" }
         link ?: return
-        val local = base + "/mcp/export?" + link.substringAfter('?')
+        val local = base + "/mcp/search?" + link.substringAfter('?')
         val plain = lines(get(local, gzip = false).body())
         check("the export holds what the call returned", plain.size == returned) { "${plain.size} lines, the call returned $returned" }
         check("no export line is a truncation trailer", plain.none { "\"truncated\"" in it && "\"id\"" !in it })
@@ -200,8 +200,8 @@ class McpLiveProbe {
         val zipped = get(local, gzip = true)
         check("an export is gzipped when asked", zipped.headers().firstValue("Content-Encoding").orElse("") == "gzip")
         check("the gzipped export is the same lines", lines(GZIPInputStream(zipped.body()).readBytes().inputStream()) == plain)
-        check("an export link with no q is refused", get("$base/mcp/export").statusCode() == 400)
-        val unlensed = get("$base/mcp/export?q=$word")
+        check("an export link with no q is refused", get("$base/mcp/search").statusCode() == 400)
+        val unlensed = get("$base/mcp/search?q=$word")
         check("an export link naming no lens is refused, saying there is no default", unlensed.statusCode() == 400 && "no default" in unlensed.body()) { unlensed.body() }
     }
 
@@ -256,7 +256,7 @@ class McpLiveProbe {
      */
     private fun concurrency() {
         val slots = (System.getProperty("mcpLiveClientSlots") ?: "2").toInt()
-        val url = "$base/mcp/export?q=&kinds=$kind&limit=$EXPORT_LIMIT&observer=$observer"
+        val url = "$base/mcp/search?q=&kinds=$kind&limit=$EXPORT_LIMIT&observer=$observer"
         val held = (1..slots).map { http.send(HttpRequest.newBuilder(URI(url)).build(), HttpResponse.BodyHandlers.ofInputStream()).body() }
         try {
             held.forEach { it.read(ByteArray(1024)) }

@@ -74,7 +74,7 @@ private const val METHOD_HEADER = "Mcp-Method"
 private const val NAME_HEADER = "Mcp-Name"
 
 /**
- * The Relay MCP on the relay's port: `POST /mcp`, `POST /mcp/{npub}` (ranked through that npub), `GET /mcp/export`
+ * The Relay MCP on the relay's port: `POST /mcp`, `POST /mcp/{npub}` (ranked through that npub), `GET /mcp/search`
  * and `GET /mcp/server-card`. Any other method on an MCP URL is a 405. Public: nothing signs in and nothing writes.
  */
 internal fun Route.relayMcp(mcp: RelayMcp) {
@@ -89,7 +89,7 @@ internal fun Route.relayMcp(mcp: RelayMcp) {
         val hex = SearchBox.npubHex(call.parameters["npub"].orEmpty()) ?: return@post call.respondJson(HttpStatusCode.NotFound, notAnNpub())
         call.answerRpc(mcp, hex)
     }
-    get("$MCP_PATH/export") { call.export(mcp) }
+    get("$MCP_PATH/search") { call.export(mcp) }
     for (path in listOf(MCP_PATH, "$MCP_PATH/{npub}")) {
         get(path) { call.postOnly() }
         delete(path) { call.postOnly() }
@@ -182,7 +182,7 @@ private suspend fun ApplicationCall.respondJson(
 }
 
 /**
- * `GET /mcp/export`: a search's every event as NDJSON, one signed event per line, streamed with gzip when
+ * `GET /mcp/search`: a search's every event as NDJSON, one signed event per line, streamed with gzip when
  * accepted. Stateless, so it runs the search again under a call's own limits; an answer cut short after
  * its first line ends with a [truncation] line, which a whole one never carries.
  */

@@ -394,7 +394,7 @@ private fun RelayMcp.exportUrl(
             args.string("since")?.let { "since" to it },
             args.string("until")?.let { "until" to it },
         )
-    return ("${config.publicUrl}/export?" + params.joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, Charsets.UTF_8)}" }).takeIf { it.length <= MAX_LINK_CHARS }
+    return ("${config.publicUrl}/search?" + params.joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, Charsets.UTF_8)}" }).takeIf { it.length <= MAX_LINK_CHARS }
 }
 
 /** Under the 4,096-byte request line the server and most proxies take, with room for the method and the version. */

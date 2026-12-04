@@ -440,7 +440,7 @@ NIP-50 search, on every address the relay answers at.
 
 ## The Relay MCP for AI agents
 
-`POST /mcp`, `POST /mcp/<npub>` and `GET /mcp/export` (README, "MCP for AI
+`POST /mcp`, `POST /mcp/<npub>` and `GET /mcp/search` (README, "MCP for AI
 agents"): an [MCP](https://modelcontextprotocol.io) server on the relay's own
 port, so an AI agent can search, count and export the events this relay holds.
 Streamable HTTP, stateless, one JSON-RPC message per POST answered as JSON (a
@@ -514,7 +514,7 @@ groups. A read the caller stopped waiting for (a deadline, a client gone) keeps
 its slots until it ends on the engine, up to 300 s. A call's read stops past 64 MB
 of event JSON and says so. Why each bound: [decisions/mcp.md](decisions/mcp.md).
 
-**The export** is `GET /mcp/export?q=<query>&observer=<hex|npub>&kinds=1,30023&limit=N&since=YYYY-MM-DD&until=YYYY-MM-DD`
+**The export** is `GET /mcp/search?q=<query>&observer=<hex|npub>&kinds=1,30023&limit=N&since=YYYY-MM-DD&until=YYYY-MM-DD`
 (only `q` is required): `application/x-ndjson`, one signed event per line,
 `Content-Disposition: attachment; filename="events.ndjson"`, gzipped for a client
 that accepts it. It runs the search again under the same limits and the same
