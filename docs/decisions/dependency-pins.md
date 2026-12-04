@@ -55,6 +55,26 @@ The relay application's version (image tag / --version display).
 ## `quartz` (versions)
 
 ```text
+2.34.0 = com.vitorpamplona.quartz:quartz from NOSTR + BLOSSOM through Magpie, vitorpamplona/quartz's release
+2.34.0 (the v2.34.0 tag 51ba92d2b), over 2.28.0 (below), which it descends from: 69 commits and 31 merges, through
+2.29.0, 2.30.0, 2.31.0, 2.32.0, 2.32.1, 2.33.0 and 2.33.1, never pinned. No API this relay calls changes; what moves under it:
+  RELAY CLIENT (quartz#167, 2.31.0): NostrClient's relay-set watcher reacts to a change instead of sampling every
+    300 ms for the client's whole life, so an idle PeerClient or RelayWriter no longer wakes the scheduler three times
+    a second. A change reaches the pool 300 ms after it lands, what lands meanwhile conflated into it, where the
+    sample took 0-300 ms. INostrClient.disconnect's KDoc now says a throwaway client is close()d; both clients here
+    already are.
+  PUBLISH (quartz#182, 2.33.0): publishAndCollectResults (the Healer's push) keeps an AUTH `blocked:` refusal that
+    arrives before the client's onSent, which it used to lose and then wait out the timeout (AuthBlockTracker).
+  SEARCH: kind 30029, a NIP-51 mute set (quartz#178, 2.33.0), is a SearchableEvent, title and description, its `t`
+    tags no hashtag role. The store this relay pins decides what it indexes; this relay only parses it.
+  KIND NAMES: KindNames names 10029 "Subscribed Mute Sets" and 30029 "Mute Sets", which StatsRollup's kind names read.
+  Nothing this relay calls in the rest: the NIP-5F socket signer, NIP-55 large payloads, the NIP-34 git client on
+    every target, NIP-30 emoji validation, Cashu / NIP-60 fixes, kinds.ContentFormats, the committed ABI dumps.
+    IEventStore, the relay server (LiveEventStore, RelaySession, NegentropySnapshotCache), filter matching and the
+    NIP-77 client have no diff. quartz-jvm's POM names the same runtime dependencies as 2.28.0's.
+gradle/magpie.lock gains 2.34.0's quartz and quartz-jvm files under the release key it already trusts. Every module
+resolves one quartz, 2.34.0, over the store pin's 2.28.0 (force(libs.quartz)).
+
 2.28.0 = com.vitorpamplona.quartz:quartz from NOSTR + BLOSSOM through Magpie, vitorpamplona/quartz's release
 2.28.0 (the v2.28.0 tag 0756eabe7), over 2.26.0 (below), which it descends from: 8 commits, through 2.27.0
 (v2.27.0, 762cf50d8).
@@ -814,6 +834,22 @@ note's count, SearchableEvent's read path, the allocation-free FilterMatcher).
 ## `vespaEventStore` (versions)
 
 ```text
+bfa7992ce787 = vespa-eventstore main @ 2026-12-04, the merge of PR #239, over fe5a58101f22 (below), which it descends
+from (`git merge-base --is-ancestor fe5a58101f22 bfa7992ce787`); its tree is the PR head's (7de9b3f), byte for byte
+(`git diff --quiet 7de9b3f bfa7992`). Through JitPack's lowercase spelling, as the pins below; its POM names
+quartz-jvm 2.34.0, the relay's own pin, so `force(libs.quartz)` no longer has a lower quartz to lift. No bundle, schema
+or deploy-time change (no .sd, services.xml or app-package file moves); no new setting. The store's change is its
+quartz bump, 2.28.0 -> 2.34.0, and what that moves in what it indexes:
+  MUTE SETS (#239): kind 30029, a NIP-51 mute set, is searchable on its title and description; its `t` tags (hashtags
+    to mute) take no hashtag role and its `word` tags are never indexed. Quartz found no relay holding a 30029, so no
+    reindex is needed; a deployment that holds some indexes them after a kind-scoped reindex of 30029
+    (REINDEX_FTS_KINDS=30029 with REINDEX_FTS_ON_START; docs/migrations.md).
+  EMOJI BADGES (#239): an `emoji` tag whose shortcode breaks NIP-30's ASCII alphabet or whose url is not an image no
+    longer declares a badge, so its `:run:` indexes as the words it is. New writes only.
+  Gated: on 7de9b3f, whose tree bfa7992 is, CI's `lint`, `build` and `integration` (`:benchmark:test -Pintegration`)
+    passed; a local integration run there was 66 tests, 1 failed, 2 skipped, the failure BadgeTermIT's first feed
+    refused with "No storage nodes available" under a concurrent build, which passed alone.
+
 fe5a58101f22 = vespa-eventstore main @ 2026-12-01, the merge of PR #238, over 356e75786b2e (below), which it descends
 from (`git merge-base --is-ancestor 356e75786b2e fe5a58101f22`); its tree is the PR head's (c5dbeb1), byte for byte
 (`git diff --quiet c5dbeb1 fe5a581`). Through JitPack's lowercase spelling, as the pins below. The store changed no

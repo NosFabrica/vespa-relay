@@ -589,3 +589,35 @@ New writes are correct on arrival.
 ```
 30100, 30101, 30102, 30104, 31341, 31985, 30054, 15129, 35129, 5129
 ```
+
+## Migration: mute sets become searchable (quartz 2.34.0, store `bfa7992ce787`)
+
+The relay's quartz pin moves the derivation; the store pin moves with it, so the
+graph carries one quartz. Two things change for search:
+
+- **30029** (NIP-51 mute sets) is a new event class that quartz now parses as
+  `SearchableEvent`, on its title and description. Its `t` tags are hashtags to
+  mute, so they take no hashtag role, and its `word` tags are never indexed.
+  Before the bump these events were unrecognized, stored and never indexed.
+  Quartz reports that no relay held a 30029 when it picked the number, so a
+  deployment most likely has nothing to walk; `COUNT` `{"kinds":[30029]}` says.
+- **Emoji badges.** An `emoji` tag whose shortcode breaks NIP-30's ASCII
+  alphabet, or whose url is not an `http(s)://` or `data:image/` image, no
+  longer declares a badge, so its `:run:` indexes as the words it is. Quartz
+  puts such tags at about 1.5% of the emoji tags on relays. Any kind can carry
+  one, so there is no kind list to scope a walk to; events indexed before the
+  bump keep their badge term until something re-reads them, which costs a
+  search nothing but a weak-rung match.
+
+**The schema does not move.** Read `configChangeActions` anyway, per the top of
+this file.
+
+### The procedure
+
+Only if the `COUNT` above is not zero: one boot with `REINDEX_FTS_ON_START=true`
+and `REINDEX_FTS_KINDS` set to the list below; remove both settings once the log
+reads `fts: reindex complete`. New writes are correct on arrival.
+
+```
+30029
+```
