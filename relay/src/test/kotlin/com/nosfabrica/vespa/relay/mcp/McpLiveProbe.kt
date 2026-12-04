@@ -108,6 +108,33 @@ class McpLiveProbe {
         check("GET on the MCP url is a 405", get("$base/mcp").statusCode() == 405)
         check("a batch is refused", post("$base/mcp", """[{"jsonrpc":"2.0","id":1,"method":"ping"}]""").statusCode() == 400)
         check("a notification is a 202", post("$base/mcp", """{"jsonrpc":"2.0","method":"notifications/initialized"}""").statusCode() == 202)
+        val discover = modern("server/discover").second["result"]?.jsonObject
+        check("server/discover lists 2026-07-28 and carries the instructions", discover?.get("supportedVersions")?.jsonArray?.any { it.jsonPrimitive.content == "2026-07-28" } == true && "observer:" in discover["instructions"].toString())
+        val call = modern("tools/call", """"name":"events_search","arguments":{"query":"$word","limit":3},""", lensPath).second["result"]?.jsonObject
+        check("a 2026-07-28 search needs no initialize", call?.get("resultType")?.jsonPrimitive?.content == "complete" && "returned" in call.text())
+        val unsupported = modern("tools/list", version = "2099-01-01")
+        check("an unknown version is a 400 naming the versions spoken", unsupported.first == 400 && "-32022" in unsupported.second.toString() && "2026-07-28" in unsupported.second.toString())
+    }
+
+    /** A request as a 2026-07-28 client sends it, with no initialize: its status and its body. */
+    private fun modern(
+        method: String,
+        params: String = "",
+        path: String = "/mcp",
+        version: String = "2026-07-28",
+    ): Pair<Int, JsonObject> {
+        val name = Regex(""""name":"([^"]+)"""").find(params)?.groupValues?.get(1)
+        val request =
+            HttpRequest
+                .newBuilder(URI("$base$path"))
+                .POST(HttpRequest.BodyPublishers.ofString("""{"jsonrpc":"2.0","id":1,"method":"$method","params":{$params"_meta":{"io.modelcontextprotocol/protocolVersion":"$version","io.modelcontextprotocol/clientCapabilities":{}}}}"""))
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
+                .header("MCP-Protocol-Version", version)
+                .header("Mcp-Method", method)
+        name?.let { request.header("Mcp-Name", it) }
+        val r = http.send(request.build(), HttpResponse.BodyHandlers.ofString())
+        return r.statusCode() to (runCatching { Json.parseToJsonElement(r.body()).jsonObject }.getOrNull() ?: JsonObject(emptyMap()))
     }
 
     private fun search() {

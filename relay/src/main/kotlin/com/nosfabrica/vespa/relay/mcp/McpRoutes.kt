@@ -44,7 +44,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -61,6 +60,8 @@ private const val BODY_WAIT_MILLIS = 10_000L
 private const val MAX_BODY_BYTES = 64 * 1024L
 
 private const val PROTOCOL_HEADER = "MCP-Protocol-Version"
+private const val METHOD_HEADER = "Mcp-Method"
+private const val NAME_HEADER = "Mcp-Name"
 
 /**
  * The Events MCP on the relay's port: `POST /mcp`, `POST /mcp/{npub}` (ranked through that npub) and `GET
@@ -91,13 +92,7 @@ private suspend fun ApplicationCall.answerRpc(
     mcp: EventsMcp,
     pathObserver: String?,
 ) {
-    val version = request.headers[PROTOCOL_HEADER]
-    if (version != null && version !in EventsMcp.PROTOCOL_VERSIONS) {
-        return respondJson(
-            HttpStatusCode.BadRequest,
-            EventsMcp.failure(JsonNull, INVALID_REQUEST, "This server speaks MCP ${EventsMcp.PROTOCOL_VERSIONS.joinToString()}, not ${version.take(32)}."),
-        )
-    }
+    val headers = McpHeaders(request.headers[PROTOCOL_HEADER], request.headers[METHOD_HEADER], request.headers[NAME_HEADER])
     val body =
         try {
             withTimeout(BODY_WAIT_MILLIS) { receiveBounded(MAX_BODY_BYTES) }
@@ -109,9 +104,23 @@ private suspend fun ApplicationCall.answerRpc(
     val message =
         runCatching { Json.parseToJsonElement(body.decodeToString()) }.getOrNull()
             ?: return respondJson(HttpStatusCode.BadRequest, EventsMcp.failure(JsonNull, PARSE_ERROR, "The request body is not valid JSON."))
-    val answer = mcp.handle(message, CallContext(pathObserver, version, McpClient(clientOf(mcp.config.trustedProxyHops), pathObserver)))
-    if (answer == null) return respond(HttpStatusCode.Accepted)
-    respondJson(if (message is JsonArray) HttpStatusCode.BadRequest else HttpStatusCode.OK, answer)
+    val reply = mcp.handle(message, CallContext(pathObserver, headers.protocolVersion, McpClient(clientOf(mcp.config.trustedProxyHops), pathObserver)), headers)
+    val status = HttpStatusCode.fromValue(reply.status)
+    when {
+        reply.messages.isEmpty() -> respond(status)
+        reply.stream -> respondEvents(status, reply.messages)
+        else -> respondJson(status, reply.messages.single())
+    }
+}
+
+/** [messages] as one SSE stream, each its own `message` event, which ends with the last. */
+private suspend fun ApplicationCall.respondEvents(
+    status: HttpStatusCode,
+    messages: List<JsonObject>,
+) {
+    response.header(HttpHeaders.CacheControl, "no-store")
+    response.header("X-Accel-Buffering", "no")
+    respondText(messages.joinToString("") { "event: message\ndata: $it\n\n" }, ContentType.Text.EventStream, status)
 }
 
 private suspend fun ApplicationCall.respondJson(

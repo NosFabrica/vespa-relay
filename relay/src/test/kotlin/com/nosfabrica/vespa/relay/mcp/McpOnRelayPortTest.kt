@@ -155,6 +155,45 @@ class McpOnRelayPortTest {
         }
 
     @Test
+    fun `a 2026-07-28 client reads discover and a listen stream off the port with no initialize`(): Unit =
+        serving { base ->
+            fun modern(
+                method: String,
+                params: String,
+            ): HttpResponse<String> =
+                client.send(
+                    HttpRequest
+                        .newBuilder(URI("$base/mcp"))
+                        .POST(
+                            HttpRequest.BodyPublishers.ofString(
+                                """{"jsonrpc":"2.0","id":"a","method":"$method","params":{$params"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}""",
+                            ),
+                        ).header("Content-Type", "application/json")
+                        .header("Accept", "application/json, text/event-stream")
+                        .header("MCP-Protocol-Version", "2026-07-28")
+                        .header("Mcp-Method", method)
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                )
+            val discover = modern("server/discover", "")
+            assertEquals(200, discover.statusCode())
+            val result = Json.parseToJsonElement(discover.body()).jsonObject["result"]!!.jsonObject
+            assertEquals("complete", result["resultType"]!!.jsonPrimitive.content)
+            assertContains(result["instructions"]!!.jsonPrimitive.content, "observer:")
+            val listen = modern("subscriptions/listen", """"notifications":{},""")
+            assertEquals(200, listen.statusCode())
+            assertTrue(
+                listen
+                    .headers()
+                    .firstValue("Content-Type")
+                    .get()
+                    .startsWith("text/event-stream"),
+                "${listen.headers().map()}",
+            )
+            assertEquals(2, listen.body().lines().count { it.startsWith("data: ") }, listen.body())
+        }
+
+    @Test
     fun `an export is gzipped for a client that accepts it`() {
         publish(*(1..40).map { note(it) }.toTypedArray())
         serving { base ->

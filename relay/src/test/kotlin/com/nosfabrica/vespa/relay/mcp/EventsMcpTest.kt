@@ -302,7 +302,7 @@ class EventsMcpTest {
             assertEquals("Brainstorm events", known["serverInfo"]!!.jsonObject["title"]!!.jsonPrimitive.content)
             assertContains(known["instructions"]!!.jsonPrimitive.content, "https://mcp.brainstorm.world")
             val unknown = Json.parseToJsonElement(client.rpc("initialize", """{"protocolVersion":"2024-01-01"}""").bodyAsText()).jsonObject["result"]!!.jsonObject
-            assertEquals(EventsMcp.PROTOCOL_VERSIONS.first(), unknown["protocolVersion"]!!.jsonPrimitive.content)
+            assertEquals("2025-11-25", unknown["protocolVersion"]!!.jsonPrimitive.content, "the newest version an initialize negotiates")
         }
 
     @Test

@@ -34,11 +34,13 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -289,41 +291,130 @@ class EventsMcp internal constructor(
         "busy: this server runs at most ${config.deepConcurrency} ranked reads deeper than ${AgentQuery.RERANK_WINDOW} at once; " +
             "retry in $RETRY_SECONDS s, or ask for limit ${AgentQuery.RERANK_WINDOW} or less."
 
-    /** One JSON-RPC message: its answer, or null for a notification, which the route answers 202. */
+    /**
+     * One JSON-RPC message and the [headers] it came with. A request naming a modern version is served statelessly as that
+     * version; any other as the 2025 versions are, after its client's `initialize`.
+     */
     internal suspend fun handle(
         message: JsonElement,
         ctx: CallContext,
-    ): JsonObject? {
-        if (message is JsonArray) return failure(JsonNull, INVALID_REQUEST, "Send one JSON-RPC message per request; batches are not supported.")
+        headers: McpHeaders = McpHeaders(ctx.protocolVersion),
+    ): Reply {
+        if (message is JsonArray) return Reply(listOf(failure(JsonNull, INVALID_REQUEST, "Send one JSON-RPC message per request; batches are not supported.")), Reply.BAD_REQUEST)
         val m = message as? JsonObject
         val method = (m?.get("method") as? JsonPrimitive)?.takeIf { it.isString }?.content
         if (m == null || (m["jsonrpc"] as? JsonPrimitive)?.content != "2.0" || method == null) {
-            return failure(m?.get("id") ?: JsonNull, INVALID_REQUEST, "Not a JSON-RPC 2.0 request.")
+            return Reply(listOf(failure(m?.get("id") ?: JsonNull, INVALID_REQUEST, "Not a JSON-RPC 2.0 request.")))
         }
-        val id = m["id"] ?: return null
         val params = m["params"] as? JsonObject ?: JsonObject(emptyMap())
-        return when (method) {
-            "initialize" -> result(id, initialize(params))
-            "ping" -> result(id, JsonObject(emptyMap()))
-            "tools/list" -> result(id, buildJsonObject { put("tools", JsonArray(tools.map { it.definition() })) })
-            "tools/call" -> result(id, call(params, ctx).json())
-            else -> failure(id, METHOD_NOT_FOUND, "This server has no method $method; it serves initialize, ping, tools/list and tools/call.")
+        val id = m["id"] ?: return headers.protocolVersion?.takeIf { it !in PROTOCOL_VERSIONS }?.let { rejected(JsonNull, Era.unsupported(it)) } ?: Reply(emptyList(), Reply.ACCEPTED)
+        return when (val era = Era.of(method, params, headers)) {
+            is Era.Rejected -> rejected(id, era)
+            is Era.Legacy -> Reply(listOf(legacy(id, method, params, ctx)))
+            is Era.Modern -> modern(id, method, params, ctx)
         }
     }
 
+    private fun rejected(
+        id: JsonElement,
+        era: Era.Rejected,
+    ) = Reply(listOf(failure(id, era.code, era.message, era.data)), Reply.BAD_REQUEST)
+
+    /** A request as the 2025 versions serve it, answered `200` whatever it says. */
+    private suspend fun legacy(
+        id: JsonElement,
+        method: String,
+        params: JsonObject,
+        ctx: CallContext,
+    ): JsonObject =
+        when (method) {
+            "initialize" -> result(id, initialize(params))
+            "ping" -> result(id, JsonObject(emptyMap()))
+            "tools/list" -> result(id, toolList())
+            "tools/call" -> result(id, call(params, ctx).json())
+            else -> failure(id, METHOD_NOT_FOUND, "This server has no method $method; it serves initialize, ping, tools/list and tools/call.")
+        }
+
+    /** A request at a modern version: no session, no `ping`; every result says it is complete and who answered it. */
+    private suspend fun modern(
+        id: JsonElement,
+        method: String,
+        params: JsonObject,
+        ctx: CallContext,
+    ): Reply =
+        when (method) {
+            "server/discover" -> Reply(listOf(result(id, complete(discover()))))
+            "tools/list" -> Reply(listOf(result(id, complete(toolList(), cacheable = true))))
+            "tools/call" -> Reply(listOf(result(id, complete(call(params, ctx).json()))))
+            "subscriptions/listen" -> Reply(listen(id), stream = true)
+            else -> Reply(listOf(failure(id, METHOD_NOT_FOUND, "This server has no method $method at ${ctx.protocolVersion}; it serves $MODERN_METHODS.")), Reply.NOT_FOUND)
+        }
+
+    /** The 2025 handshake, which names a 2025 version whatever was asked: a modern client never sends it. */
     private fun initialize(params: JsonObject): JsonObject {
         val asked = (params["protocolVersion"] as? JsonPrimitive)?.content
         return buildJsonObject {
-            put("protocolVersion", if (asked in PROTOCOL_VERSIONS) asked else PROTOCOL_VERSIONS.first())
+            put("protocolVersion", if (asked in LEGACY_VERSIONS) asked else LEGACY_VERSIONS.first())
             putJsonObject("capabilities") { putJsonObject("tools") { put("listChanged", false) } }
-            putJsonObject("serverInfo") {
-                put("name", SERVER_NAME)
-                put("title", SERVER_TITLE)
-                put("version", BUILD_VERSION)
-            }
+            put("serverInfo", serverInfo())
             put("instructions", instructions)
         }
     }
+
+    /** `server/discover`, which carries the [instructions] to a modern client as `initialize` does to a 2025 one. */
+    private fun discover(): JsonObject =
+        buildJsonObject {
+            put("supportedVersions", JsonArray(PROTOCOL_VERSIONS.map { JsonPrimitive(it) }))
+            putJsonObject("capabilities") { putJsonObject("tools") { put("listChanged", false) } }
+            put("instructions", instructions)
+            putCacheHints()
+        }
+
+    private fun toolList(): JsonObject = buildJsonObject { put("tools", JsonArray(tools.map { it.definition() })) }
+
+    /**
+     * A `subscriptions/listen` stream: nothing here changes while it runs, so it acknowledges an empty set and ends at
+     * once, gracefully, rather than hold a connection open for notifications that never come.
+     */
+    private fun listen(id: JsonElement): List<JsonObject> {
+        val subscription = buildJsonObject { put(Era.SUBSCRIPTION_ID_KEY, id) }
+        return listOf(
+            buildJsonObject {
+                put("jsonrpc", "2.0")
+                put("method", "notifications/subscriptions/acknowledged")
+                putJsonObject("params") {
+                    put("_meta", subscription)
+                    putJsonObject("notifications") {}
+                }
+            },
+            result(id, complete(buildJsonObject { put("_meta", subscription) })),
+        )
+    }
+
+    /** [result] as a modern result: `resultType`, this server's identity in its `_meta`, and on a list the cache hints. */
+    private fun complete(
+        result: JsonObject,
+        cacheable: Boolean = false,
+    ): JsonObject =
+        buildJsonObject {
+            put("resultType", "complete")
+            result.forEach { (k, v) -> if (k != "_meta") put(k, v) }
+            if (cacheable) putCacheHints()
+            put("_meta", JsonObject(((result["_meta"] as? JsonObject).orEmpty()) + (Era.SERVER_INFO_KEY to serverInfo())))
+        }
+
+    /** The tools and the instructions change only with a deploy, and say the same to every caller. */
+    private fun JsonObjectBuilder.putCacheHints() {
+        put("ttlMs", CACHE_TTL.inWholeMilliseconds)
+        put("cacheScope", "public")
+    }
+
+    private fun serverInfo(): JsonObject =
+        buildJsonObject {
+            put("name", SERVER_NAME)
+            put("title", SERVER_TITLE)
+            put("version", BUILD_VERSION)
+        }
 
     private suspend fun call(
         params: JsonObject,
@@ -358,10 +449,22 @@ class EventsMcp internal constructor(
 
     companion object {
         /** The MCP versions this server speaks, newest first. */
-        val PROTOCOL_VERSIONS = listOf("2025-11-25", "2025-06-18", "2025-03-26")
+        val PROTOCOL_VERSIONS = listOf("2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26")
+
+        /** The versions that carry their version and the client's capabilities on every request, with no `initialize`. */
+        internal val MODERN_VERSIONS = setOf("2026-07-28")
+
+        /** The versions an `initialize` negotiates, newest first. */
+        internal val LEGACY_VERSIONS = PROTOCOL_VERSIONS - MODERN_VERSIONS
+
+        /** What a modern request may ask. */
+        private const val MODERN_METHODS = "server/discover, tools/list, tools/call and subscriptions/listen"
 
         /** The first version whose clients read a `resource_link` content item. */
         internal const val RESOURCE_LINKS_SINCE = "2025-06-18"
+
+        /** How long a client may hold `server/discover` and `tools/list`: they change only with a deploy. */
+        val CACHE_TTL: Duration = 1.hours
 
         const val SERVER_NAME = "brainstorm-events"
         const val SERVER_TITLE = "Brainstorm events"
@@ -404,6 +507,7 @@ class EventsMcp internal constructor(
             id: JsonElement,
             code: Int,
             message: String,
+            data: JsonObject? = null,
         ): JsonObject =
             buildJsonObject {
                 put("jsonrpc", "2.0")
@@ -411,6 +515,7 @@ class EventsMcp internal constructor(
                 putJsonObject("error") {
                     put("code", code)
                     put("message", message)
+                    data?.let { put("data", it) }
                 }
             }
     }
