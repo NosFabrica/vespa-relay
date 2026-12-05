@@ -303,7 +303,8 @@ private suspend fun WebSocketSession.readFrames(
     } catch (_: ClosedReceiveChannelException) {
     } catch (_: FrameTooBigException) {
     } catch (_: ProtocolViolationException) {
-        // Ktor's reader has sent the close for both.
+        // Ktor's reader queues the close for both, but only after closing incoming, and the session's
+        // teardown can close the socket first: the client may see the connection end with no close frame.
     }
 }
 
