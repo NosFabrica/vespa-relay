@@ -178,6 +178,28 @@ internal class RawWebSocket(
         }
     }
 
+    /**
+     * Frames up to the server's close, or up to the end of the connection when it closes the socket
+     * without one; fails past [withinMs]. For a refusal Ktor makes from a frame's header: its reader
+     * closes the session's incoming before it queues the 1009, and the session's own teardown can close
+     * the socket first (ktor-websockets `RawWebSocketCommon`, 3.5.1 through main).
+     */
+    fun untilCloseOrEnd(withinMs: Long = 15_000): List<ServerFrame> {
+        val seen = mutableListOf<ServerFrame>()
+        val deadline = System.nanoTime() + withinMs * 1_000_000
+        while (true) {
+            if (System.nanoTime() > deadline) fail("the connection was neither closed nor ended within $withinMs ms; got ${seen.size} frames")
+            val frame =
+                try {
+                    next()
+                } catch (_: SocketTimeoutException) {
+                    fail("the server kept the connection open; got ${seen.map { it.opcode }}")
+                } ?: return seen
+            seen += frame
+            if (frame.opcode == 0x8) return seen
+        }
+    }
+
     /** True once the server ends the connection; fails if it is still open after the socket timeout. */
     fun awaitEnd() {
         while (true) {

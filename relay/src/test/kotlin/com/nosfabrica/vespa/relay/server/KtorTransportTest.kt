@@ -121,7 +121,7 @@ class KtorTransportTest {
         // Ktor's reader allocates a frame's declared length when its header arrives: past the engine's length it must refuse instead.
         withRawRelay(native = false, limits = limits) { ws ->
             ws.send("[\"EVENT\"".toByteArray(), declared = messageBytes(limits) + 1)
-            assertEquals(1009, ws.untilClose(withinMs = 5_000).last().closeCode)
+            ws.assertRefusedFromHeader()
         }
     }
 
@@ -131,11 +131,23 @@ class KtorTransportTest {
         // Ktor refuses from a header, so the rest of a send may meet a closed socket.
         withRawRelay(native = false) { ws ->
             runCatching { ws.send(big) }
-            assertEquals(1009, ws.untilClose(withinMs = 5_000).last().closeCode)
+            ws.assertRefusedFromHeader()
         }
+        // Each fragment is under Ktor's frame cap: the route joins them and closes on the total itself.
         withRawRelay(native = false) { ws ->
             runCatching { ws.fragmented(big, chunk = 100_000) }
             assertEquals(1009, ws.untilClose(withinMs = 5_000).last().closeCode)
         }
     }
+}
+
+/**
+ * Ktor refused a frame from its header: the connection ends, and a close frame, when one comes, says
+ * 1009. Ktor's reader closes the session's incoming before it queues that close, and the teardown this
+ * starts can close the socket first, so on a loaded runner the connection sometimes just ends: the
+ * relay cannot reorder Ktor's reader (see [RawWebSocket.untilCloseOrEnd]).
+ */
+private fun RawWebSocket.assertRefusedFromHeader() {
+    val close = untilCloseOrEnd(withinMs = 5_000).lastOrNull()?.takeIf { it.opcode == 0x8 } ?: return
+    assertEquals(1009, close.closeCode)
 }

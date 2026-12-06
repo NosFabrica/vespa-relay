@@ -55,6 +55,31 @@ The relay application's version (image tag / --version display).
 ## `quartz` (versions)
 
 ```text
+2.35.0 = com.vitorpamplona.quartz:quartz from NOSTR + BLOSSOM through Magpie, vitorpamplona/quartz's release
+2.35.0 (the v2.35.0 tag f1956528f), over 2.34.0 (below), which it descends from: 18 commits and 11 merges. No API this
+relay calls changes; what moves under it:
+  NIP-42 (quartz#194): a request to answer a relay's stored challenge that lands while a round that declined it is
+    still signing is queued and signed when the round ends, where it used to be dropped as "an AUTH is in flight".
+    This is the race behind GatedPeerTest's timeouts on loaded runners: a gated peer declines the connect challenge
+    (LensWaivers reads anonymously first), and AuthGateListener's reauthenticate after a refusal could land in that
+    window and never sign. A second pass never prompts again, and a signer that throws is not a decline.
+  PUBLISH: publishAwaitingOkThroughAuth keeps its relays connected until it returns, so a pool update can't close
+    the socket between the AUTH and the retry. UrlDetector no longer loops on `ws://rñ:`. ReqStatsRepository's
+    recency stamp moves forward by compare-and-set; nothing here builds one.
+  RELAY SERVER: LiveEventStore recognises Quartz's SQLite store through an internal function instead of
+    `is EventStore`; this relay passes FilterLocality's predicates and a VespaEventStore, so every answer is the same.
+    NostrClient and NegSessionRegistry take Dispatchers.IO through ioDispatcher, the same dispatcher on the JVM.
+  Nothing this relay calls in the rest: the js and wasmJs targets, a pure-Kotlin zlib and gzip for them,
+    libsecp256k1 behind an internal backend (still ACINQ's secp256k1-kmp on the JVM), and JVM number notation in
+    tags written by the web targets. IEventStore, filter matching, the NIP-77 client and nip50Search have no diff,
+    and quartz's JVM API dump has none either.
+  DEPENDENCIES: quartz is built with Kotlin 2.5.0, so its POM brings kotlin-stdlib 2.5.0 (over this build's Kotlin
+    2.4.0, which reads it) and kotlinx-serialization 1.13.0 (over this catalog's 1.11.0); crypto-kmp 2.1.2,
+    libschnorr256k1-kotlin 1.1.0, negentropy-kmp v1.3.0 and secp256k1-kmp 0.25.0 move up with it.
+gradle/magpie.lock gains 2.35.0's quartz files and those crypto-kmp, libschnorr256k1-kotlin and negentropy-kmp
+releases under the release key it already trusts. Every module resolves one quartz, 2.35.0, over the store pin's
+2.34.0 (force(libs.quartz)).
+
 2.34.0 = com.vitorpamplona.quartz:quartz from NOSTR + BLOSSOM through Magpie, vitorpamplona/quartz's release
 2.34.0 (the v2.34.0 tag 51ba92d2b), over 2.28.0 (below), which it descends from: 69 commits and 31 merges, through
 2.29.0, 2.30.0, 2.31.0, 2.32.0, 2.32.1, 2.33.0 and 2.33.1, never pinned. No API this relay calls changes; what moves under it:
@@ -834,6 +859,17 @@ note's count, SearchableEvent's read path, the allocation-free FilterMatcher).
 ## `vespaEventStore` (versions)
 
 ```text
+c82db7522b62 = vespa-eventstore main @ 2026-12-06, the merge of PR #241, over bfa7992ce787 (below), which it descends
+from (`git merge-base --is-ancestor bfa7992ce787 c82db7522b62`); its tree is the PR head's (4bdbcce), byte for byte
+(`git diff --quiet 4bdbcce c82db75`). Through JitPack's lowercase spelling, as the pins below; its POM names
+quartz-jvm 2.35.0, the relay's own pin, so `force(libs.quartz)` has no lower quartz to lift. No bundle, schema or
+deploy-time change (no .sd, services.xml or app-package file moves); no new setting. The store's change is its quartz
+bump, 2.34.0 -> 2.35.0, which moves nothing in what it indexes: no kind joins or leaves the searchable set and no
+extractor reads a field differently, so there is no migration and no reindex. Quartz's SQLite store, which the
+store's benchmark compares against, moves to quartz's nonWebMain unchanged and is still in quartz-jvm.
+  Gated: on 4bdbcce, whose tree c82db75 is, CI's `lint`, `build` and `integration` (`:benchmark:test -Pintegration`)
+    passed.
+
 bfa7992ce787 = vespa-eventstore main @ 2026-12-04, the merge of PR #239, over fe5a58101f22 (below), which it descends
 from (`git merge-base --is-ancestor fe5a58101f22 bfa7992ce787`); its tree is the PR head's (7de9b3f), byte for byte
 (`git diff --quiet 7de9b3f bfa7992`). Through JitPack's lowercase spelling, as the pins below; its POM names
