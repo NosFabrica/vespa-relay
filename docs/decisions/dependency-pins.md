@@ -859,6 +859,17 @@ note's count, SearchableEvent's read path, the allocation-free FilterMatcher).
 ## `vespaEventStore` (versions)
 
 ```text
+c82db7522b62 = vespa-eventstore main @ 2026-12-06, the merge of PR #241, over bfa7992ce787 (below), which it descends
+from (`git merge-base --is-ancestor bfa7992ce787 c82db7522b62`); its tree is the PR head's (4bdbcce), byte for byte
+(`git diff --quiet 4bdbcce c82db75`). Through JitPack's lowercase spelling, as the pins below; its POM names
+quartz-jvm 2.35.0, the relay's own pin, so `force(libs.quartz)` has no lower quartz to lift. No bundle, schema or
+deploy-time change (no .sd, services.xml or app-package file moves); no new setting. The store's change is its quartz
+bump, 2.34.0 -> 2.35.0, which moves nothing in what it indexes: no kind joins or leaves the searchable set and no
+extractor reads a field differently, so there is no migration and no reindex. Quartz's SQLite store, which the
+store's benchmark compares against, moves to quartz's nonWebMain unchanged and is still in quartz-jvm.
+  Gated: on 4bdbcce, whose tree c82db75 is, CI's `lint`, `build` and `integration` (`:benchmark:test -Pintegration`)
+    passed.
+
 bfa7992ce787 = vespa-eventstore main @ 2026-12-04, the merge of PR #239, over fe5a58101f22 (below), which it descends
 from (`git merge-base --is-ancestor fe5a58101f22 bfa7992ce787`); its tree is the PR head's (7de9b3f), byte for byte
 (`git diff --quiet 7de9b3f bfa7992`). Through JitPack's lowercase spelling, as the pins below; its POM names
