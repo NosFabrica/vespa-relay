@@ -136,6 +136,8 @@ TESTCONTAINERS_RYUK_DISABLED=true ./gradlew :benchmark:test -Pintegration --no-d
 
 Git hooks are installed by the build: pre-commit runs `spotlessCheck`, pre-push
 runs `check` (the tests, `archTest` and `jsTest`). Run `spotlessApply` before committing.
+Compiler warnings are errors, main and test sources alike; `-PwarningsAsErrors=false`
+turns that off locally while iterating (the pre-push hook turns it back on).
 
 ## Layout
 

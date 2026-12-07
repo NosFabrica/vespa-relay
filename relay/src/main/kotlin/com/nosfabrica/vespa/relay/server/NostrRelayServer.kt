@@ -381,15 +381,16 @@ internal class ObserverBackend(
         fun open(
             live: LiveGate?,
             context: CoroutineContext,
-        ) = synchronized(lock) {
-            if (closed) return
-            if (overflowed.isCompleted) throw HeldLiveOverflow()
-            val decide = if (live == null) ::send else judge(live, CoroutineScope(context.minusKey(Job) + SupervisorJob()).also { checks = it })
-            // Drained and switched under the lock, so a live event cannot overtake the ones held.
-            waiting?.forEach { (event, body) -> decide(event, body) }
-            waiting = null
-            admit = decide
-        }
+        ): Unit =
+            synchronized(lock) {
+                if (closed) return
+                if (overflowed.isCompleted) throw HeldLiveOverflow()
+                val decide = if (live == null) ::send else judge(live, CoroutineScope(context.minusKey(Job) + SupervisorJob()).also { checks = it })
+                // Drained and switched under the lock, so a live event cannot overtake the ones held.
+                waiting?.forEach { (event, body) -> decide(event, body) }
+                waiting = null
+                admit = decide
+            }
 
         fun close() {
             val scope =

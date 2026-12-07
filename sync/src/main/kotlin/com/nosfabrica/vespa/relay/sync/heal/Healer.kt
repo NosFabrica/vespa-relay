@@ -179,7 +179,7 @@ class Healer(
                     }
 
                     PushVerdict.RETRY, PushVerdict.IGNORE -> {
-                        Unit
+                        // Neither ends the push loop.
                     }
                 }
                 if (settings.pacePerPushMs > 0) delay(settings.pacePerPushMs)

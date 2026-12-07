@@ -1070,7 +1070,7 @@ class RelayMcpTest {
             var a: JsonObject? = null
             val took = elapsed { runBlocking { a = client.call("events_search", """{"query":"include:spam kind:$TRICKLE_KIND"}""").answer() } }
             assertEquals(5, a!!["returned"]!!.jsonPrimitive.int)
-            assertFalse(a!!["complete"]!!.jsonPrimitive.boolean)
+            assertFalse(a["complete"]!!.jsonPrimitive.boolean)
             assertTrue(took < 3.8.seconds, "answered ${took.inWholeMilliseconds} ms after the call, past its 3 s")
         }
 
@@ -1105,7 +1105,7 @@ class RelayMcpTest {
             val args = """{"query":"include:spam","kinds":[$SLOW_KIND],"group_by":"kind","since":"2025-11-01","until":"2025-11-30"}"""
             val took = elapsed { runBlocking { a = client.call("events_count", args).answer() } }
             assertEquals(0, a!!["total"]!!.jsonPrimitive.int)
-            assertEquals(1, a!!["groups"]!!.jsonArray.size)
+            assertEquals(1, a["groups"]!!.jsonArray.size)
             assertTrue(took < 3.seconds, "a 2 s count and a 2 s grouping took ${took.inWholeMilliseconds} ms")
         }
 

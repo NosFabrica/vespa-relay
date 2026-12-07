@@ -190,7 +190,7 @@ class RefusedIds(
 
                 // Another refusal of this id landed between the lookup and the add: this one is the second.
                 AddResult.PRESENT -> {
-                    Unit
+                    // Falls through to the suppression below.
                 }
             }
         }

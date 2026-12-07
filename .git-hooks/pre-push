@@ -9,7 +9,8 @@ echo "JAVA_HOME = $JAVA_HOME"
 java -version
 
 echo "Running checks..."
-./gradlew check --daemon
+# Explicit, so a ~/.gradle/gradle.properties cannot switch warnings-as-errors off.
+./gradlew check --daemon -PwarningsAsErrors=true
 status=$?
 
 if [ "$status" = 0 ]; then

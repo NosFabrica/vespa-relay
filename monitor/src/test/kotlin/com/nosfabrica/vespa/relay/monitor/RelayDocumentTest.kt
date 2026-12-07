@@ -59,14 +59,14 @@ class RelayDocumentTest {
         thread(isDaemon = true) {
             server.accept().use { socket ->
                 val input = socket.getInputStream().bufferedReader()
-                while (input.readLine().orEmpty().isNotEmpty()) Unit
+                while (input.readLine().orEmpty().isNotEmpty()) {}
                 if (reply != null) {
                     Thread.sleep(afterMs)
                     socket.getOutputStream().write(reply.toByteArray())
                     socket.getOutputStream().flush()
                 }
                 // The client hanging up is the only way out of a read that is never answered.
-                runCatching { while (socket.getInputStream().read() >= 0) Unit }
+                runCatching { while (socket.getInputStream().read() >= 0) {} }
                 closed.complete(Unit)
             }
         }

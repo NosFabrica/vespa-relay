@@ -157,7 +157,7 @@ class DialPermitTest {
                 runCatching {
                     server.accept().use { socket ->
                         val input = socket.getInputStream().bufferedReader()
-                        while (input.readLine().orEmpty().isNotEmpty()) Unit
+                        while (input.readLine().orEmpty().isNotEmpty()) {}
                         if (!dialled.getValue(other).await(HOLD_SECONDS, TimeUnit.SECONDS)) gaveUp += local[i]
                     }
                 }

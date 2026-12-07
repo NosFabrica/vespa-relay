@@ -146,12 +146,12 @@ class RelayListLiveProbe {
                 Request.Builder().url(url).build(),
                 object : WebSocketListener() {
                     override fun onOpen(
-                        ws: WebSocket,
+                        webSocket: WebSocket,
                         response: Response,
-                    ) = req(ws, unranked = false)
+                    ) = req(webSocket, unranked = false)
 
                     override fun onMessage(
-                        ws: WebSocket,
+                        webSocket: WebSocket,
                         text: String,
                     ) {
                         val frame = runCatching { Json.parseToJsonElement(text).jsonArray }.getOrNull() ?: return
@@ -170,16 +170,16 @@ class RelayListLiveProbe {
                                         arrayOf(arrayOf("relay", url), arrayOf("challenge", challenge)),
                                         "",
                                     )
-                                ws.send("""["AUTH",${auth.toJson()}]""")
+                                webSocket.send("""["AUTH",${auth.toJson()}]""")
                                 // Re-ask under the authenticated session: the first REQ may already have been refused.
-                                req(ws, unranked = false)
+                                req(webSocket, unranked = false)
                             }
 
                             // An empty first answer is the trust lens, not an empty corpus: one retry, unranked.
                             "EOSE" -> {
                                 if (events.isEmpty() && unranked.compareAndSet(false, true)) {
                                     println("LIVE-LIST empty under the trust lens — re-asking with include:spam")
-                                    req(ws, unranked = true)
+                                    req(webSocket, unranked = true)
                                 } else {
                                     done.countDown()
                                 }
@@ -197,7 +197,7 @@ class RelayListLiveProbe {
                     }
 
                     override fun onFailure(
-                        ws: WebSocket,
+                        webSocket: WebSocket,
                         t: Throwable,
                         response: Response?,
                     ) {

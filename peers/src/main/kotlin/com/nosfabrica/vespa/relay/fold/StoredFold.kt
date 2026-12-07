@@ -89,7 +89,7 @@ class StoredFold(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                Unit
+                // Met again, and reported, by whichever call needs the urls.
             }
         }
 

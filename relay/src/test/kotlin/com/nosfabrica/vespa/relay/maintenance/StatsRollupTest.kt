@@ -57,10 +57,10 @@ class StatsRollupTest {
 
         override suspend fun group(
             pipeline: String,
-            where: StatsYql.Scope,
+            scope: StatsYql.Scope,
             source: EngineReads.Source,
         ): JsonObject {
-            asked += Ask(pipeline, where, source)
+            asked += Ask(pipeline, scope, source)
             if (pipeline in failing) error("vespa 400 — refused `$pipeline`")
             val body =
                 when {

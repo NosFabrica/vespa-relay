@@ -354,9 +354,9 @@ internal class MutableRelayInfo(
 
     override fun get(): Nip11RelayInformation = current
 
-    override fun set(value: Nip11RelayInformation) {
-        current = value
-        currentJson = value.toJson()
-        onChange(value)
+    override fun set(info: Nip11RelayInformation) {
+        current = info
+        currentJson = info.toJson()
+        onChange(info)
     }
 }

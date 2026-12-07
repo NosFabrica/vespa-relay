@@ -199,7 +199,7 @@ class VisitPoolBackpressureTest {
         @Volatile
         private var drainLevel = 0
 
-        private lateinit var pipeline: IngestPipeline
+        private var pipeline: IngestPipeline
 
         private val gatedStore =
             object : IEventStore by store {
@@ -452,7 +452,7 @@ class VisitPoolBackpressureTest {
                 h.pool.start()
                 val counts = h.countsOnce { burst!!.tails.isNotEmpty() || (it["abortedVisits"] ?: 0L) >= 1L }
                 assertEquals(2, burst!!.asked.size, "the parked page is asked again, not abandoned")
-                assertEquals(event(10).createdAt, burst!!.asked[1].until)
+                assertEquals(event(10).createdAt, burst.asked[1].until)
                 assertEquals(0L, counts["abortedVisits"])
                 assertEquals(0L, counts["abortedBackpressured"])
             } finally {
