@@ -110,12 +110,12 @@ class AbortCensusLiveProbe {
                         }
 
                         override fun onOpen(
-                            ws: okhttp3.WebSocket,
+                            webSocket: okhttp3.WebSocket,
                             response: okhttp3.Response,
-                        ) = req(ws, false)
+                        ) = req(webSocket, false)
 
                         override fun onMessage(
-                            ws: okhttp3.WebSocket,
+                            webSocket: okhttp3.WebSocket,
                             text: String,
                         ) {
                             val frame =
@@ -141,27 +141,27 @@ class AbortCensusLiveProbe {
                                             arrayOf(arrayOf("relay", SEED_RELAY), arrayOf("challenge", challenge)),
                                             "",
                                         )
-                                    ws.send("[\"AUTH\",${auth.toJson()}]")
-                                    req(ws, unranked.get())
+                                    webSocket.send("[\"AUTH\",${auth.toJson()}]")
+                                    req(webSocket, unranked.get())
                                 }
 
                                 // An empty first answer is the trust lens, not an empty corpus.
                                 "EOSE" -> {
                                     if (seen.isEmpty() && unranked.compareAndSet(false, true)) {
-                                        req(ws, true)
+                                        req(webSocket, true)
                                     } else {
                                         got.countDown()
                                     }
                                 }
 
                                 else -> {
-                                    Unit
+                                    // Any other frame: nothing to do.
                                 }
                             }
                         }
 
                         override fun onFailure(
-                            ws: okhttp3.WebSocket,
+                            webSocket: okhttp3.WebSocket,
                             t: Throwable,
                             response: okhttp3.Response?,
                         ) = got.countDown()

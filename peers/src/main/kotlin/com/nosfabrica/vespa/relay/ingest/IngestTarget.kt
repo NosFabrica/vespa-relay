@@ -54,7 +54,7 @@ fun ingestDialFromEnv(
 ): NormalizedRelayUrl {
     when (val mode = env[SYNC_INGEST_ENV]?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }) {
         null, "relay" -> {
-            Unit
+            // The one mode left: nothing to do.
         }
 
         "local" -> {

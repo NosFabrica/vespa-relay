@@ -14,8 +14,8 @@ allprojects {
     apply(plugin = "com.diffplug.spotless")
 
     if (project === rootProject) {
-        spotless { predeclareDeps() }
         configure<SpotlessExtensionPredeclare> {
+            fromProjectRepositories()
             kotlin { ktlint(ktlintVersion) }
             kotlinGradle { ktlint(ktlintVersion) }
         }

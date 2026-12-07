@@ -272,7 +272,7 @@ private suspend fun WebSocketSession.readFrames(
                 }
 
                 is Frame.Pong -> {
-                    Unit
+                    // A reply to our ping: nothing to do.
                 }
 
                 is Frame.Close -> {

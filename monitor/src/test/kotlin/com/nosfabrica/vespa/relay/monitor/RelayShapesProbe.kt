@@ -82,8 +82,8 @@ class RelayShapesProbe {
                             w == null -> "cut at ${PER_URL_MS / 1000}s"
                             w.authRefused -> "AUTH REFUSED"
                             w.ids == null -> "silent (${w.reason?.take(60)})"
-                            w.ids!!.isNotEmpty() -> "${w.ids!!.size} event(s)"
-                            w.refusal != null -> "CLOSED: ${w.refusal!!.take(70)}"
+                            w.ids.isNotEmpty() -> "${w.ids.size} event(s)"
+                            w.refusal != null -> "CLOSED: ${w.refusal.take(70)}"
                             else -> "empty EOSE"
                         }
                     println("    ${"%-16s".format(AliasProbe.shapeOf(shape))} $said")

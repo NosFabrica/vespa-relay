@@ -69,7 +69,7 @@ class HttpRelayTest {
         override suspend fun remove(id: String) = inner.remove(id)
 
         override suspend fun search(query: EventQuery): List<EventDoc> {
-            if (query.kinds?.contains(STALLED_KIND) == true) awaitCancellation()
+            if (STALLED_KIND in query.kinds) awaitCancellation()
             // RANK_UNRANKED is the store's own existence probes (the write path's guards), not a read.
             if ((query.search != null || query.ranking != null) && query.ranking != EventYql.RANK_UNRANKED) observers += query.observer
             return inner.search(query)

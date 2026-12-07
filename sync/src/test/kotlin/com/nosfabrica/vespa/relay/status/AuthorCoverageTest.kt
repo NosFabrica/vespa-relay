@@ -84,20 +84,20 @@ class AuthorCoverageTest {
                 }
             val coverage = AuthorCoverage(bands, pool::primeUnitsFor)
 
-            val forAlice = coverage.answer(alice, emptyMap())!!
+            val forAlice = coverage.answer(alice, emptyMap())
             assertTrue(forAlice["followed"]!!.jsonPrimitive.boolean)
             val row = rows(forAlice).single()
             assertEquals("aliceNotes", row["stream"]!!.jsonPrimitive.content, "only the pair bound to this author, with no relay of theirs named: $forAlice")
             assertEquals(url.url, row["relay"]!!.jsonPrimitive.content)
             assertEquals(RelayStatusReport.COMPLETE, row["syncStatus"]!!.jsonPrimitive.content, "a walk that drained reads complete: $row")
 
-            val forCarol = coverage.answer(carol, emptyMap())!!
+            val forCarol = coverage.answer(carol, emptyMap())
             assertFalse(forCarol["followed"]!!.jsonPrimitive.boolean, "no stream is bound to this author, and no relay of theirs was named")
             assertTrue(rows(forCarol).isEmpty())
 
             // Named as Carol's write relay, the stream bound to nobody reads her events there.
             val elsewhere = "wss://unread.example/"
-            val withRelays = coverage.answer(carol, mapOf("relay" to listOf("wss://outbox.example", elsewhere, "not a relay")))!!
+            val withRelays = coverage.answer(carol, mapOf("relay" to listOf("wss://outbox.example", elsewhere, "not a relay")))
             assertTrue(withRelays["followed"]!!.jsonPrimitive.boolean)
             assertEquals(listOf("everyone"), rows(withRelays).map { it["stream"]!!.jsonPrimitive.content }, "$withRelays")
             assertEquals(
@@ -134,10 +134,10 @@ class AuthorCoverageTest {
             val coverage = AuthorCoverage(bands, pool::primeUnitsFor)
             val onTheirRelay = mapOf("relay" to listOf(url.url))
 
-            val posts = coverage.answer(alice, onTheirRelay)!!
+            val posts = coverage.answer(alice, onTheirRelay)
             assertEquals(listOf("notes"), rows(posts).map { it["stream"]!!.jsonPrimitive.content }, "kind 1 by default: $posts")
 
-            val profiles = coverage.answer(alice, onTheirRelay + ("kind" to listOf("0")))!!
+            val profiles = coverage.answer(alice, onTheirRelay + ("kind" to listOf("0")))
             assertEquals(
                 setOf("profiles", "aliceProfile"),
                 rows(profiles).map { it["stream"]!!.jsonPrimitive.content }.toSet(),
@@ -145,9 +145,9 @@ class AuthorCoverageTest {
             )
 
             // A stream reading only profiles does not make an author's posts followed.
-            val unbound = coverage.answer(carol, emptyMap())!!
+            val unbound = coverage.answer(carol, emptyMap())
             assertFalse(unbound["followed"]!!.jsonPrimitive.boolean)
-            assertFalse(coverage.answer(alice, emptyMap())!!["followed"]!!.jsonPrimitive.boolean, "bound only by a profile stream: $posts")
+            assertFalse(coverage.answer(alice, emptyMap())["followed"]!!.jsonPrimitive.boolean, "bound only by a profile stream: $posts")
         }
 
     @Test
@@ -168,7 +168,7 @@ class AuthorCoverageTest {
             )
         val coverage = AuthorCoverage(bands = { null }, units = { _, _, _ -> listOf(unit) })
 
-        val row = rows(coverage.answer(alice, emptyMap())!!).single()
+        val row = rows(coverage.answer(alice, emptyMap())).single()
         assertEquals(RelayStatusReport.REFUSED, row["syncStatus"]!!.jsonPrimitive.content)
         for (member in listOf("relaySaid", "refusedFor", "refusedAgoSec", "kindCap", "unwatched", "fault", "asks", "behindSec", "coveredTo")) {
             assertNull(row[member], "the public row carries $member: $row")

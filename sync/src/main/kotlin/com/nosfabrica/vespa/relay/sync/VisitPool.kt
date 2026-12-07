@@ -823,7 +823,7 @@ internal class VisitPool(
             if (!(stalledByUs(walked.end) && heldByUs(url))) return Paged(walked, ours = false)
             val cursor = ongoingVisit.pagingUntil
             // A limit'd ask is not resumed: a re-ask from the cursor would count its limit again.
-            val moved = cursor != null && (resumedAt == null || cursor < resumedAt!!)
+            val moved = cursor != null && (resumedAt == null || cursor < resumedAt)
             if (chunk.limit != null || !moved) return Paged(walked, ours = true)
             val before = ongoingVisit.stage
             ongoingVisit.stage = Stage(before.pool, STAGE_PAUSED)

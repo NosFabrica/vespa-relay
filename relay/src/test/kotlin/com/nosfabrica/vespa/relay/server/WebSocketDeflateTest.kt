@@ -311,7 +311,7 @@ class WebSocketDeflateTest {
                 .drop(1)
                 .associate { it.trim().substringBefore('=') to it.substringAfter('=', "").ifEmpty { null } }
         return assertNotNull(
-            PerMessageDeflateClientExtensionHandshaker(6, false, 15, true, terms.serverNoContextTakeover)
+            PerMessageDeflateClientExtensionHandshaker(6, false, 15, true, terms.serverNoContextTakeover, 0)
                 .handshakeExtension(WebSocketExtensionData("permessage-deflate", parameters)),
             "Netty's client accepts ${terms.response}",
         )

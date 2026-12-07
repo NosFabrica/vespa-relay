@@ -223,7 +223,7 @@ internal object SyncCoverageReport {
             val filter = parseFilter(filterJson)
             val shape = filter?.let { shapeOf(it) }
             shapeCache[filterJson] = shape
-            if (shape == null || filter == null) return null
+            if (shape == null) return null
             val group = groups.getOrPut("shape:$shape") { Group(null) }
             // Folded on the miss only: a plain stream repeats one filter per relay.
             group.fold(filter)

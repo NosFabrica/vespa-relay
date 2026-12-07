@@ -90,7 +90,7 @@ class AuthRefusalProbe {
                                 val shape =
                                     when {
                                         attempt == null -> "threw"
-                                        attempt.leader != null -> "window(${attempt.leader!!.ids.size})"
+                                        attempt.leader != null -> "window(${attempt.leader.ids.size})"
                                         attempt.spoke -> "answered, served nothing"
                                         else -> "SILENT"
                                     }

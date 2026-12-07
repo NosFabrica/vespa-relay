@@ -99,10 +99,6 @@ class Nip98AdminGate(
             is Nip98AuthVerifier.Result.Missing -> {
                 Admitted.NoCredentials
             }
-
-            else -> {
-                Admitted.BadCredentials("unrecognised authorization")
-            }
         }
     }
 }
