@@ -30,6 +30,12 @@ dependencies {
 
 kotlin {
     jvmToolchain(25)
+    // Warnings are errors, main and test alike; -PwarningsAsErrors=false switches it off locally.
+    compilerOptions {
+        allWarningsAsErrors.set(
+            providers.gradleProperty("warningsAsErrors").map { it.toBoolean() }.orElse(true),
+        )
+    }
 }
 
 tasks.withType<Test>().configureEach {
