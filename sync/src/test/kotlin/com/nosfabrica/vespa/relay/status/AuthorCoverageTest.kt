@@ -82,7 +82,7 @@ class AuthorCoverageTest {
                 } finally {
                     scope.cancel()
                 }
-            val coverage = AuthorCoverage(bands, pool::primeUnitsFor)
+            val coverage = AuthorCoverage(bands, pool::primeUnitsFor, here = null)
 
             val forAlice = coverage.answer(alice, emptyMap())
             assertTrue(forAlice["followed"]!!.jsonPrimitive.boolean)
@@ -131,7 +131,7 @@ class AuthorCoverageTest {
                 } finally {
                     scope.cancel()
                 }
-            val coverage = AuthorCoverage(bands, pool::primeUnitsFor)
+            val coverage = AuthorCoverage(bands, pool::primeUnitsFor, here = null)
             val onTheirRelay = mapOf("relay" to listOf(url.url))
 
             val posts = coverage.answer(alice, onTheirRelay)
@@ -173,6 +173,29 @@ class AuthorCoverageTest {
         for (member in listOf("relaySaid", "refusedFor", "refusedAgoSec", "kindCap", "unwatched", "fault", "asks", "behindSec", "coveredTo")) {
             assertNull(row[member], "the public row carries $member: $row")
         }
+    }
+
+    @Test
+    fun `this relay named as an author's own reads complete, since what they write here is already here`() {
+        val here = RelayUrlNormalizer.normalize("wss://this.relay.example")
+        val coverage = AuthorCoverage(bands = { null }, units = { _, _, _ -> emptyList() }, here = here)
+
+        val onlyHere = coverage.answer(alice, mapOf("relay" to listOf("wss://this.relay.example/")))
+        assertTrue(onlyHere["followed"]!!.jsonPrimitive.boolean, "an author who writes only here is followed: $onlyHere")
+        val row = rows(onlyHere).single()
+        assertEquals(here.url, row["relay"]!!.jsonPrimitive.content)
+        assertEquals(AuthorCoverage.HERE_STREAM, row["stream"]!!.jsonPrimitive.content)
+        assertEquals(RelayStatusReport.COMPLETE, row["syncStatus"]!!.jsonPrimitive.content)
+        assertTrue(onlyHere["unread"]!!.jsonArray.isEmpty(), "this relay is never unread: $onlyHere")
+
+        val elsewhere = "wss://unread.example/"
+        val both = coverage.answer(bob, mapOf("relay" to listOf(here.url, elsewhere)))
+        assertEquals(listOf(here.url), rows(both).map { it["relay"]!!.jsonPrimitive.content })
+        assertEquals(listOf(elsewhere), both["unread"]!!.jsonArray.map { it.jsonPrimitive.content }, "another relay nothing reads is still named")
+
+        val notNamed = coverage.answer(carol, mapOf("relay" to listOf(elsewhere)))
+        assertFalse(notNamed["followed"]!!.jsonPrimitive.boolean, "this relay speaks only for authors who name it: $notNamed")
+        assertTrue(rows(notNamed).isEmpty())
     }
 
     @Test

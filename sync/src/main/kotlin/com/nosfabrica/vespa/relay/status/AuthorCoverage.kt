@@ -46,13 +46,19 @@ class AuthorCoverage internal constructor(
     private val bands: () -> JsonObject?,
     /** The units reading an author's events of the given kinds: bound to them, or bound to nobody on the given relays. */
     private val units: (String, Set<NormalizedRelayUrl>, Set<Int>) -> List<RelayStatusReport.PrimeUnit>,
+    /**
+     * This relay (`RELAY_URL`). No stream reads it, since the roster drops it, and none needs to: an
+     * author who writes here is already here. Named as one of theirs, it is a row that reads complete.
+     */
+    private val here: NormalizedRelayUrl? = null,
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
     private val cacheSeconds: Long = CACHE_SECONDS,
 ) : PubkeyDocuments {
     internal constructor(
         bands: SyncBands,
         units: (String, Set<NormalizedRelayUrl>, Set<Int>) -> List<RelayStatusReport.PrimeUnit>,
-    ) : this({ bands.snapshot() }, units)
+        here: NormalizedRelayUrl?,
+    ) : this({ bands.snapshot() }, units, here)
 
     private class Cached(
         val atSec: Long,
@@ -108,7 +114,9 @@ class AuthorCoverage internal constructor(
     ): JsonObject {
         val units = units(pubkey, relays.toSet(), kinds)
         val report = if (units.isEmpty()) null else RelayStatusReport.build(bands(), units, now)
-        val rows = (report?.get("rows") as? JsonArray).orEmpty().map { it.jsonObject }
+        val mirrored = (report?.get("rows") as? JsonArray).orEmpty().map { it.jsonObject }
+        // Their own copy of this relay is the store itself, not a pair any walk could finish.
+        val rows = if (here != null && here in relays) mirrored + hereRow(here) else mirrored
         val read = rows.mapTo(HashSet()) { (it["relay"] as? JsonPrimitive)?.content }
         return buildJsonObject {
             put("pubkey", pubkey)
@@ -124,6 +132,14 @@ class AuthorCoverage internal constructor(
             }
         }
     }
+
+    /** The row for this relay itself: nothing to walk, so nothing behind. */
+    private fun hereRow(here: NormalizedRelayUrl): JsonObject =
+        buildJsonObject {
+            put("relay", here.url)
+            put("stream", HERE_STREAM)
+            put("syncStatus", RelayStatusReport.COMPLETE)
+        }
 
     /** One relay-table row, with only what the page draws: never abort text, kind caps or monitor drift. */
     private fun publicRow(row: JsonObject): JsonObject = JsonObject(row.filterKeys { it in PUBLIC_MEMBERS })
@@ -144,6 +160,9 @@ class AuthorCoverage internal constructor(
 
         /** A reader's posts: what the search page asks about. */
         val DEFAULT_KINDS = listOf(1)
+
+        /** The stream a row for this relay itself names: events written here, which no stream reads. */
+        const val HERE_STREAM = "writtenHere"
 
         /** The row members the page reads: which relay, which stream, and how far its walk got. */
         private val PUBLIC_MEMBERS = setOf("relay", "stream", "syncStatus")
