@@ -436,6 +436,9 @@ private fun openStore(boot: Boot): VespaEventStore =
     VespaEventStore.open(
         boot.vespaUrl,
         relay = boot.endpoint.ws,
+        // NIP-62: a vanish naming any name this relay answers at (RELAY_ALIASES, the onion) reached this relay.
+        // An onion Tor mints after boot joins at the next restart.
+        relayAliases = boot.addresses.alternates(),
         // Deployed, or deliberately not, by deploySchema above.
         schema = if (boot.readOnly) SchemaDeploy.AWAIT else SchemaDeploy.NEVER,
         readOnly = boot.readOnly,

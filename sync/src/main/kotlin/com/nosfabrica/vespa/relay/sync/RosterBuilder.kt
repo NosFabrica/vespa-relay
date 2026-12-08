@@ -27,6 +27,7 @@ import com.nosfabrica.vespa.relay.peers.DiscoveredRelay
 import com.nosfabrica.vespa.relay.peers.RelayDiscovery
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.TorTransport
+import com.nosfabrica.vespa.relay.util.OurRelay
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
@@ -72,8 +73,8 @@ internal class RosterBuilder(
     /** Other urls that reach this relay (`RELAY_ALIASES`), dropped like the store's own: never mirrored into itself. */
     aliases: Set<NormalizedRelayUrl> = emptySet(),
 ) : RosterSource {
-    /** This relay under every name it answers at; no stream dials any of them. */
-    private val ourselves: Set<NormalizedRelayUrl> = setOfNotNull(store.relay) + aliases
+    /** This relay under every name it answers at, matched by host; no stream dials any of them. */
+    private val ourselves = OurRelay(setOfNotNull(store.relay) + aliases)
 
     /** What one rebuild reads the verdicts through. */
     interface VerdictReads {
@@ -182,6 +183,8 @@ internal class RosterBuilder(
             named += stream.urls
             stream.discovery?.let { discovery -> cached(stream.name, "source", discovery.sources, discovery).mapTo(named) { it.url } }
         }
+        // This relay's own names too: the fold below needs them present to fold anything onto us.
+        if (streams.any { it.discovery != null }) named += ourselves.urls
         reads.prefetch(named.toList())
         // Two halves, sealed into [UnitAsks] at the end: the identity dedups `want()` while it grows.
         val asksByUrl = HashMap<NormalizedRelayUrl, HashMap<String, MutableList<Ask>>>()
@@ -275,11 +278,20 @@ internal class RosterBuilder(
         val perSource = cached(stream.name, "source", discovery.sources, discovery)
         // Over the whole discovered universe: `dropFolded` diffs against last time, and a missing url un-hides.
         val all = perSource
-        // Never onto a url this stream forbids or this relay itself: the survivor may come from the monitor's set, not ours.
-        val folded = reads.foldedAway(all.map { it.url }.distinct()).filterValues { it !in discovery.exclude && it !in ourselves }
-        bands.dropFolded(stream.name, folded.keys, keep = keepBands)
+        // This relay's own names ride along although the sources' reads already dropped them: the fold
+        // re-keys a url only onto a survivor among its candidates, and without them nothing folds onto us.
+        val named = all.map { it.url }.distinct()
+        val fold = if (named.isEmpty()) emptyMap() else reads.foldedAway(named + ourselves.urls.filterNot { it in named }).filterKeys { it !in ourselves }
+        // A url measured as the same server as this relay IS this relay, under a name the roster does not
+        // know: dropped whole, never kept under its own name, or it would mirror us into ourselves.
+        val isUs = fold.filterValues { it in ourselves }.keys
+        // Never onto a url this stream forbids: the survivor may come from the monitor's set, not ours.
+        val folded = fold.filterValues { it !in discovery.exclude && it !in ourselves }
+        bands.dropFolded(stream.name, folded.keys + isUs, keep = keepBands)
         // Entry by entry, never merged: two sources naming one url are two sets of asks, and stay so.
-        return all.map { relay -> folded[relay.url]?.let { DiscoveredRelay(it, relay.bindings) } ?: relay }
+        return all.mapNotNull { relay ->
+            if (relay.url in isUs) null else folded[relay.url]?.let { DiscoveredRelay(it, relay.bindings) } ?: relay
+        }
     }
 
     /** [sources] read out of the store, each held for its own `refreshSeconds`; [what] keeps a gate's cache apart. */
@@ -308,12 +320,13 @@ internal class RosterBuilder(
         sources: List<RelaySource>,
         discovery: RelayDiscoveryConfig,
     ): List<DiscoveredRelay> =
-        RelayDiscovery.discover(
-            store,
-            discovery.copy(sources = sources, gatedBy = emptyList()),
-            skip = ourselves,
-            allowOnion = tor != null,
-        )
+        RelayDiscovery
+            .discover(
+                store,
+                discovery.copy(sources = sources, gatedBy = emptyList()),
+                skip = ourselves.urls,
+                allowOnion = tor != null,
+            ).filterNot { it.url in ourselves }
 
     companion object {
         /**

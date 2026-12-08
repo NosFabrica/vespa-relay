@@ -147,7 +147,8 @@ fun relayAddressesFromEnv(env: Map<String, String>): RelayAddresses {
                         ?: throw IllegalArgumentException("RELAY_ONION_URL '$it' is not a valid relay url."),
                 )
             }.orEmpty()
-    val declared = relayAliasesFromEnv(env) + onion
+    // The onion first: an `.onion` also listed as an alias must not take over `Onion-Location`.
+    val declared = onion + relayAliasesFromEnv(env)
 
     val hostnameFile =
         env["RELAY_ONION_HOSTNAME_FILE"]

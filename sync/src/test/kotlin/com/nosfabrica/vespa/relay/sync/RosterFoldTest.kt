@@ -50,8 +50,10 @@ class RosterFoldTest {
         config: String,
         /** The monitor's own set, which the roster elects a server's stand-in from. */
         world: ServerIndex = ServerIndex.EMPTY,
+        aliases: Set<NormalizedRelayUrl> = emptySet(),
     ) = RosterBuilder(
         store = store,
+        aliases = aliases,
         streams = RouterConfigLoader.parse(config.trimIndent()).streams,
         bands = SyncBands(null),
         foldedAway = { urls -> FoldReading.readBack(RelayVerdictRecord(store, ours)::load, urls, world)!!.let { it.aliases + it.standIns + it.waiting } },
@@ -123,6 +125,33 @@ class RosterFoldTest {
             // The unbound ask from the verdict source survives beside the author-bound one.
             val filters = asks.getValue(shared).values.flatMap { unit -> unit.asks.map { it.filter.authors } }
             assertEquals(setOf(null, listOf(writer.pubKey)), filters.toSet())
+        }
+
+    /** A domain the monitor folded onto one now pointed here: re-keyed onto us, it would mirror our store into itself. */
+    @Test
+    fun `a url that folds onto this relay is dropped, not re-keyed onto us`() =
+        runBlocking {
+            val store = newStore()
+            val us = url("wss://search.example/")
+            val sameServer = url("wss://scores.example/")
+            val other = url("wss://other.example/")
+            prime(store, sameServer, us, other)
+            RelayVerdictRecord(store, ours).publish(sameServer, us, 500, 500)
+
+            assertEquals(setOf(other), roster(store, graded, aliases = setOf(us)).rebuild().asks.keys)
+            assertEquals(setOf(us, other), roster(store, graded).rebuild().asks.keys, "and only because the canonical is us")
+        }
+
+    /** `RELAY_ALIASES` names a domain; the roster can spell it with another scheme, port or path. */
+    @Test
+    fun `this relay is dropped from the roster whatever the url spelling`() =
+        runBlocking {
+            val store = newStore()
+            val spellings = listOf(url("ws://search.example/"), url("wss://search.example:7777/"), url("wss://search.example/nip85"))
+            val other = url("wss://other.example/")
+            prime(store, other, *spellings.toTypedArray())
+
+            assertEquals(setOf(other), roster(store, graded, aliases = setOf(url("wss://search.example"))).rebuild().asks.keys)
         }
 
     @Test

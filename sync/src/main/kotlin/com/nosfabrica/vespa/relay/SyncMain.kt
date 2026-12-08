@@ -53,6 +53,7 @@ import com.nosfabrica.vespa.relay.sync.SyncBands
 import com.nosfabrica.vespa.relay.sync.SyncEngine
 import com.nosfabrica.vespa.relay.util.BootClock
 import com.nosfabrica.vespa.relay.util.BootTask
+import com.nosfabrica.vespa.relay.util.OurRelay
 import com.nosfabrica.vespa.relay.util.StatusRollup
 import com.nosfabrica.vespa.relay.util.cacheDnsBriefly
 import com.nosfabrica.vespa.relay.util.exitOnBootFailure
@@ -267,7 +268,7 @@ fun main() {
             writer = writer,
             relayAliases = relayAliases,
         )
-    coverage.set(AuthorCoverage(bands, engine::primeUnitsFor, here = setOf(relayUrl) + relayAliases))
+    coverage.set(AuthorCoverage(bands, engine::primeUnitsFor, here = OurRelay(setOf(relayUrl) + relayAliases)))
     // Not started yet: the pages get their first documents, and are bound, first, so a boot that
     // stalls in `start()` is exactly the state they exist to show.
     if (statusPort <= 0) {

@@ -84,6 +84,21 @@ class RelayAddressesTest {
         assertNull(relayAddressesFromEnv(mapOf("RELAY_ALIASES" to "wss://scores.example")).onionLocation())
     }
 
+    /** An `.onion` listed in `RELAY_ALIASES` too: the one `RELAY_ONION_URL` names keeps `Onion-Location`. */
+    @Test
+    fun `an onion alias does not take over Onion-Location from RELAY_ONION_URL`() {
+        val other = "${"z".repeat(56)}.onion"
+        val addresses =
+            relayAddressesFromEnv(
+                mapOf(
+                    "RELAY_ALIASES" to "ws://$other",
+                    "RELAY_ONION_URL" to hostname,
+                ),
+            )
+        assertEquals("http://$hostname/", addresses.onionLocation())
+        assertTrue("ws://$other/" in addresses.alternates().map { it.url }, "the alias still authenticates")
+    }
+
     /** Fatal like a malformed onion url: an alias typed wrong is a domain the sync would mirror into ourselves. */
     @Test
     fun `a malformed alias stops the boot`() {

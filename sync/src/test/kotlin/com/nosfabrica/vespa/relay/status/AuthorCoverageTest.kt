@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.status
 
 import com.nosfabrica.vespa.relay.sync.PoolFixture
 import com.nosfabrica.vespa.relay.sync.SyncBands
+import com.nosfabrica.vespa.relay.util.OurRelay
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import kotlinx.coroutines.CoroutineScope
@@ -82,7 +83,7 @@ class AuthorCoverageTest {
                 } finally {
                     scope.cancel()
                 }
-            val coverage = AuthorCoverage(bands, pool::primeUnitsFor, here = emptySet())
+            val coverage = AuthorCoverage(bands, pool::primeUnitsFor, here = OurRelay.NONE)
 
             val forAlice = coverage.answer(alice, emptyMap())
             assertTrue(forAlice["followed"]!!.jsonPrimitive.boolean)
@@ -131,7 +132,7 @@ class AuthorCoverageTest {
                 } finally {
                     scope.cancel()
                 }
-            val coverage = AuthorCoverage(bands, pool::primeUnitsFor, here = emptySet())
+            val coverage = AuthorCoverage(bands, pool::primeUnitsFor, here = OurRelay.NONE)
             val onTheirRelay = mapOf("relay" to listOf(url.url))
 
             val posts = coverage.answer(alice, onTheirRelay)
@@ -179,7 +180,7 @@ class AuthorCoverageTest {
     fun `this relay named as an author's own reads complete, since what they write here is already here`() {
         val here = RelayUrlNormalizer.normalize("wss://this.relay.example")
         val alias = RelayUrlNormalizer.normalize("wss://alias.relay.example")
-        val coverage = AuthorCoverage(bands = { null }, units = { _, _, _ -> emptyList() }, here = setOf(here, alias))
+        val coverage = AuthorCoverage(bands = { null }, units = { _, _, _ -> emptyList() }, here = OurRelay(setOf(here, alias)))
 
         val onlyHere = coverage.answer(alice, mapOf("relay" to listOf("wss://this.relay.example/")))
         assertTrue(onlyHere["followed"]!!.jsonPrimitive.boolean, "an author who writes only here is followed: $onlyHere")
@@ -201,6 +202,29 @@ class AuthorCoverageTest {
         val notNamed = coverage.answer(carol, mapOf("relay" to listOf(elsewhere)))
         assertFalse(notNamed["followed"]!!.jsonPrimitive.boolean, "this relay speaks only for authors who name it: $notNamed")
         assertTrue(rows(notNamed).isEmpty())
+    }
+
+    /** A stream still bound to this relay's url (a static `urls`, a roster from before the alias) is not a second row. */
+    @Test
+    fun `a walk's own row for this relay gives way to the one that reads complete`() {
+        val here = RelayUrlNormalizer.normalize("wss://this.relay.example")
+        val unit =
+            RelayStatusReport.PrimeUnit(
+                relay = here.url,
+                stream = "content",
+                coverageKeys = listOf("content"),
+                askKeys = setOf("""{"authors":["$alice"],"kinds":[1]}"""),
+                visiting = false,
+                live = false,
+                kindCap = 3,
+                watched = false,
+            )
+        val coverage = AuthorCoverage(bands = { null }, units = { _, _, _ -> listOf(unit) }, here = OurRelay(setOf(here)))
+
+        val doc = coverage.answer(alice, mapOf("relay" to listOf(here.url)))
+        val row = rows(doc).single()
+        assertEquals(AuthorCoverage.HERE_STREAM, row["stream"]!!.jsonPrimitive.content, "one row for this relay, and it is the store's: $doc")
+        assertEquals(RelayStatusReport.COMPLETE, row["syncStatus"]!!.jsonPrimitive.content)
     }
 
     @Test

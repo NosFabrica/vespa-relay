@@ -27,6 +27,7 @@ import com.nosfabrica.vespa.relay.peers.RelayDiscovery
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.TorTransport
 import com.nosfabrica.vespa.relay.progress.Processors
+import com.nosfabrica.vespa.relay.util.OurRelay
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
@@ -64,8 +65,8 @@ internal class CandidateSet(
     /** Other urls that reach this relay (`RELAY_ALIASES`), never measured, like the store's own. */
     aliases: Set<NormalizedRelayUrl> = emptySet(),
 ) : AliasMonitor.CandidateSource {
-    /** This relay under every name it answers at: no verdict is ever ours to sign about it. */
-    private val ourselves: Set<NormalizedRelayUrl> = setOfNotNull(store.relay) + aliases
+    /** This relay under every name it answers at, matched by host: no verdict is ever ours to sign about it. */
+    private val ourselves = OurRelay(setOfNotNull(store.relay) + aliases)
 
     /** What the last derivation started from and dropped; null until one has run. */
     @Volatile
