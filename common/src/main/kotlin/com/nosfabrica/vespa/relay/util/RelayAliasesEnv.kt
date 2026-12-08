@@ -43,3 +43,32 @@ fun relayAliasesFromEnv(env: Map<String, String>): Set<NormalizedRelayUrl> {
                 ?: throw IllegalArgumentException("$RELAY_ALIASES_ENV entry '$it' is not a valid relay url.")
         }
 }
+
+/**
+ * This relay under every name it answers at: `RELAY_URL` and its `RELAY_ALIASES`. Matched by HOST,
+ * not by url: every scheme, port and path at a hostname pointed at this server reaches this server,
+ * and a spelling the roster has not seen (`ws://` for `wss://`, `:443`, `/relay`) is still us. No
+ * stream mirrors a url in here, and the monitor measures none.
+ */
+class OurRelay(
+    /** The names as configured; what an exact-url filter can skip before the host check. */
+    val urls: Set<NormalizedRelayUrl>,
+) {
+    private val hosts: Set<String> = urls.mapTo(HashSet()) { hostOf(it.url) }
+
+    operator fun contains(url: NormalizedRelayUrl): Boolean = hosts.isNotEmpty() && hostOf(url.url) in hosts
+
+    override fun toString(): String = urls.joinToString { it.url }
+
+    companion object {
+        val NONE = OurRelay(emptySet())
+
+        /** The host of a normalized relay url: after the scheme, before any port or path, lowercased. */
+        internal fun hostOf(url: String): String {
+            val rest = url.substringAfter("://")
+            // An IPv6 literal keeps its colons inside the brackets.
+            val host = if (rest.startsWith("[")) rest.substringBefore("]") + "]" else rest.substringBefore('/').substringBefore(':')
+            return host.lowercase()
+        }
+    }
+}

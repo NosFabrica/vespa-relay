@@ -25,6 +25,7 @@ import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.progress.StoreCalls
+import com.nosfabrica.vespa.relay.util.OurRelay
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
@@ -44,6 +45,8 @@ object FitnessRetirement {
         val staleEpochs: Int,
         /** Grades still written on `s`, the software tag. */
         val legacyGrades: Int,
+        /** Grades about this relay itself, under a name it answers at now (`RELAY_ALIASES`). */
+        val aboutOurselves: Int = 0,
     )
 
     /**
@@ -58,9 +61,15 @@ object FitnessRetirement {
         progress: Processors.Handle? = null,
         /** The wall clock on each page of the walk; the passes wait on this one. */
         pageDeadlineMs: Long = RelayVerdictRecord.READ_DEADLINE_MS,
+        /**
+         * This relay under every name it answers at. A grade about one was taken before the name
+         * pointed here, and left signed it keeps telling every reader of ours to mirror us.
+         */
+        ourselves: OurRelay = OurRelay.NONE,
     ): Retired {
         val stale = LinkedHashSet<NormalizedRelayUrl>()
         val legacy = LinkedHashSet<NormalizedRelayUrl>()
+        val self = LinkedHashSet<NormalizedRelayUrl>()
         val grades = Verdict.entries.mapTo(HashSet()) { it.value }
         val legacyWords = LEGACY_GRADES.toHashSet()
         // Every record the scan reads, so the edits read theirs off it and no edit's deadline covers a walk.
@@ -79,9 +88,16 @@ object FitnessRetirement {
             // Our grades on `l` under older rules, and the old grades on `s`.
             if (carries(held, RelayVerdictRecord.LABEL_TAG, grades) && isStaleGrade(held)) stale += url
             if (carries(held, RelayVerdictRecord.LEGACY_STATUS_TAG, legacyWords)) legacy += url
+            if (url in ourselves && ourGrade(held) != null) self += url
         }
-        val retired = retire(record, (stale + legacy).toList(), walked, progress)
-        val result = Retired(stale.count { it in retired }, legacy.count { it in retired })
+        val retired = retire(record, (stale + legacy + self).toList(), walked, progress)
+        val result = Retired(stale.count { it in retired }, legacy.count { it in retired }, self.count { it in retired })
+        if (self.isNotEmpty()) {
+            System.err.println(
+                "monitor: fitness — retired ${result.aboutOurselves} of ${self.size} grade(s) about this relay itself " +
+                    "(${self.joinToString { it.url }}); it is never measured, so they would otherwise stand until they expire",
+            )
+        }
         if (stale.isNotEmpty()) {
             System.err.println(
                 "monitor: fitness — retired ${result.staleEpochs} of ${stale.size} verdict(s) taken under older rules; " +

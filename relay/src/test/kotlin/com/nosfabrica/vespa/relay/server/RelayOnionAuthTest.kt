@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.server
 
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
+import com.nosfabrica.vespa.relay.server.config.relayAddressesFromEnv
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.relay.server.backend.RequestContext
@@ -83,6 +84,23 @@ class RelayOnionAuthTest {
         try {
             val ok = okFor(server) { signer.sign(RelayAuthEvent.build(onion, it)) }
             assertTrue(ok.contains(",true"), "the address Tor clients dial must authenticate: $ok")
+        } finally {
+            server.close()
+        }
+    }
+
+    /**
+     * `RELAY_ALIASES` reaches AUTH the way `RelayMain` wires it: [relayAddressesFromEnv]'s
+     * alternates are the server's `alsoServedAt`. A client that dialled the alias signs the alias.
+     */
+    @Test
+    fun `an auth signed for a RELAY_ALIASES domain authenticates`() {
+        val alias = RelayUrlNormalizer.normalize("wss://scores.example.com")
+        val addresses = relayAddressesFromEnv(mapOf("RELAY_ALIASES" to alias.url))
+        val server = relayServing(addresses::alternates)
+        try {
+            val ok = okFor(server) { signer.sign(RelayAuthEvent.build(alias, it)) }
+            assertTrue(ok.contains(",true"), "a domain pointed at this relay must authenticate: $ok")
         } finally {
             server.close()
         }

@@ -62,6 +62,7 @@ import com.nosfabrica.vespa.relay.sync.heal.HealQueue
 import com.nosfabrica.vespa.relay.sync.heal.Healer
 import com.nosfabrica.vespa.relay.sync.heal.WriteCapability
 import com.nosfabrica.vespa.relay.sync.refused.RouterRefusalSink
+import com.nosfabrica.vespa.relay.util.OurRelay
 import com.nosfabrica.vespa.relay.util.repeatEvery
 import com.nosfabrica.vespa.relay.util.shutdownStep
 import com.nosfabrica.vespa.relay.util.watchForFatals
@@ -85,7 +86,7 @@ import kotlin.coroutines.CoroutineContext
  */
 class SyncEngine(
     private val store: IEventStore,
-    private val config: RouterConfig,
+    configured: RouterConfig,
     parentContext: CoroutineContext = SupervisorJob(),
     /** Runs every mirrored event through quartz's search-indexing parse; off by default. */
     audit: ParseAudit? = null,
@@ -120,6 +121,9 @@ class SyncEngine(
     /** Other urls that reach this relay (`RELAY_ALIASES`): the roster drops them as it drops the store's own. */
     private val relayAliases: Set<NormalizedRelayUrl> = emptySet(),
 ) : AutoCloseable {
+    /** [configured] with this relay, under every name it answers at, taken out of each stream's `urls`. */
+    private val config: RouterConfig = withoutOurselves(configured, OurRelay(setOfNotNull(store.relay) + relayAliases))
+
     /** The scope every subsystem runs on. [storeCalls] rides it as a context element. */
     private val scope = CoroutineScope(Dispatchers.IO + parentContext + storeCalls)
 
@@ -531,6 +535,30 @@ class SyncEngine(
         const val INGEST_PROCESSOR = "ingest"
         const val HEAL_PROCESSOR = "heal"
         const val PUSH_PROCESSOR = "upstreamPush"
+
+        /**
+         * [config] without this relay in any stream's static `urls`. Discovered relays are dropped by
+         * the roster; a declared one is the operator's, but mirroring this relay into itself (or pushing
+         * our events up to ourselves) is never what they meant, so it is dropped and said once here.
+         */
+        internal fun withoutOurselves(
+            config: RouterConfig,
+            ourselves: OurRelay,
+        ): RouterConfig {
+            if (config.streams.none { s -> s.urls.any { it in ourselves } }) return config
+            val streams =
+                config.streams.map { stream ->
+                    val (self, kept) = stream.urls.partition { it in ourselves }
+                    if (self.isEmpty()) return@map stream
+                    System.err.println(
+                        "router: ${stream.name} — ${self.joinToString { it.url }} is this relay (RELAY_URL / RELAY_ALIASES); " +
+                            "dropped from its `urls`, since a stream never mirrors this relay into itself" +
+                            (if (kept.isEmpty() && stream.discovery == null) "; the stream has no relay left" else ""),
+                    )
+                    stream.copy(urls = kept)
+                }
+            return config.copy(streams = streams)
+        }
 
         /** Said once at boot per relay `peers` forces, so an override is never a silent difference from a sibling relay. */
         private fun announceWaiverOverrides(config: RouterConfig) {

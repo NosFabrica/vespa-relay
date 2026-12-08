@@ -31,6 +31,7 @@ import com.nosfabrica.vespa.relay.peers.Fact
 import com.nosfabrica.vespa.relay.peers.RelayDiscovery
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.util.OurRelay
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -225,6 +226,22 @@ class SyncableRelaysTest {
                 ),
             )
             assertEquals(0, FitnessRetirement.retireStale(store, record, signer.pubKey).staleEpochs)
+        }
+
+    /** A domain graded prime before it was pointed here: the grade keeps every reader of ours mirroring us. */
+    @Test
+    fun `a grade about a name this relay now answers at is retired at boot`() =
+        runBlocking {
+            val store = newStore()
+            val record = RelayVerdictRecord(store, signer)
+            val alias = RelayUrlNormalizer.normalize("wss://scores.alias.example")
+            record.publishFitness(alias, "prime", "answered at a settled anchor", pageable = null, nip77 = null)
+            record.publishFitness(good, "prime", "answered at a settled anchor", pageable = null, nip77 = null)
+
+            val ourselves = OurRelay(setOf(RelayUrlNormalizer.normalize("wss://scores.alias.example/nip85")))
+            assertEquals(1, FitnessRetirement.retireStale(store, record, signer.pubKey, ourselves = ourselves).aboutOurselves)
+            assertEquals(listOf(good), admitted(store, authors = listOf(signer.pubKey)), "matched by host, the alias reads as unmeasured")
+            assertEquals(0, FitnessRetirement.retireStale(store, record, signer.pubKey, ourselves = ourselves).aboutOurselves, "once")
         }
 
     @Test

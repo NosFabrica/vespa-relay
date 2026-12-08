@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.util
 
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -42,5 +43,24 @@ class RelayAliasesEnvTest {
     fun `an entry that is not a relay url refuses the boot`() {
         val e = assertFailsWith<IllegalArgumentException> { relayAliasesFromEnv(mapOf(RELAY_ALIASES_ENV to "wss://fine.example, ftp://nope.example")) }
         assertEquals(true, e.message!!.contains("ftp://nope.example"), e.message)
+    }
+
+    /** A domain pointed here is us on any path and port: the roster spells urls in many ways. */
+    @Test
+    fun `our relay is matched by host, whatever the scheme, port or path`() {
+        val us = OurRelay(relayAliasesFromEnv(mapOf(RELAY_ALIASES_ENV to "wss://search.example, wss://scores.example")))
+        for (spelling in listOf("wss://search.example/", "ws://search.example/", "wss://SCORES.example:443/", "wss://scores.example/nip85", "wss://scores.example:7777/")) {
+            assertEquals(true, RelayUrlNormalizer.normalize(spelling) in us, spelling)
+        }
+        for (other in listOf("wss://other.example/", "wss://search.example.evil/", "wss://sub.search.example/")) {
+            assertEquals(false, RelayUrlNormalizer.normalize(other) in us, other)
+        }
+        assertEquals(false, RelayUrlNormalizer.normalize("wss://search.example/") in OurRelay.NONE)
+    }
+
+    @Test
+    fun `a bracketed ipv6 host is one host, not cut at its first colon`() {
+        assertEquals("[::1]", OurRelay.hostOf("ws://[::1]:7777/"))
+        assertEquals("relay.example", OurRelay.hostOf("wss://Relay.Example:443/x"))
     }
 }

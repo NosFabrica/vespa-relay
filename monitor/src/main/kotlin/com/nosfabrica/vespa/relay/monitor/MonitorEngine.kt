@@ -32,6 +32,7 @@ import com.nosfabrica.vespa.relay.peers.probeIdleMs
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.progress.StoreCalls
 import com.nosfabrica.vespa.relay.util.BootClock
+import com.nosfabrica.vespa.relay.util.OurRelay
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
@@ -252,7 +253,7 @@ class MonitorEngine(
         // never on a row that is `off`, which this runs beside.
         val row = fitnessRow.takeIf { hasSources }
         row?.phase(Processors.RETIRING)
-        guarded("stale-epoch verdicts and legacy `s` grades") { FitnessRetirement.retireStale(store, record, signer.pubKey, row) }
+        guarded("stale-epoch verdicts, legacy `s` grades and grades about ourselves") { FitnessRetirement.retireStale(store, record, signer.pubKey, row, ourselves = OurRelay(setOfNotNull(store.relay) + relayAliases)) }
         row?.clearMeasuring()
         row?.phase(Processors.STARTING)
     }
