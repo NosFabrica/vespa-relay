@@ -262,7 +262,7 @@ fun main() {
             newestVersions = store.newestVersionsProbe(),
             writer = writer,
         )
-    coverage.set(AuthorCoverage(bands, engine::primeUnitsFor))
+    coverage.set(AuthorCoverage(bands, engine::primeUnitsFor, here = relayUrl))
     // Not started yet: the pages get their first documents, and are bound, first, so a boot that
     // stalls in `start()` is exactly the state they exist to show.
     if (statusPort <= 0) {
