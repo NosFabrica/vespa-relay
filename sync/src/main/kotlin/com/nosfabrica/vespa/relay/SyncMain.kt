@@ -57,6 +57,7 @@ import com.nosfabrica.vespa.relay.util.StatusRollup
 import com.nosfabrica.vespa.relay.util.cacheDnsBriefly
 import com.nosfabrica.vespa.relay.util.exitOnBootFailure
 import com.nosfabrica.vespa.relay.util.loadTimeZoneRules
+import com.nosfabrica.vespa.relay.util.relayAliasesFromEnv
 import com.nosfabrica.vespa.relay.util.removedSettingsNote
 import com.nosfabrica.vespa.relay.util.shutdownStep
 import com.nosfabrica.vespa.relay.util.strictChoice
@@ -105,6 +106,9 @@ fun main() {
     val relayUrl =
         RelayUrlNormalizer.normalizeOrNull(relayUrlRaw)
             ?: error("RELAY_URL '$relayUrlRaw' is not a valid relay url.")
+    // Other domains pointed at the relay: never dialled, since mirroring them is mirroring ourselves.
+    val relayAliases = relayAliasesFromEnv(env)
+    relayAliases.takeIf { it.isNotEmpty() }?.let { System.err.println("sync: also this relay, never mirrored: ${it.joinToString { a -> a.url }}") }
 
     // Strict, and every bad VESPA_* setting named in one refusal; the store would read them leniently.
     val storeTuning = EngineTuning.fromEnv(env)
@@ -261,8 +265,9 @@ fun main() {
             knownIds = store.knownIdsProbe(),
             newestVersions = store.newestVersionsProbe(),
             writer = writer,
+            relayAliases = relayAliases,
         )
-    coverage.set(AuthorCoverage(bands, engine::primeUnitsFor, here = relayUrl))
+    coverage.set(AuthorCoverage(bands, engine::primeUnitsFor, here = setOf(relayUrl) + relayAliases))
     // Not started yet: the pages get their first documents, and are bound, first, so a boot that
     // stalls in `start()` is exactly the state they exist to show.
     if (statusPort <= 0) {

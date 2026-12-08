@@ -82,7 +82,7 @@ class AuthorCoverageTest {
                 } finally {
                     scope.cancel()
                 }
-            val coverage = AuthorCoverage(bands, pool::primeUnitsFor, here = null)
+            val coverage = AuthorCoverage(bands, pool::primeUnitsFor, here = emptySet())
 
             val forAlice = coverage.answer(alice, emptyMap())
             assertTrue(forAlice["followed"]!!.jsonPrimitive.boolean)
@@ -131,7 +131,7 @@ class AuthorCoverageTest {
                 } finally {
                     scope.cancel()
                 }
-            val coverage = AuthorCoverage(bands, pool::primeUnitsFor, here = null)
+            val coverage = AuthorCoverage(bands, pool::primeUnitsFor, here = emptySet())
             val onTheirRelay = mapOf("relay" to listOf(url.url))
 
             val posts = coverage.answer(alice, onTheirRelay)
@@ -178,7 +178,8 @@ class AuthorCoverageTest {
     @Test
     fun `this relay named as an author's own reads complete, since what they write here is already here`() {
         val here = RelayUrlNormalizer.normalize("wss://this.relay.example")
-        val coverage = AuthorCoverage(bands = { null }, units = { _, _, _ -> emptyList() }, here = here)
+        val alias = RelayUrlNormalizer.normalize("wss://alias.relay.example")
+        val coverage = AuthorCoverage(bands = { null }, units = { _, _, _ -> emptyList() }, here = setOf(here, alias))
 
         val onlyHere = coverage.answer(alice, mapOf("relay" to listOf("wss://this.relay.example/")))
         assertTrue(onlyHere["followed"]!!.jsonPrimitive.boolean, "an author who writes only here is followed: $onlyHere")
@@ -192,6 +193,10 @@ class AuthorCoverageTest {
         val both = coverage.answer(bob, mapOf("relay" to listOf(here.url, elsewhere)))
         assertEquals(listOf(here.url), rows(both).map { it["relay"]!!.jsonPrimitive.content })
         assertEquals(listOf(elsewhere), both["unread"]!!.jsonArray.map { it.jsonPrimitive.content }, "another relay nothing reads is still named")
+
+        val viaAlias = coverage.answer(carol, mapOf("relay" to listOf(alias.url)))
+        assertEquals(listOf(alias.url), rows(viaAlias).map { it["relay"]!!.jsonPrimitive.content }, "a domain pointed here is here too: $viaAlias")
+        assertTrue(viaAlias["unread"]!!.jsonArray.isEmpty())
 
         val notNamed = coverage.answer(carol, mapOf("relay" to listOf(elsewhere)))
         assertFalse(notNamed["followed"]!!.jsonPrimitive.boolean, "this relay speaks only for authors who name it: $notNamed")

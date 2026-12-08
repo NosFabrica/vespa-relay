@@ -69,7 +69,12 @@ internal class RosterBuilder(
      * one load. Null reads through [foldedAway] and [verdicts] call by call.
      */
     private val reads: (() -> VerdictReads)? = null,
+    /** Other urls that reach this relay (`RELAY_ALIASES`), dropped like the store's own: never mirrored into itself. */
+    aliases: Set<NormalizedRelayUrl> = emptySet(),
 ) : RosterSource {
+    /** This relay under every name it answers at; no stream dials any of them. */
+    private val ourselves: Set<NormalizedRelayUrl> = setOfNotNull(store.relay) + aliases
+
     /** What one rebuild reads the verdicts through. */
     interface VerdictReads {
         /** Read [urls] in one go, ahead of the calls below; never throws, a failure is met again by them. */
@@ -271,7 +276,7 @@ internal class RosterBuilder(
         // Over the whole discovered universe: `dropFolded` diffs against last time, and a missing url un-hides.
         val all = perSource
         // Never onto a url this stream forbids or this relay itself: the survivor may come from the monitor's set, not ours.
-        val folded = reads.foldedAway(all.map { it.url }.distinct()).filterValues { it !in discovery.exclude && it != store.relay }
+        val folded = reads.foldedAway(all.map { it.url }.distinct()).filterValues { it !in discovery.exclude && it !in ourselves }
         bands.dropFolded(stream.name, folded.keys, keep = keepBands)
         // Entry by entry, never merged: two sources naming one url are two sets of asks, and stay so.
         return all.map { relay -> folded[relay.url]?.let { DiscoveredRelay(it, relay.bindings) } ?: relay }
@@ -306,7 +311,7 @@ internal class RosterBuilder(
         RelayDiscovery.discover(
             store,
             discovery.copy(sources = sources, gatedBy = emptyList()),
-            skip = setOfNotNull(store.relay),
+            skip = ourselves,
             allowOnion = tor != null,
         )
 

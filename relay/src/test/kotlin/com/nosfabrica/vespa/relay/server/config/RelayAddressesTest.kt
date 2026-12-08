@@ -67,6 +67,32 @@ class RelayAddressesTest {
     }
 
     @Test
+    fun `aliases are second addresses too, beside the onion, and never advertised as one`() {
+        val addresses =
+            relayAddressesFromEnv(
+                mapOf(
+                    "RELAY_ALIASES" to "wss://scores.example, wss://other.example/ ",
+                    "RELAY_ONION_URL" to hostname,
+                ),
+            )
+        assertEquals(
+            setOf("wss://scores.example/", "wss://other.example/", "ws://$hostname/"),
+            addresses.alternates().map { it.url }.toSet(),
+            "NIP-42 is accepted for every name this relay answers at",
+        )
+        assertEquals("http://$hostname/", addresses.onionLocation(), "an alias is clearnet: Onion-Location still names the onion")
+        assertNull(relayAddressesFromEnv(mapOf("RELAY_ALIASES" to "wss://scores.example")).onionLocation())
+    }
+
+    /** Fatal like a malformed onion url: an alias typed wrong is a domain the sync would mirror into ourselves. */
+    @Test
+    fun `a malformed alias stops the boot`() {
+        assertFailsWith<IllegalArgumentException> {
+            relayAddressesFromEnv(mapOf("RELAY_ALIASES" to "wss://fine.example, ftp://nope.example"))
+        }
+    }
+
+    @Test
     fun `an address published after the first look is picked up on the next`() {
         val dir = createTempDirectory("onion")
         val file = dir.resolve("hostname")

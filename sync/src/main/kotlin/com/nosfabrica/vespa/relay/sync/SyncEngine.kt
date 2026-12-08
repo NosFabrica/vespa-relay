@@ -117,6 +117,8 @@ class SyncEngine(
      * stays the read side in either mode. Closed with the engine.
      */
     private val writer: StoreWriter = StoreWriter.local(store),
+    /** Other urls that reach this relay (`RELAY_ALIASES`): the roster drops them as it drops the store's own. */
+    private val relayAliases: Set<NormalizedRelayUrl> = emptySet(),
 ) : AutoCloseable {
     /** The scope every subsystem runs on. [storeCalls] rides it as a context element. */
     private val scope = CoroutineScope(Dispatchers.IO + parentContext + storeCalls)
@@ -246,6 +248,7 @@ class SyncEngine(
                     },
                     // Drift is counted against the signers followed; following nobody owes no verdict.
                     watching = verdictSigners.isNotEmpty(),
+                    aliases = relayAliases,
                 ),
             streams = visitStreams,
             progress = processors.of(VISITS_PROCESSOR),

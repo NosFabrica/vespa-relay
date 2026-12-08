@@ -46,6 +46,7 @@ import com.nosfabrica.vespa.relay.util.applyQuartzLogLevel
 import com.nosfabrica.vespa.relay.util.cacheDnsBriefly
 import com.nosfabrica.vespa.relay.util.exitOnBootFailure
 import com.nosfabrica.vespa.relay.util.loadTimeZoneRules
+import com.nosfabrica.vespa.relay.util.relayAliasesFromEnv
 import com.nosfabrica.vespa.relay.util.removedSettingsNote
 import com.nosfabrica.vespa.relay.util.repeatEvery
 import com.nosfabrica.vespa.relay.util.shutdownStep
@@ -133,6 +134,7 @@ fun main() {
             sockets = RelaySockets(peers.client, pinnedUrls = emptySet(), logPrefix = LOG),
             scope = scope,
             writer = writer,
+            relayAliases = boot.relayAliases,
         )
 
     if (boot.statusPort <= 0) {
@@ -170,6 +172,8 @@ private fun exitIfUnconfigured(env: Map<String, String>) {
 private class MonitorSettings(
     val vespaUrl: String,
     val relayUrl: NormalizedRelayUrl,
+    /** `RELAY_ALIASES`: other urls that reach the relay, never measured. */
+    val relayAliases: Set<NormalizedRelayUrl>,
     val storeTuning: EngineTuning,
     val config: MonitorConfig,
     val sources: RelayDiscoveryConfig?,
@@ -189,6 +193,9 @@ private fun readSettings(env: Map<String, String>): MonitorSettings {
     val vespaUrl = env["VESPA_URL"] ?: "http://localhost:8080"
     val relayUrlRaw = env["RELAY_URL"] ?: error("RELAY_URL is required — the served relay's own ws url, which its NIP-42 check reads.")
     val relayUrl = RelayUrlNormalizer.normalizeOrNull(relayUrlRaw) ?: error("RELAY_URL '$relayUrlRaw' is not a valid relay url.")
+    // Other domains pointed at the relay: a verdict about one would be a claim about ourselves.
+    val relayAliases = relayAliasesFromEnv(env)
+    relayAliases.takeIf { it.isNotEmpty() }?.let { System.err.println("monitor: also this relay, never measured: ${it.joinToString { a -> a.url }}") }
 
     applyQuartzLogLevel(env)
     val storeTuning = EngineTuning.fromEnv(env)
@@ -209,6 +216,7 @@ private fun readSettings(env: Map<String, String>): MonitorSettings {
     return MonitorSettings(
         vespaUrl = vespaUrl,
         relayUrl = relayUrl,
+        relayAliases = relayAliases,
         storeTuning = storeTuning,
         config = config,
         sources = config.asDiscovery(),

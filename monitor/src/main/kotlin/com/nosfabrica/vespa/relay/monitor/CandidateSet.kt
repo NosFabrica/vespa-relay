@@ -61,7 +61,12 @@ internal class CandidateSet(
     private val ownRecordsSince: suspend (Long) -> List<Event> = { since ->
         if (self == null) emptyList() else RelayVerdictRecord.ownRecordsIn(store, self, since)
     },
+    /** Other urls that reach this relay (`RELAY_ALIASES`), never measured, like the store's own. */
+    aliases: Set<NormalizedRelayUrl> = emptySet(),
 ) : AliasMonitor.CandidateSource {
+    /** This relay under every name it answers at: no verdict is ever ours to sign about it. */
+    private val ourselves: Set<NormalizedRelayUrl> = setOfNotNull(store.relay) + aliases
+
     /** What the last derivation started from and dropped; null until one has run. */
     @Volatile
     var lastDerivation: Derivation? = null
@@ -137,7 +142,8 @@ internal class CandidateSet(
         // The two sets cannot overlap: one `exclude` covers the whole monitor now, so whether a
         // url is kept is a function of the url, however many sources found it.
         val ours = recorded.getOrThrow()
-        val recordedOnly = ours.filterNot { it in all || it in excluded }
+        // A record about this relay predates its name joining [ourselves]; measuring it again would renew it forever.
+        val recordedOnly = ours.filterNot { it in all || it in excluded || it in ourselves }
         val known = all + recordedOnly
         val live = known.filterNot { it in held }
         lastDerivation =
@@ -223,7 +229,7 @@ internal class CandidateSet(
                 null
             }
         repeat(discovery.sources.size - ticked) { onSource() }
-        found?.forEach { onUrl(it.url, it.url !in discovery.exclude && it.url != store.relay) }
+        found?.forEach { onUrl(it.url, it.url !in discovery.exclude && it.url !in ourselves) }
         return found != null
     }
 

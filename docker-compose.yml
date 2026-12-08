@@ -206,6 +206,9 @@ services:
       RELAY_READ_ONLY: ${RELAY_READ_ONLY:-}
       # This relay's own public ws url (NIP-42 identity / NIP-62 vanish scope).
       RELAY_URL: ${RELAY_URL:-ws://localhost:7777}
+      # Other domains pointed at this same relay (see .env.example): the relay
+      # accepts NIP-42 for them, the sync and the monitor never dial them.
+      RELAY_ALIASES: ${RELAY_ALIASES:-}
       # Where the pages are served, when not RELAY_URL with the scheme swapped.
       RELAY_HTTP_URL: ${RELAY_HTTP_URL:-}
       # The SECOND address the same relay answers at, when the `onion` profile
@@ -447,6 +450,9 @@ services:
       # judged against: a vanish request naming this url (or ALL_RELAYS) sweeps
       # its author's history here, one naming some other relay is stored inert.
       RELAY_URL: ${RELAY_URL:-ws://localhost:7777}
+      # Other domains pointed at this same relay (see .env.example): the relay
+      # accepts NIP-42 for them, the sync and the monitor never dial them.
+      RELAY_ALIASES: ${RELAY_ALIASES:-}
       # The relay's note: how often this process re-reads the stored
       # kind-10040s. Here it is what projects cards for a service first named
       # in a list published on the relay's socket, which this process's writes
@@ -663,6 +669,9 @@ services:
       VESPA_FEED_URLS: ${VESPA_FEED_URLS:-}
       VESPA_QUERY_URLS: ${VESPA_QUERY_URLS:-}
       RELAY_URL: ${RELAY_URL:-ws://localhost:7777}
+      # Other domains pointed at this same relay (see .env.example): the relay
+      # accepts NIP-42 for them, the sync and the monitor never dial them.
+      RELAY_ALIASES: ${RELAY_ALIASES:-}
       TRUST_PROVIDER_REFRESH_SECONDS: ${TRUST_PROVIDER_REFRESH_SECONDS:-}
       # What this deployment MEASURES, in its own file: the relay lists to
       # scan and the clocks the passes run on. Every url it derives becomes a
