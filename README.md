@@ -122,6 +122,7 @@ automatically. The essentials:
 | var | meaning | default |
 |---|---|---|
 | `RELAY_URL` | this relay's own ws url — its NIP-42 identity and NIP-62 vanish scope | **required** |
+| `RELAY_ALIASES` | other domains pointed at this relay: accepted for NIP-42, and never measured or mirrored by the monitor and sync | — |
 | `VESPA_URL` | the Vespa query endpoint | `http://localhost:8080` |
 | `RELAY_PORT` | port to listen on | `7777` |
 | `RELAY_NAME` / `RELAY_DESCRIPTION` / … | NIP-11 identity — and, with `RELAY_NSEC` set, the relay's own kind 0 | — |

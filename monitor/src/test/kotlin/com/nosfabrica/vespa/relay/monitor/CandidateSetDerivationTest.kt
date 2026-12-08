@@ -29,6 +29,7 @@ import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
@@ -102,6 +103,7 @@ class CandidateSetDerivationTest {
         monitorAuthors: List<String> = emptyList(),
         self: String? = null,
         progress: Processors.Handle? = null,
+        aliases: Set<NormalizedRelayUrl> = emptySet(),
     ): CandidateSet =
         CandidateSet(
             store = store,
@@ -111,6 +113,7 @@ class CandidateSetDerivationTest {
             self = self,
             tor = null,
             progress = progress,
+            aliases = aliases,
         )
 
     /** One 10002 naming every per-npub url, one naming a relay nothing excludes. */
@@ -328,6 +331,25 @@ class CandidateSetDerivationTest {
             assertEquals(1, world.lastDerivation!!.excluded, "our own url is a drop an operator can act on")
             assertEquals(2, world.lastDerivation!!.sourced)
             assertTrue(candidates.none { it == self }, "and still never dialled")
+        }
+
+    @Test
+    fun `a domain pointed at this relay is never measured, named in a list or known from an old record`() =
+        runBlocking {
+            val monitor = NostrSignerInternal(KeyPair())
+            val named = RelayUrlNormalizer.normalize("wss://scores.alias.example")
+            val recorded = RelayUrlNormalizer.normalize("wss://old.alias.example")
+            val store = NostrSemanticsStore(InMemoryEventIndex(), relay = self)
+            store.insert(event(10002, arrayOf("r", named.url, "write"), arrayOf("r", "wss://ordinary.example", "write")))
+            // Graded before it was pointed here: re-measuring it would renew the record forever.
+            RelayVerdictRecord(store, monitor).publishFitness(recorded, "prime", "answered at a settled anchor", pageable = null, nip77 = null)
+
+            val world = world(store, emptyList(), monitorAuthors = listOf(monitor.pubKey), self = monitor.pubKey, aliases = setOf(named, recorded))
+            val candidates = world.candidates()
+
+            assertEquals(listOf(RelayUrlNormalizer.normalize("wss://ordinary.example")), candidates, "neither alias is a candidate")
+            assertEquals(1, world.lastDerivation!!.excluded, "an alias a list names is dropped like our own url")
+            assertEquals(0, world.lastDerivation!!.recordedOnly, "and one only our records know is not brought back")
         }
 
     @Test

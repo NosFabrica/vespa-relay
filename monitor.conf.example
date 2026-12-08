@@ -163,7 +163,11 @@ sources = [
 # normalized equality; an entry with a regex metacharacter (* + ? [ ] etc —
 # a dot does not count) must match a discovered url in full, ignoring case.
 exclude = [
-    "wss://filter.nostr.wine/npub.*"
+    "wss://filter.nostr.wine/npub.*",
+    # This relay under the names it answers at (RELAY_ALIASES drops them too):
+    # a verdict about either would be a claim about ourselves.
+    "wss://search.brainstorm.world",
+    "wss://scores.brainstorm.world"
 ]
 
 # The full sweep: every candidate re-verdicted this often.

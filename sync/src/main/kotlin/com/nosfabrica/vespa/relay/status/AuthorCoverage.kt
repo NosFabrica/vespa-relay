@@ -47,17 +47,18 @@ class AuthorCoverage internal constructor(
     /** The units reading an author's events of the given kinds: bound to them, or bound to nobody on the given relays. */
     private val units: (String, Set<NormalizedRelayUrl>, Set<Int>) -> List<RelayStatusReport.PrimeUnit>,
     /**
-     * This relay (`RELAY_URL`). No stream reads it, since the roster drops it, and none needs to: an
-     * author who writes here is already here. Named as one of theirs, it is a row that reads complete.
+     * This relay: `RELAY_URL` and its `RELAY_ALIASES`. No stream reads them, since the roster drops them, and
+     * none needs to: an author who writes here is already here. Named as one of theirs, each is a row that
+     * reads complete.
      */
-    private val here: NormalizedRelayUrl? = null,
+    private val here: Set<NormalizedRelayUrl> = emptySet(),
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
     private val cacheSeconds: Long = CACHE_SECONDS,
 ) : PubkeyDocuments {
     internal constructor(
         bands: SyncBands,
         units: (String, Set<NormalizedRelayUrl>, Set<Int>) -> List<RelayStatusReport.PrimeUnit>,
-        here: NormalizedRelayUrl?,
+        here: Set<NormalizedRelayUrl>,
     ) : this({ bands.snapshot() }, units, here)
 
     private class Cached(
@@ -116,7 +117,7 @@ class AuthorCoverage internal constructor(
         val report = if (units.isEmpty()) null else RelayStatusReport.build(bands(), units, now)
         val mirrored = (report?.get("rows") as? JsonArray).orEmpty().map { it.jsonObject }
         // Their own copy of this relay is the store itself, not a pair any walk could finish.
-        val rows = if (here != null && here in relays) mirrored + hereRow(here) else mirrored
+        val rows = mirrored + relays.filter { it in here }.map(::hereRow)
         val read = rows.mapTo(HashSet()) { (it["relay"] as? JsonPrimitive)?.content }
         return buildJsonObject {
             put("pubkey", pubkey)

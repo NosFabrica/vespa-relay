@@ -285,7 +285,13 @@ streams {
             "wss://profiles.nostr1.com",
             "wss://indexer.coracle.social",
             "wss://user.kindpag.es",
-            "wss://directory.yabu.me"
+            "wss://directory.yabu.me",
+            # THIS RELAY under the names it answers at. RELAY_ALIASES already drops
+            # them from every roster; listed here too, so the file alone says it.
+            # scores.brainstorm.world is pointed at search: mirroring either one
+            # would walk our own corpus back into itself.
+            "wss://search.brainstorm.world",
+            "wss://scores.brainstorm.world"
         ]
         # The reconcile runs only against relays the monitor measured as
         # answering a NEG-OPEN; the re-page is the only re-check the others
@@ -349,7 +355,14 @@ streams {
         # hours after the 10040 that named it. Cheap to shorten: a band is
         # keyed by the filter, so this clock restarts no walk.
         refreshSeconds = 3600
-        exclude = []
+        # This relay under the names it answers at, as in profileViaOutbox: most
+        # 10040s name scores.brainstorm.world, which now points at us. Brainstorm's
+        # own assertions are published here directly; this stream is for the
+        # other providers.
+        exclude = [
+            "wss://search.brainstorm.world",
+            "wss://scores.brainstorm.world"
+        ]
         # Still a scanned source, and still author-bound: a provider stream's
         # whole meaning is "THIS service's records from THIS relay", which is
         # the one place narrowing earns its keep. The pool makes one ask per
@@ -549,7 +562,13 @@ streams {
             "wss://profiles.nostr1.com",
             "wss://indexer.coracle.social",
             "wss://user.kindpag.es",
-            "wss://directory.yabu.me"
+            "wss://directory.yabu.me",
+            # THIS RELAY under the names it answers at. RELAY_ALIASES already drops
+            # them from every roster; listed here too, so the file alone says it.
+            # scores.brainstorm.world is pointed at search: mirroring either one
+            # would walk our own corpus back into itself.
+            "wss://search.brainstorm.world",
+            "wss://scores.brainstorm.world"
         ]
         # Banded as on `indexers` — and this is the corpus where re-walking the
         # tail costs most.

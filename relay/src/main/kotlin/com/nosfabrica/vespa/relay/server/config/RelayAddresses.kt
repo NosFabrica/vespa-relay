@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.server.config
 
+import com.nosfabrica.vespa.relay.util.relayAliasesFromEnv
 import com.nosfabrica.vespa.relay.util.strictFlag
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -30,7 +31,8 @@ import java.nio.file.Path
 import java.nio.file.Paths
 
 /**
- * The addresses this relay answers at besides `RELAY_URL`: the `.onion` a hidden service publishes
+ * The addresses this relay answers at besides `RELAY_URL`: the aliases an operator declares
+ * (`RELAY_ALIASES`, another domain pointed at this server) and the `.onion` a hidden service publishes
  * in front of the same port. Tor mints it on its first start, so [hostnameFile] is watched by
  * mtime, at most once per [LOOK_INTERVAL_MS], and a rotated address lands without a restart.
  */
@@ -122,19 +124,20 @@ class RelayAddresses(
     /** The first `.onion` in [from], as an http url. */
     private fun onionAmong(from: Set<NormalizedRelayUrl>): String? = from.firstOrNull { it.isOnion() }?.toHttp()
 
-    private fun announceAddress(url: NormalizedRelayUrl) = announce("onion: this relay also answers at ${url.url} — NIP-42 AUTH is accepted for it")
+    private fun announceAddress(url: NormalizedRelayUrl) = announce("${if (url.isOnion()) "onion" else "aliases"}: this relay also answers at ${url.url} — NIP-42 AUTH is accepted for it")
 }
 
 /** How long a look at the hostname file is good for; keeps the cost independent of traffic. */
 private const val LOOK_INTERVAL_MS = 1_000L
 
 /**
+ * `RELAY_ALIASES` (other domains pointed at this relay, see [relayAliasesFromEnv]),
  * `RELAY_ONION_URL` (a declared second address; malformed is fatal), `RELAY_ONION_HOSTNAME_FILE`
  * (where the hidden service writes its hostname; absent is normal) and `RELAY_ONION_ADVERTISE`
  * (whether `Onion-Location` names it; default true).
  */
 fun relayAddressesFromEnv(env: Map<String, String>): RelayAddresses {
-    val declared =
+    val onion =
         env["RELAY_ONION_URL"]
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
@@ -144,6 +147,7 @@ fun relayAddressesFromEnv(env: Map<String, String>): RelayAddresses {
                         ?: throw IllegalArgumentException("RELAY_ONION_URL '$it' is not a valid relay url."),
                 )
             }.orEmpty()
+    val declared = relayAliasesFromEnv(env) + onion
 
     val hostnameFile =
         env["RELAY_ONION_HOSTNAME_FILE"]

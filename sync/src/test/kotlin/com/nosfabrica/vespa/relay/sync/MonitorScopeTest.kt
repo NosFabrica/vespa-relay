@@ -25,6 +25,7 @@ import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.config.RouterConfigLoader
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import kotlinx.coroutines.runBlocking
@@ -60,8 +61,10 @@ class MonitorScopeTest {
         authors: String = "",
         watching: Boolean = false,
         verdicts: RelayVerdictRecord? = null,
+        aliases: Set<NormalizedRelayUrl> = emptySet(),
     ) = RosterBuilder(
         store = store,
+        aliases = aliases,
         watching = watching,
         verdicts = { urls -> verdicts?.load(urls) ?: RelayVerdictRecord.Verdicts() },
         streams =
@@ -89,6 +92,18 @@ class MonitorScopeTest {
             assertEquals(setOf(ourRelay), roster.measured, "a stranger's verdict is not ours, and grades nothing for us")
             assertTrue(roster.watches(ourRelay, "a"))
             assertFalse(roster.watches(theirRelay, "a"))
+        }
+
+    @Test
+    fun `a domain pointed at this relay is never on the roster, whoever graded it prime`() =
+        runBlocking {
+            // A monitor that graded the domain before it moved here still calls it prime; mirroring
+            // it now would walk our own store back into itself.
+            val store = storeWithBothMonitors()
+            val roster = rosterOf(store, aliases = setOf(theirRelay)).rebuild()
+
+            assertEquals(setOf(ourRelay), roster.asks.keys, "the alias is dropped like the store's own url")
+            assertEquals(setOf(ourRelay, theirRelay), rosterOf(store).rebuild().asks.keys, "and only because it is an alias")
         }
 
     @Test

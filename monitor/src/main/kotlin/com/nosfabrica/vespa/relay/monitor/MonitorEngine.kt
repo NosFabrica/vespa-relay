@@ -68,6 +68,8 @@ class MonitorEngine(
     private val scope: CoroutineScope,
     /** Where a verdict is written; [store] is opened read-only, and is only where it is read back from. */
     private val writer: StoreWriter,
+    /** Other urls that reach this relay (`RELAY_ALIASES`): never measured, like the store's own. */
+    private val relayAliases: Set<NormalizedRelayUrl> = emptySet(),
 ) {
     private val client = peers.client
     private val tor = peers.tor
@@ -119,6 +121,7 @@ class MonitorEngine(
             recentlyGraded = ::recentlyGraded,
             backingOff = ::backingOff,
             ownRecordsSince = record::ownRecordsSince,
+            aliases = relayAliases,
         )
 
     /** The duplicate-url fold. One instance for the reader and the prober. */
