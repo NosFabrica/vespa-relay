@@ -859,6 +859,26 @@ note's count, SearchableEvent's read path, the allocation-free FilterMatcher).
 ## `vespaEventStore` (versions)
 
 ```text
+9f7b464d75cf = vespa-eventstore main @ 2026-12-09, the merge of PR #246, over d1b569c3f31c (below), which it descends
+from (`git merge-base --is-ancestor d1b569c3f31c 9f7b464d75cf`); its tree is the PR head's (71f3375), byte for byte
+(`git diff --quiet 71f3375 9f7b464`). Through JitPack's lowercase spelling, as the pins below (the POM and both jars
+fetched); its POM names quartz-jvm 2.35.0, the relay's own pin. No schema, services.xml, query profile or bundle
+change, so there is nothing to redeploy and no reindex, and no new setting. What it changes for the relay (#245):
+  - A limit-less read the deployed hits cap (`maxHits` / `VESPA_UNBOUNDED_HITS`, 100,000 on staging) cuts is read in
+    pages under the cap instead: a `complete` one (the trust drain's derive fetch, which failed every round on a chunk
+    of 145,562 cards) with its walked ids held to the engine's count, and any one the id walk serves in its order (no
+    terms, unranked or recency) without that check. `search.complete.paged` / `search.paged` tick once a read.
+  - A ranked or searching limit-less read the cap cuts is still served the cap, and is booked: `search.cut` ticks and
+    `DegradedReads` (the pulse's degraded reads, `/trust.json`) gains a `hits-cap` row, or `sized-short` where an
+    uncapped read ran out of re-asks.
+  - Under a cap above 10,000, a read that pages is asked at 10,000 first, then at its count: one matching between
+    10,000 and the cap takes two queries where it took one.
+  Gated: the store's `:benchmark:test -Pintegration` on 2741f7e, whose engine and store sources 9f7b464's are (`git diff
+    --stat 2741f7e 9f7b464` names only the new IT and AGENTS.md), passed with every IT but the two that need external
+    inputs (`FUZZ_VESPA_URL`, `STAGING_CORPUS`); the new `HitsCapPagingIT` (`maxHits` 50, two content nodes) passed
+    on 71f3375's tree and fails with the paging disabled. CI on the PR head and on 9f7b464: `lint` and `build` passed,
+    `integration` was still running when pinned.
+
 d1b569c3f31c = vespa-eventstore main @ 2026-12-09, the merge of PR #244, over e4b3c10db1bd (the merge of PR #243, pinned
 by b9369da without an entry here), which it descends from (`git merge-base --is-ancestor e4b3c10db1bd d1b569c3f31c`);
 its tree is the PR head's (4824c38), byte for byte (`git diff --quiet 4824c38 d1b569c`). Through JitPack's lowercase
