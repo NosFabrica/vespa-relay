@@ -20,9 +20,12 @@
  */
 package com.nosfabrica.vespa.relay.pulse
 
+import com.nosfabrica.vespa.eventstore.AcceptPartial
+import com.nosfabrica.vespa.eventstore.PartialServed
 import com.nosfabrica.vespa.eventstore.TrustHealth
 import com.nosfabrica.vespa.eventstore.VespaEventStore
 import com.nosfabrica.vespa.eventstore.engine.metrics.DegradedReads
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -106,7 +109,13 @@ object TrustDocument {
             }
         }
 
-    /** One pubkey's explanation, or the reason it could not be given. */
+    /**
+     * One pubkey's explanation, or the reason it could not be given.
+     *
+     * Read under [AcceptPartial]: while a content node is down the explanation is what an operator
+     * asks for, and strict it refused for the whole outage. It decides nothing, so a partial answer
+     * is safe to give, and `partial` says when it is one (a zero may be the node that is down).
+     */
     suspend fun explain(
         store: VespaEventStore,
         pubkey: String,
@@ -119,8 +128,10 @@ object TrustDocument {
             }
             // The engine's own message can quote its answer, so it goes to the log and the page gets the class.
             try {
-                val line = store.explainTrust(pubkey)
+                val report = PartialServed()
+                val line = withContext(AcceptPartial + report) { store.explainTrust(pubkey) }
                 put("ok", true)
+                put("partial", report.served)
                 put("line", line)
             } catch (e: CancellationException) {
                 throw e
