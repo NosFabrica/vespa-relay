@@ -874,7 +874,8 @@ and no new setting. What it changes for the relay:
   Checked on a two-content-node Vespa 8.763.13 in Docker, with the relay built against 4824c38 and every `/search/`
   request's `hits` logged: the largest was 20,064, healthy, with a node down and recovered, and the query container never
   restarted; a raw `hits=2147483647` curl still crashed it.
-  Gated: on 4824c38, whose tree d1b569c is, CI's `lint` and `build` passed; `integration` was still running when pinned.
+  Gated: on 4824c38, whose tree d1b569c is, CI's `lint`, `build` and `integration` (`:benchmark:test -Pintegration`)
+    passed.
 
 c82db7522b62 = vespa-eventstore main @ 2026-12-06, the merge of PR #241, over bfa7992ce787 (below), which it descends
 from (`git merge-base --is-ancestor bfa7992ce787 c82db7522b62`); its tree is the PR head's (4bdbcce), byte for byte
