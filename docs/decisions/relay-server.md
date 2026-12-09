@@ -235,6 +235,17 @@ policies at connect); the backend finds it through `ctx.policy`, nested stacks
 included, since quartz stacks its `LimitsPolicy` over ours. OpenRanking's HTTP
 answers carry no such line.
 
+**`/trust/explain` answers while a node is down.** It is the instrument for
+"why are ranked pages empty", and with a content node missing it answered
+`PartialAnswer` for the whole outage, which is exactly when it is asked.
+`TrustDocument.explain` now runs the store's `explainTrust` under
+`AcceptPartial` with a `PartialServed` beside it, and the JSON carries
+`partial` (the line also ends `[partial: …]`). Safe because it decides and
+writes nothing; a zero count of lists or cards on a partial answer may be the
+missing node, which the line says. `ExplainGate` caches only `ok` answers, so a
+partial one is cached for its 30 s like any other: the held provider pass it
+reads lasts as long.
+
 **The reference expansion moved into the store.** It lived here as an
 `IEventStore` decorator until store `a9ce0d254c`. The reader's enrolment had
 to be cached with a TTL, because a relay cannot see the sync process feeding
