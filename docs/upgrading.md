@@ -4,6 +4,30 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## The trust drain reads past the hits cap; reads it cuts are counted (December 2026)
+
+The store pin moves to NosFabrica/vespa-eventstore#246 (#245). With `maxHits` capped (100,000 on
+staging, `VESPA_UNBOUNDED_HITS` to match), the trust drain's card fetch for a dense chunk matched
+more than one request may return, was refused as it must be (a partial card set derives a wrong
+reputation), and was refused again every round: `trust.drain … consecutive` climbed for over a day
+with ~37k subjects queued. The store now reads such a read in pages under the cap and checks that
+the pages add up to the engine's count. A read with no limit that was not held to everything used
+to be served the cap's worth with nothing said; where the store can page it (no search terms), it
+now does.
+
+### What you will see
+
+- **`trust.drain` recovers**: its `consecutive` count on the `store-background` line returns to 0
+  and its queued units drain, with `maxHits` unchanged. Keep the cap.
+- **New store stages:** `search.complete.paged` and `search.paged`, once per read paged.
+- **New rows on the degraded reads** (the pulse, `/trust.json`, the trust page's "Why reads come
+  back short"): `hits-cap`, *served*, for a ranked or searching read with no limit that the cap
+  still cuts; its percentage is the share of the match set served and its document count is the
+  matches counted. `sized-short` is the same on an uncapped deployment. `search.cut` ticks for each.
+  None is expected from the relay's own client reads, which carry a limit.
+- **Cost:** a read with no limit that the store pages is asked at 10,000 hits first and then at its
+  count, so one matching between 10,000 and the cap takes two queries where it took one.
+
 ## Large reads lose a query when Vespa reruns their first answer (December 2026)
 
 The store pin moves to NosFabrica/vespa-eventstore#238. A read of more than 200 events reads
