@@ -859,6 +859,23 @@ note's count, SearchableEvent's read path, the allocation-free FilterMatcher).
 ## `vespaEventStore` (versions)
 
 ```text
+d1b569c3f31c = vespa-eventstore main @ 2026-12-09, the merge of PR #244, over e4b3c10db1bd (the merge of PR #243, pinned
+by b9369da without an entry here), which it descends from (`git merge-base --is-ancestor e4b3c10db1bd d1b569c3f31c`);
+its tree is the PR head's (4824c38), byte for byte (`git diff --quiet 4824c38 d1b569c`). Through JitPack's lowercase
+spelling, as the pins below; its POM names quartz-jvm 2.35.0, the relay's own pin. No schema, services.xml or bundle
+change; the query profile (`default.xml`) gains a comment and nothing else, so there is nothing to redeploy and no reindex,
+and no new setting. What it changes for the relay:
+  - A read with no limit never asks Vespa for `hits=2147483647`, which killed the query container on two or more content
+    nodes ("Requested array size exceeds VM limit"). It asks 10,000, then the size the engine counted plus an eighth
+    (`search.sized.reask` ticks once a read). Requests up to 1,000,000 hits are sent as asked.
+  - A ranked REQ no longer fails before reading while a node is down and the provider map is cold: `liveGate` no longer
+    resolves lenses up front.
+  - `explainTrust` honors `AcceptPartial`, which `/trust/explain` now passes (#366).
+  Checked on a two-content-node Vespa 8.763.13 in Docker, with the relay built against 4824c38 and every `/search/`
+  request's `hits` logged: the largest was 20,064, healthy, with a node down and recovered, and the query container never
+  restarted; a raw `hits=2147483647` curl still crashed it.
+  Gated: on 4824c38, whose tree d1b569c is, CI's `lint` and `build` passed; `integration` was still running when pinned.
+
 c82db7522b62 = vespa-eventstore main @ 2026-12-06, the merge of PR #241, over bfa7992ce787 (below), which it descends
 from (`git merge-base --is-ancestor bfa7992ce787 c82db7522b62`); its tree is the PR head's (4bdbcce), byte for byte
 (`git diff --quiet 4bdbcce c82db75`). Through JitPack's lowercase spelling, as the pins below; its POM names
