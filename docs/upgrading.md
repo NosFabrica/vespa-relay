@@ -4,6 +4,32 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## A dying content node no longer closes REQs; a returning one refuses writes for two minutes (December 2026)
+
+The store pin moves to NosFabrica/vespa-eventstore#247. Both were measured on a two-node Vespa by
+killing one content node.
+
+**The moment a node dies** (70 ms to about 1 s, before Vespa's cluster controller marks it down),
+Vespa answers with the other node's hits and a "Backend communication error". REQs in that moment
+were CLOSED; they are now served what the live node holds, with the usual `partial:` notice.
+
+**When a node comes back** after writes landed while it was out, Vespa reported full coverage for
+20 to 30 seconds while counting the returned node's documents short. A COUNT, or a write's checks
+(replaceable and deletion guards), could decide from that short count with nothing to say so. For
+`VESPA_RECOVERY_SETTLE_SECS` (default 120, `0` turns it off) after the store sees a node return,
+those reads now refuse, and REQs are served with the `partial:` notice.
+
+### What you will see
+
+- **After a content node outage ends, EVENTs are refused for about two more minutes** (`OK false`,
+  `error:` naming a node that rejoined moments ago and `VESPA_RECOVERY_SETTLE_SECS`), as COUNT is.
+  Writes were already refused while the node was out; this extends it past the return. Clients
+  retry; nothing to do. On a corpus slower to activate, raise the setting.
+- **New row on the degraded reads** (the pulse, `/trust.json`): `settling`, REFUSED for strict
+  reads, served for REQs. `errors` rows now show "served" for a dying node's answers.
+- **Trust drain and NIP-77 snapshots** refuse during the window like any strict read, and retry.
+- A relay restarted after the node was already back, inside the window, is not guarded.
+
 ## The trust drain reads past the hits cap; reads it cuts are counted (December 2026)
 
 The store pin moves to NosFabrica/vespa-eventstore#246 (#245). With `maxHits` capped (100,000 on
