@@ -859,6 +859,29 @@ note's count, SearchableEvent's read path, the allocation-free FilterMatcher).
 ## `vespaEventStore` (versions)
 
 ```text
+19557f29f9f4 = vespa-eventstore main @ 2026-12-10, the merge of PR #247, over 9f7b464d75cf (below), which it descends
+from (`git merge-base --is-ancestor 9f7b464d75cf 19557f29f9f4`); its tree is the PR head's (9d038c8), byte for byte
+(`git diff --quiet 9d038c8 19557f2`). Through JitPack's lowercase spelling, as the pins below (the POM and both jars
+fetched); its POM names quartz-jvm 2.35.0, the relay's own pin. No schema, services.xml, query profile or bundle
+change, so there is nothing to redeploy and no reindex. One new store setting, `VESPA_RECOVERY_SETTLE_SECS` (default
+120, `0` off; listed in configuration.md). What it changes for the relay, both measured on a two-node Vespa 8.763.13
+in Docker by killing and stopping one content node:
+  - A node dying: for 70 ms to about 1 s Vespa answers HTTP 200 with the live node's hits, a coverage hole and a
+    code-10 `Backend communication error`. REQs (and profile search) that took that moment were CLOSED; they are now
+    served the live node's events with the `partial:` notice, booked `errors` "served" in `DegradedReads`. Strict
+    reads still refuse it. Trial: all 107 REQs in the error second served, 0 of ~1,560 closed.
+  - A node rejoining after writes landed while it was out: every answer reported coverage 100 with no degraded
+    block while the rejoined node's documents were not yet active (19.5 to 27.5 s on ~44k documents a node), so a
+    COUNT or a write's checks decided from a short count. The first whole answer over more nodes than the outage's
+    answers now opens a window of `VESPA_RECOVERY_SETTLE_SECS`: strict reads, writes included, refuse with
+    `settling`, REQs are served marked partial, and `DegradedReads` gains a `settling` row. So a node outage keeps
+    EVENTs refused about two minutes past the node's return, and the trust drain and snapshot walk retry through it.
+    A process started after the node was back, inside the window, is not guarded.
+  Gated: the store's `:benchmark:test -Pintegration` on 19557f2 itself passed (35 min, 67 tests
+    over 45 classes, 0 failures) with every IT but the two that need external inputs (`FUZZ_VESPA_URL`,
+    `STAGING_CORPUS`). CI on 19557f2: `lint`, `build` and `integration` passed. The PR head passed the store's full
+    `test -PwarningsAsErrors=true` (1,411 engine and store tests) and the two Docker trials above.
+
 9f7b464d75cf = vespa-eventstore main @ 2026-12-09, the merge of PR #246, over d1b569c3f31c (below), which it descends
 from (`git merge-base --is-ancestor d1b569c3f31c 9f7b464d75cf`); its tree is the PR head's (71f3375), byte for byte
 (`git diff --quiet 71f3375 9f7b464`). Through JitPack's lowercase spelling, as the pins below (the POM and both jars
