@@ -156,6 +156,7 @@ common/…/relay/
   identity/                   RelayIdentity (RELAY_NSEC: NIP-11 self, NIP-42, NIP-66 monitor) and PubKeys,
                               every pubkey setting (npub only, no bare hex) + adminPubkeysFromEnv;
                               every process reads RELAY_NSEC and RELAY_ADMIN_PUBKEYS, so one parser each
+  blocked/                    BlockedLedger (BLOCKED_IDS_DIR: banned authors and their erased ids, shared by relay and sync)
   pressure/ServingPressure.kt EWMA of client read latency, served on GET /pressure
   pulse/                      PulseDocument (the store's own counters as GET /pulse.json), PulseSettings
                               (PULSE_* parsing, the fail-closed admin check); here because every process
@@ -195,7 +196,7 @@ sync/…/relay/
                               LensWaivers (read anonymously; `include:spam` learned from a refusal naming it, AUTH only on one that does not or an EOSE `auth` hint; `peers` forces it per url),
                               ShrinkGuard (no delete or push on a reconciled set that shrank past belief),
                               PersistedJsonState (the state files' durable write),
-                              UpstreamPush, PressurePoller (SYNC_PRESSURE_URL), RouterTuning, PoolLimits, heal/, refused/
+                              UpstreamPush, BlockedIndex (a blocked author's ids count as held), PressurePoller (SYNC_PRESSURE_URL), RouterTuning, PoolLimits, heal/, refused/
   status/                     StreamPhases, SyncProgress, SyncStatus (the mirror's /stats.json on SYNC_STATUS_PORT),
                               SyncCoverageReport, RelayStatusReport, GaugeSeries, AuthorCoverage (/coverage/<pubkey>,
                               what the search page asks about a reader's own posts)
@@ -216,7 +217,7 @@ relay/…/relay/
                               fixture is web/src/test/js/fixtures/query-parity.json), SessionReads (every read a relay session),
                               EventRows, EventGroupings (group_by's guards over StatsVespa), ToolArgs, ToolOutputs (each tool's outputSchema), Slots (the client,
                               server, deep and export permits, held while a read runs on), ExportPages (a newest-first export a page at a time)
-  maintenance/                ExpirationSweeper, TrustReconcile (TRUST_RECONCILE_ON_START), FtsReindex (REINDEX_FTS_ON_START, REINDEX_FTS_KINDS),
+  maintenance/                ExpirationSweeper, BanSweeper (a NIP-86 ban's background erase), TrustReconcile (TRUST_RECONCILE_ON_START), FtsReindex (REINDEX_FTS_ON_START, REINDEX_FTS_KINDS),
                               OrphanScoreSweep (SWEEP_ORPHAN_SCORES_ON_START), TrustVerify (VERIFY_TRUST_ON_START),
                               RelayProfile, StatsYql / StatsVespa /
                               StatsRollup (STATS_INTERVAL_SECONDS)

@@ -903,3 +903,14 @@ The mirror signs in as the relay's own key, so a protected event it pulls from
 another relay is refused, recorded by the refusal filter as a relay-policy
 refusal, and its band still closes; `auth-required:` there would read as
 transient and hold the band open for good. `ProtectedEventTest` drives all three.
+
+**A pubkey ban erases in the background, polled from the ban list.** quartz's `Nip86Server` awaits the
+purge, and one `store.delete` over an author's whole history holds both store writer locks until it
+ends and matches the rest again on every page, so a ban of millions of events stopped ingest.
+`BanSweeper` walks the author through the store's `eraseAuthor`, which releases the locks between
+batches. It compares the ban list with the ledger every five seconds because quartz tells nobody of an
+unban, and because the same comparison finishes an erase a restart cut. It passes over an author until
+two passes find nothing: a write admitted before the ban can land after the first. An author in the ledger
+and not in the list is forgotten only when this process saw the ban, so a boot that lost its ban list does
+not delete ids that nothing can rebuild. A repeated `banpubkey` sweeps again from the start, since an unban
+and a new ban between two polls leave the list as it was.

@@ -75,7 +75,7 @@ interface RefusalSink {
     /** Whether [onRefused] reads the [IngestOrigin] it is handed; false saves every batch the id map. */
     val tracksOrigins: Boolean
 
-    /** True when this event has been twice refused and should not be stored again. */
+    /** True when this event has been twice refused, or its author is blocked, and it should not be stored. */
     fun isSuppressed(event: Event): Boolean
 
     /** The store refused [event], which arrived via [origin]. Called on an ingest worker. */

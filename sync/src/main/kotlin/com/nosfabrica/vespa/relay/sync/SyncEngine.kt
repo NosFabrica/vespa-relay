@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.sync
 
 import com.nosfabrica.vespa.eventstore.VespaEventStore
 import com.nosfabrica.vespa.eventstore.engine.metrics.IngestStats
+import com.nosfabrica.vespa.relay.blocked.BlockedLedger
 import com.nosfabrica.vespa.relay.config.IncludeSpam
 import com.nosfabrica.vespa.relay.config.RouterConfig
 import com.nosfabrica.vespa.relay.fold.StoredFold
@@ -120,6 +121,8 @@ class SyncEngine(
     private val writer: StoreWriter = StoreWriter.local(store),
     /** Other urls that reach this relay (`RELAY_ALIASES`): the roster drops them as it drops the store's own. */
     private val relayAliases: Set<NormalizedRelayUrl> = emptySet(),
+    /** The authors the relay blocked and the ids it erased; null when no ledger is shared. */
+    private val blockedIds: BlockedLedger? = null,
 ) : AutoCloseable {
     /** [configured] with this relay, under every name it answers at, taken out of each stream's `urls`. */
     private val config: RouterConfig = withoutOurselves(configured, OurRelay(setOfNotNull(store.relay) + relayAliases))
@@ -169,7 +172,9 @@ class SyncEngine(
 
     /** Whether ingest has to carry per-event origins at all. */
     private val healingPossible = config.streams.any { it.healContent || it.healRetractions }
-    private val refusals = RouterRefusalSink(refusedIds, healQueue, refusedIds.enabled, healingPossible, forwarded = writer is RelayWriter)
+    private val blockedDrops = blockedIds?.let(::BlockedDrops)
+    private val refusals =
+        RouterRefusalSink(refusedIds, healQueue, refusedIds.enabled, healingPossible, forwarded = writer is RelayWriter, blocked = { blockedDrops?.drops(it) == true })
     private val ingest = IngestPipeline(store, config.ingestTuning(), audit, servingPressure = null, scope, knownIds, newestVersions, refusals, writer = writer, bootName = "sync: ingest")
     private val healer = Healer(client, store, healQueue, writeCaps, refusedIds, servingPressure)
 
@@ -191,7 +196,7 @@ class SyncEngine(
     /** The window chunker. */
     private val pager =
         NegentropyPager(
-            StoreWindowIndex(store),
+            StoreWindowIndex(store).let { held -> blockedIds?.let { BlockedIndex(held, it) } ?: held },
             ClientWindowSync(client, widths, refused = refusedIds, waivers = waivers, reads = reads),
             sweepState,
             NegPageTuning(
@@ -208,7 +213,7 @@ class SyncEngine(
     private val sockets = RelaySockets(client, pinnedUrls)
 
     /** The deleteMissing comparison for the pool's retracting asks. */
-    private val retraction = RetractionAudit(ClientRetractionReads(client, waivers), store, bands, ingest, refusedIds, writer)
+    private val retraction = RetractionAudit(ClientRetractionReads(client, waivers), store, bands, ingest, refusedIds, writer, blockedIds)
 
     /** Whose 30166 records the roster reads: `verdictsFrom`, or this router's own key when that is unset. */
     private val verdictSigners = config.verdictSigners(signer?.pubKey)
@@ -478,6 +483,7 @@ class SyncEngine(
                     "; ${client.connectedRelaysFlow().value.size} relay(s) connected, ${pinnedUrls.size} pinned" +
                     (if (discoveryStreams.isNotEmpty()) " + discovery" else "") +
                     (if (refusedIds.enabled) "; ${refusedIds.summary()}" else "") +
+                    (blockedDrops?.summary()?.let { "; $it" } ?: "") +
                     (if (healQueue.enqueued.get() > 0 || healer.pushed.get() > 0) "; ${healer.summary()}" else "") +
                     (if (visitStreams.isNotEmpty()) "; visit workers ${pool.alive}/${pool.configured} alive" else "") +
                     (if (pool.respawned > 0) ", ${pool.respawned} replaced after dying" else ""),

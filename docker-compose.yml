@@ -170,6 +170,9 @@ services:
       # NIP-86 ban state that must outlive the container — put it in the
       # mounted volume, e.g. /var/lib/vespa-relay/relay-state.json.
       RELAY_STATE_FILE: ${RELAY_STATE_FILE:-}
+      # The ids of the events a pubkey ban erased, shared with the sync so its
+      # reconciles count them as held instead of downloading them again.
+      BLOCKED_IDS_DIR: ${BLOCKED_IDS_DIR:-/var/lib/vespa-relay/blocked}
       REJECT_FUTURE_SECONDS: ${REJECT_FUTURE_SECONDS:-}
       EXPIRATION_SWEEP_SECONDS: ${EXPIRATION_SWEEP_SECONDS:-}
       LOG_CONNECTIONS: ${LOG_CONNECTIONS:-}
@@ -577,6 +580,9 @@ services:
       SYNC_REFUSED_DIR: ${SYNC_REFUSED_DIR:-}
       SYNC_REFUSED_EPOCH_SECONDS: ${SYNC_REFUSED_EPOCH_SECONDS:-}
       SYNC_REFUSED_EPOCH_CAPACITY: ${SYNC_REFUSED_EPOCH_CAPACITY:-}
+      # The authors the relay banned and the ids it erased: the same directory
+      # as the relay's, on the volume both mount.
+      BLOCKED_IDS_DIR: ${BLOCKED_IDS_DIR:-/var/lib/vespa-relay/blocked}
       # How many engine queries the store's bulk stages keep in flight — the
       # dedup preload on this side is an id-only lookup and far lighter than
       # the relay's summaries, so this is worth sweeping on a deployment whose

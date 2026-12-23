@@ -859,6 +859,13 @@ note's count, SearchableEvent's read path, the allocation-free FilterMatcher).
 ## `vespaEventStore` (versions)
 
 ```text
+ca0529cd32a8 = vespa-eventstore main @ 2026-12-23, the merge of PR #248, one change over 19557f29f9f4 (below); its tree
+is the PR head's (278c7c2be952), byte for byte (`git diff --quiet 278c7c2be952 ca0529c`). It adds `eraseAuthor`, which erases one author in
+batches, releasing the writer locks between them and naming each batch before it goes. No schema, services.xml, query
+profile or bundle change, so nothing to redeploy and no reindex; no new setting.
+GATED HERE on that same tree, as 278c7c2be952, 2026-12-23: `-Pintegration` against real Vespa, 68 tests, 0 failures, 2 skipped
+(StagingCorpusIT, FuzzParityIT), EraseAuthorIT among those that ran.
+
 19557f29f9f4 = vespa-eventstore main @ 2026-12-10, the merge of PR #247, over 9f7b464d75cf (below), which it descends
 from (`git merge-base --is-ancestor 9f7b464d75cf 19557f29f9f4`); its tree is the PR head's (9d038c8), byte for byte
 (`git diff --quiet 9d038c8 19557f2`). Through JitPack's lowercase spelling, as the pins below (the POM and both jars

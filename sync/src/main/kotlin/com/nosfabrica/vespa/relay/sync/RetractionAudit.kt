@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.sync
 
+import com.nosfabrica.vespa.relay.blocked.BlockedLedger
 import com.nosfabrica.vespa.relay.config.DeleteMissing
 import com.nosfabrica.vespa.relay.config.SyncStream
 import com.nosfabrica.vespa.relay.ingest.IngestAcks
@@ -100,6 +101,8 @@ internal class RetractionAudit(
     private val refusedIds: RefusedIds,
     /** Where the deletes go: the store, or the serving relay as signed `MirrorDelete` requests. */
     private val writer: StoreWriter = StoreWriter.local(store),
+    /** Whose ids are not worth fetching. The comparison never reads it: what it holds is not ours. */
+    private val blockedIds: BlockedLedger? = null,
 ) {
     /** Holds back deletes on an answer that shrank too far to believe. */
     private val shrink = ShrinkGuard()
@@ -294,8 +297,10 @@ internal class RetractionAudit(
     ): Observed {
         val observed = Observed()
         val origin = IngestOrigin(url, stream.healContent, stream.healRetractions)
-        val wanted = needIds.filterNot { refusedIds.suppressedInWindow(it, ownedAsk.since, ownedAsk.until) }
-        val skipped = needIds.size - wanted.size
+        val blocked = if (needIds.isEmpty()) emptySet() else blockedIds?.entries(ownedAsk).orEmpty().mapTo(HashSet()) { it.id }
+        val fetchable = needIds.filterNot { it in blocked }
+        val wanted = fetchable.filterNot { refusedIds.suppressedInWindow(it, ownedAsk.since, ownedAsk.until) }
+        val skipped = fetchable.size - wanted.size
         if (skipped > 0) {
             System.err.println("router: ${stream.name} ${url.url} skipped $skipped id(s) already twice refused")
         }
