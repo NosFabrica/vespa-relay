@@ -23,11 +23,13 @@ package com.nosfabrica.vespa.relay.blocked
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.utils.Hex
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.security.MessageDigest
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -203,5 +205,60 @@ class BlockedLedgerTest {
         assertEquals(added.size, set.size)
         assertTrue(added.all { it in set })
         assertTrue((0L..5_000L).none { it * 2 + 1 in set })
+    }
+
+    @Test
+    fun `a listing that fails keeps the authors known and is never read as no ids`() {
+        val ledger = ledger()
+        ledger.block(spammer)
+        ledger.record(spammer, listOf(entry(1)))
+        assertEquals(setOf(spammer), ledger.blocked())
+        val aside = File(root.parentFile, "${root.name}-aside")
+        // A file where the directory was fails to list as a process out of descriptors does.
+        Files.move(root.toPath(), aside.toPath())
+        root.writeText("")
+        try {
+            assertEquals(setOf(spammer), ledger.blocked())
+            assertFailsWith<IOException> { ledger.count(Filter()) }
+            assertFailsWith<IOException> { ledger.entries(Filter()) }
+        } finally {
+            root.delete()
+            Files.move(aside.toPath(), root.toPath())
+        }
+        assertEquals(setOf(entry(1).id), ledger.ids(Filter()))
+    }
+
+    @Test
+    fun `an author's own stamps cannot fill the directory with files`() {
+        val now = 1_800_000_000L
+        val ledger = BlockedLedger(root, "relay", refreshMs = 0, nowMs = { now * 1000 })
+        ledger.block(spammer)
+        ledger.record(spammer, (1..200).map { entry(it, now + it * 10 * day) } + entry(0, -5) + entry(300, now))
+        assertTrue(ledger.recordIfNew(spammer, entry(301, now + 60)) { true })
+        assertFalse(ledger.recordIfNew(spammer, entry(302, now + 900 * day)) { true })
+        assertEquals(setOf(entry(300).id, entry(301).id), ledger.ids(Filter()))
+        assertEquals(1, File(root, spammer).listFiles()!!.size)
+    }
+
+    @Test
+    fun `days of known ids stay within the memory cap`() {
+        val relay = ledger()
+        relay.block(spammer)
+        val events = (0 until 200).map { entry(it, noon + it / 10 * day) }
+        relay.record(spammer, events)
+        val sync = BlockedLedger(root, "sync", refreshMs = 0, maxCachedIds = 35)
+        for (event in events) {
+            assertTrue(sync.recordIfNew(spammer, event) { error("already known: nothing to verify") })
+            assertTrue(sync.cachedIds <= 35, "${sync.cachedIds} ids held")
+        }
+    }
+
+    @Test
+    fun `only the relay's directory carries its mark`() {
+        val sync = ledger("sync")
+        assertFalse(sync.relayWritesHere())
+        ledger().markRelay()
+        assertTrue(sync.relayWritesHere())
+        assertTrue(sync.blocked().isEmpty(), "the mark blocks nobody")
     }
 }

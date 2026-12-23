@@ -22,6 +22,8 @@ package com.nosfabrica.vespa.relay.sync
 
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
+import com.nosfabrica.vespa.relay.blocked.BlockedId
+import com.nosfabrica.vespa.relay.blocked.BlockedLedger
 import com.nosfabrica.vespa.relay.config.DeleteMissing
 import com.nosfabrica.vespa.relay.config.SyncDirection
 import com.nosfabrica.vespa.relay.config.SyncStream
@@ -40,6 +42,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -211,5 +214,34 @@ class RetractionAuditTest {
     @Test
     fun `a by-id fetch answered in full verifies the band`() {
         assertNotNull(verifiedAfter(Relay(answersInFull = true)), "a clean comparison and a full answer earn the claim")
+    }
+
+    @Test
+    fun `an audit asks for no id the relay erased of a blocked author`() {
+        val root = Files.createTempDirectory("blocked-audit").toFile()
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val ledger = BlockedLedger(root, "relay", refreshMs = 0)
+            ledger.block(author)
+            val reads = Relay(answersInFull = true)
+            val store = NostrSemanticsStore(InMemoryEventIndex())
+            val audit =
+                RetractionAudit(
+                    reads = reads,
+                    store = store,
+                    bands = SyncBands(null),
+                    ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1), null, null, scope, null, null),
+                    refusedIds = RefusedIds.disabled(),
+                    blockedIds = ledger,
+                )
+            runBlocking { audit.reconcileAndDelete(stream, relay, ask, sharedAuthors = emptySet()) }
+            assertEquals(1, reads.asked, "the premise: an id the ledger lacks is fetched")
+            ledger.record(author, listOf(BlockedId("b".repeat(64), nowSeconds() - 60, 30382)))
+            runBlocking { audit.reconcileAndDelete(stream, relay, ask, sharedAuthors = emptySet()) }
+            assertEquals(1, reads.asked)
+        } finally {
+            scope.cancel()
+            root.deleteRecursively()
+        }
     }
 }

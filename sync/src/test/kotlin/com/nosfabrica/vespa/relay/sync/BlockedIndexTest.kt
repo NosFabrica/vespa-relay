@@ -39,11 +39,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** A blocked author's events are downloaded from no peer twice, and from none at all once the relay erased them. */
@@ -150,5 +152,24 @@ class BlockedIndexTest {
         val sink = RouterRefusalSink(RefusedIds.disabled(), HealQueue(), suppressionEnabled = false, blocked = BlockedDrops(ledger)::drops)
         assertTrue(sink.isSuppressed(spam.first()))
         assertFalse(sink.isSuppressed(wanted.first()))
+    }
+
+    @Test
+    fun `an event whose id cannot be recorded is still dropped and ends no visit`() {
+        relaySide.block(spammer.pubKey)
+        // A directory in the day file's place fails every write, for root too.
+        File(File(root, spammer.pubKey), "${spam.first().createdAt / 86_400}.sync").mkdirs()
+        val drops = BlockedDrops(ledger)
+        relaySide.markRelay()
+        assertTrue(drops.drops(spam.first()))
+        assertTrue("NOT remembered" in drops.summary()!!)
+    }
+
+    @Test
+    fun `a directory no relay blocks in is said on the health line`() {
+        val drops = BlockedDrops(ledger)
+        assertTrue("BLOCKED_IDS_DIR" in drops.summary()!!)
+        relaySide.markRelay()
+        assertNull(drops.summary())
     }
 }

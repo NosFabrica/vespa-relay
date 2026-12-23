@@ -221,4 +221,41 @@ class BanSweeperTest {
             banned = setOf(spammer.pubKey, "not a key")
             sweeper(ledger = null).start().use { until { store.count(theirs) == 0 } }
         }
+
+    @Test
+    fun `a boot without its ban list keeps the ids`() =
+        runBlocking {
+            val spam = (1..5).map { note(spammer, it) }
+            store.batchInsert(spam)
+            banned = setOf(spammer.pubKey)
+            sweeper().start().use { until { store.count(theirs) == 0 } }
+            banned = emptySet()
+            sweeper().start().use {
+                delay(100)
+                assertEquals(spam.map { it.id }.toSet(), ledger.entries(theirs).map { it.id }.toSet())
+                // Banned again and then unbanned here, it is forgotten as any other.
+                banned = setOf(spammer.pubKey)
+                it.purge(theirs) { error("not a plain delete") }
+                banned = emptySet()
+                until { ledger.blocked().isEmpty() }
+            }
+        }
+
+    @Test
+    fun `a new ban sweeps an author whose unban no poll saw`() =
+        runBlocking {
+            store.batchInsert(listOf(note(spammer, 1)))
+            banned = setOf(spammer.pubKey)
+            val passes = AtomicInteger()
+            BanSweeper({ banned }, { author, onErasing -> store.eraseAuthor(author, onErasing).also { passes.incrementAndGet() } }, ledger, pollMs = 60_000, settleMs = 10).use {
+                it.purge(theirs) { error("not a plain delete") }
+                // One pass that erased, then the two that find nothing.
+                until { store.count(theirs) == 0 && passes.get() >= 3 }
+                delay(50)
+                store.insert(note(spammer, 2))
+                it.purge(theirs) { error("not a plain delete") }
+                until { store.count(theirs) == 0 }
+            }
+            assertEquals(2, ledger.count(theirs))
+        }
 }

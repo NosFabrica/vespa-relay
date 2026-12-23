@@ -25,9 +25,9 @@ import com.nosfabrica.vespa.relay.blocked.BlockedLedger
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropyLocalIndex
-import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.SyncCoverage
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.store.IdAndTime
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -65,17 +65,28 @@ internal class BlockedDrops(
     /** Ids recorded since boot: events this relay never held, offered by a peer. */
     val learned = AtomicLong()
 
+    /** Ids that could not be recorded since boot. */
+    private val failed = AtomicLong()
+
     fun drops(event: Event): Boolean {
         if (event.pubKey !in ledger.blocked()) return false
         dropped.incrementAndGet()
-        // No walk asks for an implausible stamp, and each would open a file of its own.
-        if (SyncCoverage.isPlausible(event.createdAt)) {
+        try {
             ledger.recordIfNew(event.pubKey, BlockedId(event.id, event.createdAt, event.kind)) {
                 runCatching { event.verify() }.getOrDefault(false).also { if (it) learned.incrementAndGet() }
             }
+        } catch (e: IOException) {
+            // Dropped all the same: thrown, it would end the visit that delivered the event, on every visit.
+            if (failed.getAndIncrement() == 0L) System.err.println("router: cannot remember a blocked author's id (${e::class.simpleName}: ${e.message}); it will be downloaded again")
         }
         return true
     }
 
-    fun summary(): String = "blocked ${ledger.blocked().size} author(s), ${dropped.get()} event(s) dropped, ${learned.get()} new"
+    /** For the health line; null when there is nothing to say. */
+    fun summary(): String? {
+        if (!ledger.relayWritesHere()) return "BLOCKED_IDS_DIR holds no mark of the relay: it must be the relay's own directory, or its bans are not seen here"
+        val authors = ledger.blocked().size
+        if (authors == 0) return null
+        return "blocked $authors author(s), ${dropped.get()} event(s) dropped, ${learned.get()} new" + if (failed.get() > 0) ", ${failed.get()} NOT remembered" else ""
+    }
 }

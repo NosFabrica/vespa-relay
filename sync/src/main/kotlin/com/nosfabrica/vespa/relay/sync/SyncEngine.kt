@@ -213,7 +213,7 @@ class SyncEngine(
     private val sockets = RelaySockets(client, pinnedUrls)
 
     /** The deleteMissing comparison for the pool's retracting asks. */
-    private val retraction = RetractionAudit(ClientRetractionReads(client, waivers), store, bands, ingest, refusedIds, writer)
+    private val retraction = RetractionAudit(ClientRetractionReads(client, waivers), store, bands, ingest, refusedIds, writer, blockedIds)
 
     /** Whose 30166 records the roster reads: `verdictsFrom`, or this router's own key when that is unset. */
     private val verdictSigners = config.verdictSigners(signer?.pubKey)
@@ -483,7 +483,7 @@ class SyncEngine(
                     "; ${client.connectedRelaysFlow().value.size} relay(s) connected, ${pinnedUrls.size} pinned" +
                     (if (discoveryStreams.isNotEmpty()) " + discovery" else "") +
                     (if (refusedIds.enabled) "; ${refusedIds.summary()}" else "") +
-                    (if (blockedDrops != null && !blockedIds?.blocked().isNullOrEmpty()) "; ${blockedDrops.summary()}" else "") +
+                    (blockedDrops?.summary()?.let { "; $it" } ?: "") +
                     (if (healQueue.enqueued.get() > 0 || healer.pushed.get() > 0) "; ${healer.summary()}" else "") +
                     (if (visitStreams.isNotEmpty()) "; visit workers ${pool.alive}/${pool.configured} alive" else "") +
                     (if (pool.respawned > 0) ", ${pool.respawned} replaced after dying" else ""),

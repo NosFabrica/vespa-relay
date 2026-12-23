@@ -15,9 +15,9 @@ the sync, which counts them as held. See
 ### What to do
 
 - **Outside compose, set `BLOCKED_IDS_DIR`** to one directory both processes can write, on both.
-  Compose sets it on the shared volume.
-- **Keep `RELAY_STATE_FILE` set.** Without it a restart lifts every ban, and the mirror fetches those
-  authors again. The relay says so at boot.
+  Compose sets it on the shared volume. Two Kubernetes pods need one volume mounted in both.
+- **Keep `RELAY_STATE_FILE` set.** Without it a restart lifts every ban on the relay, while the mirror
+  still drops those authors. The relay says so at boot.
 
 ### What you will see
 
@@ -26,7 +26,8 @@ the sync, which counts them as held. See
   and remembers them.
 - **`banpubkey` answers at once**, before the events are gone. `ban sweep: done` in the relay's log
   is the end of it.
-- **The sync's health line gains `blocked N author(s), …`** while anyone is banned.
+- **The sync's health line gains `blocked N author(s), …`** while anyone is banned, and names
+  `BLOCKED_IDS_DIR` while the relay has not marked the directory as its own.
 - No schema change and no reindex.
 
 ## A dying content node no longer closes REQs; a returning one refuses writes for two minutes (December 2026)

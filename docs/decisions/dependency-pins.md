@@ -863,7 +863,8 @@ note's count, SearchableEvent's read path, the allocation-free FilterMatcher).
 main: move it to the merge commit once that branch is merged. It adds `eraseAuthor`, which erases one author in
 batches, releasing the writer locks between them and naming each batch before it goes. No schema, services.xml, query
 profile or bundle change, so nothing to redeploy and no reindex; no new setting.
-GATED HERE: the store gate has not finished on this commit yet.
+GATED HERE on this commit, 2026-12-23: `-Pintegration` against real Vespa, 68 tests, 0 failures, 2 skipped
+(StagingCorpusIT, FuzzParityIT), EraseAuthorIT among those that ran.
 
 19557f29f9f4 = vespa-eventstore main @ 2026-12-10, the merge of PR #247, over 9f7b464d75cf (below), which it descends
 from (`git merge-base --is-ancestor 9f7b464d75cf 19557f29f9f4`); its tree is the PR head's (9d038c8), byte for byte

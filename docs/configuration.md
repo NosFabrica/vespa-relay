@@ -761,6 +761,11 @@ The call answers at once. The erase runs in the background in small batches, so 
 between them, and logs `ban sweep:` lines until `done`; millions of events take hours. A restart
 resumes it. `nak admin unbanpubkey` forgets the remembered ids, and the mirror fetches the author again.
 
+- **`BLOCKED_IDS_DIR` must be one directory, not one path.** Two pods with a volume each do not share
+  it, and the sync then downloads banned authors as before. The relay marks the directory at boot;
+  while the sync sees no mark, its health line says so.
+- A relay that boots without its ban list keeps the remembered ids and logs `is in BLOCKED_IDS_DIR
+  and not in the ban list`. Only an `unbanpubkey` forgets them.
 - The remembered ids take 44 bytes each on disk, about 500 MB for ten million events.
 - They count as held in every NIP-77 reconcile, except in a stream whose filter has tags or search
   words, which the ids cannot be matched against.

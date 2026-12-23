@@ -910,4 +910,7 @@ ends and matches the rest again on every page, so a ban of millions of events st
 `BanSweeper` walks the author through the store's `eraseAuthor`, which releases the locks between
 batches. It compares the ban list with the ledger every five seconds because quartz tells nobody of an
 unban, and because the same comparison finishes an erase a restart cut. It passes over an author until
-two passes find nothing: a write admitted before the ban can land after the first.
+two passes find nothing: a write admitted before the ban can land after the first. An author in the ledger
+and not in the list is forgotten only when this process saw the ban, so a boot that lost its ban list does
+not delete ids that nothing can rebuild. A repeated `banpubkey` sweeps again from the start, since an unban
+and a new ban between two polls leave the list as it was.

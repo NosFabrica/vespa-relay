@@ -647,7 +647,10 @@ the store read before the ledger, so an id moving from one to the other is seen 
 was meant to free, and the relay is the index's only writer. One append-only file per author, day and
 writer needs no lock between the two processes, answers a window by reading only its days, and makes
 an unban one rename. Only the download side reads it: `UpstreamPush` has no events to send for those
-ids, and `RetractionAudit` must not take them for ours.
+ids, and `RetractionAudit` must not take them for ours: it reads the ledger only to skip the by-id fetch.
+
+**Ids stamped more than a day ahead are not kept.** A file is one day, and the author chooses the stamps,
+so keeping them would let one author fill the volume with files. No walk asks for those times.
 
 **What a peer offers of a blocked author is verified before it is remembered.** An event claiming the
 blocked pubkey and someone else's id would otherwise make that other event count as held for good.

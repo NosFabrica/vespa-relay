@@ -28,6 +28,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
@@ -55,6 +56,8 @@ class BlockedLedger(
     private val writer: String,
     private val refreshMs: Long = REFRESH_MS,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    /** Ids whose prefixes stay in memory for [recordIfNew], at most 32 bytes each. */
+    private val maxCachedIds: Long = MAX_CACHED_IDS,
 ) {
     @Volatile private var authors: Set<HexKey> = emptySet()
 
@@ -71,6 +74,12 @@ class BlockedLedger(
     /** Recently used days of ids, for [recordIfNew]; guarded by this. */
     private val days = LinkedHashMap<Pair<HexKey, Long>, IdPrefixes>(16, 0.75f, true)
 
+    /** The ids in [days]; guarded by this. */
+    internal var cachedIds = 0L
+        private set
+
+    private var listingFailed = false
+
     /** The authors blocked now, at most [refreshMs] behind the other process. */
     fun blocked(): Set<HexKey> {
         if (nowMs() >= refreshAtMs) refresh()
@@ -79,14 +88,33 @@ class BlockedLedger(
 
     @Synchronized
     private fun refresh() {
-        val listed = root.list { dir, name -> Hex.isHex64(name) && File(dir, name).isDirectory }.orEmpty().toSet()
+        refreshAtMs = nowMs() + refreshMs
+        val listed =
+            try {
+                list(root).map { it.name }.filter(Hex::isHex64).toSet()
+            } catch (e: IOException) {
+                // The last answer stands: read as nobody blocked, it would have every erased event fetched again.
+                if (!listingFailed) System.err.println("blocked ids: cannot list $root (${e::class.simpleName}: ${e.message}); keeping the ${authors.size} author(s) known")
+                listingFailed = true
+                return
+            }
+        listingFailed = false
         if (listed != authors) {
             days.clear()
+            cachedIds = 0
             tallies.keys.removeIf { it.parentFile.name !in listed }
             authors = listed
         }
-        refreshAtMs = nowMs() + refreshMs
     }
+
+    /** The relay's mark that this directory is the one it blocks in, for [relayWritesHere]. */
+    fun markRelay() {
+        Files.createDirectories(root.toPath())
+        Files.write(File(root, RELAY_MARK).toPath(), ByteArray(0))
+    }
+
+    /** False while no relay has marked this directory: its bans are kept elsewhere, or nowhere. */
+    fun relayWritesHere(): Boolean = File(root, RELAY_MARK).exists()
 
     fun block(author: HexKey) {
         Files.createDirectories(File(root, checked(author)).toPath())
@@ -113,7 +141,7 @@ class BlockedLedger(
         ids: Collection<BlockedId>,
     ) {
         val dir = File(root, checked(author))
-        for ((day, events) in ids.groupBy { dayOf(it.createdAt) }) append(File(dir, "$day.$writer"), events)
+        for ((day, events) in ids.filter { keeps(it.createdAt) }.groupBy { dayOf(it.createdAt) }) append(File(dir, "$day.$writer"), events)
     }
 
     /**
@@ -126,8 +154,8 @@ class BlockedLedger(
         id: BlockedId,
         genuine: () -> Boolean,
     ): Boolean {
-        val day = dayOf(id.createdAt)
-        val held = days.getOrPut(author to day) { loadDay(author, day) }
+        if (!keeps(id.createdAt)) return false
+        val held = cachedDay(author, dayOf(id.createdAt))
         val prefix = Hex.toLong64(id.id)
         if (prefix in held) return true
         if (!genuine()) return false
@@ -138,9 +166,15 @@ class BlockedLedger(
             return false
         }
         held.add(prefix)
-        evict()
+        cachedIds++
         return true
     }
+
+    /**
+     * No walk asks for the future, and each day of it would be a file of its own: an author chooses
+     * its stamps, so without this one it could have its own ban fill the volume with files.
+     */
+    private fun keeps(createdAt: Long): Boolean = createdAt in 0..nowMs() / 1000 + DAY_SECONDS
 
     /** At least how many remembered events [filter] matches; an id recorded twice counts twice. */
     fun count(filter: Filter): Int {
@@ -176,7 +210,7 @@ class BlockedLedger(
         val since = filter.since ?: Long.MIN_VALUE
         val until = filter.until ?: Long.MAX_VALUE
         for (author in filter.authors?.toSet()?.intersect(blocked()) ?: blocked()) {
-            for (file in File(root, author).listFiles().orEmpty()) {
+            for (file in list(File(root, author))) {
                 val day = file.name.substringBefore('.').toLongOrNull() ?: continue
                 if (day < dayOf(since) || day > dayOf(until)) continue
                 onDay(file, day > dayOf(since) && day < dayOf(until))
@@ -200,25 +234,43 @@ class BlockedLedger(
         return byKind
     }
 
+    /** The ids of one day, evicting the longest unused days to make room for it. */
+    private fun cachedDay(
+        author: HexKey,
+        day: Long,
+    ): IdPrefixes {
+        days[author to day]?.let { return it }
+        val loaded = loadDay(author, day)
+        val oldest = days.values.iterator()
+        while (cachedIds + loaded.size > maxCachedIds && oldest.hasNext()) {
+            cachedIds -= oldest.next().size
+            oldest.remove()
+        }
+        days[author to day] = loaded
+        cachedIds += loaded.size
+        return loaded
+    }
+
     private fun loadDay(
         author: HexKey,
         day: Long,
     ): IdPrefixes {
         val ids = IdPrefixes()
-        for (file in File(root, author).listFiles { f -> f.name.startsWith("$day.") }.orEmpty()) {
+        for (file in list(File(root, author)).filter { it.name.startsWith("$day.") }) {
             read(file) { _, _, bytes, at -> ids.add(ByteBuffer.wrap(bytes, at, Long.SIZE_BYTES).long) }
         }
         return ids
     }
 
-    private fun evict() {
-        var held = days.values.sumOf { it.size.toLong() }
-        val oldest = days.values.iterator()
-        while (held > MAX_CACHED_IDS && days.size > 1) {
-            held -= oldest.next().size
-            oldest.remove()
+    /** What [dir] holds, nothing when it does not exist; throws where `File.list` would answer null. */
+    private fun list(dir: File): List<File> =
+        try {
+            Files.newDirectoryStream(dir.toPath()).use { entries -> entries.map { it.toFile() } }
+        } catch (_: NoSuchFileException) {
+            emptyList()
+        } catch (e: DirectoryIteratorException) {
+            throw e.cause!!
         }
-    }
 
     private inline fun read(
         file: File,
@@ -260,10 +312,11 @@ class BlockedLedger(
 
         private const val DAY_SECONDS = 86_400L
 
+        private const val RELAY_MARK = ".relay"
+
         /** How far behind the other process's blocks and unblocks this one may be. */
         const val REFRESH_MS = 5_000L
 
-        /** Ids whose prefixes stay in memory for [recordIfNew], about 64 MB of them at worst. */
         private const val MAX_CACHED_IDS = 4_000_000L
 
         private fun dayOf(createdAt: Long): Long = Math.floorDiv(createdAt, DAY_SECONDS)

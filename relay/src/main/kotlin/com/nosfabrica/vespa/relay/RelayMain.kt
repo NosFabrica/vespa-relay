@@ -144,6 +144,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.system.exitProcess
 
@@ -653,6 +654,13 @@ private fun startBanSweeper(
     store: VespaEventStore,
 ): BanSweeper? {
     if (boot.readOnly) return null
+    boot.blockedIds?.let {
+        try {
+            it.markRelay()
+        } catch (e: IOException) {
+            System.err.println("relay: BLOCKED_IDS_DIR cannot be written (${e::class.simpleName}: ${e.message}), so a NIP-86 pubkey ban will erase nothing")
+        }
+    }
     val bans = boot.banStore
     if (bans == null) {
         boot.blockedIds?.blocked()?.takeIf { it.isNotEmpty() }?.let {
@@ -661,7 +669,7 @@ private fun startBanSweeper(
         return null
     }
     if (boot.blockedIds != null && boot.files.banState == null) {
-        System.err.println("relay: RELAY_STATE_FILE is unset, so a restart lifts every NIP-86 ban and the sync downloads those authors again")
+        System.err.println("relay: RELAY_STATE_FILE is unset, so a restart lifts every NIP-86 ban here while the sync still drops those authors")
     }
     return BanSweeper(
         banned = { bans.listBannedPubkeys().mapTo(HashSet()) { it.first } },

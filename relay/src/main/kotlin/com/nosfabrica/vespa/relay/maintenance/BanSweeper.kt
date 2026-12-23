@@ -80,11 +80,22 @@ class BanSweeper(
         // A hand-written state file may hold anything.
         val now = banned().map { it.lowercase() }.filter(Hex::isHex64).toSet()
         val remembered = ledger?.blocked().orEmpty()
-        for (author in (sweeps.keys + remembered) - now) {
-            sweeps.remove(author)?.cancel()
-            attempt("could not forget ${author.take(12)}…") {
-                ledger?.unblock(author)
-                System.err.println("ban sweep: ${author.take(12)}… is no longer banned; its events may be stored and mirrored again")
+        // Only a ban seen here can be seen lifted: a boot that lost its ban list must not lose the ids, which nothing can rebuild.
+        for (author in sweeps.keys - now) {
+            sweeps.getValue(author).cancel()
+            val forgotten =
+                attempt("could not forget ${author.take(12)}…") {
+                    ledger?.unblock(author)
+                    System.err.println("ban sweep: ${author.take(12)}… is no longer banned; its events may be stored and mirrored again")
+                }
+            if (forgotten) sweeps.remove(author)
+        }
+        for (author in remembered - now - sweeps.keys) {
+            if (said.add("unlisted $author")) {
+                System.err.println(
+                    "ban sweep: ${author.take(12)}… is in BLOCKED_IDS_DIR and not in the ban list; its ids are kept and the sync still drops it. " +
+                        "Ban it again, or ban and unban it to let it back",
+                )
             }
         }
         for (author in now - sweeps.keys) {
@@ -104,7 +115,16 @@ class BanSweeper(
         delete: suspend (Filter) -> Unit,
     ) {
         // By its JSON: quartz's Filter has no equals.
-        if (filter.authors != null && filter.toJson() == Filter(authors = filter.authors).toJson()) reconcile() else delete(filter)
+        val authors = filter.authors
+        if (authors != null && filter.toJson() == Filter(authors = authors).toJson()) sweepAgain(authors) else delete(filter)
+    }
+
+    /** From the start, even where a sweep is done: an unban and a new ban between two polls let writes in unseen. */
+    @Synchronized
+    private fun sweepAgain(authors: List<HexKey>) {
+        val now = banned().map { it.lowercase() }
+        for (author in authors.map { it.lowercase() }) if (author in now) sweeps.remove(author)?.cancel()
+        reconcile()
     }
 
     private suspend fun sweep(author: HexKey) {
