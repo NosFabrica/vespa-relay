@@ -21,6 +21,7 @@
 package com.nosfabrica.vespa.relay
 
 import com.nosfabrica.vespa.eventstore.EngineTuning
+import com.nosfabrica.vespa.relay.blocked.BlockedLedger
 import com.nosfabrica.vespa.relay.config.RouterConfigLoader
 import com.nosfabrica.vespa.relay.identity.RelayIdentity
 import com.nosfabrica.vespa.relay.identity.adminPubkeysFromEnv
@@ -232,6 +233,13 @@ fun main() {
     val refusedFloor = config.streams.mapNotNull { it.filter.since }.fold(SyncCoverage.PLAUSIBLE_FLOOR, ::minOf)
     val refusedIds = RefusedIds.fromEnv(env, refusedFloor)
 
+    val blockedIds = BlockedLedger.fromEnv(env, "sync")
+    if (blockedIds == null) {
+        System.err.println("router: BLOCKED_IDS_DIR unset — an author the relay bans is downloaded again on every reconcile, and refused there")
+    } else {
+        blockedIds.blocked().takeIf { it.isNotEmpty() }?.let { System.err.println("router: ${it.size} blocked author(s): their events are dropped, and their erased ids count as held") }
+    }
+
     // Opt-in: a sync running without a relay has no readers to yield to.
     val pressureUrl = env["SYNC_PRESSURE_URL"]?.trim()?.takeIf { it.isNotEmpty() }
     val servingPressure =
@@ -267,6 +275,7 @@ fun main() {
             newestVersions = store.newestVersionsProbe(),
             writer = writer,
             relayAliases = relayAliases,
+            blockedIds = blockedIds,
         )
     coverage.set(AuthorCoverage(bands, engine::primeUnitsFor, here = OurRelay(setOf(relayUrl) + relayAliases)))
     // Not started yet: the pages get their first documents, and are bound, first, so a boot that

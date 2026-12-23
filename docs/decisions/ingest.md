@@ -635,3 +635,19 @@ rest. Only for a writer that says it answers ephemerals unwritten (`StoreWriter.
 the sync's `RelayWriter` forwards them, and the relay it writes to fans them out. The store no longer sees
 these events, so its own outcome tally (`/pulse.json`'s admission outcomes) stops counting them.
 
+**A blocked author's ids are kept, not only the author.** NIP-77 reconciles ids, and an id says nothing
+of who signed it, so a sync that knew only the banned pubkey would still list and download every event
+to learn whose it was. The refused-id filters could not answer either: they need two downloads per id,
+and they answer after the ids went over the wire. So the relay writes each (id, `created_at`, kind)
+to `BlockedLedger` before the erase, and `BlockedIndex` adds them to the set the reconcile compares:
+the fingerprints agree and nothing is listed. The order matters both ways: recorded before erased, and
+the store read before the ledger, so an id moving from one to the other is seen in at least one.
+
+**The ledger is files, not Vespa documents.** Keeping the ids in Vespa would keep most of what the ban
+was meant to free, and the relay is the index's only writer. One append-only file per author, day and
+writer needs no lock between the two processes, answers a window by reading only its days, and makes
+an unban one rename. Only the download side reads it: `UpstreamPush` has no events to send for those
+ids, and `RetractionAudit` must not take them for ours.
+
+**What a peer offers of a blocked author is verified before it is remembered.** An event claiming the
+blocked pubkey and someone else's id would otherwise make that other event count as held for good.

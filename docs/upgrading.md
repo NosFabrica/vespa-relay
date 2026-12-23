@@ -4,6 +4,31 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## Banning an author erases in the background, and the mirror stops downloading them (December 2026)
+
+A NIP-86 `banpubkey` used to erase the author in one delete that held every writer until it ended,
+and the sync, never told of the ban, downloaded the erased events again on each reconcile. The erase
+now runs in batches in the background, and the relay leaves the erased ids in `BLOCKED_IDS_DIR` for
+the sync, which counts them as held. See
+[configuration.md](configuration.md#blocking-an-author).
+
+### What to do
+
+- **Outside compose, set `BLOCKED_IDS_DIR`** to one directory both processes can write, on both.
+  Compose sets it on the shared volume.
+- **Keep `RELAY_STATE_FILE` set.** Without it a restart lifts every ban, and the mirror fetches those
+  authors again. The relay says so at boot.
+
+### What you will see
+
+- **Bans already in the state file are swept once at boot**, which erases what slipped in since.
+  Ids erased by an earlier version were not kept: the sync downloads those once more, drops them
+  and remembers them.
+- **`banpubkey` answers at once**, before the events are gone. `ban sweep: done` in the relay's log
+  is the end of it.
+- **The sync's health line gains `blocked N author(s), …`** while anyone is banned.
+- No schema change and no reindex.
+
 ## A dying content node no longer closes REQs; a returning one refuses writes for two minutes (December 2026)
 
 The store pin moves to NosFabrica/vespa-eventstore#247. Both were measured on a two-node Vespa by

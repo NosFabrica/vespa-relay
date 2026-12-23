@@ -174,7 +174,7 @@ class IngestPipeline(
     /** Rejections by reason. Only ever written through [noteRejection], which bounds it. */
     private val rejectReasons = ConcurrentHashMap<String, Long>()
 
-    /** Events dropped before the store because a filter says we have twice refused them. */
+    /** Events dropped before the store because we have twice refused them, or their author is blocked. */
     val suppressed = AtomicLong()
 
     /** `REPLACED` refusals on their own: the loop the refused-id filter exists for. */

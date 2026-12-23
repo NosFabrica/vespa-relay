@@ -25,12 +25,14 @@ import com.nosfabrica.vespa.eventstore.EngineTuning
 import com.nosfabrica.vespa.eventstore.SchemaDeploy
 import com.nosfabrica.vespa.eventstore.VespaEventStore
 import com.nosfabrica.vespa.eventstore.search.SearchExpansionLimits
+import com.nosfabrica.vespa.relay.blocked.BlockedLedger
 import com.nosfabrica.vespa.relay.identity.RelayIdentity
 import com.nosfabrica.vespa.relay.identity.adminPubkeysFromEnv
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
 import com.nosfabrica.vespa.relay.ingest.probedIngestPipeline
 import com.nosfabrica.vespa.relay.ingest.shutDownIngest
+import com.nosfabrica.vespa.relay.maintenance.BanSweeper
 import com.nosfabrica.vespa.relay.maintenance.ExpirationSweeper
 import com.nosfabrica.vespa.relay.maintenance.RelayProfile
 import com.nosfabrica.vespa.relay.maintenance.RelayProfilePublisher
@@ -181,6 +183,7 @@ fun main() {
     // The retraction audit's deletes, from a sync that forwards here; see MirrorDelete.
     if (!boot.readOnly) boot.identity?.let { relay.eventCommandHandler = MirrorDeleteHandler(it.pubKey, purge = { filter -> store.delete(filter) }) }
     val sweeper = ExpirationSweeper(store, boot.expirationSweepSeconds).start()
+    val banSweeper = startBanSweeper(boot, store)
     applyQuartzLogLevel(env)
     val pulseSite = startPulseSite(boot, store, storeOpenedAt)
 
@@ -191,6 +194,7 @@ fun main() {
             // Before the store: the page reads counters the store is about to stop keeping.
             pulseSite?.stop(0, 0)
             sweeper.close()
+            banSweeper?.close()
             relay.close()
             if (!shutDownIngest(listOfNotNull(ingest, mirror), ingestScope, INGEST_DRAIN_MS)) {
                 System.err.println("relay: ingest was still writing ${INGEST_DRAIN_MS / 1000}s into shutdown; the rest was cancelled")
@@ -199,7 +203,7 @@ fun main() {
         },
     )
     BootClock.mark("relay: built, starting the server")
-    serve(boot, relay, store, servingPressure, statsSnapshot, profile)
+    serve(boot, relay, store, servingPressure, statsSnapshot, profile, banSweeper)
 }
 
 /** How long shutdown waits for the publish and mirror-lane workers to write what they hold; inside compose's stop grace. */
@@ -231,6 +235,8 @@ private class Boot(
     val nip11: Nip11Info,
     val adminPubkeys: Set<String>,
     val banStore: BanStore?,
+    /** The ledger of blocked authors shared with the sync; null keeps none. */
+    val blockedIds: BlockedLedger?,
     val files: RelayFiles,
     val stats: StatsIntervals,
     /** Where readers' browsers ask the sync about their own posts; null names none, and the page skips the question. */
@@ -377,6 +383,7 @@ private fun readSettings(given: Map<String, String>): Boot {
         adminPubkeys = adminPubkeys,
         // Opened here: a ban file that cannot be read stops the boot before the schema deploy.
         banStore = if (adminPubkeys.isNotEmpty()) openBanStore(files.banState) else null,
+        blockedIds = BlockedLedger.fromEnv(env, "relay"),
         files = files,
         stats = statsIntervalsFromEnv(env),
         syncPublicUrl = syncPublicUrlFromEnv(env),
@@ -640,6 +647,29 @@ private fun startPulseSite(
     }
 }
 
+/** The background half of a NIP-86 pubkey ban; null where this process keeps no ban list or writes nothing. */
+private fun startBanSweeper(
+    boot: Boot,
+    store: VespaEventStore,
+): BanSweeper? {
+    if (boot.readOnly) return null
+    val bans = boot.banStore
+    if (bans == null) {
+        boot.blockedIds?.blocked()?.takeIf { it.isNotEmpty() }?.let {
+            System.err.println("relay: ${it.size} author(s) are blocked in BLOCKED_IDS_DIR and RELAY_ADMIN_PUBKEYS is unset — the relay accepts them and the sync still drops them")
+        }
+        return null
+    }
+    if (boot.blockedIds != null && boot.files.banState == null) {
+        System.err.println("relay: RELAY_STATE_FILE is unset, so a restart lifts every NIP-86 ban and the sync downloads those authors again")
+    }
+    return BanSweeper(
+        banned = { bans.listBannedPubkeys().mapTo(HashSet()) { it.first } },
+        erase = store::eraseAuthor,
+        ledger = boot.blockedIds,
+    ).start()
+}
+
 /** Serves the relay on its port and blocks. */
 private fun serve(
     boot: Boot,
@@ -648,6 +678,7 @@ private fun serve(
     pressure: ServingPressure,
     statsSnapshot: StatsSnapshot,
     profile: Profile,
+    banSweeper: BanSweeper?,
 ) {
     val admin =
         boot.banStore?.takeUnless { boot.readOnly }?.let {
@@ -656,7 +687,7 @@ private fun serve(
                 adminPubkeys = boot.adminPubkeys,
                 relayHttpUrl = boot.endpoint.http,
                 // Banning a source also drops what it already published.
-                purge = { filter -> store.delete(filter) },
+                purge = { filter -> if (banSweeper != null) banSweeper.purge(filter) { store.delete(it) } else store.delete(filter) },
             )
         }
     serveRelay(

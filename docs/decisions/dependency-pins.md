@@ -859,6 +859,12 @@ note's count, SearchableEvent's read path, the allocation-free FilterMatcher).
 ## `vespaEventStore` (versions)
 
 ```text
+278c7c2be952 = vespa-eventstore branch claude/peaceful-goodall-013z0m, one commit over 19557f29f9f4 (below). NOT on
+main: move it to the merge commit once that branch is merged. It adds `eraseAuthor`, which erases one author in
+batches, releasing the writer locks between them and naming each batch before it goes. No schema, services.xml, query
+profile or bundle change, so nothing to redeploy and no reindex; no new setting.
+GATED HERE: the store gate has not finished on this commit yet.
+
 19557f29f9f4 = vespa-eventstore main @ 2026-12-10, the merge of PR #247, over 9f7b464d75cf (below), which it descends
 from (`git merge-base --is-ancestor 9f7b464d75cf 19557f29f9f4`); its tree is the PR head's (9d038c8), byte for byte
 (`git diff --quiet 9d038c8 19557f2`). Through JitPack's lowercase spelling, as the pins below (the POM and both jars

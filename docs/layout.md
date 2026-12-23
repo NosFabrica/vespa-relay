@@ -18,6 +18,10 @@ common/src/main/kotlin/com/nosfabrica/vespa/relay/
                             EWMA of client read latency. The relay record()s
                             into it and serves it on GET /pressure; the sync
                             process adopt()s the polled mean and yields on it
+  blocked/BlockedLedger.kt  BLOCKED_IDS_DIR: the banned authors and the ids of
+                            their erased events, written by the relay and the
+                            sync, read by the sync's reconcile
+  blocked/IdPrefixes.kt     the unboxed id set it dedups with
   util/QuartzLogLevel.kt    QUARTZ_LOG_LEVEL, split from ParseAudit — the one
                             piece of it both processes read
   store/SchemaDeploy.kt     the relay's every-boot schema deploy over the store's IF_CHANGED
@@ -325,6 +329,7 @@ relay/src/main/kotlin/com/nosfabrica/vespa/relay/
                         structuredContent and as text
   maintenance/          background jobs behind the server
     ExpirationSweeper.kt  NIP-40
+    BanSweeper.kt       erases a NIP-86-banned author in the background
     TrustReconcile.kt   the startup trust-projection repair
     FtsReindex.kt       REINDEX_FTS_ON_START
     OrphanScoreSweep.kt SWEEP_ORPHAN_SCORES_ON_START
@@ -365,6 +370,8 @@ sync/src/main/kotlin/com/nosfabrica/vespa/relay/
                         package holds this file and nothing else
   sync/                 THE MIRROR — everything that moves events into the store
     SyncEngine.kt         wiring, health/stats lines
+    BlockedIndex.kt       a blocked author's erased ids counted as held in a
+                          reconcile, and its arriving events dropped
     VisitPool.kt          EVERY down stream's engine: the roster (declared
                           `urls` plus the relays the monitor's 30166 verdicts
                           admit), rotating visits (catch-up, the reconcile of
