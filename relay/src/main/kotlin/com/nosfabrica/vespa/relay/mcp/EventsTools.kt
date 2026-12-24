@@ -100,7 +100,7 @@ private const val QUERY_HELP =
         "ask twice instead. In Brainstorm's search-box language: words, \"phrases\", -word, from:<npub>, to:<npub|note|nevent|naddr>, #hashtag, " +
         "since:/until:YYYY-MM-DD or YYYY-MM-DDThh:mmZ, kind:N (one number each), label:, group:, site:/isbn:/doi:/geo:, language:pt|es (stems the words so), " +
         "and the ranking tokens observer:<npub|hex>, sort:rank|recent|followers, filter:rank:gte:N, include:spam. from: and to: take no names (people_find gives " +
-        "the npub), and a prefix nothing reads is refused, not ignored. Empty is everything, newest first."
+        "the npub), one written wrong is refused, saying how, and only words can be excluded. Empty is everything, newest first."
 
 private fun searchDescription(mcp: RelayMcp): String =
     "Searches the nostr events Brainstorm's search relay holds, ranked through an npub's web of trust: an observer: in the query wins, " +
@@ -426,16 +426,29 @@ internal suspend fun RelayMcp.authorNames(
     val names = HashMap(profileNames)
     val wanted = (headAuthors.take(NAMED_ROWS) + EventRows.topAuthors(events).map { it.first }).distinct().filter { it !in names }
     if (wanted.isEmpty() || !within.isPositive()) return names
-    profilesOf(wanted, minOf(NAMES_DEADLINE, within)).forEach { (pubkey, p) -> EventRows.nameOf(p)?.let { names.putIfAbsent(pubkey, it) } }
+    val unknown =
+        wanted.filter { pubkey ->
+            val known = authorNames.of(pubkey) ?: return@filter true
+            known.name?.let { names[pubkey] = it }
+            false
+        }
+    val (profiles, end) = profilesOf(unknown, minOf(NAMES_DEADLINE, within))
+    for (pubkey in unknown) {
+        val profile = profiles[pubkey]
+        val name = profile?.let { EventRows.nameOf(it) }
+        name?.let { names[pubkey] = it }
+        // One not found by a read cut short may still have a name.
+        if (profile != null || end == ReadEnd.Answered) authorNames.keep(pubkey, name)
+    }
     return names
 }
 
-/** The newest profile of each of [pubkeys] held here, whoever ranks them. */
+/** The newest profile of each of [pubkeys] held here, whoever ranks them, and how the read ended. */
 internal suspend fun RelayMcp.profilesOf(
     pubkeys: List<String>,
     within: Duration,
-): Map<String, Event> {
-    if (pubkeys.isEmpty()) return emptyMap()
+): Pair<Map<String, Event>, ReadEnd> {
+    if (pubkeys.isEmpty()) return emptyMap<String, Event>() to ReadEnd.Answered
     val ask =
         buildJsonObject {
             put("kinds", buildJsonArray { add(JsonPrimitive(0)) })
@@ -444,11 +457,12 @@ internal suspend fun RelayMcp.profilesOf(
             put("limit", pubkeys.size)
         }
     val newest = HashMap<String, Event>()
-    reads.req(listOf(ask), pubkeys.size + ROOM_SLACK, within) { json ->
-        val p = Event.fromJsonOrNull(json) ?: return@req
-        if ((newest[p.pubKey]?.createdAt ?: -1) < p.createdAt) newest[p.pubKey] = p
-    }
-    return newest
+    val end =
+        reads.req(listOf(ask), pubkeys.size + ROOM_SLACK, within) { json ->
+            val p = Event.fromJsonOrNull(json) ?: return@req
+            if ((newest[p.pubKey]?.createdAt ?: -1) < p.createdAt) newest[p.pubKey] = p
+        }
+    return newest to end
 }
 
 private val NAMES_DEADLINE = 10.seconds

@@ -85,7 +85,10 @@ private suspend fun RelayMcp.findPeople(
     val name = query.trim().removePrefix("@")
     if (name.isEmpty()) return ToolResult.text("people_find needs a name to look for.", isError = true)
     if (name.length > MAX_NAME_CHARS) return ToolResult.text("query is ${name.length} characters; a name is at most $MAX_NAME_CHARS.", isError = true)
-    if (SearchBox.npubHex(name.removePrefix("nostr:")) != null) return ToolResult.text("That is an npub already: events_get reads their profile.", isError = true)
+    val key = name.removePrefix("nostr:")
+    (SearchBox.observerHex(key) ?: SearchBox.nprofileHex(key))?.let {
+        return ToolResult.text("That is a person's key already, ${NPub.create(it)}: events_get reads their profile.", isError = true)
+    }
     val lens =
         try {
             observerArg(args, ctx)
@@ -113,7 +116,7 @@ private suspend fun RelayMcp.findPeople(
             return ToolResult.text("The search for people failed on the store's side; try again.", isError = true)
         } ?: return ToolResult.text(refusal(ReadEnd.Deadline), isError = true)
     val hits = found.hits.take(limit)
-    val profiles = profilesOf(hits.map { it.pubkey }, ctx.left())
+    val (profiles, _) = profilesOf(hits.map { it.pubkey }, ctx.left())
     val notes =
         if (hits.isEmpty()) {
             listOf(trustGapNote(lens, ctx.left()) ?: "Nobody this web of trust ranks matches. Try part of the name, another observer, or events_search with kinds [0] and include:spam for every profile, unranked.")

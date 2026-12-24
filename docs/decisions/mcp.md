@@ -2,7 +2,7 @@
 
 The history behind `relay/.../mcp/` (RelayMcp, McpEras, McpRoutes, EventsTools,
 ToolOutputs, EventsGet, PeopleFind, AgentQuery, Prefixes, TimeBounds, SearchBox, SessionReads, EventRows,
-Excerpts, EventGroupings, ToolArgs) and
+AuthorNames, Excerpts, EventGroupings, ToolArgs) and
 `RELAY_READ_ONLY` (`server/ReadOnlyPolicy.kt`, `config/ReadOnlySettings.kt`),
 moved out of the source so the code reads on its own. One paragraph per
 decision; `git log -L` on the function finds the commit.
@@ -589,3 +589,17 @@ in several gets it afresh for each, and the linger bounds the sum.
 **The deep-ranking note is gone (2026-12-24).** The pinned store reranks a page to its
 `limit`, so `precise_rank_depth` and its note, meant to last until then, were no
 longer true. `MCP_DEEP_CONCURRENCY` stays: what a deep page costs has not changed.
+
+**An audit of the above (2026-12-24).** `#bitcoin -#nostr` asked for both hashtags: the
+page's parser lifts a hashtag wherever one stands, so an exclusion of anything but a
+word is refused here (the page still reads it so). `note10` was refused as a pointer,
+whose pattern now wants the length of a key. An npub alone is refused like an event's
+pointer, since `nostr:npub1…` was dropped by the store and the search answered with
+everything. Bounds that cross are refused instead of answering an unexplained nothing.
+Ranking tokens are read in any case. A profile carrying a `d` tag was reported missing.
+
+**Author names are kept for ten minutes (2026-12-24).** Every answer read its authors'
+kind 0s after its events: 50 to 150 ms on search.brainstorm.world for 31 to 118
+authors, on searches of 400 to 600 ms, and an agent asks about the same people again.
+A changed or deleted name can show for that long; a read cut short keeps nothing about
+who it did not find.

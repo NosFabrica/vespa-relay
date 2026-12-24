@@ -33,7 +33,10 @@ import com.vitorpamplona.quartz.utils.Hex
 internal object Prefixes {
     private const val WS = SearchBox.WS
     private val TOKEN = Regex("(?:^|[$WS])-?([a-z][a-z_]*):([^$WS]+)", RegexOption.IGNORE_CASE)
-    private val POINTER = Regex("(?:^|[$WS])((?:nostr:)?(?:note|nevent|naddr)1[0-9a-z]+)(?=[$WS]|\\z)", RegexOption.IGNORE_CASE)
+
+    /** Long enough to hold a key, which "note10" is not. */
+    private val POINTER = Regex("(?:^|[$WS])(?:nostr:)?((?:note|nevent|naddr|npub|nprofile)1[0-9a-z]{50,})(?=[$WS]|\\z)", RegexOption.IGNORE_CASE)
+    private val EXCLUDED = Regex("(?:^|[$WS])-(#[^$WS]+|(?:from|to|kinds?|label|group|site|isbn|doi|geo|since|until|observer|sort|filter|include):[^$WS]+)", RegexOption.IGNORE_CASE)
     private val HEX_KEY = Regex("(?:^|[$WS])[0-9a-f]{64}(?=[$WS]|\\z)", RegexOption.IGNORE_CASE)
     private const val AS_TEXT = " To search for it as text, put it in quotes."
     private val STORE_READS = setOf(SearchQuery.OBSERVER, SearchQuery.INCLUDE, SearchQuery.LANGUAGE, "sort", "filter")
@@ -43,8 +46,14 @@ internal object Prefixes {
         for (r in SearchBox.unquoted(terms)) {
             val chunk = terms.substring(r)
             POINTER.find(chunk)?.let { m ->
-                val pointer = m.groupValues[1].removePrefix("nostr:")
-                throw AgentQuery.Refused("A search reads words, and ${short(pointer)} names one event: events_get reads it, and to:<pointer> finds what points at it.")
+                val pointer = m.groupValues[1]
+                val fix =
+                    if (pointer.startsWith("npub", ignoreCase = true) || pointer.startsWith("nprofile", ignoreCase = true)) {
+                        "names a person: from:<npub> finds what they wrote, to:<npub> what mentions them, and events_get reads their profile."
+                    } else {
+                        "names one event: events_get reads it, and to:<pointer> finds what points at it."
+                    }
+                throw AgentQuery.Refused("A search reads words, and ${short(pointer)} $fix$AS_TEXT")
             }
             for (m in TOKEN.findAll(chunk)) {
                 fix(m.groupValues[1].lowercase(), m.groupValues[2])?.let { throw AgentQuery.Refused(it + AS_TEXT) }
@@ -62,6 +71,15 @@ internal object Prefixes {
                 "A search reads words, so a 64-character hex key finds only events whose text has it: events_get reads the event of that id.".takeIf { HEX_KEY.containsMatchIn(terms) },
             )
         return notes.joinToString(" ").ifEmpty { null }
+    }
+
+    /** Refuses an exclusion of anything but words in [query], as typed: lifted, `-#nostr` would ask for the hashtag. */
+    fun checkExclusions(query: String) {
+        for (r in SearchBox.unquoted(query)) {
+            EXCLUDED.find(query.substring(r))?.let { m ->
+                throw AgentQuery.Refused("-${short(m.groupValues[1])} excludes nothing here: only a word or a \"phrase\" can be excluded (-word), not a hashtag or a prefix.")
+            }
+        }
     }
 
     /** How to write what `[prefix]:[value]` meant, or null when it can be read, or meant no filter. */

@@ -25,6 +25,7 @@ import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
 import com.vitorpamplona.quartz.utils.Hex
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 /** Whose web of trust ranks a read, and how the read came to name it. */
 internal sealed interface Lens {
@@ -125,9 +126,11 @@ internal class AgentQuery(
             maxLimit: Int,
         ): AgentQuery {
             if (query.length > MAX_QUERY_CHARS) throw Refused("query is ${query.length} characters; at most $MAX_QUERY_CHARS.")
+            Prefixes.checkExclusions(query)
             val typedKinds = mutableListOf<Int>()
+            val tidied = NOSTR_URI.replaceOutsideQuotes(RANKING_CASE.replaceOutsideQuotes(query) { it.value.lowercase() }) { it.groupValues[1] }
             var text =
-                KIND_TOKEN.replaceOutsideQuotes(query) { m ->
+                KIND_TOKEN.replaceOutsideQuotes(tidied) { m ->
                     val kind = m.groupValues[2].toIntOrNull()?.takeIf { it in KIND_RANGE } ?: throw Refused("kind:${m.groupValues[2]} is no event kind; a kind is 0 to 65535.")
                     if (kind !in typedKinds) typedKinds += kind
                     m.groupValues[1]
@@ -177,6 +180,9 @@ internal class AgentQuery(
             // First, so an unclosed quote in the words cannot swallow it.
             val inject = (lens as? Lens.Path)?.hex
             val filters = SearchBox.buildFilters(text, asked, served) { t -> if (inject == null) t else SearchBox.jsTrim("observer:$inject $t") }.map(times::bound)
+            if (filters.any { f -> f.second("since")?.let { from -> f.second("until")?.let { it < from } } == true }) {
+                throw Refused("since is after until, so nothing can match: swap them.")
+            }
             val searches = filters.map { (it["search"] as? JsonPrimitive)?.content.orEmpty() }
             val byRelevance = searches.any { ReadShape.of(it).ranked && SearchBox.effectiveSort(it) != RECENT }
             return AgentQuery(
@@ -191,6 +197,8 @@ internal class AgentQuery(
                 notes = notes,
             )
         }
+
+        private fun JsonObject.second(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
 
         /** `from:` and `to:` read npubs: a person given as an nprofile, or for `from:` as hex, is written as one; null leaves the value to [Prefixes]. */
         private fun personNpub(
@@ -242,6 +250,12 @@ internal class AgentQuery(
         private const val RECENT = "recent"
         private val SORT_ANY = Regex("(^|[$WS])sort:[^$WS]*")
         private val RANKING_TOKEN = Regex("^-?(observer|sort|filter|include):", RegexOption.IGNORE_CASE)
+
+        /** Written in lower case, the one case the ranking tokens are read in. */
+        private val RANKING_CASE = Regex("(^|[$WS])(observer|sort|filter|include):[^$WS]*", RegexOption.IGNORE_CASE)
+
+        /** A pointer copied with its scheme: `from:nostr:npub1…`. */
+        private val NOSTR_URI = Regex("((?:^|[$WS])(?:from|to|observer):)nostr:", RegexOption.IGNORE_CASE)
         private val SPACE = Regex("[$WS]+")
     }
 }

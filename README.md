@@ -356,7 +356,7 @@ receives as `structuredContent`, described by the tool's `outputSchema`.
 ranking tokens `observer:<npub|hex>`, `sort:rank|recent|followers`,
 `filter:rank:gte:N` and `include:spam` (everything, unranked). A few keywords work best:
 every word counts. `from:` takes no name; one that names no npub is refused with how to
-write it. For example:
+write it. Only words and phrases can be excluded. For example:
 
 ```text
 events_search  {"query": "from:npub1… lightning", "kinds": [1], "limit": 20}

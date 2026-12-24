@@ -494,7 +494,8 @@ Kotlin and held to it by a shared fixture, with bounds in UTC that take a day or
 time (`YYYY-MM-DDThh:mmZ`, or an offset), plus `kind:N`
 and the ranking tokens (`sort:`, `observer:`, `include:spam`, `filter:rank:`),
 which pass through into the NIP-50 string. A prefix that cannot be read (`from:jack`,
-`kind:1,30023`, `sort:newest`) is a tool error saying how to write it; any other
+`kind:1,30023`, `sort:newest`), an exclusion of anything but words (`-#tag`) and a
+`since` after its `until` are tool errors saying how to write it; any other
 `word:value` the store would ignore is searched without, and the answer names it.
 
 **Answers.** Each tool's answer is a JSON object, sent as text to every client

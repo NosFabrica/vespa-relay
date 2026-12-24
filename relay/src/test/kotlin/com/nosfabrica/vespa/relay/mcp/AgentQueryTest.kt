@@ -33,6 +33,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -255,5 +256,38 @@ class AgentQueryTest {
         assertEquals(listOf(null, ten), compile("until:2026-01-01", until = "2026-01-01T10:00Z").bounds())
         for (bad in listOf("2026-01-01T25:00Z", "2026-02-31T10:00Z", "2026-01-01 10:00")) assertContains(assertFailsWith<AgentQuery.Refused>(bad) { compile("x", since = bad) }.message!!, "YYYY-MM-DDThh:mmZ")
         assertContains(compile("\"since:2026-01-01T10:00Z\"").filters.single().search()!!, "since:2026-01-01T10:00Z", message = "quoted, it is a phrase")
+    }
+
+    @Test
+    fun `only words can be excluded, and any other exclusion is refused rather than asked for`() {
+        for (query in listOf("#bitcoin -#nostr", "kind:7 -kind:1", "x -from:${NPub.create(named)}", "x -label:spam")) {
+            assertContains(assertFailsWith<AgentQuery.Refused>(query) { compile(query) }.message!!, "excludes nothing", message = query)
+        }
+        assertTrue(compile("bitcoin -nostr -\"to the moon\"").notes.isEmpty())
+        assertTrue(compile("\"a -#tag\"").notes.isEmpty(), "quoted, it is a phrase")
+    }
+
+    @Test
+    fun `a word that only starts like a pointer is a word`() {
+        for (query in listOf("samsung note10 review", "note12 pro")) assertEquals(query.split(" "), compile(query).words)
+        for (person in listOf(NPub.create(named), "nostr:${NPub.create(named)}")) {
+            assertContains(assertFailsWith<AgentQuery.Refused> { compile(person) }.message!!, "from:<npub>")
+        }
+    }
+
+    @Test
+    fun `a ranking token is read in any case, and a person with the nostr scheme`() {
+        assertEquals(Lens.Unranked, compile("INCLUDE:SPAM lora").lens)
+        assertFalse(compile("Sort:Recent lora").byRelevance)
+        assertEquals(named, compile("observer:${named.uppercase()} lora").lens.observer)
+        assertEquals(compile("from:${NPub.create(named)}").filters, compile("from:nostr:${NPub.create(named)}").filters)
+    }
+
+    @Test
+    fun `bounds that cross are refused, since nothing can match them`() {
+        for (query in listOf("since:2026-05-01 until:2026-01-01 x", "since:2026-05-01T10:01Z until:2026-05-01T10:00Z x")) {
+            assertContains(assertFailsWith<AgentQuery.Refused>(query) { compile(query) }.message!!, "since is after until")
+        }
+        compile("since:2026-05-01 until:2026-05-01 x")
     }
 }

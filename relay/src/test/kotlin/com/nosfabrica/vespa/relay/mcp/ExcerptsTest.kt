@@ -64,6 +64,11 @@ class ExcerptsTest {
     }
 
     @Test
+    fun `a syllable is not taken for another that starts alike`() {
+        assertContains(quote("\uBC14\uD0D5 $filler \uBE44\uD2B8 $filler", "\uBE44\uD2B8"), "\uBE44\uD2B8")
+    }
+
+    @Test
     fun `the stretch with the most of the words is the one quoted`() {
         val text = "coffee $filler coffee grinder and roast $filler roast"
         assertContains(quote(text, "coffee", "roast", "grinder"), "coffee grinder and roast")

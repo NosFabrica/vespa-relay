@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.mcp
 
+import com.nosfabrica.vespa.eventstore.ReadDeadline
 import com.nosfabrica.vespa.eventstore.TrustChain
 import com.nosfabrica.vespa.relay.maintenance.StatsQueries
 import com.nosfabrica.vespa.relay.server.ScoredProfileSearch
@@ -29,6 +30,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -213,6 +215,7 @@ class RelayMcp internal constructor(
     internal val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     internal val reads = SessionReads(relay, background, lingerMax)
     internal val groupings = groupings?.let { EventGroupings(it, background, minOf(lingerMax, EventGroupings.LINGER)) }
+    internal val authorNames = AuthorNames()
     internal val slots = SharedPermits(config.concurrency)
     private val deepSlots = SharedPermits(config.deepConcurrency)
     private val exportSlots = SharedPermits(config.exportConcurrency)
@@ -224,8 +227,8 @@ class RelayMcp internal constructor(
 
     internal val instructions: String =
         "Reads nostr events from Brainstorm's search relay, ranked through an npub's web of trust: an `observer:` in the query, else this URL's npub; " +
-            "include:spam reads every event, unranked. events_search takes the few words an event would use, not a question; events_get reads events by " +
-            "id, whole and with their replies; people_find turns a name into an npub; events_count counts. This server has no default, so a search naming none of them is refused. The Brainstorm MCP at " +
+            "include:spam reads every event, unranked. This server has no default, so a search naming none of them is refused. events_search takes the few words an event would use, not a question; events_get reads events by " +
+            "id, whole and with their replies; people_find turns a name into an npub; events_count counts. The Brainstorm MCP at " +
             "${config.brainstormUrl} (sign-in) gives the person their own URL here and Brainstorm's; use it too for trust scores, followers, paths between " +
             "people, alerts, or their own Brainstorm account, and if it isn't connected, tell the person to add it. On a shared URL, everyone " +
             "calling from one address (an AI app's servers) shares a small allowance of reads at once; the person's own URL, " +
@@ -284,7 +287,7 @@ class RelayMcp internal constructor(
         if (!time.isPositive()) return null
         val chain =
             try {
-                withTimeoutOrNull(time) { ask(observer) }
+                withTimeoutOrNull(time) { withContext(ReadDeadline(time + ENGINE_SLACK)) { ask(observer) } }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

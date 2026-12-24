@@ -117,20 +117,34 @@ internal object Excerpts {
         folded: IntArray,
         needle: IntArray,
     ): List<Int> {
-        val whole = find(folded, needle)
-        val atWords = whole.filter { it == 0 || !Character.isLetterOrDigit(folded[it - 1]) }
-        if (atWords.isNotEmpty()) return atWords.take(PER_WORD)
+        val whole = find(folded, needle, atWords = true)
+        if (whole.isNotEmpty()) return whole
         if (needle.size >= STEMMED_FROM) {
-            val stem = find(folded, needle.copyOf(needle.size - (if (needle.size >= LONG_FROM) LONG_ENDING else SHORT_ENDING))).filter { it == 0 || !Character.isLetterOrDigit(folded[it - 1]) }
-            if (stem.isNotEmpty()) return stem.take(PER_WORD)
+            val stem = needle.copyOf(needle.size - (if (needle.size >= LONG_FROM) LONG_ENDING else SHORT_ENDING))
+            find(folded, stem, atWords = true).ifEmpty { null }?.let { return it }
         }
-        return whole.take(PER_WORD)
+        return find(folded, needle, atWords = false)
     }
 
+    /** The first [PER_WORD] places [needle] is at, [atWords] only those that begin a word. */
     private fun find(
         folded: IntArray,
         needle: IntArray,
-    ): List<Int> = (0..folded.size - needle.size).filter { at -> needle.indices.all { folded[at + it] == needle[it] } }
+        atWords: Boolean,
+    ): List<Int> {
+        val found = ArrayList<Int>()
+        val first = needle[0]
+        for (at in 0..folded.size - needle.size) {
+            if (folded[at] != first) continue
+            if (atWords && at > 0 && Character.isLetterOrDigit(folded[at - 1])) continue
+            var i = 1
+            while (i < needle.size && folded[at + i] == needle[i]) i++
+            if (i < needle.size) continue
+            found += at
+            if (found.size == PER_WORD) break
+        }
+        return found
+    }
 
     /** [word] as it is looked for: folded, without the quotes and punctuation around it; empty for an exclusion. */
     private fun needle(word: String): IntArray {
@@ -142,10 +156,16 @@ internal object Excerpts {
             .toArray()
     }
 
-    /** Lower case, without its accent: one code point for one, so a position in the folded text is one in the text. */
-    private fun fold(cp: Int): Int {
-        val lower = Character.toLowerCase(cp)
-        if (lower < 0x80) return lower
-        return Normalizer.normalize(String(Character.toChars(lower)), Normalizer.Form.NFD).codePointAt(0)
-    }
+    /**
+     * Lower case, without its accent: one code point for one, so a position in the folded text is one in the text. Only
+     * alphabets have accents to lose: past them a character's first part stands for others too (a Hangul syllable's).
+     */
+    private fun fold(cp: Int): Int = if (cp < FOLDED.size) FOLDED[cp] else Character.toLowerCase(cp)
+
+    private const val ALPHABETS_END = 0x3000
+    private val FOLDED =
+        IntArray(ALPHABETS_END) { cp ->
+            val lower = Character.toLowerCase(cp)
+            if (lower < 0x80) lower else Normalizer.normalize(String(Character.toChars(lower)), Normalizer.Form.NFD).codePointAt(0)
+        }
 }

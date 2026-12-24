@@ -975,6 +975,36 @@ class RelayMcpTest {
         }
 
     @Test
+    fun `events_get finds a replaceable event whatever d tag it carries`(): Unit =
+        testApplication {
+            val relay = relay()
+            val profile = note(alice, """{"name":"alice"}""", tags = arrayOf(arrayOf("d", "odd")), kind = 0)
+            publish(relay, profile)
+            serving(mcp(relay))
+            for (named in listOf(NPub.create(alice.pubKey), "0:${alice.pubKey}:", "0:${alice.pubKey}:odd")) {
+                val a = client.call("events_get", """{"ids":["$named"]}""").answer()
+                assertEquals(listOf(profile.id), a.rows().map { it.string("id") }, named)
+                assertNull(a["missing"])
+            }
+        }
+
+    @Test
+    fun `an author's name is read once and shown again, with or without a profile`(): Unit =
+        testApplication {
+            val relay = relay()
+            publish(relay, note(alice, "lora one"), note(bob, "lora two"), note(alice, """{"name":"alice"}""", kind = 0))
+            serving(mcp(relay))
+
+            suspend fun reads(): Int {
+                store.deadlines.clear()
+                val rows = client.call("events_search", """{"query":"include:spam","kinds":[1]}""").answer().rows()
+                assertEquals(setOf("alice", null), rows.map { it.string("author_name") }.toSet())
+                return store.deadlines.size
+            }
+            assertEquals(listOf(2, 1), listOf(reads(), reads()), "the events and the names, then the events alone")
+        }
+
+    @Test
     fun `events_get refuses what names no event with what does`(): Unit =
         testApplication {
             serving(mcp())
@@ -1013,7 +1043,7 @@ class RelayMcpTest {
             assertEquals(listOf("Jack A.", "jack", "jack@a.example", "one two"), listOf("name", "username", "nip05", "about").map { second.string(it) })
             client.call("people_find", """{"query":"jack","observer":"${NPub.create(bob.pubKey)}"}""", path = path).answer()
             assertEquals(bob.pubKey, asked.last().second, "a named observer wins over the URL's")
-            for ((args, said) in listOf("""{"query":"jack"}""" to "no default", """{"query":" "}""" to "needs a name", """{"query":"${NPub.create(house)}"}""" to "an npub already", """{"query":"x","observer":"jack"}""" to "not 'jack'")) {
+            for ((args, said) in listOf("""{"query":"jack"}""" to "no default", """{"query":" "}""" to "needs a name", """{"query":"${NPub.create(house)}"}""" to "key already", """{"query":"$house"}""" to "key already", """{"query":"x","observer":"jack"}""" to "not 'jack'")) {
                 val refused = client.call("people_find", args)
                 assertTrue(refused.isError() && said in refused.text(), "$args: ${refused.text()}")
             }

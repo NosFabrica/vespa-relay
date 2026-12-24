@@ -331,6 +331,7 @@ relay/src/main/kotlin/com/nosfabrica/vespa/relay/
     ExportPages.kt      a newest-first export a page at a time, one cursor per
                         filter, merged as the REQ merges them
     EventRows.kt        a stored event as an answer row, and the summary
+    AuthorNames.kt      display names kept ten minutes between answers
     Excerpts.kt         the stretch of a long text that holds the words searched
     EventGroupings.kt   group_by over StatsVespa, refused unless its scope is
                         bounded; author and hashtag groups capped in the engine

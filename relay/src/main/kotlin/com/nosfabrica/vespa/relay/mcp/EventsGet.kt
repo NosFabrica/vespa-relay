@@ -84,7 +84,7 @@ private sealed class Target(
         val author: String,
         val d: String,
     ) : Target(typed) {
-        val coordinate = "$kind:$author:$d"
+        val coordinate = "$kind:$author:${if (kind >= FIRST_ADDRESSABLE) d else ""}"
     }
 
     /** What the event asked for is keyed by among those read. */
@@ -114,6 +114,9 @@ private fun target(typed: String): Target {
     }
     return Target.Address(typed, kind, address.groupValues[2].lowercase(), address.groupValues[3])
 }
+
+/** The address [event] is found by: a replaceable kind has one event per author, whatever `d` tag it carries. */
+private fun coordinateOf(event: Event): String? = EventRows.addressOf(event)?.let { if (event.kind < FIRST_ADDRESSABLE) "${event.kind}:${event.pubKey}:" else it }
 
 /** The filters that read [targets]: one for the ids, and one for each author's addresses of a kind. */
 private fun lookups(targets: List<Target>): List<JsonObject> {
@@ -177,7 +180,7 @@ private suspend fun RelayMcp.get(
     val end =
         reads.req(filters, targets.size + expansionPerRead + ROOM_SLACK, ctx.left(), readBytes, onNotice = { notices += it }) { json ->
             val event = Event.fromJsonOrNull(json) ?: return@req
-            for (key in listOfNotNull(event.id, EventRows.addressOf(event))) {
+            for (key in listOfNotNull(event.id, coordinateOf(event))) {
                 if ((held[key]?.event?.createdAt ?: -1) < event.createdAt) held[key] = Stored(event, json)
             }
         }
@@ -256,7 +259,7 @@ private suspend fun RelayMcp.repliesTo(
     notices: MutableList<String>,
 ): Replies {
     val ids = (targets.filterIsInstance<Target.Id>().map { it.hex } + found.map { it.event.id }).distinct()
-    val addresses = (targets.filterIsInstance<Target.Address>().map { it.coordinate } + found.mapNotNull { EventRows.addressOf(it.event) }).distinct()
+    val addresses = (targets.filterIsInstance<Target.Address>().map { it.coordinate } + found.flatMap { listOfNotNull(coordinateOf(it.event), EventRows.addressOf(it.event)) }).distinct()
     val asks =
         listOf("#e" to ids, "#a" to addresses).filter { it.second.isNotEmpty() }.map { (tag, values) ->
             buildJsonObject {
