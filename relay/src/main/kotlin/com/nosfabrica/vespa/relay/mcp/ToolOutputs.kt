@@ -76,17 +76,16 @@ internal object ToolOutputs {
 
     private val rankedThrough = "ranked_through" to text("Whose web of trust ranked the read, or that include:spam read it unranked.")
 
-    private val row =
-        obj(
-            "One event.",
-            listOf("id", "nostr", "kind", "author", "created_at", "excerpt"),
+    /** What every tool that answers with events says of one. */
+    private val rowFields =
+        arrayOf(
             "id" to text("The event id, hex."),
             "nostr" to text("Its nevent1 or naddr1 pointer."),
             "kind" to whole("Its kind."),
             "author" to text("Its author's npub."),
             "author_name" to text("Its author's display name, when known."),
             "created_at" to text("When it was written, UTC, ISO 8601."),
-            "excerpt" to text("The start of its text."),
+            "excerpt" to text("Up to ${EventRows.EXCERPT_CHARS} characters of its text, around the words searched when it has them."),
             "address" to text("kind:pubkey:d, for a replaceable or addressable event."),
             "d" to text("Its d tag."),
             "title" to text("Its title or name tag."),
@@ -98,6 +97,15 @@ internal object ToolOutputs {
                     put("additionalProperties", buildJsonObject { put("type", "integer") })
                 },
             "event" to typed("object", "The signed event as stored, with format full."),
+        )
+
+    private val tookMs = "took_ms" to whole("How long the call took, in milliseconds.")
+
+    private val row =
+        obj(
+            "One event.",
+            listOf("id", "nostr", "kind", "author", "created_at", "excerpt"),
+            *rowFields,
         )
 
     private val summary =
@@ -133,7 +141,7 @@ internal object ToolOutputs {
             rankedThrough,
             "returned" to whole("The events the read returned, the records its hits point at included."),
             "complete" to flag("Whether the read ran to its end; when false, notes say why."),
-            "precise_rank_depth" to whole("How deep a relevance order is precise, when the read asked deeper."),
+            tookMs,
             "results" to list(row, "The events, in the relay's order: all of them, or the first shown."),
             "shown" to whole("Present when results holds only the first of the events returned: how many."),
             "summary" to summary,
@@ -156,6 +164,7 @@ internal object ToolOutputs {
             rankedThrough,
             "total" to whole("The events the search matches."),
             "approximate" to flag("Present when the total is an estimate."),
+            tookMs,
             "group_by" to text("What the groups break the count down by."),
             "groups" to
                 list(
@@ -172,5 +181,64 @@ internal object ToolOutputs {
             "grouped_over" to text("The scope the groups counted, unranked, and why they can disagree with total."),
             notes,
             asked,
+        )
+
+    val get: JsonObject =
+        obj(
+            "The events asked for, whole.",
+            listOf("returned", "complete", "results", "asked"),
+            "returned" to whole("How many of the events asked for this relay holds."),
+            "complete" to flag("Whether the reads ran to their end; when false, notes say why."),
+            tookMs,
+            "results" to
+                list(
+                    obj(
+                        "One event.",
+                        listOf("id", "nostr", "kind", "author", "created_at"),
+                        *rowFields.filter { it.first != "excerpt" }.toTypedArray(),
+                        "content" to text("Its text as stored, from offset on; absent when event carries it."),
+                        "content_chars" to whole("How long its whole text is."),
+                        "next_offset" to whole("Present when content was cut: the offset that reads on."),
+                    ),
+                    "The events, in the order asked.",
+                ),
+            "missing" to list(plain, "Those asked for that this relay does not hold."),
+            "replies" to
+                list(
+                    obj(
+                        "One reply.",
+                        listOf("id", "nostr", "kind", "author", "created_at", "excerpt"),
+                        *rowFields,
+                        "reply_to" to text("The id or address, among those asked for, that it points at."),
+                    ),
+                    "The notes and comments that point at those events, newest first.",
+                ),
+            "replies_ranked_through" to text("Whose web of trust chose whose replies are shown."),
+            notes,
+            asked,
+        )
+
+    val people: JsonObject =
+        obj(
+            "The people a name matches.",
+            listOf("query", "returned", "people"),
+            query,
+            rankedThrough,
+            "returned" to whole("How many people matched, up to limit."),
+            tookMs,
+            "people" to
+                list(
+                    obj(
+                        "One person.",
+                        listOf("npub"),
+                        "npub" to text("Their npub, which from:, to: and observer: take."),
+                        "name" to text("The display name their profile gives, else its name."),
+                        "username" to text("The profile's short name, when it gives both."),
+                        "nip05" to text("The nostr address their profile claims; not checked here."),
+                        "about" to text("The start of what they say of themselves."),
+                    ),
+                    "The best match first.",
+                ),
+            notes,
         )
 }

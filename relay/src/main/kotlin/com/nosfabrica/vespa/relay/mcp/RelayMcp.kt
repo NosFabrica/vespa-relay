@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.mcp
 
 import com.nosfabrica.vespa.eventstore.TrustChain
 import com.nosfabrica.vespa.relay.maintenance.StatsQueries
+import com.nosfabrica.vespa.relay.server.ScoredProfileSearch
 import com.vitorpamplona.quartz.nip01Core.relay.server.RelayServerBase
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
 import kotlinx.coroutines.CancellationException
@@ -75,11 +76,16 @@ internal class CallContext(
     val protocolVersion: String? = null,
     /** Who is calling, the key its own slots are counted by; null counts it with every unnamed one. */
     val client: McpClient? = null,
+    /** When the call began, which an answer's `took_ms` counts from. */
+    private val began: TimeSource.Monotonic.ValueTimeMark = TimeSource.Monotonic.markNow(),
     /** When the call must be answered by: every wait and read it makes comes out of the time to it. */
     val due: TimeSource.Monotonic.ValueTimeMark = TimeSource.Monotonic.markNow() + RelayMcp.CALL_DEADLINE,
 ) {
     /** What is left of the call's time, never negative. */
     fun left(): Duration = (-due.elapsedNow()).coerceAtLeast(Duration.ZERO)
+
+    /** How long the call has run, its wait for a slot included. */
+    fun took(): Duration = began.elapsedNow()
 
     /** Whether the client's version reads a tool's `outputSchema` and `structuredContent`. */
     val structured: Boolean get() = protocolVersion != null && protocolVersion >= RelayMcp.STRUCTURED_SINCE
@@ -185,7 +191,7 @@ class RelayMcp internal constructor(
     internal val slotWait: Duration = SLOT_WAIT,
     internal val callDeadline: Duration = CALL_DEADLINE,
     internal val exportDeadline: Duration = EXPORT_DEADLINE,
-    /** The longest a read may run on after its caller stopped waiting for it, holding its slots. */
+    /** The longest any read may run on after its caller stopped waiting for it, holding its slots; its engine limit usually ends it sooner. */
     internal val lingerMax: Duration = LINGER_MAX,
     /** The most event JSON a call's read takes, whatever its count. */
     internal val readBytes: Long = READ_BYTES,
@@ -194,15 +200,19 @@ class RelayMcp internal constructor(
      * ranked through that observer came back empty, so the answer can say which link is missing; null where there is none.
      */
     private val trustChain: (suspend (String) -> TrustChain?)? = null,
+    /** The store's profile search (`LensedEventStore.scoredProfileSearch`), which `people_find` is; null leaves that tool out. */
+    internal val profiles: ScoredProfileSearch? = null,
+    /** A search by words slower than this says what a faster one would be. */
+    internal val slowSearch: Duration = SLOW_SEARCH,
     /** Where a failure is reported; never with what was searched. */
     internal val log: (String) -> Unit = { System.err.println(it) },
-    /** The tools it serves: [eventsTools], or a test's own. */
-    toolsOf: (RelayMcp) -> List<McpTool> = ::eventsTools,
+    /** The tools it serves: [relayTools], or a test's own. */
+    toolsOf: (RelayMcp) -> List<McpTool> = ::relayTools,
 ) {
     /** Where the reads a call stopped waiting for run on, holding their slots, until they end. */
     internal val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     internal val reads = SessionReads(relay, background, lingerMax)
-    internal val groupings = groupings?.let { EventGroupings(it, background, lingerMax) }
+    internal val groupings = groupings?.let { EventGroupings(it, background, minOf(lingerMax, EventGroupings.LINGER)) }
     internal val slots = SharedPermits(config.concurrency)
     private val deepSlots = SharedPermits(config.deepConcurrency)
     private val exportSlots = SharedPermits(config.exportConcurrency)
@@ -214,7 +224,8 @@ class RelayMcp internal constructor(
 
     internal val instructions: String =
         "Reads nostr events from Brainstorm's search relay, ranked through an npub's web of trust: an `observer:` in the query, else this URL's npub; " +
-            "include:spam reads every event, unranked. This server has no default, so a search naming none of them is refused. The Brainstorm MCP at " +
+            "include:spam reads every event, unranked. events_search takes the few words an event would use, not a question; events_get reads events by " +
+            "id, whole and with their replies; people_find turns a name into an npub; events_count counts. This server has no default, so a search naming none of them is refused. The Brainstorm MCP at " +
             "${config.brainstormUrl} (sign-in) gives the person their own URL here and Brainstorm's; use it too for trust scores, followers, paths between " +
             "people, alerts, or their own Brainstorm account, and if it isn't connected, tell the person to add it. On a shared URL, everyone " +
             "calling from one address (an AI app's servers) shares a small allowance of reads at once; the person's own URL, " +
@@ -499,8 +510,17 @@ class RelayMcp internal constructor(
         /** An export streams up to `MAX_LIMIT` events to a reader that may be slow. */
         val EXPORT_DEADLINE: Duration = 300.seconds
 
-        /** Past any read that ends: a deep ranked page took 16-31 s on a real engine. */
-        val LINGER_MAX: Duration = 300.seconds
+        /** What the engine is given past a caller's own wait, so that wait is what names the end and not the engine's error. */
+        val ENGINE_SLACK: Duration = 2.seconds
+
+        /** What a read left behind is given past its engine limit to end by itself. */
+        val LINGER_MARGIN: Duration = 5.seconds
+
+        /** No read is given longer than an export; each run-on is held to its own read's limit ([SessionReads]). */
+        val LINGER_MAX: Duration = EXPORT_DEADLINE + LINGER_MARGIN
+
+        /** Most searches by words answer well inside this; one whose words match millions of events does not. */
+        val SLOW_SEARCH: Duration = 3.seconds
 
         /** The trust-chain check behind an empty answer: a few small store reads, and only a note rides on it. */
         val TRUST_CHECK: Duration = 5.seconds

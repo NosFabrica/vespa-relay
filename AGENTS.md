@@ -91,7 +91,7 @@ node web/src/test/browser/csp.probe.mjs          # every public page under the s
 ./gradlew :sync:test --tests '*RelayReachLiveProbe*' -DrelayReachProbe=true --rerun -i                      # can we sync each relay; -DreachNsec=nsec1… -DreachUrls='wss://a,wss://b'; -DreachNoAuth=true is the control arm
 ./gradlew :sync:test --tests '*LiveFleetProbe*' -DfleetProbe=true -DfleetUrls=prime.txt -PtestHeap=3g --rerun -i   # one live REQ held on every url at once, then sockets broken from below; -DfleetSockets=4096 -DfleetChaos='reset:1.0:3,blackhole:0.25:5' -DfleetPingSeconds=120 -DfleetDirect=true
 ./gradlew :relay:test --tests '*RelayContractIT*' -DitRelay=ws://localhost:7777 --rerun -i            # the README + NIP-11 contract on the wire, ~8k checks; WRITES — a disposable relay only (DEFAULT_LIMIT=25 MAX_LIMIT=40 + the admin npub in its KDoc)
-./gradlew :relay:test --tests '*McpLiveProbe*' -DmcpLiveUrl=http://localhost:7778 --rerun -i                # the Relay MCP on the wire against a running relay over a real store, 61-65 checks; reads only (never publishes to a writable relay at the base); -DmcpLiveVespa=http://localhost:8080 -DmcpLiveDeep=true -DmcpLiveObserver=<hex> -DmcpLiveWord=bitcoin -DmcpLiveKind=1 -DmcpLiveClientSlots=2
+./gradlew :relay:test --tests '*McpLiveProbe*' -DmcpLiveUrl=http://localhost:7778 --rerun -i                # the Relay MCP on the wire against a running relay over a real store, about 70 checks; reads only (never publishes to a writable relay at the base); -DmcpLiveVespa=http://localhost:8080 -DmcpLiveDeep=true -DmcpLiveObserver=<hex> -DmcpLiveWord=bitcoin -DmcpLiveKind=1 -DmcpLiveClientSlots=2
 ./gradlew :relay:test --tests '*DeepRerankCostBench*' -DdeepRerankBench=http://localhost:8080 -DdeepRerankObserver=<hex> -DdeepRerankService=<hex> --rerun -i   # a ranked page's cost and order at several rerank depths, engine only
 ./gradlew :relay:test --tests '*DeflateSavingsBench*' -DdeflateBench=/tmp/corpus --rerun -i                   # what permessage-deflate saves one client's session, bytes on the wire off and on; any dir of *.jsonl events (fetch-corpus.mjs)
 ./gradlew :sync:test --tests '*UnpageableLegLiveProbe*' -DunpageableProbe=true --rerun -i                   # the mirror's catch-up leg through quartz's own pager; -DunpageableLegs='wss://a=<coveredTo>,wss://b=<coveredTo>'
@@ -213,9 +213,10 @@ relay/…/relay/
                               config/ReadOnlySettings turns off what writes)
   mcp/                        the Relay MCP (MCP_ENABLED; docs/decisions/mcp.md): RelayMcp (JSON-RPC, tools/list, the slot
                               semaphore), McpEras (2026-07-28 per request or the 2025 versions, headers against body), McpRoutes (POST /mcp, /mcp/{npub}, GET /mcp/search, GET /mcp/server-card), McpMetadata (serverInfo and the card, off the root server.json, the MCP Registry entry), EventsTools (events_search,
-                              events_count), AgentQuery (observer resolution, kind:), SearchBox (query.js ported; its parity
+                              events_count), EventsGet (events_get: ids and pointers to whole events and their replies), PeopleFind (people_find, the store's
+                              profile search), AgentQuery (observer resolution, kind:), Prefixes (a prefix that cannot be read is refused), TimeBounds, SearchBox (query.js ported; its parity
                               fixture is web/src/test/js/fixtures/query-parity.json), SessionReads (every read a relay session),
-                              EventRows, EventGroupings (group_by's guards over StatsVespa), ToolArgs, ToolOutputs (each tool's outputSchema), Slots (the client,
+                              EventRows, Excerpts (a row's text cut around the words), EventGroupings (group_by's guards over StatsVespa), ToolArgs, ToolOutputs (each tool's outputSchema), Slots (the client,
                               server, deep and export permits, held while a read runs on), ExportPages (a newest-first export a page at a time)
   maintenance/                ExpirationSweeper, BanSweeper (a NIP-86 ban's background erase), TrustReconcile (TRUST_RECONCILE_ON_START), FtsReindex (REINDEX_FTS_ON_START, REINDEX_FTS_KINDS),
                               OrphanScoreSweep (SWEEP_ORPHAN_SCORES_ON_START), TrustVerify (VERIFY_TRUST_ON_START),
@@ -436,7 +437,7 @@ One line each; the evidence is in [docs/traps.md](docs/traps.md).
 - `\n` inside a Kotlin raw string is literal, which breaks HOCON fixtures.
 - A timeout is an idle window, not a deadline; size it by the slowest single answer.
 - An idle window bounds one ask and a visit is a sequence of them; `LEG_QUIET_GIVE_UP_MS` fires on silence between asks.
-- A store query has no deadline at any layer and PINGs only catch a dead connection: bound the call (`PROBE_TIMEOUT_MS`, `IngestAcks.awaitWithin`), read `store call SLOW`.
+- A store query has no deadline at any layer unless the read carries the store's `ReadDeadline` (the MCP's do, by `ReadTimeLimit` on the session), and PINGs only catch a dead connection: bound the call (`PROBE_TIMEOUT_MS`, `IngestAcks.awaitWithin`), read `store call SLOW`.
 - A quartz `RelaySession` copies the relay's `eventCommandHandler` when it connects, and `RelayWriter` dials in its constructor: a test that changes the hook afterwards swaps a handler the relay reads per call (`RelayWriterTest.deleteHook`).
 - Every quartz read accessory waits out `auth-required:` on the AUTH's own verdict; do not pass `pendingOnAuthRequired` by hand.
 - strfry refuses any filter carrying `search` (`unrecognised filter item`), so `include:spam` goes only to a relay that takes it (`LensWaivers`), added at the wire and never to the ask, or every band re-keys.

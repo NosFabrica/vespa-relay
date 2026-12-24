@@ -22,6 +22,8 @@ package com.nosfabrica.vespa.relay.mcp
 
 import com.nosfabrica.vespa.eventstore.EngineReads
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
+import com.nosfabrica.vespa.eventstore.ReadDeadline
+import com.nosfabrica.vespa.eventstore.ScoredSearch
 import com.nosfabrica.vespa.eventstore.TrustChain
 import com.nosfabrica.vespa.eventstore.engine.EventIndex
 import com.nosfabrica.vespa.eventstore.engine.doc.EventDoc
@@ -31,15 +33,20 @@ import com.nosfabrica.vespa.eventstore.engine.query.EventYql
 import com.nosfabrica.vespa.relay.maintenance.StatsQueries
 import com.nosfabrica.vespa.relay.maintenance.StatsYql
 import com.nosfabrica.vespa.relay.server.NostrRelayServer
+import com.nosfabrica.vespa.relay.server.ScoredProfileSearch
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
 import com.nosfabrica.vespa.relay.server.config.mcpFromEnv
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.RelayLimits
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import com.vitorpamplona.quartz.nip01Core.store.RawEvent
+import com.vitorpamplona.quartz.nip19Bech32.entities.NAddress
+import com.vitorpamplona.quartz.nip19Bech32.entities.NEvent
+import com.vitorpamplona.quartz.nip19Bech32.entities.NNote
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -53,9 +60,11 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -150,6 +159,9 @@ class RelayMcpTest {
 
         @Volatile var namesStall = false
 
+        /** The engine limit each read ran under, null for none. */
+        val deadlines: MutableList<Duration?> = Collections.synchronizedList(mutableListOf<Duration?>())
+
         /** Reads of [SLOW_KIND] that reached the store. */
         val slowStarted = AtomicInteger()
 
@@ -157,6 +169,7 @@ class RelayMcpTest {
             filters: List<Filter>,
             onEach: (RawEvent) -> Unit,
         ) {
+            deadlines += currentCoroutineContext()[ReadDeadline]?.timeout
             val kinds = filters.flatMap { it.kinds.orEmpty() }
             if (namesStall && kinds == listOf(0)) awaitCancellation()
             if (SLOW_KIND in kinds) {
@@ -195,6 +208,8 @@ class RelayMcpTest {
         callDeadline: Duration = 5.seconds,
         trustedProxyHops: Int = 0,
         trustChain: (suspend (String) -> TrustChain?)? = null,
+        profiles: ScoredProfileSearch? = null,
+        slowSearch: Duration = RelayMcp.SLOW_SEARCH,
         config: McpConfig =
             McpConfig(
                 concurrency = concurrency,
@@ -217,6 +232,8 @@ class RelayMcpTest {
         lingerMax = lingerMax,
         readBytes = readBytes,
         trustChain = trustChain,
+        profiles = profiles,
+        slowSearch = slowSearch,
         log = {},
     )
 
@@ -329,20 +346,22 @@ class RelayMcpTest {
         }
 
     @Test
-    fun `tools list shows the two read-only tools with their schemas`(): Unit =
+    fun `tools list shows the read-only tools with their schemas and people_find only where there is a profile search`(): Unit =
         testApplication {
-            serving(mcp())
+            serving(mcp(profiles = { _, _, _ -> ScoredSearch(emptyList(), null) }))
             val tools =
                 Json
                     .parseToJsonElement(client.rpc("tools/list").bodyAsText())
                     .jsonObject["result"]!!
                     .jsonObject["tools"]!!
                     .jsonArray
-            assertEquals(listOf("events_search", "events_count"), tools.map { it.jsonObject["name"]!!.jsonPrimitive.content })
+            assertEquals(listOf("events_search", "events_count", "events_get", "people_find"), tools.map { it.jsonObject["name"]!!.jsonPrimitive.content })
+            assertEquals(listOf("events_search", "events_count", "events_get"), mcp().tools.map { it.name })
             for (tool in tools.map { it.jsonObject }) {
                 val hints = tool["annotations"]!!.jsonObject
                 assertTrue(hints["readOnlyHint"]!!.jsonPrimitive.boolean && !hints["destructiveHint"]!!.jsonPrimitive.boolean)
-                assertEquals("""["query"]""", tool["inputSchema"]!!.jsonObject["required"].toString())
+                val needs = if (tool["name"]!!.jsonPrimitive.content == "events_get") "ids" else "query"
+                assertEquals("""["$needs"]""", tool["inputSchema"]!!.jsonObject["required"].toString())
             }
         }
 
@@ -794,16 +813,226 @@ class RelayMcpTest {
         }
 
     @Test
-    fun `a deep ranked answer states how deep its order is precise`(): Unit =
+    fun `an answer says how long it took, and a slow search by words what a faster one would be`(): Unit =
+        testApplication {
+            val relay = relay()
+            publish(relay, note(alice, "lora mesh", kind = SLOW_KIND))
+            store.slow = 300.milliseconds
+            serving(mcp(relay, slowSearch = 200.milliseconds))
+            val slow = client.call("events_search", """{"query":"lora include:spam kind:$SLOW_KIND"}""").answer()
+            assertTrue(slow["took_ms"]!!.jsonPrimitive.long >= 300, "${slow["took_ms"]}")
+            assertContains(slow.notes(), "sort:recent gives the newest events that match, not the best")
+            val quick = client.call("events_search", """{"query":"lora include:spam"}""").answer()
+            assertFalse("sort:recent" in quick.notes(), quick.notes())
+            for (already in listOf("lora sort:recent include:spam kind:$SLOW_KIND", "include:spam kind:$SLOW_KIND")) {
+                assertFalse("This read took" in client.call("events_search", """{"query":"$already"}""").answer().notes(), already)
+            }
+        }
+
+    @Test
+    fun `a call's reads give the engine no longer than the call has, and a socket's no limit`(): Unit =
         testApplication {
             val relay = relay()
             publish(relay, note(alice, "lora mesh"))
+            serving(mcp(relay, callDeadline = 5.seconds))
+            store.deadlines.clear()
+            client.call("events_search", """{"query":"lora include:spam"}""").answer()
+            val given = store.deadlines.map { assertNotNull(it, "every read of a call is limited") }
+            assertTrue(given.isNotEmpty() && given.all { it <= 5.seconds + RelayMcp.ENGINE_SLACK }, "$given")
+            store.deadlines.clear()
+            val eose = CompletableDeferred<Unit>()
+            val session = relay.connect { if (it.startsWith("[\"EOSE\"")) eose.complete(Unit) }
+            session.receive("""["REQ","s",{"kinds":[1],"search":"include:spam"}]""")
+            withTimeout(10.seconds) { eose.await() }
+            session.close()
+            assertEquals(listOf<Duration?>(null), store.deadlines.toList())
+        }
+
+    @Test
+    fun `a long event is excerpted around the words searched`(): Unit =
+        testApplication {
+            val relay = relay()
+            publish(relay, note(alice, "filler ".repeat(200) + "the permaculture course " + "filler ".repeat(200)))
             serving(mcp(relay))
-            val deep = client.call("events_search", """{"query":"lora include:spam","limit":2000}""").answer()
-            assertEquals(1000, deep["precise_rank_depth"]?.jsonPrimitive?.int)
-            assertTrue(deep["notes"]!!.jsonArray.any { "precise_rank_depth" in it.jsonPrimitive.content })
-            assertNull(client.call("events_search", """{"query":"lora include:spam","limit":1000}""").answer()["precise_rank_depth"])
-            assertNull(client.call("events_search", """{"query":"include:spam","limit":2000}""").answer()["precise_rank_depth"], "newest first is exact")
+            val row =
+                client
+                    .call("events_search", """{"query":"permaculture include:spam"}""")
+                    .answer()["results"]!!
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            assertContains(row["excerpt"]!!.jsonPrimitive.content, "permaculture course")
+        }
+
+    private fun JsonObject.rows(key: String = "results") = this[key]!!.jsonArray.map { it.jsonObject }
+
+    private fun JsonObject.string(key: String) = this[key]?.jsonPrimitive?.content
+
+    @Test
+    fun `events_get reads an event whole by every way one is named, in the order asked, and names what is missing`(): Unit =
+        testApplication {
+            val relay = relay()
+            val text = "the whole text ".repeat(100)
+            val note = note(alice, text)
+            val article = note(bob, "an article", tags = arrayOf(arrayOf("d", "one:two")), kind = 30023)
+            val profile = note(alice, """{"name":"alice"}""", kind = 0)
+            publish(relay, note, article, profile)
+            serving(mcp(relay))
+            val nevent = NEvent.create(note.id, alice.pubKey, 1, emptyList<NormalizedRelayUrl>())
+            for (named in listOf(note.id, note.id.uppercase(), nevent, "nostr:$nevent", NNote.create(note.id))) {
+                val a = client.call("events_get", """{"ids":["$named"]}""").answer()
+                assertEquals(text, a.rows().single().string("content"), named)
+                assertEquals("alice", a.rows().single().string("author_name"))
+                assertTrue(a["complete"]!!.jsonPrimitive.boolean)
+            }
+            val naddr = NAddress.create(30023, bob.pubKey, "one:two", emptyList<NormalizedRelayUrl>())
+            val lost = "ab".repeat(32)
+            val a = client.call("events_get", """{"ids":["${NPub.create(alice.pubKey)}","$lost","$naddr","${note.id}"]}""").answer()
+            assertEquals(listOf(profile.id, article.id, note.id), a.rows().map { it.string("id") })
+            assertEquals("""["$lost"]""", a["missing"].toString())
+            assertContains(a.notes(), "does not hold")
+            val byAddress = client.call("events_get", """{"ids":["30023:${bob.pubKey}:one:two"],"format":"full"}""").answer()
+            assertEquals(
+                article.sig,
+                byAddress
+                    .rows()
+                    .single()["event"]!!
+                    .jsonObject
+                    .string("sig"),
+            )
+            assertNull(byAddress.rows().single()["content"], "the event carries it")
+        }
+
+    @Test
+    fun `events_get answers whoever wrote the event and chooses only the replies through a web of trust`(): Unit =
+        testApplication {
+            val relay = relay()
+            val root = note(alice, "root")
+            val article = note(alice, "an article", tags = arrayOf(arrayOf("d", "x")), kind = 30023)
+            val address = "30023:${alice.pubKey}:x"
+            val answered = (1..3).map { note(bob, "reply $it", at = 1_764_000_000L + it, tags = arrayOf(arrayOf("e", root.id))) }
+            val comment = note(bob, "comment", at = 1_764_000_100L, tags = arrayOf(arrayOf("a", address)), kind = 1111)
+            val reaction = note(bob, "+", at = 1_764_000_200L, tags = arrayOf(arrayOf("e", root.id)), kind = 7)
+            publish(relay, root, article, comment, reaction, *answered.toTypedArray())
+            serving(mcp(relay))
+            val ids = """"ids":["${root.id}","$address"]"""
+            assertNull(client.call("events_get", "{$ids}").answer()["replies"], "none unless asked for")
+            val refused = client.call("events_get", """{$ids,"replies":5}""")
+            assertTrue(refused.isError(), "replies need a lens, which nothing names here")
+            assertContains(refused.text(), "include:spam")
+            val all = client.call("events_get", """{$ids,"replies":10,"observer":"include:spam"}""").answer()
+            assertEquals(listOf(comment.id) + answered.reversed().map { it.id }, all.rows("replies").map { it.string("id") }, "newest first, and no reaction")
+            assertEquals(listOf(address, root.id, root.id, root.id), all.rows("replies").map { it.string("reply_to") })
+            val some = client.call("events_get", """{$ids,"replies":2,"observer":"include:spam"}""").answer()
+            assertEquals(2, some.rows("replies").size)
+            assertContains(some.notes(), "more replies")
+            index.observers.clear()
+            val ranked = client.call("events_get", """{$ids,"replies":2}""", path = "/mcp/${NPub.create(bob.pubKey)}").answer()
+            assertEquals(2, ranked.rows().size, "the events themselves are read whoever ranks them")
+            assertContains(ranked.string("replies_ranked_through")!!, NPub.create(bob.pubKey))
+            assertTrue(ranked["asked"]!!.jsonArray.any { it.jsonObject.string("search") == "observer:${bob.pubKey}" })
+        }
+
+    @Test
+    fun `events_get cuts long texts to its budget and next_offset reads each to its end`(): Unit =
+        testApplication {
+            val relay = relay()
+            val long = "\"quoted\"\n\uD83D\uDE80 and more ".repeat(4_000)
+            val first = note(alice, long)
+            val second = note(alice, long, at = 1_764_000_001L)
+            val short = note(alice, "short", at = 1_764_000_002L)
+            publish(relay, first, second, short, *(1..30).map { note(bob, "reply $it " + "r".repeat(300), at = 1_764_001_000L + it, tags = arrayOf(arrayOf("e", first.id))) }.toTypedArray())
+            serving(mcp(relay))
+            for (version in listOf("2025-03-26", "2025-11-25")) {
+                val budget = if (version == "2025-03-26") ANSWER_CHARS else ANSWER_CHARS / 2
+                val result = client.call("events_get", """{"ids":["${first.id}","${short.id}","${second.id}"],"replies":30,"observer":"include:spam"}""", version = version)
+                assertTrue(result.text().length <= budget, "$version: ${result.text().length} characters")
+                assertTrue(result.text().length > budget / 2, "$version: the room is used, ${result.text().length} characters")
+                val rows = result.answer().rows()
+                assertEquals("short", rows[1].string("content"), "a short text is whole beside long ones")
+                assertTrue(rows[0].string("content")!!.length > 5_000 && rows[0]["next_offset"] != null)
+                assertTrue(result.answer().rows("replies").isNotEmpty(), "and the replies have room of their own")
+                assertContains(result.answer().notes(), "next_offset")
+            }
+            val read = StringBuilder()
+            var at: String? = "0"
+            var calls = 0
+            while (at != null && calls++ < 10) {
+                val row =
+                    client
+                        .call("events_get", """{"ids":["${first.id}"],"offset":$at}""")
+                        .answer()
+                        .rows()
+                        .single()
+                read.append(row.string("content"))
+                at = row.string("next_offset")
+            }
+            assertEquals(long, read.toString(), "in $calls calls")
+            assertTrue(client.call("events_get", """{"ids":["${first.id}","${second.id}"],"offset":5}""").isError())
+            val full = client.call("events_get", """{"ids":["${first.id}"],"format":"full"}""", version = "2025-11-25").answer()
+            assertNull(full.rows().single()["event"], "a signed event is whole or absent")
+            assertContains(full.notes(), "too large")
+        }
+
+    @Test
+    fun `events_get refuses what names no event with what does`(): Unit =
+        testApplication {
+            serving(mcp())
+            for (bad in listOf("hello", "nevent1qqqq", "1:${"a".repeat(64)}:x", "")) {
+                val refused = client.call("events_get", """{"ids":["$bad"]}""")
+                assertTrue(refused.isError() && "names no event" in refused.text(), "$bad: ${refused.text()}")
+            }
+            assertTrue(client.call("events_get", """{"ids":[]}""").isError())
+            assertTrue(client.call("events_get", """{"ids":["x",3]}""").text().contains("ids[1] is text"))
+        }
+
+    @Test
+    fun `people_find turns a name into npubs in the store's order with what tells them apart`(): Unit =
+        testApplication {
+            val relay = relay()
+            publish(
+                relay,
+                note(alice, """{"name":"jack","display_name":"Jack A.","nip05":"jack@a.example","about":"one\n two"}""", kind = 0),
+                note(bob, """{"name":"jack"}""", kind = 0),
+            )
+            val asked = mutableListOf<Triple<String, String, Int>>()
+            var deadline: Duration? = null
+            serving(
+                mcp(relay, profiles = { q, observer, limit ->
+                    asked += Triple(q, observer, limit)
+                    deadline = currentCoroutineContext()[ReadDeadline]?.timeout
+                    ScoredSearch(listOf(ScoredSearch.Hit(bob.pubKey, 9.5), ScoredSearch.Hit(alice.pubKey, 3.0)), house)
+                }),
+            )
+            val path = "/mcp/${NPub.create(house)}"
+            val a = client.call("people_find", """{"query":" @jack ","limit":5}""", path = path).answer()
+            assertEquals(Triple("jack", house, 5), asked.single())
+            assertTrue(assertNotNull(deadline) <= 5.seconds + RelayMcp.ENGINE_SLACK)
+            assertEquals(listOf(NPub.create(bob.pubKey), NPub.create(alice.pubKey)), a.rows("people").map { it.string("npub") })
+            val second = a.rows("people")[1]
+            assertEquals(listOf("Jack A.", "jack", "jack@a.example", "one two"), listOf("name", "username", "nip05", "about").map { second.string(it) })
+            client.call("people_find", """{"query":"jack","observer":"${NPub.create(bob.pubKey)}"}""", path = path).answer()
+            assertEquals(bob.pubKey, asked.last().second, "a named observer wins over the URL's")
+            for ((args, said) in listOf("""{"query":"jack"}""" to "no default", """{"query":" "}""" to "needs a name", """{"query":"${NPub.create(house)}"}""" to "an npub already", """{"query":"x","observer":"jack"}""" to "not 'jack'")) {
+                val refused = client.call("people_find", args)
+                assertTrue(refused.isError() && said in refused.text(), "$args: ${refused.text()}")
+            }
+        }
+
+    @Test
+    fun `people_find says why nobody was found, and a failed or unanswered search is an error an agent can read`(): Unit =
+        testApplication {
+            var search: ScoredProfileSearch = { _, _, _ -> ScoredSearch(emptyList(), null) }
+            serving(mcp(callDeadline = 1.seconds, trustChain = { chain(it, TrustChain.Gap.NO_PROVIDER_LIST) }, profiles = { q, o, l -> search(q, o, l) }))
+            val path = "/mcp/${NPub.create(alice.pubKey)}"
+            val none = client.call("people_find", """{"query":"jack"}""", path = path).answer()
+            assertEquals(0, none["returned"]!!.jsonPrimitive.int)
+            assertContains(none.notes(), "has no kind 10040")
+            search = { _, _, _ -> error("the name searched") }
+            val failed = client.call("people_find", """{"query":"jack"}""", path = path)
+            assertTrue(failed.isError() && "the name searched" !in failed.text(), failed.text())
+            search = { _, _, _ -> awaitCancellation() }
+            assertContains(client.call("people_find", """{"query":"jack"}""", path = path).text(), "did not answer")
         }
 
     @Test
@@ -976,8 +1205,9 @@ class RelayMcpTest {
         testApplication {
             val relay = relay()
             val article = note(alice, "a long read", tags = arrayOf(arrayOf("d", "perma"), arrayOf("title", "Permaculture"), arrayOf("t", "garden"), arrayOf("p", bob.pubKey)), kind = 30023)
-            publish(relay, article, note(alice, """{"name":"alice"}""", kind = 0), *(1..60).map { note(bob, "word ".repeat(200) + it, at = 1_764_000_000L + it) }.toTypedArray())
-            serving(mcp(relay))
+            val answer = note(bob, "a comment", tags = arrayOf(arrayOf("e", article.id)), kind = 1111)
+            publish(relay, article, answer, note(alice, """{"name":"alice"}""", kind = 0), *(1..60).map { note(bob, "word ".repeat(200) + it, at = 1_764_000_000L + it) }.toTypedArray())
+            serving(mcp(relay, profiles = { _, _, _ -> ScoredSearch(listOf(ScoredSearch.Hit(alice.pubKey, 1.5)), house) }))
             val schemas =
                 Json
                     .parseToJsonElement(client.rpc("tools/list", version = "2025-06-18").bodyAsText())
@@ -992,6 +1222,9 @@ class RelayMcpTest {
                     "events_search" to """{"query":"include:spam","limit":200}""",
                     "events_search" to """{"query":"include:spam kind:2","kinds":[1]}""",
                     "events_search" to """{"query":"nothing like it observer:${NPub.create(alice.pubKey)}"}""",
+                    "events_get" to """{"ids":["${article.id}","${"ab".repeat(32)}"],"replies":5,"observer":"include:spam"}""",
+                    "events_get" to """{"ids":["${NPub.create(alice.pubKey)}"],"format":"full"}""",
+                    "people_find" to """{"query":"alice","observer":"${NPub.create(bob.pubKey)}"}""",
                     "events_count" to """{"query":"include:spam"}""",
                     "events_count" to """{"query":"include:spam kind:2","kinds":[1]}""",
                 )
@@ -1182,8 +1415,6 @@ class RelayMcpTest {
                 val deep = async { client.call("events_search", """{"query":"lora include:spam kind:$STALLED_KIND","limit":2000}""") }
                 untilStalled()
                 val recent = client.call("events_search", """{"query":"lora sort:recent include:spam","limit":2000}""").answer()
-                assertNull(recent["precise_rank_depth"], "newest first is exact")
-                assertFalse(recent["notes"].toString().contains("Ranked by relevance"), "${recent["notes"]}")
                 assertEquals(300, recent["returned"]!!.jsonPrimitive.int, "and it took no deep slot")
                 deep.await()
             }

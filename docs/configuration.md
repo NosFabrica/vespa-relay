@@ -443,7 +443,7 @@ NIP-50 search, on every address the relay answers at.
 
 `POST /mcp`, `POST /mcp/<npub>` and `GET /mcp/search` (README, "MCP for AI
 agents"): an [MCP](https://modelcontextprotocol.io) server on the relay's own
-port, so an AI agent can search, count and export the events this relay holds.
+port, so an AI agent can search, count, read and export the events this relay holds, and find people by name.
 Streamable HTTP, stateless, one JSON-RPC message per POST answered as JSON (a
 GET or DELETE on an MCP URL is a `405`), protocol versions `2026-07-28`,
 `2025-11-25`, `2025-06-18` and `2025-03-26`. A `2026-07-28` client sends no
@@ -490,9 +490,12 @@ Brainstorm's), an `observer:` in the query, or `include:spam`. The relay holds
 no House key (docs/decisions/mcp.md).
 
 **The query** is the search box's language (`web/…/shared/query.js`), ported to
-Kotlin and held to it by a shared fixture, with day bounds in UTC, plus `kind:N`
+Kotlin and held to it by a shared fixture, with bounds in UTC that take a day or a
+time (`YYYY-MM-DDThh:mmZ`, or an offset), plus `kind:N`
 and the ranking tokens (`sort:`, `observer:`, `include:spam`, `filter:rank:`),
-which pass through into the NIP-50 string.
+which pass through into the NIP-50 string. A prefix that cannot be read (`from:jack`,
+`kind:1,30023`, `sort:newest`) is a tool error saying how to write it; any other
+`word:value` the store would ignore is searched without, and the answer names it.
 
 **Answers.** Each tool's answer is a JSON object, sent as text to every client
 and, from `2025-06-18`, also as `structuredContent` described by the tool's
@@ -512,10 +515,19 @@ group), each content node returning its 10,000 largest so the kept counts are
 whole, so their answer is bounded before it is built; on an author-sharded store that limit is refused, and
 so are they. A grouping runs beside the count and answers within 20 s, or what is left of the call, and shows at most the 100 largest
 groups. A read the caller stopped waiting for (a deadline, a client gone) keeps
-its slots until it ends on the engine, up to 300 s. A call's read stops past 64 MB
+its slots until it ends on the engine. Every read carries its limit to the engine as Vespa's own `timeout`
+(what is left of the call or export plus 2 s; 22 s for a grouping), so that wait is a few seconds. A call's read stops past 64 MB
 of event JSON and says so. Why each bound: [decisions/mcp.md](decisions/mcp.md).
 
-**The export** is `GET /mcp/search?q=<query>&observer=<hex|npub>&kinds=1,30023&limit=N&since=YYYY-MM-DD&until=YYYY-MM-DD`
+`events_get` reads up to 20 events by id, `note`, `nevent`, `naddr`, address or `npub`,
+whoever wrote them (an exact lookup takes no lens), with `replies` the newest replies
+to them through the lens (`observer`, else the URL's). A text past the answer's budget
+is cut, and `next_offset` reads on. `people_find` is the store's profile search, the one
+the Open Ranking route serves, and always takes a lens. Both take a slot like any call.
+Every answer has `took_ms`; a search by words whose read took over 3 s also says what
+would be faster, and is never changed into it.
+
+**The export** is `GET /mcp/search?q=<query>&observer=<hex|npub>&kinds=1,30023&limit=N&since=…&until=…`
 (only `q` is required): `application/x-ndjson`, one signed event per line,
 `Content-Disposition: attachment; filename="events.ndjson"`, gzipped for a client
 that accepts it. It runs the search again under the same limits and the same

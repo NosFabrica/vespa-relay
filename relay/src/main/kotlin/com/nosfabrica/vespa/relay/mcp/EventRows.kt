@@ -57,13 +57,14 @@ internal object EventRows {
 
     /**
      * One row. [full] adds the signed event as stored, so an agent can verify or re-publish it; [names] are
-     * author display names by hex pubkey.
+     * author display names by hex pubkey, and [words] those searched, which the excerpt is quoted around.
      */
     fun row(
         event: Event,
         json: String,
         names: Map<String, String>,
         full: Boolean,
+        words: List<String> = emptyList(),
     ): JsonObject =
         buildJsonObject {
             put("id", event.id)
@@ -72,7 +73,7 @@ internal object EventRows {
             put("author", NPub.create(event.pubKey))
             names[event.pubKey]?.let { put("author_name", it) }
             put("created_at", iso(event.createdAt))
-            put("excerpt", excerpt(event))
+            put("excerpt", excerpt(event, words))
             addressOf(event)?.let { put("address", it) }
             tag(event, "d")?.let { put("d", it.take(TITLE_CHARS)) }
             (tag(event, "title") ?: tag(event, "name"))?.let { put("title", cut(it, TITLE_CHARS)) }
@@ -170,12 +171,15 @@ internal object EventRows {
     /** UTC, to the second. */
     fun iso(seconds: Long): String = runCatching { Instant.ofEpochSecond(seconds).toString() }.getOrDefault(seconds.toString())
 
-    private fun replaceable(kind: Int) = kind == 0 || kind == 3 || kind in 10_000..19_999 || kind in 30_000..39_999
+    fun replaceable(kind: Int) = kind == 0 || kind == 3 || kind in 10_000..19_999 || kind in 30_000..39_999
 
-    private fun excerpt(event: Event): String {
+    private fun excerpt(
+        event: Event,
+        words: List<String>,
+    ): String {
         val tagged = listOf("title", "name", "summary", "description", "alt").firstNotNullOfOrNull { k -> tag(event, k)?.takeIf { it.isNotBlank() } }
         val text = (event.content.trim().takeIf { it.isNotEmpty() && event.kind != 0 } ?: profileText(event) ?: tagged ?: "").replace(WHITESPACE, " ").trim()
-        return cut(text, EXCERPT_CHARS)
+        return Excerpts.around(text, words, EXCERPT_CHARS)
     }
 
     /** A profile's name and about, rather than its JSON. */
@@ -199,7 +203,7 @@ internal object EventRows {
         name: String,
     ): String? = event.tags.firstOrNull { it.size > 1 && it[0] == name }?.get(1)
 
-    private fun cut(
+    fun cut(
         s: String,
         max: Int,
     ): String = if (s.codePointCount(0, s.length) <= max) s else s.substring(0, s.offsetByCodePoints(0, max - 1)) + "…"

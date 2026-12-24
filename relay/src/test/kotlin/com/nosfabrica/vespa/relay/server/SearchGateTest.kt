@@ -191,7 +191,7 @@ class SearchGateTest {
     private fun connection(id: Long) =
         object : RequestContext {
             override val connectionId = id
-            override val policy: IRelayPolicy get() = error("not asked")
+            override val policy: IRelayPolicy = ReadTimeLimit()
             override val authenticatedUsers = emptySet<String>()
         }
 

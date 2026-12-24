@@ -25,6 +25,7 @@ import com.nosfabrica.vespa.eventstore.FilterLocality
 import com.nosfabrica.vespa.eventstore.LensedEventStore
 import com.nosfabrica.vespa.eventstore.LiveGate
 import com.nosfabrica.vespa.eventstore.PartialServed
+import com.nosfabrica.vespa.eventstore.ReadDeadline
 import com.nosfabrica.vespa.eventstore.ReadShape
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
@@ -77,6 +78,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * The Nostr relay: quartz's protocol engine ([RelayServerBase]) over the Vespa-backed store.
@@ -138,6 +140,7 @@ class NostrRelayServer(
                     // After the lens and auth gates, so a refused read hears why before it hears "busy".
                     replays.policy(),
                     PartialNotice(),
+                    ReadTimeLimit(),
                     // Last: a tag must mean every other policy accepted the event.
                     mirrorLane?.policy(),
                     // After the tag it reads; it refuses nothing, so a tag still means accepted.
@@ -508,8 +511,10 @@ internal class ObserverBackend(
     ): T {
         val observer = ctx.authenticatedUsers.firstOrNull()
         observer?.let { onObserver?.invoke(it) }
-        if (observer == null) return block()
-        return withContext(StoreQueryContext(setOf(observer))) { block() }
+        val asked: CoroutineContext = observer?.let { StoreQueryContext(setOf(it)) } ?: EmptyCoroutineContext
+        val bounded = ReadTimeLimit.of(ctx.policy)?.limit?.let { asked + ReadDeadline(it) } ?: asked
+        if (bounded === EmptyCoroutineContext) return block()
+        return withContext(bounded) { block() }
     }
 
     /**

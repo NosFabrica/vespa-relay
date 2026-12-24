@@ -63,7 +63,7 @@ class NegentropyAsCallerTest {
         vararg users: String,
     ) = object : RequestContext {
         override val connectionId = id
-        override val policy: IRelayPolicy get() = error("not asked")
+        override val policy: IRelayPolicy = ReadTimeLimit()
         override val authenticatedUsers = users.toSet()
     }
 

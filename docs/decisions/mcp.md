@@ -1,7 +1,8 @@
 # Relay MCP decisions
 
 The history behind `relay/.../mcp/` (RelayMcp, McpEras, McpRoutes, EventsTools,
-ToolOutputs, AgentQuery, SearchBox, SessionReads, EventRows, EventGroupings, ToolArgs) and
+ToolOutputs, EventsGet, PeopleFind, AgentQuery, Prefixes, TimeBounds, SearchBox, SessionReads, EventRows,
+Excerpts, EventGroupings, ToolArgs) and
 `RELAY_READ_ONLY` (`server/ReadOnlyPolicy.kt`, `config/ReadOnlySettings.kt`),
 moved out of the source so the code reads on its own. One paragraph per
 decision; `git log -L` on the function finds the commit.
@@ -534,3 +535,57 @@ them it is bounded by the ingress alone.
 was planned at `https://mcp.brainstorm.world`, which never served; the default
 `MCP_BRAINSTORM_URL`, and so the instructions and the no-lens refusal, now name
 the new URL.
+
+**Reading an event is its own tool, and takes no lens (2026-12-24).** A search row is
+an excerpt, and there was no way on from it: a bare `nevent` or hex id sent as a
+query found 0 results, and the full event came only by searching again with
+`format: "full"`. The websocket answers an id lookup in about 65 ms, for 1 or 10
+ids, so `events_get` is that REQ. It reads with `include:spam` because the store
+drops an author the lens does not rank and the agent asked for this very event; the
+description says that nobody's trust vouches for the text. Replies are a choice among
+strangers, so they do need a lens, and naming none is refused before any read. Twenty
+ids is what fits the relay's 20 filters with an address each. Texts share the
+answer's budget evenly and are cut with a `next_offset`, never dropped; `format: full`
+gives a signed event whole or not at all, since a cut one would not verify.
+
+**A name is resolved by the store's profile search, not by a REQ (2026-12-24).**
+`from:jack` was ignored by the store, so an agent got everyone's newest events as if
+they were Jack's. `people_find` calls `scoredProfileSearch`, which the Open Ranking
+route serves, since a `kinds: [0]` REQ also returns profiles its hits point at and
+expands the words. Scores are left out of the answer: they are in the tens of
+billions, compare only within one page, and the order already says it.
+
+**A prefix that cannot be read is refused (2026-12-24).** NIP-50 has a relay ignore the
+extensions it does not know, which is right for a client and wrong for an agent: it
+reads the answer as if `kind:1,30023` or `sort:newest` had been applied. The forms
+agents write for something this language has are tool errors saying how to write it, or
+to quote it. An unknown one (`flavor:sweet`) is still searched without, and named in
+the notes, because words with a colon in them are ordinary text. `SearchBox` stays as
+the page has it, held to the fixture; all this is in `Prefixes` and `TimeBounds`.
+
+**A slow search says what is faster, and is never swapped for it (2026-12-24).** On
+search.brainstorm.world `nostr` over kind 1 took 12 to 13.3 s by relevance, 2.3 s over
+90 days and 343 ms with `sort:recent`; `bitcoin` 3.1 to 3.5 s against 217 ms. But the
+fast page shared none of its events with the ranked one (2 for the 90 days), so it is
+another question's answer. Every answer has `took_ms`, and a search by words whose
+read passes 3 s names the faster ways and what each changes. The default limit was
+left as it was, by the owner's choice.
+
+**Excerpts are cut around the words (2026-12-24).** They were the first 280 characters,
+and in 80 live rows 69 were cut and 42 showed none of the query's words in title or
+excerpt, so an agent could not see why a row matched. They are as long as before, from
+the stretch that has the most of the words.
+
+**The engine's deadline is in (2026-12-24).** The pinned store has `ReadDeadline` (the
+`EngineDeadline` above), so its second step is done, though not by the patch named
+there: a relay session runs its reads in the server's own scope, where a caller's
+coroutine context never arrives, so the limit rides the connection's policies
+(`ReadTimeLimit`, as `PartialNotice` does) and `ObserverBackend` puts it on the read.
+It is what is left of the call plus 2 s, so that the caller's own wait ends first and
+names the reason. `LINGER_MAX` is the export's deadline plus 5 s, and a call waits only
+for its own limit plus 5 s. It bounds one engine request, not a whole read: a page read
+in several gets it afresh for each, and the linger bounds the sum.
+
+**The deep-ranking note is gone (2026-12-24).** The pinned store reranks a page to its
+`limit`, so `precise_rank_depth` and its note, meant to last until then, were no
+longer true. `MCP_DEEP_CONCURRENCY` stays: what a deep page costs has not changed.

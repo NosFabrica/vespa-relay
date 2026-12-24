@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.mcp
 
 import com.nosfabrica.vespa.eventstore.ReadShape
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
+import com.vitorpamplona.quartz.utils.Hex
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -74,7 +75,7 @@ internal class AgentQuery(
     val byRelevance: Boolean,
     /** Whether a newest-first cursor can page the read: chronological and without words, whose expansion each page would repeat. */
     val pageable: Boolean,
-    /** What the compilation changed and the agent should hear about: a clamped limit. */
+    /** What the compilation changed and the agent should hear about: a clamped limit, a prefix nothing reads. */
     val notes: List<String>,
 ) {
     /** A ranked read past the rerank window: the store asks the engine for the whole page in one request. */
@@ -103,11 +104,13 @@ internal class AgentQuery(
         /** Kinds one search may name, `kinds` and `kind:` together: each rides every filter the query becomes. */
         const val MAX_KINDS = 20
 
-        /** The second phase's window in the store's rank profiles, per content node. */
+        /** The second phase's window in the store's rank profiles, per content node; the store reranks a deeper page to its own depth. */
         const val RERANK_WINDOW = 1_000
 
         /**
-         * Compiles [query]. The lens is the query's `observer:` (hex or npub), else `include:spam` (unranked), else
+         * Compiles [query]: the search box's language, and what only an agent writes (`kind:`, an `observer:` npub, a person
+         * as hex or nprofile, a bound with a time of day). A prefix the store would ignore is refused, not dropped: the
+         * search would answer something wider than was asked. The lens is the query's `observer:` (hex or npub), else `include:spam` (unranked), else
          * [pathObserver]; with none of them it is refused with [noLens], since this server holds no default.
          */
         fun compile(
@@ -134,10 +137,16 @@ internal class AgentQuery(
                     val hex = SearchBox.npubHex(m.groupValues[2]) ?: throw Refused("observer:${m.groupValues[2]} is not a valid npub; check it, or give the 64-character hex key.")
                     "${m.groupValues[1]}observer:$hex"
                 }
-            for ((field, day) in listOf("since" to since, "until" to until)) {
-                day ?: continue
-                SearchBox.dayBound(day, field) ?: throw Refused("$field is a day written YYYY-MM-DD (a date that exists), not '$day'.")
-                text = "$text $field:$day"
+            text = PERSON_KEY.replaceOutsideQuotes(text) { m -> m.groupValues[1] + m.groupValues[2] + (personNpub(m.groupValues[2], m.groupValues[3]) ?: m.groupValues[3]) }
+            val times = TimeBounds()
+            text =
+                TIME_TOKEN.replaceOutsideQuotes(text) { m ->
+                    times.add(m.groupValues[2].lowercase(), m.groupValues[3])
+                    m.groupValues[1]
+                }
+            for ((field, bound) in listOf("since" to since, "until" to until)) {
+                bound ?: continue
+                if (SearchBox.dayBound(bound, field) != null) text = "$text $field:$bound" else times.add(field, bound)
             }
             val asked =
                 when {
@@ -150,6 +159,7 @@ internal class AgentQuery(
             if ((asked?.size ?: 0) > MAX_KINDS) throw Refused("a search names at most $MAX_KINDS kinds; this names ${asked!!.size}.")
 
             val terms = SearchBox.parseQuery(text).terms
+            val ignored = Prefixes.check(terms)
             val shape = ReadShape.of(terms)
             val named = shape.observer
             val lens =
@@ -160,12 +170,13 @@ internal class AgentQuery(
                     else -> throw Refused(noLens)
                 }
             val notes = mutableListOf<String>()
+            ignored?.let { notes += it }
             val wanted = limit ?: defaultLimit
             val served = wanted.coerceAtMost(maxLimit)
             if (served < wanted) notes += "limit $wanted is above this relay's most per filter, $maxLimit, so $maxLimit were asked for."
             // First, so an unclosed quote in the words cannot swallow it.
             val inject = (lens as? Lens.Path)?.hex
-            val filters = SearchBox.buildFilters(text, asked, served) { t -> if (inject == null) t else SearchBox.jsTrim("observer:$inject $t") }
+            val filters = SearchBox.buildFilters(text, asked, served) { t -> if (inject == null) t else SearchBox.jsTrim("observer:$inject $t") }.map(times::bound)
             val searches = filters.map { (it["search"] as? JsonPrimitive)?.content.orEmpty() }
             val byRelevance = searches.any { ReadShape.of(it).ranked && SearchBox.effectiveSort(it) != RECENT }
             return AgentQuery(
@@ -179,6 +190,15 @@ internal class AgentQuery(
                 pageable = !byRelevance && searches.none { ReadShape.of(SORT_ANY.replaceOutsideQuotes(it) { m -> m.groupValues[1] }).ranked },
                 notes = notes,
             )
+        }
+
+        /** `from:` and `to:` read npubs: a person given as an nprofile, or for `from:` as hex, is written as one; null leaves the value to [Prefixes]. */
+        private fun personNpub(
+            prefix: String,
+            value: String,
+        ): String? {
+            val hex = SearchBox.nprofileHex(value) ?: value.lowercase().takeIf { prefix.equals("from:", ignoreCase = true) && Hex.isHexKey(it) }
+            return hex?.let { NPub.create(it) }
         }
 
         /** [transform] on this pattern's matches outside [s]'s quotes, where the store reads them as tokens; inside, they are a phrase. */
@@ -211,6 +231,12 @@ internal class AgentQuery(
         private const val WS = SearchBox.WS
         private val KIND_TOKEN = Regex("(^|[$WS])kind:(\\d{1,10})(?=[$WS]|\\z)", RegexOption.IGNORE_CASE)
         private val OBSERVER_NPUB = Regex("(^|[$WS])observer:(npub1[0-9a-z]+)(?=[$WS]|\\z)", RegexOption.IGNORE_CASE)
+
+        /** A person as clients also write one: the value is decoded, and left as typed when it is none. */
+        private val PERSON_KEY = Regex("(^|[$WS])((?:from|to):)(nprofile1[0-9a-z]+|[0-9a-f]{64})(?=[$WS]|\\z)", RegexOption.IGNORE_CASE)
+
+        /** A bound with a time of day; a whole day is the search box's own. */
+        private val TIME_TOKEN = Regex("(^|[$WS])(since|until):(\\d{4}-\\d{2}-\\d{2}T[^$WS]+)(?=[$WS]|\\z)", RegexOption.IGNORE_CASE)
 
         /** The `sort:` the store reads as NIP-01 order. */
         private const val RECENT = "recent"

@@ -21,6 +21,7 @@
 package com.nosfabrica.vespa.relay.mcp
 
 import com.vitorpamplona.quartz.nip19Bech32.bech32.Bech32
+import com.vitorpamplona.quartz.utils.Hex
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -341,6 +342,9 @@ internal object SearchBox {
         if (at < chunk.length) out += Segment.Text(chunk.substring(at))
     }
 
+    /** What a note, nevent or naddr points at, as the tag that cites it: `e` and an id, or `a` and a `kind:pubkey:d`; null for anything else. */
+    fun pointer(raw: String): Pair<String, String>? = pointerAsk(raw)?.let { it.tag to it.value }
+
     /** `#e` for a note or nevent, `#a` for an naddr's coordinate; null for anything that does not decode to one. */
     private fun pointerAsk(raw: String): Segment.Pointer? {
         val (hrp, bytes) = bech32(raw.lowercase()) ?: return null
@@ -373,6 +377,20 @@ internal object SearchBox {
 
     /** An npub's key as hex, or null when its checksum or length is wrong. */
     fun npubHex(raw: String): String? = bech32(raw.lowercase())?.takeIf { (hrp, bytes) -> hrp == "npub" && bytes.size == 32 }?.second?.hex()
+
+    /** A person given as an npub or as a hex key, as hex; null when it is neither. */
+    fun observerHex(raw: String): String? = raw.lowercase().takeIf(Hex::isHexKey) ?: npubHex(raw)
+
+    /** An nprofile's key as hex, or null when it does not decode to one. */
+    fun nprofileHex(raw: String): String? {
+        val (hrp, bytes) = bech32(raw.lowercase()) ?: return null
+        if (hrp != "nprofile") return null
+        return tlv(bytes)
+            ?.firstOrNull { it.first == 0 }
+            ?.second
+            ?.takeIf { it.size == 32 }
+            ?.hex()
+    }
 
     /** A checksummed bech32 string's prefix and bytes; null for anything malformed. */
     private fun bech32(text: String): Pair<String, ByteArray>? {

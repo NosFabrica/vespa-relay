@@ -21,9 +21,12 @@
 package com.nosfabrica.vespa.relay.mcp
 
 import com.nosfabrica.vespa.eventstore.ReadShape
+import com.vitorpamplona.quartz.nip19Bech32.entities.NNote
+import com.vitorpamplona.quartz.nip19Bech32.entities.NProfile
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
@@ -193,5 +196,64 @@ class AgentQueryTest {
     @Test
     fun `a query past its length cap is refused`() {
         assertFailsWith<AgentQuery.Refused> { compile("x".repeat(AgentQuery.MAX_QUERY_CHARS + 1)) }
+    }
+
+    @Test
+    fun `a prefix that cannot be read is refused with how to write it, and a quoted one is a phrase`() {
+        val npub = NPub.create(named)
+        val fixes =
+            mapOf(
+                "from:jack bitcoin" to "people_find",
+                "FROM:jack" to "people_find",
+                "author:jack" to "from:npub1",
+                "from:${npub.dropLast(1)}q" to "names nobody",
+                "to:jack" to "people_find",
+                "to:$named" to npub,
+                "-from:$npub" to "from:",
+                "bitcoin kind:1,30023" to "kind:1 kind:30023",
+                "kinds:1" to "kind:1",
+                "since:yesterday" to "YYYY-MM-DD",
+                "observer:jack coffee" to "64-character hex",
+                "sort:newest coffee" to "recent",
+                "filter:rank:5 coffee" to "filter:rank:gte:N",
+                "include:all coffee" to "include:spam",
+                "id:$named" to "events_get",
+                "nostr:${NNote.create(named)}" to "events_get",
+                NNote.create(named) to "events_get",
+            )
+        for ((query, fix) in fixes) assertContains(assertFailsWith<AgentQuery.Refused>(query) { compile(query) }.message!!, fix, message = query)
+        for (fine in listOf("\"from:jack\" bitcoin", "sort:rank:asc x", "sort:links x", "sort:links:2 x", "filter:rank:gte:5 x", "language:pt x", "to:$npub", "observer:$named x", "meet at 12:30", "photo by: jack")) {
+            assertTrue(compile(fine).notes.isEmpty(), "$fine: ${compile(fine).notes}")
+        }
+    }
+
+    @Test
+    fun `a prefix that meant no filter is searched on without it and the answer names it`() {
+        val q = compile("bitcoin flavor:sweet")
+        assertContains(q.notes.single(), "flavor:sweet")
+        assertContains(q.notes.single(), "in quotes")
+        assertContains(compile(named).notes.single(), "events_get", message = "a bare id is only a word here")
+    }
+
+    @Test
+    fun `a person given as hex or as an nprofile is the npub from and to read`() {
+        val nprofile = NProfile.create(named, emptyList())
+        for (query in listOf("from:$named", "from:$nprofile")) assertEquals(JsonArray(listOf(JsonPrimitive(named))), compile(query).filters.single()["authors"], query)
+        assertEquals(JsonArray(listOf(JsonPrimitive(named))), compile("to:$nprofile").filters.single()["#p"])
+    }
+
+    @Test
+    fun `a bound takes a time of day, in the query or as an argument, and the narrower bound wins`() {
+        fun AgentQuery.bounds() = filters.map { f -> listOf("since", "until").map { f[it]?.jsonPrimitive?.content?.toLong() } }.distinct().single()
+        val ten = 1_767_261_600L // 2026-01-01T10:00:00Z
+        assertEquals(listOf(ten, ten + 60), compile("#nostr", since = "2026-01-01T10:00Z", until = "2026-01-01T10:01:00Z").bounds())
+        assertEquals(listOf(ten, null), compile("since:2026-01-01T12:00+02:00 #nostr").bounds())
+        assertEquals(listOf(ten, null), compile("since:2026-01-01T10:00 x").bounds(), "no offset is UTC")
+        assertTrue(compile("since:2026-01-01T10:00Z").words.isEmpty(), "and it is no word")
+        assertEquals(listOf(ten, null), compile("since:2026-01-01T10:00Z", since = "2026-01-01").bounds())
+        assertEquals(listOf(ten, null), compile("since:2026-01-01", since = "2026-01-01T10:00Z").bounds())
+        assertEquals(listOf(null, ten), compile("until:2026-01-01", until = "2026-01-01T10:00Z").bounds())
+        for (bad in listOf("2026-01-01T25:00Z", "2026-02-31T10:00Z", "2026-01-01 10:00")) assertContains(assertFailsWith<AgentQuery.Refused>(bad) { compile("x", since = bad) }.message!!, "YYYY-MM-DDThh:mmZ")
+        assertContains(compile("\"since:2026-01-01T10:00Z\"").filters.single().search()!!, "since:2026-01-01T10:00Z", message = "quoted, it is a phrase")
     }
 }
