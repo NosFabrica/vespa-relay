@@ -39,11 +39,16 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.net.URLEncoder
+import java.util.Locale
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
-/** `events_search` and `events_count`, the two tools; each reads, neither writes. */
-internal fun eventsTools(mcp: RelayMcp): List<McpTool> =
+/** Every tool this server has; each reads, none writes. */
+internal fun relayTools(mcp: RelayMcp): List<McpTool> = eventsTools(mcp) + eventsGet(mcp) + listOfNotNull(peopleFind(mcp))
+
+/** `events_search` and `events_count`: what a query matches, and how much. */
+private fun eventsTools(mcp: RelayMcp): List<McpTool> =
     listOf(
         McpTool(
             name = "events_search",
@@ -55,8 +60,8 @@ internal fun eventsTools(mcp: RelayMcp): List<McpTool> =
                         "query" to ArgSchema.Text(QUERY_HELP),
                         "kinds" to kindsArg("Only these event kinds, e.g. [1] for notes, [30023] for long-form articles, [0] for profiles."),
                         "limit" to ArgSchema.Whole("How many events, at most ${mcp.maxLimit}; ${mcp.defaultLimit} when not given.", minimum = 1),
-                        "since" to ArgSchema.Text("Only events written on or after this UTC day, YYYY-MM-DD (the same as since: in the query)."),
-                        "until" to ArgSchema.Text("Only events written on or before this UTC day, YYYY-MM-DD (the same as until: in the query)."),
+                        "since" to ArgSchema.Text("Only events written since ${TimeBounds.FORMS} (the same as since: in the query)."),
+                        "until" to ArgSchema.Text("Only events written until ${TimeBounds.FORMS}, a day whole (the same as until: in the query)."),
                         "format" to ArgSchema.Text("compact (the default): rows with an excerpt; full: each row also carries the signed event as stored.", listOf("compact", "full")),
                     ),
                     required = listOf("query"),
@@ -79,8 +84,8 @@ internal fun eventsTools(mcp: RelayMcp): List<McpTool> =
                                     "author also needs a #hashtag or to:, hashtag a from:/to: or else one kind and at most ${EventGroupings.HASHTAG_DAYS_UNSCOPED} days.",
                                 GroupBy.entries.map { it.arg },
                             ),
-                        "since" to ArgSchema.Text("Only events written on or after this UTC day, YYYY-MM-DD."),
-                        "until" to ArgSchema.Text("Only events written on or before this UTC day, YYYY-MM-DD."),
+                        "since" to ArgSchema.Text("Only events written since ${TimeBounds.FORMS}."),
+                        "until" to ArgSchema.Text("Only events written until ${TimeBounds.FORMS}, a day whole."),
                     ),
                     required = listOf("query"),
                 ),
@@ -91,18 +96,20 @@ internal fun eventsTools(mcp: RelayMcp): List<McpTool> =
 private fun kindsArg(description: String) = ArgSchema.WholeList(description, minimum = 0, maximum = AgentQuery.MAX_KIND.toLong(), maxItems = AgentQuery.MAX_KINDS)
 
 private const val QUERY_HELP =
-    "The search, in Brainstorm's search-box language: words, \"phrases\", -word, from:<npub>, to:<npub|note|nevent|naddr>, #hashtag, " +
-        "since:/until:YYYY-MM-DD, kind:N, label:, group:, site:/isbn:/doi:/geo:, and the ranking tokens observer:<npub|hex>, sort:rank|recent|followers, " +
-        "filter:rank:gte:N, include:spam. Empty is everything, newest first."
+    "The few words an event would use, not a question: lightning channel fees, not how do I lower my lightning channel fees. Every word counts, and there is no OR: " +
+        "ask twice instead. In Brainstorm's search-box language: words, \"phrases\", -word, from:<npub>, to:<npub|note|nevent|naddr>, #hashtag, " +
+        "since:/until:YYYY-MM-DD or YYYY-MM-DDThh:mmZ, kind:N (one number each), label:, group:, site:/isbn:/doi:/geo:, language:pt|es (stems the words so), " +
+        "and the ranking tokens observer:<npub|hex>, sort:rank|recent|followers, filter:rank:gte:N, include:spam. from: and to: take no names (people_find gives " +
+        "the npub), one written wrong is refused, saying how, and only words, phrases and hashtags can be excluded. Empty is everything, newest first."
 
 private fun searchDescription(mcp: RelayMcp): String =
     "Searches the nostr events Brainstorm's search relay holds, ranked through an npub's web of trust: an observer: in the query wins, " +
         "else include:spam, which reads the corpus unranked, else the npub in this server's URL (/mcp/<npub>); a search naming none of them is refused, " +
         "as this server has no default. The query's prefixes become relay filters, so from:<npub> lora finds that person's notes " +
-        "mentioning lora. Each result gives the event id and its nevent/naddr, kind, author (npub) and author_name, created_at (UTC), an excerpt, an addressable " +
-        "event's address (kind:pubkey:d), d, title, hashtags, and counts of the people, events and addresses it references. Words are ranked by relevance, " +
-        "precisely to the first ${AgentQuery.RERANK_WINDOW} or so (the answer's precise_rank_depth) and more coarsely past that; a ranked search with a limit " +
-        "over ${AgentQuery.RERANK_WINDOW} is a heavy read, of which the server runs ${mcp.config.deepConcurrency} at once; sort:recent orders words newest first instead. " +
+        "mentioning lora. Each result gives the event id and its nevent/naddr, kind, author (npub) and author_name, created_at (UTC), an excerpt around the words searched (events_get reads the whole text), an addressable " +
+        "event's address (kind:pubkey:d), d, title, hashtags, and counts of the people, events and addresses it references. Words are ranked by relevance; " +
+        "a ranked search with a limit over ${AgentQuery.RERANK_WINDOW} is a heavy read, of which the server runs ${mcp.config.deepConcurrency} at once. sort:recent orders words newest first instead: " +
+        "other events, and much faster when the words are very common (bitcoin, nostr), as a since or until window is. took_ms says what the call took. " +
         "A search without words (from:, #tag, kind:) is newest first and streams, so it is the cheap way to read thousands. A search can also " +
         "return the records its hits point at (a list's members, a label's subjects), so returned can exceed limit. When the answer is too large to show " +
         "whole, it shows the first results, a summary (counts by kind, top authors, time span) and an export link that streams every event as NDJSON; an export cut short ends with a line " +
@@ -122,7 +129,7 @@ private fun countDescription(): String =
 internal const val ANSWER_CHARS = 60_000
 
 /** The budget of each copy of an answer: a client reading `structuredContent` gets it twice, as data and as text. */
-private fun answerChars(ctx: CallContext): Int = if (ctx.structured) ANSWER_CHARS / 2 else ANSWER_CHARS
+internal fun answerChars(ctx: CallContext): Int = if (ctx.structured) ANSWER_CHARS / 2 else ANSWER_CHARS
 
 /** Rows built for the answer; however short a row is, no more than this many fit [ANSWER_CHARS]. */
 private const val ROWS_CONSIDERED = 500
@@ -134,7 +141,7 @@ private const val NAMED_ROWS = 100
 internal const val READ_BYTES = 64L * 1024 * 1024
 
 /** Frames a read may hold beyond its hits and expansions: its notices and its end. */
-private const val ROOM_SLACK = 64
+internal const val ROOM_SLACK = 64
 
 private suspend fun RelayMcp.search(
     args: JsonObject,
@@ -157,11 +164,12 @@ private suspend fun RelayMcp.search(
     val full = args.string("format") == "full"
     val budget = answerChars(ctx)
     // Rows are built as events arrive and only while they could still be shown; past that an event is a line of the summary.
-    val head = HeadRows(full, budget)
+    val head = HeadRows(full, budget, q.words)
     val tally = FilterTally(q.filters)
     val events = mutableListOf<Seen>()
     val ids = HashSet<String>()
     val notices = mutableListOf<String>()
+    val asked = TimeSource.Monotonic.markNow()
     val read =
         inDeepSlot(q) {
             reads.req(q.filters, room(q), ctx.left(), readBytes, onNotice = { notices += it }) { json ->
@@ -172,6 +180,7 @@ private suspend fun RelayMcp.search(
                 head.offer(event, json)
             }
         }
+    val readTook = asked.elapsedNow()
     val end =
         when (read) {
             is Slotted.Ran -> read.value
@@ -185,7 +194,8 @@ private suspend fun RelayMcp.search(
     val export = exportUrl(args, q)
     val notes =
         listOfNotNull(if (events.isEmpty() && end == ReadEnd.Answered) trustGapNote(q.lens, ctx.left()) else null) +
-            searchNotes(q, events.size, tally, end, notices)
+            searchNotes(q, events.size, tally, end, notices) + listOfNotNull(slowNote(q, readTook))
+    val took = ctx.took()
 
     fun render(
         shown: Int,
@@ -196,7 +206,7 @@ private suspend fun RelayMcp.search(
             put("ranked_through", q.lens.describe())
             put("returned", events.size)
             put("complete", end == ReadEnd.Answered)
-            if (q.deep) put("precise_rank_depth", AgentQuery.RERANK_WINDOW)
+            put("took_ms", took.inWholeMilliseconds)
             put("results", JsonArray(rows.take(rowsTaken)))
             if (shown < events.size) {
                 put("shown", shown)
@@ -249,6 +259,7 @@ private fun nothingAsked(
 private class HeadRows(
     private val full: Boolean,
     private val budget: Int,
+    private val words: List<String>,
 ) {
     val rows = mutableListOf<JsonObject>()
     val authors = mutableListOf<String>()
@@ -263,7 +274,7 @@ private class HeadRows(
         json: String,
     ) {
         if (closed || rows.size >= ROWS_CONSIDERED) return
-        val row = EventRows.row(event, json, emptyMap(), full)
+        val row = EventRows.row(event, json, emptyMap(), full, words)
         chars += row.toString().length + 1 // and its comma
         if (chars > budget) {
             closed = true
@@ -318,6 +329,7 @@ private suspend fun RelayMcp.count(
             put("ranked_through", q.lens.describe())
             put("total", total)
             if (counted.approximate) put("approximate", true)
+            put("took_ms", ctx.took().inWholeMilliseconds)
             groups?.let { g ->
                 put("group_by", g.by.arg)
                 putJsonArray("groups") {
@@ -405,7 +417,7 @@ private const val TOO_LONG_FOR_A_LINK =
         "fits, or read it from the relay with a REQ over its websocket."
 
 /** Display names for the authors of the first rows and the summary's top authors, in one extra kind-0 read. */
-private suspend fun RelayMcp.authorNames(
+internal suspend fun RelayMcp.authorNames(
     headAuthors: List<String>,
     profileNames: Map<String, String>,
     events: List<Seen>,
@@ -414,28 +426,46 @@ private suspend fun RelayMcp.authorNames(
     val names = HashMap(profileNames)
     val wanted = (headAuthors.take(NAMED_ROWS) + EventRows.topAuthors(events).map { it.first }).distinct().filter { it !in names }
     if (wanted.isEmpty() || !within.isPositive()) return names
-    val ask =
-        buildJsonObject {
-            put("kinds", buildJsonArray { add(JsonPrimitive(0)) })
-            put("authors", JsonArray(wanted.map { JsonPrimitive(it) }))
-            put("search", "include:spam")
-            put("limit", wanted.size)
+    val unknown =
+        wanted.filter { pubkey ->
+            val known = authorNames.of(pubkey) ?: return@filter true
+            known.name?.let { names[pubkey] = it }
+            false
         }
-    val newest = HashMap<String, Event>()
-    reads.req(listOf(ask), wanted.size + ROOM_SLACK, minOf(NAMES_DEADLINE, within)) { json ->
-        val p = Event.fromJsonOrNull(json) ?: return@req
-        if ((newest[p.pubKey]?.createdAt ?: -1) < p.createdAt) newest[p.pubKey] = p
+    val (profiles, end) = profilesOf(unknown, minOf(NAMES_DEADLINE, within))
+    for (pubkey in unknown) {
+        val profile = profiles[pubkey]
+        val name = profile?.let { EventRows.nameOf(it) }
+        name?.let { names[pubkey] = it }
+        // One not found by a read cut short may still have a name.
+        if (profile != null || end == ReadEnd.Answered) authorNames.keep(pubkey, name)
     }
-    newest.forEach { (pubkey, p) -> EventRows.nameOf(p)?.let { names.putIfAbsent(pubkey, it) } }
     return names
 }
 
-private val NAMES_DEADLINE = 10.seconds
+/** The newest profile of each of [pubkeys] held here, whoever ranks them, and how the read ended. */
+internal suspend fun RelayMcp.profilesOf(
+    pubkeys: List<String>,
+    within: Duration,
+): Pair<Map<String, Event>, ReadEnd> {
+    if (pubkeys.isEmpty()) return emptyMap<String, Event>() to ReadEnd.Answered
+    val ask =
+        buildJsonObject {
+            put("kinds", buildJsonArray { add(JsonPrimitive(0)) })
+            put("authors", JsonArray(pubkeys.map { JsonPrimitive(it) }))
+            put("search", "include:spam")
+            put("limit", pubkeys.size)
+        }
+    val newest = HashMap<String, Event>()
+    val end =
+        reads.req(listOf(ask), pubkeys.size + ROOM_SLACK, within) { json ->
+            val p = Event.fromJsonOrNull(json) ?: return@req
+            if ((newest[p.pubKey]?.createdAt ?: -1) < p.createdAt) newest[p.pubKey] = p
+        }
+    return newest to end
+}
 
-/** Remove when the pinned vespa-eventstore reranks a page deeper than its profile's window (docs/decisions/mcp.md). */
-private val DEEP_RANK_NOTE =
-    "Ranked by relevance, precisely to about ${AgentQuery.RERANK_WINDOW} results per index node (precise_rank_depth): past that the store keeps " +
-        "the engine's coarser first-phase order, so result ${AgentQuery.RERANK_WINDOW * 5} is not exactly the next best after result ${AgentQuery.RERANK_WINDOW * 5 - 1}."
+private val NAMES_DEADLINE = 10.seconds
 
 /**
  * How many of a read's events each of its filters matches by its fields (its words aside), and how many match none: the
@@ -492,6 +522,17 @@ internal class FilterTally(
     private fun JsonObject.strings(key: String): List<String>? = (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }
 }
 
+/** What to ask instead of a search by words that took long, and that it is another search; null for any other. */
+private fun RelayMcp.slowNote(
+    q: AgentQuery,
+    took: Duration,
+): String? {
+    if (took < slowSearch || !q.byRelevance || q.words.isEmpty()) return null
+    val seconds = "%.1f".format(Locale.ROOT, took.inWholeMilliseconds / 1000.0)
+    return "This read took $seconds s: very common words match a great many events, and every one is scored. A since or until window, a from: or a #hashtag is " +
+        "faster, and so is sort:recent. Each is another search: sort:recent gives the newest events that match, not the best."
+}
+
 private fun RelayMcp.searchNotes(
     q: AgentQuery,
     returned: Int,
@@ -509,7 +550,6 @@ private fun RelayMcp.searchNotes(
             ReadEnd.TooLarge -> add("The read passed ${readBytes / (1024 * 1024)} MB of events and stopped there; these are the events within it. Narrow the query, or lower limit.")
         }
         addAll(notices)
-        if (q.deep) add(DEEP_RANK_NOTE)
         if (returned > q.limit && q.filters.size > 1) {
             add("The query asks ${q.filters.size} filters together (a #hashtag also asks labels and comments), each with its own limit, so more than limit came back.")
         }
@@ -524,7 +564,7 @@ private fun RelayMcp.searchNotes(
     }
 
 /** What an agent can do about a read that returned nothing and did not end cleanly. */
-private fun RelayMcp.refusal(end: ReadEnd): String =
+internal fun RelayMcp.refusal(end: ReadEnd): String =
     when (end) {
         is ReadEnd.Closed -> {
             when {
@@ -535,7 +575,7 @@ private fun RelayMcp.refusal(end: ReadEnd): String =
         }
 
         ReadEnd.Deadline -> {
-            "The relay did not answer within ${callDeadline.inWholeSeconds} s; narrow the query (a kind, a from:, a shorter window) and try again."
+            "The relay did not answer within ${callDeadline.inWholeSeconds} s; narrow the query (a kind, a from:, a shorter window), or take the newest matches with sort:recent, and try again."
         }
 
         ReadEnd.Cut -> {
@@ -569,7 +609,7 @@ private fun scopeWords(g: Grouped): String {
 /** A grouped union counts its first filter only; the total counts them all. */
 private fun multiFilterNote(q: AgentQuery): String? = if (q.filters.size > 1) "The query asks ${q.filters.size} filters together (a #hashtag also asks labels and comments); the groups count the first only, the total counts all of them." else null
 
-private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+internal fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
 /**
  * How many of the rows, of [lengths], fit the answer [render] (shown, rows) makes of [total] events and the first rows.

@@ -21,6 +21,7 @@
 package com.nosfabrica.vespa.relay.mcp
 
 import com.vitorpamplona.quartz.nip19Bech32.bech32.Bech32
+import com.vitorpamplona.quartz.utils.Hex
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -323,7 +324,7 @@ internal object SearchBox {
         return out
     }
 
-    /** The hashtags inside one stretch of plain text, as segments in place. */
+    /** The hashtags inside one stretch of plain text, as segments in place; an excluded one (`-#nostr`) stays text, whose word the store excludes. */
     private fun tagSegments(
         chunk: String,
         out: MutableList<Segment>,
@@ -332,6 +333,7 @@ internal object SearchBox {
         val m = HASHTAG.matcher(chunk)
         while (m.find()) {
             val start = m.start() + m.group(1).length
+            if (m.group(1) == "-" && EXCLUDES.containsMatchIn(chunk.substring(maxOf(0, m.start() - 1), start))) continue
             val tag = m.group(2).replace(TRAILING_HYPHENS, "").lowercase()
             if (tag.isEmpty()) continue
             if (start > at) out += Segment.Text(chunk.substring(at, start))
@@ -340,6 +342,9 @@ internal object SearchBox {
         }
         if (at < chunk.length) out += Segment.Text(chunk.substring(at))
     }
+
+    /** What a note, nevent or naddr points at, as the tag that cites it: `e` and an id, or `a` and a `kind:pubkey:d`; null for anything else. */
+    fun pointer(raw: String): Pair<String, String>? = pointerAsk(raw)?.let { it.tag to it.value }
 
     /** `#e` for a note or nevent, `#a` for an naddr's coordinate; null for anything that does not decode to one. */
     private fun pointerAsk(raw: String): Segment.Pointer? {
@@ -373,6 +378,20 @@ internal object SearchBox {
 
     /** An npub's key as hex, or null when its checksum or length is wrong. */
     fun npubHex(raw: String): String? = bech32(raw.lowercase())?.takeIf { (hrp, bytes) -> hrp == "npub" && bytes.size == 32 }?.second?.hex()
+
+    /** A person given as an npub or as a hex key, as hex; null when it is neither. */
+    fun observerHex(raw: String): String? = raw.lowercase().takeIf(Hex::isHexKey) ?: npubHex(raw)
+
+    /** An nprofile's key as hex, or null when it does not decode to one. */
+    fun nprofileHex(raw: String): String? {
+        val (hrp, bytes) = bech32(raw.lowercase()) ?: return null
+        if (hrp != "nprofile") return null
+        return tlv(bytes)
+            ?.firstOrNull { it.first == 0 }
+            ?.second
+            ?.takeIf { it.size == 32 }
+            ?.hex()
+    }
 
     /** A checksummed bech32 string's prefix and bytes; null for anything malformed. */
     private fun bech32(text: String): Pair<String, ByteArray>? {
@@ -474,6 +493,7 @@ internal object SearchBox {
     private val HASHTAG =
         java.util.regex.Pattern
             .compile("(^|[^$WORD])#([$WORD$EMOJI-]+)")
+    private val EXCLUDES = Regex("(?:^|[$WS])-\\z")
     private val ORPHAN =
         java.util.regex.Pattern
             .compile("(^|[$WS])[^$WORD$EMOJI#\"-]+(?=[$WS]|\\z)")

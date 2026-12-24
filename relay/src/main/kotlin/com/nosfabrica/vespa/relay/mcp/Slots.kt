@@ -20,8 +20,10 @@
  */
 package com.nosfabrica.vespa.relay.mcp
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -111,6 +113,34 @@ internal class Lingering(
 /** Keeps every slot the calling read holds until [job], the engine work it left behind, ends. */
 internal suspend fun lingerOn(job: Job) {
     currentCoroutineContext()[Lingering]?.add(job)
+}
+
+/**
+ * [work]'s answer within [time], or null past it. The engine is still working then (or when the caller is cancelled), so
+ * [work] runs on in [background] for at most [linger], and the caller's slots wait for it.
+ */
+internal suspend fun <T : Any> answerWithin(
+    time: Duration,
+    linger: Duration,
+    background: CoroutineScope,
+    work: suspend () -> T,
+): T? {
+    val asked = background.async { work() }
+
+    fun runOn(): Job =
+        background.launch {
+            withTimeoutOrNull(linger) { asked.join() }
+            asked.cancel()
+        }
+    val answer =
+        try {
+            withTimeoutOrNull(time) { asked.await() }
+        } catch (e: CancellationException) {
+            if (asked.isActive) lingerOn(runOn())
+            throw e
+        }
+    if (answer == null) lingerOn(runOn())
+    return answer
 }
 
 /**

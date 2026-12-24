@@ -232,11 +232,11 @@ Reach for it first.
 - **`McpLiveProbe`** — the Relay MCP on the wire against a running relay over a real
   store: both protocol eras (a 2026-07-28 discover and search with no initialize, and the
   `-32022` refusal of a version it does not speak), every search shape, the observer as hex,
-  npub and URL, the export line for line
+  npub and URL, the events read by id and pointer, people by name, the export line for line
   against the websocket's REQ (plain and gzipped), every grouping and guard, the slots
   (each held by an export read slowly, then one call and one export more, on the URL those
   exports count against), an npub no 10040 names answered empty with the reason, the read-only
-  refusal, and with `-DmcpLiveDeep=true` the 20,000-hit ranked reads. 61-65 checks; it only
+  refusal, and with `-DmcpLiveDeep=true` the 20,000-hit ranked reads. About 70 checks; it only
   reads. Pointed at an ingress that routes only `/mcp` to the MCP process (as
   search.brainstorm.world does), the base's websocket is the writable serving relay: the
   probe then skips the read-only refusal, saying so, and publishes nothing. Through such an

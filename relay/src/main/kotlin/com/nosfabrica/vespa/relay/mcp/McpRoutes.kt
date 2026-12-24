@@ -23,7 +23,6 @@ package com.nosfabrica.vespa.relay.mcp
 import com.nosfabrica.vespa.relay.server.NDJSON
 import com.nosfabrica.vespa.relay.server.receiveBounded
 import com.nosfabrica.vespa.relay.server.streaming
-import com.vitorpamplona.quartz.utils.Hex
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -196,7 +195,7 @@ private suspend fun ApplicationCall.export(mcp: RelayMcp) {
             return respondEmptyExport()
         }
     // The link of a call made on an npub URL carries that npub as its observer, so the export counts against the same allowance.
-    val npub = request.queryParameters["observer"]?.let { observerHex(it) }
+    val npub = request.queryParameters["observer"]?.let { SearchBox.observerHex(it) }
     val ran =
         mcp.inSlot(McpClient(clientOf(mcp.config.trustedProxyHops), npub), export = true) {
             mcp.inDeepSlot(q) { streamExport(mcp, q) }
@@ -224,16 +223,13 @@ internal fun ApplicationCall.clientOf(hops: Int): String {
     return chain.getOrNull(chain.size - hops) ?: peer
 }
 
-/** An export link's observer, hex or npub, as hex; null when it is neither. */
-private fun observerHex(raw: String): String? = raw.lowercase().takeIf(Hex::isHexKey) ?: SearchBox.npubHex(raw)
-
 /** The query an export link carries, compiled as the call that made the link compiled it. */
 private fun exportQuery(
     mcp: RelayMcp,
     p: Parameters,
 ): AgentQuery {
     val text = p["q"] ?: throw AgentQuery.Refused("q is required: the search, as events_search took it.")
-    val observer = p["observer"]?.let { raw -> observerHex(raw) ?: throw AgentQuery.Refused("observer is a 64-character hex key or an npub.") }
+    val observer = p["observer"]?.let { raw -> SearchBox.observerHex(raw) ?: throw AgentQuery.Refused("observer is a 64-character hex key or an npub.") }
     val kinds =
         p["kinds"]?.takeIf { it.isNotBlank() }?.split(',')?.map { k ->
             k.trim().toIntOrNull()?.takeIf { it >= 0 } ?: throw AgentQuery.Refused("kinds is a comma-separated list of kind numbers.")

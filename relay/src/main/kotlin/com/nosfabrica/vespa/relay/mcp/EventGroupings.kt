@@ -24,14 +24,9 @@ import com.nosfabrica.vespa.relay.maintenance.StatsQueries
 import com.nosfabrica.vespa.relay.maintenance.StatsQueryFailed
 import com.nosfabrica.vespa.relay.maintenance.StatsYql
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -79,7 +74,7 @@ internal class EventGroupings(
     private val queries: StatsQueries,
     /** Where a grouping the caller stopped waiting for runs on to its end, holding its slots ([lingerOn]). */
     private val background: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-    private val lingerMax: Duration = RelayMcp.LINGER_MAX,
+    private val lingerMax: Duration = LINGER,
     private val timeLimit: Duration = TIME_LIMIT_SECONDS.seconds,
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
@@ -168,25 +163,9 @@ internal class EventGroupings(
         time: Duration,
     ): JsonObject {
         if (!time.isPositive()) throw StatsQueryFailed("vespa did not answer: the call had no time left")
-        val asked = background.async { queries.group(pipeline, scope) }
-        val root =
-            try {
-                withTimeoutOrNull(time) { asked.await() }
-            } catch (e: CancellationException) {
-                if (asked.isActive) lingerOn(runOn(asked))
-                throw e
-            }
-        return root ?: run {
-            lingerOn(runOn(asked))
-            throw StatsQueryFailed("vespa did not answer within ${time.inWholeSeconds}s")
-        }
+        return answerWithin(time, lingerMax, background) { queries.group(pipeline, scope) }
+            ?: throw StatsQueryFailed("vespa did not answer within ${time.inWholeSeconds}s")
     }
-
-    private fun runOn(asked: Job): Job =
-        background.launch {
-            withTimeoutOrNull(lingerMax) { asked.join() }
-            asked.cancel()
-        }
 
     /** A failure an agent can read: the store's own words stay in the relay log. */
     fun failure(e: Exception): String =
@@ -222,6 +201,12 @@ internal class EventGroupings(
         /** The tag index's hashtag values, `t:<tag>`: the index also holds every p, e and a reference, which a hashtag grouping must not walk. */
         private const val HASHTAG_VALUES = "t:.*"
         const val TIME_LIMIT_SECONDS = 20L
+
+        /** How long the engine may work on a grouping: past the caller's own wait, so that wait is what names the end. */
+        val ENGINE_LIMIT: Duration = TIME_LIMIT_SECONDS.seconds + RelayMcp.ENGINE_SLACK
+
+        /** The longest a grouping runs on after its caller, which may leave at once. */
+        val LINGER: Duration = ENGINE_LIMIT + RelayMcp.LINGER_MARGIN
         private const val DAY_SECONDS = 86_400L
     }
 }

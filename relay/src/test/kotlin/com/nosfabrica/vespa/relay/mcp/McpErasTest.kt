@@ -164,7 +164,7 @@ class McpErasTest {
                     .result()
             assertEquals("complete", tools["resultType"]!!.jsonPrimitive.content)
             assertEquals("brainstorm-relay", tools.serverName())
-            assertEquals(listOf("events_search", "events_count"), tools["tools"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content })
+            assertEquals(listOf("events_search", "events_count", "events_get"), tools["tools"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content })
             assertTrue(tools["ttlMs"]!!.jsonPrimitive.long > 0, "$tools")
             assertEquals("public", tools["cacheScope"]!!.jsonPrimitive.content)
             assertEquals(tools["tools"], client.modern("tools/list").json().result()["tools"], "the list is the same on every request")

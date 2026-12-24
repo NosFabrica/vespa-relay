@@ -536,6 +536,116 @@
   "sort": ""
  },
  {
+  "text": "#bitcoin -#nostr",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "-#nostr",
+    "#t": [
+     "bitcoin",
+     "Bitcoin",
+     "BITCOIN"
+    ],
+    "limit": 20
+   },
+   {
+    "search": "-#nostr",
+    "#l": [
+     "bitcoin",
+     "Bitcoin",
+     "BITCOIN"
+    ],
+    "limit": 5
+   },
+   {
+    "search": "-#nostr",
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "#bitcoin",
+     "bitcoin"
+    ],
+    "limit": 5
+   },
+   {
+    "search": "-#nostr",
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "#bitcoin",
+     "bitcoin"
+    ],
+    "limit": 5
+   }
+  ],
+  "sort": ""
+ },
+ {
+  "text": "-#a -#b #c x-#d - #e",
+  "kinds": null,
+  "limit": 20,
+  "filters": [
+   {
+    "search": "-#a -#b x- -",
+    "#t": [
+     "c",
+     "C",
+     "d",
+     "D",
+     "e",
+     "E"
+    ],
+    "limit": 20
+   },
+   {
+    "search": "-#a -#b x- -",
+    "#l": [
+     "c",
+     "C",
+     "d",
+     "D",
+     "e",
+     "E"
+    ],
+    "limit": 5
+   },
+   {
+    "search": "-#a -#b x- -",
+    "kinds": [
+     1111
+    ],
+    "#I": [
+     "#c",
+     "c",
+     "#d",
+     "d",
+     "#e",
+     "e"
+    ],
+    "limit": 5
+   },
+   {
+    "search": "-#a -#b x- -",
+    "kinds": [
+     1111
+    ],
+    "#i": [
+     "#c",
+     "c",
+     "#d",
+     "d",
+     "#e",
+     "e"
+    ],
+    "limit": 5
+   }
+  ],
+  "sort": ""
+ },
+ {
   "text": "#bitcoin",
   "kinds": [
    30023
