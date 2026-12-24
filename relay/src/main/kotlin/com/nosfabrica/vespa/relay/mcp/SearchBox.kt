@@ -324,7 +324,7 @@ internal object SearchBox {
         return out
     }
 
-    /** The hashtags inside one stretch of plain text, as segments in place. */
+    /** The hashtags inside one stretch of plain text, as segments in place; an excluded one (`-#nostr`) stays text, whose word the store excludes. */
     private fun tagSegments(
         chunk: String,
         out: MutableList<Segment>,
@@ -333,6 +333,7 @@ internal object SearchBox {
         val m = HASHTAG.matcher(chunk)
         while (m.find()) {
             val start = m.start() + m.group(1).length
+            if (m.group(1) == "-" && EXCLUDES.containsMatchIn(chunk.substring(maxOf(0, m.start() - 1), start))) continue
             val tag = m.group(2).replace(TRAILING_HYPHENS, "").lowercase()
             if (tag.isEmpty()) continue
             if (start > at) out += Segment.Text(chunk.substring(at, start))
@@ -492,6 +493,7 @@ internal object SearchBox {
     private val HASHTAG =
         java.util.regex.Pattern
             .compile("(^|[^$WORD])#([$WORD$EMOJI-]+)")
+    private val EXCLUDES = Regex("(?:^|[$WS])-\\z")
     private val ORPHAN =
         java.util.regex.Pattern
             .compile("(^|[$WS])[^$WORD$EMOJI#\"-]+(?=[$WS]|\\z)")

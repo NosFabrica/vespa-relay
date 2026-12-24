@@ -259,10 +259,11 @@ class AgentQueryTest {
     }
 
     @Test
-    fun `only words can be excluded, and any other exclusion is refused rather than asked for`() {
-        for (query in listOf("#bitcoin -#nostr", "kind:7 -kind:1", "x -from:${NPub.create(named)}", "x -label:spam")) {
+    fun `a prefix cannot be excluded and is refused rather than asked for`() {
+        for (query in listOf("kind:7 -kind:1", "x -from:${NPub.create(named)}", "x -label:spam")) {
             assertContains(assertFailsWith<AgentQuery.Refused>(query) { compile(query) }.message!!, "excludes nothing", message = query)
         }
+        assertEquals(listOf("bitcoin", "Bitcoin", "BITCOIN"), (compile("#bitcoin -#nostr").filters.first()["#t"] as JsonArray).map { it.jsonPrimitive.content })
         assertTrue(compile("bitcoin -nostr -\"to the moon\"").notes.isEmpty())
         assertTrue(compile("\"a -#tag\"").notes.isEmpty(), "quoted, it is a phrase")
     }

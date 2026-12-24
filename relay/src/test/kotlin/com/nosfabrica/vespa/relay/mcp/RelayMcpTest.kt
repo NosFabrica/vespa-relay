@@ -989,6 +989,19 @@ class RelayMcpTest {
         }
 
     @Test
+    fun `an excluded hashtag leaves out what is tagged or written with it`(): Unit =
+        testApplication {
+            val relay = relay()
+            val kept = note(alice, "only this", tags = arrayOf(arrayOf("t", "bitcoin")))
+            val tagged = note(alice, "tagged both", tags = arrayOf(arrayOf("t", "bitcoin"), arrayOf("t", "nostr")))
+            val written = note(alice, "about nostr", tags = arrayOf(arrayOf("t", "bitcoin")))
+            publish(relay, kept, tagged, written)
+            serving(mcp(relay))
+            val a = client.call("events_search", """{"query":"#bitcoin -#nostr include:spam"}""").answer()
+            assertEquals(listOf(kept.id), a.rows().map { it.string("id") })
+        }
+
+    @Test
     fun `an author's name is read once and shown again, with or without a profile`(): Unit =
         testApplication {
             val relay = relay()

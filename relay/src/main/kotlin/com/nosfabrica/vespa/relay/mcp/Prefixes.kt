@@ -36,7 +36,7 @@ internal object Prefixes {
 
     /** Long enough to hold a key, which "note10" is not. */
     private val POINTER = Regex("(?:^|[$WS])(?:nostr:)?((?:note|nevent|naddr|npub|nprofile)1[0-9a-z]{50,})(?=[$WS]|\\z)", RegexOption.IGNORE_CASE)
-    private val EXCLUDED = Regex("(?:^|[$WS])-(#[^$WS]+|(?:from|to|kinds?|label|group|site|isbn|doi|geo|since|until|observer|sort|filter|include):[^$WS]+)", RegexOption.IGNORE_CASE)
+    private val EXCLUDED = Regex("(?:^|[$WS])-((?:from|to|kinds?|label|group|site|isbn|doi|geo|since|until|observer|sort|filter|include):[^$WS]+)", RegexOption.IGNORE_CASE)
     private val HEX_KEY = Regex("(?:^|[$WS])[0-9a-f]{64}(?=[$WS]|\\z)", RegexOption.IGNORE_CASE)
     private const val AS_TEXT = " To search for it as text, put it in quotes."
     private val STORE_READS = setOf(SearchQuery.OBSERVER, SearchQuery.INCLUDE, SearchQuery.LANGUAGE, "sort", "filter")
@@ -73,11 +73,11 @@ internal object Prefixes {
         return notes.joinToString(" ").ifEmpty { null }
     }
 
-    /** Refuses an exclusion of anything but words in [query], as typed: lifted, `-#nostr` would ask for the hashtag. */
+    /** Refuses an exclusion of anything but words or hashtags in [query], as typed: a prefix is a filter, and no filter says "not". */
     fun checkExclusions(query: String) {
         for (r in SearchBox.unquoted(query)) {
             EXCLUDED.find(query.substring(r))?.let { m ->
-                throw AgentQuery.Refused("-${short(m.groupValues[1])} excludes nothing here: only a word or a \"phrase\" can be excluded (-word), not a hashtag or a prefix.")
+                throw AgentQuery.Refused("-${short(m.groupValues[1])} excludes nothing here: only a word, a \"phrase\" or a #hashtag can be excluded (-word), not a prefix.")
             }
         }
     }

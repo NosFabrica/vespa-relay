@@ -213,6 +213,11 @@ to `caf`; without the hyphen `#covid-19` lifted `covid` and left `-19` behind,
 which NIP-50 reads as an exclusion. Stranded punctuation is removed because a
 trailing full stop turned a plain tag read into a text query for ".".
 
+**An excluded hashtag is left in the words (2026-12-24).** `#bitcoin -#nostr` lifted both
+tags and asked for either. NIP-01 has no "not this tag", but the store reads `-#nostr`
+as an exclusion of the word over the title, hashtags and body, so it also drops a
+note that only mentions nostr.
+
 **`until` is the second before the next midnight.** Midnight plus 86,399 lands
 an hour inside the neighbouring day twice a year, so a same-day search reached
 into tomorrow on the DST change.

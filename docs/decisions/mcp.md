@@ -591,8 +591,8 @@ in several gets it afresh for each, and the linger bounds the sum.
 longer true. `MCP_DEEP_CONCURRENCY` stays: what a deep page costs has not changed.
 
 **An audit of the above (2026-12-24).** `#bitcoin -#nostr` asked for both hashtags: the
-page's parser lifts a hashtag wherever one stands, so an exclusion of anything but a
-word is refused here (the page still reads it so). `note10` was refused as a pointer,
+page's parser lifted a hashtag wherever one stood. Both now leave an excluded one in the
+words, whose exclusion the store runs (web-shared-sync.md); an excluded prefix is refused. `note10` was refused as a pointer,
 whose pattern now wants the length of a key. An npub alone is refused like an event's
 pointer, since `nostr:npub1…` was dropped by the store and the search answered with
 everything. Bounds that cross are refused instead of answering an unexplained nothing.

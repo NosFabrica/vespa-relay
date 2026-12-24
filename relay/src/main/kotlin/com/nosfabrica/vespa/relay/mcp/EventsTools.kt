@@ -100,7 +100,7 @@ private const val QUERY_HELP =
         "ask twice instead. In Brainstorm's search-box language: words, \"phrases\", -word, from:<npub>, to:<npub|note|nevent|naddr>, #hashtag, " +
         "since:/until:YYYY-MM-DD or YYYY-MM-DDThh:mmZ, kind:N (one number each), label:, group:, site:/isbn:/doi:/geo:, language:pt|es (stems the words so), " +
         "and the ranking tokens observer:<npub|hex>, sort:rank|recent|followers, filter:rank:gte:N, include:spam. from: and to: take no names (people_find gives " +
-        "the npub), one written wrong is refused, saying how, and only words can be excluded. Empty is everything, newest first."
+        "the npub), one written wrong is refused, saying how, and only words, phrases and hashtags can be excluded. Empty is everything, newest first."
 
 private fun searchDescription(mcp: RelayMcp): String =
     "Searches the nostr events Brainstorm's search relay holds, ranked through an npub's web of trust: an observer: in the query wins, " +
