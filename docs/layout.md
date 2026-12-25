@@ -311,17 +311,28 @@ relay/src/main/kotlin/com/nosfabrica/vespa/relay/
                         serverInfo by version, and the server card
     EventsTools.kt      events_search and events_count: answers held to a
                         budget, summary and export link past it
+    EventsGet.kt        events_get: ids and pointers to whole events, held to
+                        the budget with an offset to read on, and their replies
+    PeopleFind.kt       people_find: a name to npubs, over the store's profile
+                        search
     AgentQuery.kt       whose trust ranks a read, kind:, a clamped limit
+    Prefixes.kt         the prefixes a search cannot read: refused with how to
+                        write them, or named as ignored
+    TimeBounds.kt       since: and until: with a time of day
     SearchBox.kt        query.js's parseQuery and buildFilters, ported; the
                         parity fixture in web/src/test/js/fixtures keeps them one
     SessionReads.kt     every read as a session of the relay: REQ to EOSE,
                         COUNT, through every policy a socket meets; a read its
-                        caller left runs on, holding its slots, to its end
+                        caller left runs on, holding its slots, to its end,
+                        which the engine limit it carries (server/ReadTimeLimit)
+                        bounds
     Slots.kt            the client's, the server's, the deep reads' and the
                         exports' permits, and the lingering reads that hold them
     ExportPages.kt      a newest-first export a page at a time, one cursor per
                         filter, merged as the REQ merges them
     EventRows.kt        a stored event as an answer row, and the summary
+    AuthorNames.kt      display names kept ten minutes between answers
+    Excerpts.kt         the stretch of a long text that holds the words searched
     EventGroupings.kt   group_by over StatsVespa, refused unless its scope is
                         bounded; author and hashtag groups capped in the engine
     ToolArgs.kt         a call checked against the tool's own schema

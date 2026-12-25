@@ -298,8 +298,8 @@ Settings: [`docs/configuration.md`](docs/configuration.md#search-backend-for-bra
 ## MCP for AI agents
 
 An AI agent (Claude, or any [MCP](https://modelcontextprotocol.io) client) can,
-through the Relay MCP, search, count and export the events this relay holds,
-ranked through a web of trust, with `MCP_ENABLED`. On Brainstorm's relay:
+through the Relay MCP, search, count, read and export the events this relay holds,
+and find people by name, ranked through a web of trust, with `MCP_ENABLED`. On Brainstorm's relay:
 
 | URL | ranks through |
 |---|---|
@@ -326,7 +326,8 @@ in turn sends event questions here.
 
 - `events_search` `{query, kinds?, limit?, since?, until?, format?}`: the events a
   search matches. Each row gives the event id and its `nevent`/`naddr`, kind,
-  author (npub) and display name, `created_at` (UTC), an excerpt, an addressable
+  author (npub) and display name, `created_at` (UTC), an excerpt around the words
+  searched, an addressable
   event's address (`kind:pubkey:d`), its `d` and title, its hashtags, and how many
   people, events and addresses it references; `format: "full"` adds the signed
   event. An answer over about 60 KB (30 KB to a client that also takes it as
@@ -339,21 +340,31 @@ in turn sends event questions here.
   at most 90 days, at most 3 kinds, plus kinds or a `from:`/`to:`; `author` and
   `hashtag` need kinds and at most 31 days, `author` also a `#hashtag` or `to:`, and
   `hashtag` a `from:`/`to:` or else one kind over at most 7 days.
+- `events_get` `{ids, replies?, observer?, offset?, format?}`: up to 20 events whole, by
+  hex id, `note`, `nevent`, `naddr`, address or (for a profile) `npub`, and up to 100 of
+  the newest replies to them, chosen through the web of trust. The events themselves
+  come back whoever wrote them. A text too long for the answer gives a `next_offset`.
+- `people_find` `{query, limit?, observer?}`: the people a name may be, best match
+  first through the web of trust, with the npub that `from:` and `to:` take.
 
-Both answer with a JSON object, which a client from MCP `2025-06-18` on also
+Each answers with a JSON object (`took_ms` says how long it took), which a client from MCP `2025-06-18` on also
 receives as `structuredContent`, described by the tool's `outputSchema`.
 
 **The query** is the search box's language: words, `"phrases"`, `-word`,
-`from:<npub>`, `to:<npub|note|nevent|naddr>`, `#hashtag`, `since:`/`until:YYYY-MM-DD`
-(UTC days), `kind:N`, `label:`, `group:`, `site:`/`isbn:`/`doi:`/`geo:`, and the
+`from:<npub>`, `to:<npub|note|nevent|naddr>`, `#hashtag`, `since:`/`until:` a UTC day
+(`2026-11-01`) or a time (`2026-11-01T14:30Z`), `kind:N`, `label:`, `group:`, `site:`/`isbn:`/`doi:`/`geo:`, and the
 ranking tokens `observer:<npub|hex>`, `sort:rank|recent|followers`,
-`filter:rank:gte:N` and `include:spam` (everything, unranked). For example:
+`filter:rank:gte:N` and `include:spam` (everything, unranked). A few keywords work best:
+every word counts. `from:` takes no name; one that names no npub is refused with how to
+write it. Words, phrases and hashtags can be excluded (`-word`, `-#tag`), prefixes cannot. For example:
 
 ```text
 events_search  {"query": "from:npub1… lightning", "kinds": [1], "limit": 20}
 events_search  {"query": "#permaculture sort:rank", "since": "2026-11-01"}
 events_count   {"query": "kind:1 #nostr", "group_by": "day", "since": "2026-11-01"}
 events_count   {"query": "#bitcoin", "kinds": [1], "group_by": "author", "since": "2026-11-15"}
+people_find    {"query": "fiatjaf"}
+events_get     {"ids": ["nevent1…"], "replies": 20}
 ```
 
 **Server card.** `GET /mcp/server-card` answers the server's
@@ -377,9 +388,10 @@ line that is not an event, `{"truncated":true,"reason":"…","returned":n}`; a
 complete one ends with the last event.
 
 Honest limits: a search with words is ranked by relevance (unless it says
-`sort:recent`, which orders it newest first), precisely to about
-the first 1,000 per index node (`precise_rank_depth` in the answer) and by the
-engine's coarser first phase past that; such a search with a `limit` above
+`sort:recent`, which orders it newest first), and very common words (`nostr`,
+`bitcoin`) take seconds, since every match is scored: a `since` window or
+`sort:recent` is far faster, and the answer says so when it was slow, but newest
+is not best, so the server never switches by itself; such a search with a `limit` above
 1,000 is a heavy read for the engine, so a server runs only a few at once
 (`MCP_DEEP_CONCURRENCY`) and answers "busy" past them, while a search without
 words (`from:`, `#tag`, `kind:`) streams newest first at any depth; a search can return the records its hits point at

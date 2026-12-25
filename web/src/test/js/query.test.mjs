@@ -106,6 +106,18 @@ assert.strictEqual(parseQuery("C# rocks").terms, "C# rocks", "…and so does a #
 assert.deepStrictEqual(parseQuery("(#nostr)").hashtags, ["nostr"], "a bracketed hashtag is a hashtag");
 assert.strictEqual(parseQuery("(#nostr)").terms, "", "…and the brackets go with it");
 
+// No filter field says "not this tag", so an excluded hashtag stays in the words, where the store reads `-`.
+for (const [typed, tags, terms] of [
+  ["#bitcoin -#nostr", ["bitcoin"], "-#nostr"],
+  ["-#nostr", [], "-#nostr"],
+  ["-#a -#b #c cats", ["c"], "-#a -#b cats"],
+  [`from:${A} -#nostr`, [], "-#nostr"],
+  ["cats - #nostr", ["nostr"], "cats -"],
+  ["(-#nostr) x", ["nostr"], "(-) x"],
+]) {
+  q = parseQuery(typed);
+  assert.deepStrictEqual([q.hashtags, q.terms], [tags, terms], `\`${typed}\``);
+}
 assert.deepStrictEqual(parseQuery("#🔥 fire").hashtags, ["🔥"], "an emoji hashtag is a hashtag");
 assert.strictEqual(parseQuery("🔥 alone").terms, "🔥 alone", "…while a bare emoji stays a term");
 

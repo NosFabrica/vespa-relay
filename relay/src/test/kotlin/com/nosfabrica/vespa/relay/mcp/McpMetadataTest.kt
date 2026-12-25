@@ -103,7 +103,7 @@ class McpMetadataTest {
 
     private fun mcp(
         publicUrl: String = "https://relay.example/mcp",
-        toolsOf: (RelayMcp) -> List<McpTool> = ::eventsTools,
+        toolsOf: (RelayMcp) -> List<McpTool> = ::relayTools,
         concurrency: Int = McpConfig.DEFAULT_CONCURRENCY,
     ) = RelayMcp(
         config = McpConfig(concurrency = concurrency, clientConcurrency = concurrency, publicUrl = publicUrl),

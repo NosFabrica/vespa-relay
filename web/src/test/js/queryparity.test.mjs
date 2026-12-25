@@ -54,6 +54,8 @@ const CASES = [
   ["#--- not a tag", null, 20],
   ["#café #日本語 #a-b- #🏳️‍🌈x", null, 20],
   ["foo#notatag (#tag) x", [1], 20],
+  ["#bitcoin -#nostr", null, 20],
+  ["-#a -#b #c x-#d - #e", null, 20],
   ["#bitcoin", [30023], 20],
   ["#bitcoin", [1111, 1], 7],
   ["label:review/app", null, 20],

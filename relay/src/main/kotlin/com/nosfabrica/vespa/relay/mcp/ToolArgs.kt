@@ -41,6 +41,11 @@ internal sealed class ArgSchema(
         val choices: List<String>? = null,
     ) : ArgSchema(description)
 
+    class TextList(
+        description: String,
+        val maxItems: Int,
+    ) : ArgSchema(description)
+
     class Whole(
         description: String,
         val minimum: Long? = null,
@@ -60,6 +65,13 @@ internal sealed class ArgSchema(
                 is Text -> {
                     put("type", "string")
                     choices?.let { c -> putJsonArray("enum") { c.forEach { add(JsonPrimitive(it)) } } }
+                }
+
+                is TextList -> {
+                    put("type", "array")
+                    put("items", buildJsonObject { put("type", "string") })
+                    put("minItems", 1)
+                    put("maxItems", maxItems)
                 }
 
                 is Whole -> {
@@ -134,6 +146,15 @@ internal class ToolInput(
             is ArgSchema.Text -> {
                 val text = (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return "$name is text"
                 schema.choices?.takeIf { text !in it }?.let { "$name is one of ${list(it)}" }
+            }
+
+            is ArgSchema.TextList -> {
+                val items = value as? JsonArray ?: return "$name is a list of texts"
+                when {
+                    items.isEmpty() -> "$name holds at least one"
+                    items.size > schema.maxItems -> "$name holds at most ${schema.maxItems} values"
+                    else -> items.indexOfFirst { (it as? JsonPrimitive)?.isString != true }.takeIf { it >= 0 }?.let { "$name[$it] is text" }
+                }
             }
 
             is ArgSchema.Whole -> {

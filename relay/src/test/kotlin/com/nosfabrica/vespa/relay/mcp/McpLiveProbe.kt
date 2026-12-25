@@ -30,7 +30,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.int
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -78,6 +77,8 @@ class McpLiveProbe {
         val stored = vespa?.let { documents(it) }
         section("protocol") { protocol() }
         section("search") { search() }
+        section("get") { get() }
+        section("people") { people() }
         section("export") { export() }
         section("count") { count() }
         section("concurrency") { concurrency() }
@@ -103,7 +104,7 @@ class McpLiveProbe {
         val old = rpc("initialize", """{"protocolVersion":"2024-11-05"}""")
         check("an unknown version is answered with the newest", old["result"]!!.jsonObject["protocolVersion"]!!.jsonPrimitive.content == "2025-11-25")
         val tools = rpc("tools/list")["result"]!!.jsonObject["tools"]!!.jsonArray.map { it.jsonObject }
-        check("tools/list has events_search and events_count", tools.map { it["name"]!!.jsonPrimitive.content }.toSet() == setOf("events_search", "events_count"))
+        check("tools/list has the four tools", tools.map { it["name"]!!.jsonPrimitive.content }.toSet() == setOf("events_search", "events_count", "events_get", "people_find"))
         check("every tool says it only reads", tools.all { it["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.boolean })
         check("GET on the MCP url is a 405", get("$base/mcp").statusCode() == 405)
         check("a batch is refused", post("$base/mcp", """[{"jsonrpc":"2.0","id":1,"method":"ping"}]""").statusCode() == 400)
@@ -176,6 +177,38 @@ class McpLiveProbe {
         check("an npub with no kind 10040 here is answered empty, saying why", stranger["returned"]!!.jsonPrimitive.int == 0 && "no kind 10040" in stranger["notes"].toString()) {
             stranger["notes"].toString()
         }
+    }
+
+    private fun get() {
+        val found = rows(answer("events_search", """{"query":"$word","kinds":[$kind],"limit":3,"format":"full"}"""))
+        val asked = found.flatMap { listOf(it["id"]!!, it["nostr"]!!) }.joinToString(",")
+        val got = answer("events_get", """{"ids":[$asked],"replies":5}""")
+        check("events_get reads each event a search found, by its id and its pointer alike", ids(got) == found.map { it["id"]!!.jsonPrimitive.content })
+        check(
+            "events_get gives an event's text as stored, or says where to read on",
+            rows(got).zip(found).all { (g, f) ->
+                val whole = f["event"]!!.jsonObject["content"]!!.jsonPrimitive.content
+                val text = g["content"]!!.jsonPrimitive.content
+                if ("next_offset" in g) whole.startsWith(text) else whole == text
+            },
+        )
+        check("replies come through the URL's npub", "npub in this server's URL" in got["replies_ranked_through"]!!.jsonPrimitive.content)
+        val lost = answer("events_get", """{"ids":["${"0".repeat(64)}"]}""")
+        check("an event not held is named missing", rows(lost).isEmpty() && lost["missing"]!!.jsonArray.size == 1)
+    }
+
+    private fun people() {
+        val named = answer("people_find", """{"query":"$PERSON","limit":5}""")["people"]!!.jsonArray.map { it.jsonObject }
+        check("people_find finds somebody called $PERSON", named.isNotEmpty() && named.any { PERSON in it.toString().lowercase() }) { named.toString() }
+        val npub =
+            named
+                .firstOrNull()
+                ?.get("npub")
+                ?.jsonPrimitive
+                ?.content ?: return
+        check("and events_get reads their profile", rows(answer("events_get", """{"ids":["$npub"]}""")).single()["author"]!!.jsonPrimitive.content == npub)
+        val refused = tool("events_search", """{"query":"from:$PERSON"}""").second
+        check("a from: that names no npub is refused, naming people_find", refused?.isError() == true && "people_find" in refused.text())
     }
 
     private fun export() {
@@ -295,7 +328,6 @@ class McpLiveProbe {
 
     private fun deepReads() {
         val ranked = answer("events_search", """{"query":"$word","limit":$EXPORT_LIMIT}""")
-        check("a deep ranked answer states its precise depth", ranked["precise_rank_depth"]?.jsonPrimitive?.intOrNull == AgentQuery.RERANK_WINDOW)
         check("a deep ranked answer completed", ranked["complete"]?.jsonPrimitive?.boolean == true) { ranked["notes"].toString() }
     }
 
@@ -447,6 +479,9 @@ class McpLiveProbe {
     }
 
     private companion object {
+        /** A name any corpus of profiles has. */
+        const val PERSON = "jack"
+
         /** Brainstorm's House observer, whose `/mcp/<npub>` URL the Brainstorm MCP hands out. */
         const val HOUSE = "be7bf5de068c1d842ed34a7c270507ec940f5ea51671cfd062a95e9d09420d0a"
 

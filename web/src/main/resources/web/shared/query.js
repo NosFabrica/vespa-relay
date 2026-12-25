@@ -68,6 +68,9 @@ const WORD = "\\p{L}\\p{M}\\p{N}_";
 const EMOJI = "\\p{Extended_Pictographic}\\u200D\\uFE0F";
 const HASHTAG = new RegExp(`(^|[^${WORD}])#([${WORD}${EMOJI}-]+)`, "gu");
 
+// A `-` that starts a word: NIP-50's exclusion.
+const EXCLUDES = /(?:^|\s)-$/;
+
 // The punctuation a lifted hashtag strands (`#bitcoin.` leaves `.`). `#`, `"` and `-` are not
 // orphans: they are NIP-50's own operators.
 const ORPHAN = new RegExp(`(^|\\s)[^${WORD}${EMOJI}#"-]+(?=\\s|$)`, "gu");
@@ -113,12 +116,16 @@ export function tagValues(tag) {
  */
 export const isKey = (v) => WHOLE.test(String(v ?? "").trim()) && !!pubkeyParam(v);
 
-/** The hashtags inside one stretch of plain text, as segments in place. */
+/**
+ * The hashtags inside one stretch of plain text, as segments in place. An excluded one
+ * (`-#nostr`) stays text: no filter field can say "not this tag", and the store excludes the word.
+ */
 function tagSegments(chunk, out) {
   let at = 0;
   HASHTAG.lastIndex = 0;
   for (let m; (m = HASHTAG.exec(chunk)); ) {
     const start = m.index + m[1].length;
+    if (EXCLUDES.test(chunk.slice(0, start))) continue;
     const raw = chunk.slice(start, HASHTAG.lastIndex);
     const tag = m[2].replace(/-+$/, "").toLowerCase();
     // A tag that is nothing but hyphens normalizes to empty and is not a tag.

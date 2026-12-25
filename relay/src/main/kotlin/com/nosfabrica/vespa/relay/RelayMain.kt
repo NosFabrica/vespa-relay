@@ -46,6 +46,7 @@ import com.nosfabrica.vespa.relay.maintenance.parseReindexKinds
 import com.nosfabrica.vespa.relay.maintenance.reconcileTrustWithRetry
 import com.nosfabrica.vespa.relay.maintenance.trustVerifyRepair
 import com.nosfabrica.vespa.relay.maintenance.verifyTrustOnStart
+import com.nosfabrica.vespa.relay.mcp.EventGroupings
 import com.nosfabrica.vespa.relay.mcp.McpConfig
 import com.nosfabrica.vespa.relay.mcp.RelayMcp
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
@@ -747,11 +748,12 @@ private fun relayMcp(
         relay = relay,
         defaultLimit = boot.limits.defaultLimit ?: boot.limits.maxLimit ?: DEFAULT_PAGE,
         maxLimit = boot.limits.maxLimit ?: Int.MAX_VALUE,
-        // The 20 s is EventGroupings' answer; this bounds how long a grouping past it may run on, holding its slots.
-        groupings = StatsVespa(store.engine, requestTimeout = RelayMcp.LINGER_MAX, logDetail = false),
+        // The 20 s is EventGroupings' answer; the engine stops just past it, so a grouping nobody waits for holds its slots no longer.
+        groupings = StatsVespa(store.engine, requestTimeout = EventGroupings.LINGER, logDetail = false, engineTimeout = EventGroupings.ENGINE_LIMIT),
         expansionPerRead = boot.searchExpansion.takeIf { it.enabled }?.maxPerRequest ?: 0,
         // What TrustNotice tells a websocket reader at sign-in, asked here only behind an empty ranked answer.
         trustChain = { observer -> store.lensOf(observer) },
+        profiles = { q, observer, limit -> withContext(AcceptPartial) { store.scoredProfileSearch(q, observer, limit) } },
     ).also {
         println("vespa-relay MCP at ${config.publicUrl}  [${config.concurrency} slot(s)]")
     }

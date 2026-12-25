@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.mcp
 
+import com.nosfabrica.vespa.relay.server.ReadTimeLimit
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.ClosedMessage
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.CountMessage
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.EoseMessage
@@ -157,7 +158,7 @@ internal class SessionReads(
     private val relay: RelayServerBase,
     /** Where a read the caller stopped waiting for runs on to its end, holding its slots ([lingerOn]). */
     private val background: CoroutineScope,
-    /** The longest a read may run on after its caller stopped waiting; past it the session is closed. */
+    /** The longest any read may run on after its caller stopped waiting; its own engine limit usually ends it sooner. */
     private val lingerMax: Duration,
 ) {
     /**
@@ -230,8 +231,8 @@ internal class SessionReads(
     /**
      * Sends [command] on a fresh session and hands each frame to [step] until it returns how the read ended. A read
      * that has not ended when its caller stops waiting (the deadline, or the caller cancelled) is not closed: the
-     * engine would go on working on it anyway, so it runs on, its frames dropped, until it ends or [lingerMax]
-     * passes, and the slots the caller holds wait for it ([lingerOn]).
+     * engine goes on working on it up to the limit it was given, so it runs on, its frames dropped, until it ends or
+     * that limit passes, and the slots the caller holds wait for it ([lingerOn]).
      */
     private suspend fun exchange(
         command: String,
@@ -241,6 +242,9 @@ internal class SessionReads(
         step: suspend (ReadFrame) -> ReadEnd?,
     ): ReadEnd {
         if (!deadline.isPositive()) return ReadEnd.Deadline
+        // Past the caller's own wait, so that wait is what names the end, not the engine's error.
+        val engineLimit = deadline + RelayMcp.ENGINE_SLACK
+        val engineDue = TimeSource.Monotonic.markNow() + engineLimit
         val queue = FrameQueue(room, maxBytes)
         val sink =
             object : SessionSink {
@@ -268,6 +272,7 @@ internal class SessionReads(
             background.launch {
                 try {
                     relay.serve(sink, CLIENT_ADDRESS) { session ->
+                        ReadTimeLimit.of(session.policy)?.limit = engineLimit
                         session.receive(command)
                         queue.ended.await()
                     }
@@ -285,17 +290,20 @@ internal class SessionReads(
             return end
         } finally {
             if (end == null || end == ReadEnd.Deadline) {
-                if (queue.abandon()) session.cancel() else lingerOn(runOn(session))
+                if (queue.abandon()) session.cancel() else lingerOn(runOn(session, minOf(lingerMax, -engineDue.elapsedNow() + RelayMcp.LINGER_MARGIN)))
             } else {
                 session.cancel()
             }
         }
     }
 
-    /** Lets [session] end by itself, within [lingerMax], and closes it then. */
-    private fun runOn(session: Job): Job =
+    /** Lets [session] end by itself, within [atMost], and closes it then. */
+    private fun runOn(
+        session: Job,
+        atMost: Duration,
+    ): Job =
         background.launch {
-            withTimeoutOrNull(lingerMax) { session.join() }
+            withTimeoutOrNull(atMost) { session.join() }
             session.cancel()
         }
 

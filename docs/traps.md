@@ -402,7 +402,8 @@ Moved from AGENTS.md on 2026-09-04, unchanged. This is the long form of the AGEN
   `LEG_QUIET_GIVE_UP_MS`. The store cuts a body that stalls for 120 s from
   NosFabrica/vespa-eventstore c0a5fae on, pinned since fec452107fe8; a
   query that keeps streaming, however slowly, is still bounded by nothing but
-  its caller.
+  its caller, unless it runs under the store's `ReadDeadline`, which bounds each
+  engine request; the MCP's reads do (decisions/mcp.md).
 - **An auth-gated relay used to read as an EMPTY one, on every sync path.** A
   relay gating reads answers the REQ with `CLOSED auth-required:` before sending
   anything, and every fetch accessory took that as terminal — so the fetch
