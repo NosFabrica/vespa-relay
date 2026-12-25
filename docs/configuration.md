@@ -749,6 +749,7 @@ catch-up are untouched.
 | `RELAY_STATE_FILE` | path where NIP-86 ban/allow lists are persisted (survives restart). A file that exists but cannot be read as a ban list stops the boot, naming the bad entry; move it aside to start empty | unset ⇒ in-memory |
 | `RELAY_HTTP_URL` | the http(s) url NIP-98 auth events must be tagged with, here and on the [HTTP commands](#commands-over-http-nip-fe) | derived from `RELAY_URL` |
 | `BLOCKED_IDS_DIR` | a directory the relay and the sync share, holding the banned authors and the ids of their erased events, so the mirror never downloads them again. See [Blocking an author](#blocking-an-author) | compose: `/var/lib/vespa-relay/blocked`; bare: unset (events still erased, but downloaded again) |
+| `BLOCKED_IDS_PORT` | serves that directory over HTTP on a port of its own, for a sync that shares no disk with the relay (`SYNC_BLOCKED_IDS_URL`). Answers only the relay's own key (NIP-98), so it needs `RELAY_NSEC` as well as `BLOCKED_IDS_DIR`; the boot stops without either. Keep it inside the cluster: do not route or publish it. Nothing is served on a `RELAY_READ_ONLY` relay | unset (off) |
 
 A call is a `POST /` with `Content-Type: application/nostr+json+rpc`, as NIP-86
 has it. The [HTTP commands](#commands-over-http-nip-fe) answer every other POST
@@ -774,9 +775,9 @@ The call answers at once. The erase runs in the background in small batches, so 
 between them, and logs `ban sweep:` lines until `done`; millions of events take hours. A restart
 resumes it. `nak admin unbanpubkey` forgets the remembered ids, and the mirror fetches the author again.
 
-- **`BLOCKED_IDS_DIR` must be one directory, not one path.** Two pods with a volume each do not share
-  it, and the sync then downloads banned authors as before. The relay marks the directory at boot;
-  while the sync sees no mark, its health line says so.
+- **`BLOCKED_IDS_DIR` must be one directory, not one path**, unless the sync copies it over HTTP
+  (below). Two pods with a volume each do not share it, and the sync then downloads banned authors as
+  before. The relay marks the directory at boot; while the sync sees no mark, its health line says so.
 - A relay that boots without its ban list keeps the remembered ids and logs `is in BLOCKED_IDS_DIR
   and not in the ban list`. Only an `unbanpubkey` forgets them.
 - The remembered ids take 44 bytes each on disk, about 500 MB for ten million events.
@@ -785,6 +786,34 @@ resumes it. `nak admin unbanpubkey` forgets the remembered ids, and the mirror f
 - Paging cannot leave an author out, so a `refetchThePastSeconds` / `refetch` pass, or a first read
   of a relay, still downloads what that relay serves of them. It is dropped before it is forwarded.
 - `DENY_PUBKEYS` only refuses writes: it erases nothing and the mirror still downloads the author.
+
+#### When the relay and the sync share no disk
+
+On two nodes with node-local volumes, give each process a `BLOCKED_IDS_DIR` on its own volume and let
+the sync copy the relay's:
+
+```bash
+# relay
+BLOCKED_IDS_DIR=/var/lib/vespa-relay/blocked
+BLOCKED_IDS_PORT=7782
+# sync
+BLOCKED_IDS_DIR=/var/lib/vespa-sync/blocked
+SYNC_BLOCKED_IDS_URL=http://relay:7782
+```
+
+The sync asks every 5 seconds and fetches only what it lacks, so a ban, its ids and an unban each
+arrive within a poll, and a restart fetches only what was added meanwhile. It signs each ask with
+`RELAY_NSEC`, which both processes already hold, so there is no other key to hand out.
+
+- **Until the first copy since boot is whole, no reconcile runs**: each fails and is tried again,
+  rather than downloading the erased history. The sync's start waits up to a minute for it.
+- **A relay that stops answering changes nothing**: the last copy stays in use, and the health line says why.
+- **The sync's directory must not be the relay's.** The sync refuses to boot with the url set on a
+  directory the relay marked.
+- **A relay that comes back with an empty `BLOCKED_IDS_DIR` unblocks nobody.** The sync keeps the ids
+  it had and logs `is blocked here and not in the relay's ban ledger` for an author the new directory
+  does not name; ban it again, or ban and unban it to let it back.
+- The ids the sync learns from peers stay in its own directory. The relay does not need them.
 
 ## Serving over Tor (a `.onion` endpoint)
 
@@ -901,7 +930,8 @@ makes the re-run resume instead of re-downloading.
 | `SYNC_STATUS_INTERVAL_SECONDS` | how often the status document is rebuilt. It is a fold over maps this process already holds — no query and no dial — so it is cheap; the default matches the mirror's own progress tick. The page polls on whatever this says, because the document publishes its own cadence. The document lives in memory only: for one interval after a boot the page answers "not computed yet" (`SYNC_STATUS_FILE`, which kept the last one across restarts, was removed and is named at boot if set) | `30` |
 | `SYNC_STORE_SLOW_SEC` / `SYNC_STORE_REWARN_SEC` | when a store call this process is still waiting on gets a `store call SLOW` line in the log, and how long before a call still running gets another. The line names the **caller** (`ingest.dedup`, `visit.negentropy`, `heal.resolve`, …), the store method, and a summary of what it asked for — which is the fact `oldestBatchSec` never carried: a batch pass makes three different store calls against three different engine paths, and the ingest row reports all three as one number. In the log and not only on the status page because a wedge happens while nobody is watching: the page answers *what is stuck now*, and only a repeated line answers *since when*. Nothing in this router ends such a call — the store's query client sets no read timeout on purpose, because it cannot tell "engine still matching" from "connection dead" — so this is the router saying so, not something it is about to fix. Deliberately far below the ten minutes `wedged` needs: that word decides a verdict and a false one retires it, this decides a log line and costs nothing. The first is also **published** as `store.slowAfterSec`, so the status page marks a row past the bound *you* set rather than a copy of the default — move it to five minutes and the card stops marking rows the log has stopped naming, and says on its own line that it is doing so. `0` on the first turns the warning off and leaves both the `store` section and the page's marking alone. Not a number ⇒ startup fails | `60` / `300` |
 | `SYNC_REFUSED_DIR` | where the sync remembers the ids the store has twice refused as permanently unstorable (an older version of a replaceable event, a NIP-09 target, a vanished author's history), so a reconcile stops asking upstreams for them every cycle. Per-epoch memory-mapped filters, so it costs page cache rather than heap. **Unset is off**: nothing is remembered and nothing suppressed. Under compose, point it into the mounted volume | unset (off) |
-| `BLOCKED_IDS_DIR` | the relay's directory of banned authors and their erased ids: the sync drops those authors' events and counts the ids as held, so no reconcile downloads them again. Must be the same directory as the relay's. See [Blocking an author](#blocking-an-author) | compose: `/var/lib/vespa-relay/blocked`; bare: unset (off) |
+| `BLOCKED_IDS_DIR` | the relay's directory of banned authors and their erased ids: the sync drops those authors' events and counts the ids as held, so no reconcile downloads them again. Must be the same directory as the relay's, or with `SYNC_BLOCKED_IDS_URL` one of this process's own. See [Blocking an author](#blocking-an-author) | compose: `/var/lib/vespa-relay/blocked`; bare: unset (off) |
+| `SYNC_BLOCKED_IDS_URL` | the relay's `BLOCKED_IDS_PORT` listener (`http://relay:7782`), polled every 5s to keep `BLOCKED_IDS_DIR` a copy of the relay's when the two share no disk. See [When the relay and the sync share no disk](#when-the-relay-and-the-sync-share-no-disk) | unset (the directory is shared) |
 | `SYNC_REFUSED_EPOCH_SECONDS` / `SYNC_REFUSED_EPOCH_CAPACITY` | the `created_at` span one of those filters covers, and how many ids it holds. An epoch that fills says so on the log and records nothing more | `7776000` (90 days) / `8000000` |
 | `SYNC_STREAMS` | run only these streams (comma-separated), to tune one part of the sync without the rest competing for the same sockets, heap and ingest queue. The router prints which streams it is *not* running on startup | every stream in the config |
 | `SYNC_TOR_SOCKS` | a Tor SOCKS5 proxy (`host:port`) — the transport `.onion` upstreams are dialled through, and the only way one is reachable at all. The hostname is resolved **inside** Tor rather than here, which is what makes a hidden service resolve and what keeps the local resolver from learning which ones this relay syncs with. Unset ⇒ discovery drops every `.onion` it finds and a `.onion` in a stream's `urls` **refuses to boot**, naming the urls — a stream that quietly mirrors nothing is indistinguishable from one that is failing. Malformed ⇒ startup fails rather than degrading to "no Tor". Only hidden services take this route; clearnet relays keep the direct client | compose: `tor:9050`; bare: unset |
@@ -992,7 +1022,7 @@ anything outside the range. "Any" is a whole number of any size; a switch is
 | var | process | accepted |
 |---|---|---|
 | `RELAY_PORT` | relay | `1`–`65535` |
-| `PULSE_PORT` / `SYNC_PULSE_PORT` / `SYNC_STATUS_PORT` / `MONITOR_STATUS_PORT` | relay / sync / monitor | `0`–`65535` |
+| `BLOCKED_IDS_PORT` / `PULSE_PORT` / `SYNC_PULSE_PORT` / `SYNC_STATUS_PORT` / `MONITOR_STATUS_PORT` | relay / relay / sync / sync / monitor | `0`–`65535` |
 | `SEARCH_CONCURRENCY_PER_CONNECTION` / `SEARCH_EXPAND_MAX_PER_EVENT` / `SEARCH_EXPAND_MAX_TOTAL` | relay | `0` or more |
 | `REPLAY_CONCURRENCY` | relay | `0`–`65536` |
 | `REPLAY_QUEUE` | relay | `0`–`1000000` |

@@ -173,6 +173,8 @@ services:
       # The ids of the events a pubkey ban erased, shared with the sync so its
       # reconciles count them as held instead of downloading them again.
       BLOCKED_IDS_DIR: ${BLOCKED_IDS_DIR:-/var/lib/vespa-relay/blocked}
+      # Serves that directory to a sync on another host; not published below.
+      BLOCKED_IDS_PORT: ${BLOCKED_IDS_PORT:-}
       REJECT_FUTURE_SECONDS: ${REJECT_FUTURE_SECONDS:-}
       EXPIRATION_SWEEP_SECONDS: ${EXPIRATION_SWEEP_SECONDS:-}
       LOG_CONNECTIONS: ${LOG_CONNECTIONS:-}
@@ -583,6 +585,8 @@ services:
       # The authors the relay banned and the ids it erased: the same directory
       # as the relay's, on the volume both mount.
       BLOCKED_IDS_DIR: ${BLOCKED_IDS_DIR:-/var/lib/vespa-relay/blocked}
+      # Set only for a relay on another host; that directory is then a copy.
+      SYNC_BLOCKED_IDS_URL: ${SYNC_BLOCKED_IDS_URL:-}
       # How many engine queries the store's bulk stages keep in flight — the
       # dedup preload on this side is an id-only lookup and far lighter than
       # the relay's summaries, so this is worth sweeping on a deployment whose

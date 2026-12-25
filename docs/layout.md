@@ -20,7 +20,10 @@ common/src/main/kotlin/com/nosfabrica/vespa/relay/
                             process adopt()s the polled mean and yields on it
   blocked/BlockedLedger.kt  BLOCKED_IDS_DIR: the banned authors and the ids of
                             their erased events, written by the relay and the
-                            sync, read by the sync's reconcile
+                            sync, read by the sync's reconcile; served to and
+                            received by a sync that shares no disk
+  blocked/LedgerManifest.kt what the relay states of its ledger, and how far a
+                            sync's copy has got (LedgerCopy)
   blocked/IdPrefixes.kt     the unboxed id set it dedups with
   util/QuartzLogLevel.kt    QUARTZ_LOG_LEVEL, split from ParseAudit — the one
                             piece of it both processes read
@@ -95,7 +98,8 @@ peers/src/main/kotlin/com/nosfabrica/vespa/relay/
                           EventIngest), with StoreProbes wiring the two drop-
                           probes the same way for each. IngestTarget is the
                           relay dial and its NIP-11 key check, for both client
-                          processes
+                          processes; BlockedIdsPoller keeps the sync's copy of
+                          the relay's ban ledger (SYNC_BLOCKED_IDS_URL)
   progress/               Processors and InFlight — the report both planes
                           register rows in
 
@@ -294,6 +298,8 @@ relay/src/main/kotlin/com/nosfabrica/vespa/relay/
                         the Observer's 10040 picks 200/422/503, and
                         ORE_CONCURRENCY caps it
     BanListFile.kt      NIP-86 ban state that outlives the container
+    BlockedIdsSite.kt   BLOCKED_IDS_PORT: the ban ledger over HTTP, for a sync
+                        that shares no disk; the relay's own key only
     ConnectionCountListener.kt  LOG_CONNECTIONS
     ReadOnlyPolicy.kt   RELAY_READ_ONLY: every EVENT refused by id, first in
                         the stack; config/ReadOnlySettings.kt turns off the

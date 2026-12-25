@@ -69,6 +69,7 @@ import com.nosfabrica.vespa.relay.server.OpenRankingConfig
 import com.nosfabrica.vespa.relay.server.PublishSlots
 import com.nosfabrica.vespa.relay.server.ReplayGate
 import com.nosfabrica.vespa.relay.server.TrustNotice
+import com.nosfabrica.vespa.relay.server.blockedIdsPortFromEnv
 import com.nosfabrica.vespa.relay.server.config.MaintenanceSwitches
 import com.nosfabrica.vespa.relay.server.config.REMOVED_MANIFEST_SETTINGS
 import com.nosfabrica.vespa.relay.server.config.REMOVED_STATS_FILE
@@ -112,6 +113,7 @@ import com.nosfabrica.vespa.relay.server.config.syncPublicUrlFromEnv
 import com.nosfabrica.vespa.relay.server.config.syncSettingsIgnored
 import com.nosfabrica.vespa.relay.server.config.withRestrictedWrites
 import com.nosfabrica.vespa.relay.server.openBanStore
+import com.nosfabrica.vespa.relay.server.serveBlockedIds
 import com.nosfabrica.vespa.relay.server.serveRelay
 import com.nosfabrica.vespa.relay.store.STORE_WRITERS
 import com.nosfabrica.vespa.relay.store.VespaEndpoints
@@ -186,6 +188,7 @@ fun main() {
     if (!boot.readOnly) boot.identity?.let { relay.eventCommandHandler = MirrorDeleteHandler(it.pubKey, purge = { filter -> store.delete(filter) }) }
     val sweeper = ExpirationSweeper(store, boot.expirationSweepSeconds).start()
     val banSweeper = startBanSweeper(boot, store)
+    val blockedIdsSite = startBlockedIdsSite(boot)
     applyQuartzLogLevel(env)
     val pulseSite = startPulseSite(boot, store, storeOpenedAt)
 
@@ -195,6 +198,7 @@ fun main() {
             maintenance.cancel()
             // Before the store: the page reads counters the store is about to stop keeping.
             pulseSite?.stop(0, 0)
+            blockedIdsSite?.stop(0, 0)
             sweeper.close()
             banSweeper?.close()
             relay.close()
@@ -239,6 +243,8 @@ private class Boot(
     val banStore: BanStore?,
     /** The ledger of blocked authors shared with the sync; null keeps none. */
     val blockedIds: BlockedLedger?,
+    /** Where that ledger is served to a sync that shares no disk with this process; null serves it nowhere. */
+    val blockedIdsPort: Int?,
     val files: RelayFiles,
     val stats: StatsIntervals,
     /** Where readers' browsers ask the sync about their own posts; null names none, and the page skips the question. */
@@ -355,6 +361,7 @@ private fun readSettings(given: Map<String, String>): Boot {
     if (readOnly && adminPubkeys.isNotEmpty()) {
         System.err.println("relay: RELAY_READ_ONLY — no NIP-86 admin rpc here (it bans and deletes); RELAY_ADMIN_PUBKEYS gates only the pulse page")
     }
+    val blockedIds = BlockedLedger.fromEnv(env, "relay")
     val limits = relayLimitsFromEnv(env).let { if (readOnly) it.withRestrictedWrites() else it }
     storeTuning.feedBatch?.let { n ->
         System.err.println("relay: the store writes " + (if (n > 1) "$n documents per request through the batch handler" else "one document per request (VESPA_FEED_BATCH=$n)"))
@@ -385,7 +392,8 @@ private fun readSettings(given: Map<String, String>): Boot {
         adminPubkeys = adminPubkeys,
         // Opened here: a ban file that cannot be read stops the boot before the schema deploy.
         banStore = if (adminPubkeys.isNotEmpty()) openBanStore(files.banState) else null,
-        blockedIds = BlockedLedger.fromEnv(env, "relay"),
+        blockedIds = blockedIds,
+        blockedIdsPort = if (readOnly) null else blockedIdsPortFromEnv(env, blockedIds, identity?.pubKey),
         files = files,
         stats = statsIntervalsFromEnv(env),
         syncPublicUrl = syncPublicUrlFromEnv(env),
@@ -678,6 +686,14 @@ private fun startBanSweeper(
         ledger = boot.blockedIds,
     ).start()
 }
+
+/** After [startBanSweeper], which marks the ledger: unmarked, it is refused rather than served as nobody blocked. */
+private fun startBlockedIdsSite(boot: Boot) =
+    boot.blockedIdsPort?.let { port ->
+        serveBlockedIds(port, boot.blockedIds!!, boot.identity!!.pubKey).also {
+            println("vespa-relay ban ledger on http://localhost:$port/blocked  [the relay's own key only]")
+        }
+    }
 
 /** Serves the relay on its port and blocks. */
 private fun serve(

@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.sync
 
 import com.nosfabrica.vespa.relay.blocked.BlockedId
 import com.nosfabrica.vespa.relay.blocked.BlockedLedger
+import com.nosfabrica.vespa.relay.blocked.LedgerCopy
 import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
 import com.nosfabrica.vespa.relay.sync.heal.HealQueue
 import com.nosfabrica.vespa.relay.sync.refused.RouterRefusalSink
@@ -40,10 +41,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -114,6 +117,16 @@ class BlockedIndexTest {
         assertTrue(first.all(drops::drops))
         assertTrue(downloads(spam + wanted, index).isEmpty())
         assertEquals(spam.size.toLong(), drops.learned.get())
+    }
+
+    @Test
+    fun `a reconcile before the ledger is copied fails instead of downloading the history`() {
+        val state = LedgerCopy()
+        val copy = BlockedLedger(File(root, "copy"), "sync", refreshMs = 0, copy = state)
+        assertFailsWith<IOException> { downloads(spam + wanted, BlockedIndex(held(emptyList()), copy)) }
+        assertTrue("not copied yet" in BlockedDrops(copy).summary()!!)
+        state.whole = true
+        assertEquals(47, downloads(spam + wanted, BlockedIndex(held(emptyList()), copy)).size)
     }
 
     @Test
