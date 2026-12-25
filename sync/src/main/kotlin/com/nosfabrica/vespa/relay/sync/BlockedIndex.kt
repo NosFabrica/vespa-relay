@@ -42,7 +42,8 @@ internal class BlockedIndex(
     override suspend fun count(window: Filter): Int? = inner.count(window)?.let { held -> (held.toLong() + ledger.count(window)).coerceAtMost(Int.MAX_VALUE.toLong()).toInt() }
 
     override suspend fun entriesFor(window: Filter): List<IdAndTime> {
-        // The store first: an event is recorded before it is erased, so one gone from the store by now is in the ledger.
+        // The store first: an event is recorded before it is erased, so one gone from the store by now is in the
+        // relay's ledger. A copy can be a poll behind it: what that misses is downloaded once, dropped and recorded.
         val held = inner.entriesFor(window)
         val blocked = ledger.entries(window)
         if (blocked.isEmpty()) return held
@@ -84,9 +85,8 @@ internal class BlockedDrops(
 
     /** For the health line; null when there is nothing to say. */
     fun summary(): String? {
-        if (!ledger.relayWritesHere()) return "BLOCKED_IDS_DIR holds no mark of the relay: it must be the relay's own directory, or its bans are not seen here"
         val authors = ledger.blocked().size
-        if (authors == 0) return null
-        return "blocked $authors author(s), ${dropped.get()} event(s) dropped, ${learned.get()} new" + if (failed.get() > 0) ", ${failed.get()} NOT remembered" else ""
+        val drops = "blocked $authors author(s), ${dropped.get()} event(s) dropped, ${learned.get()} new" + if (failed.get() > 0) ", ${failed.get()} NOT remembered" else ""
+        return listOfNotNull(ledger.trouble(), drops.takeIf { authors > 0 }).joinToString("; ").ifEmpty { null }
     }
 }

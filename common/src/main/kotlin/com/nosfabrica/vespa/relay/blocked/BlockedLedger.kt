@@ -20,12 +20,18 @@
  */
 package com.nosfabrica.vespa.relay.blocked
 
+import com.nosfabrica.vespa.relay.util.writeDurably
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.store.IdAndTime
 import com.vitorpamplona.quartz.utils.Hex
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.DirectoryIteratorException
@@ -34,7 +40,10 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.READ
+import java.nio.file.StandardOpenOption.SYNC
+import java.nio.file.StandardOpenOption.TRUNCATE_EXISTING
 import java.nio.file.StandardOpenOption.WRITE
+import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 
 /** One event of a blocked author, as remembered after it is gone. */
@@ -45,10 +54,11 @@ class BlockedId(
 )
 
 /**
- * The blocked authors and the ids of their events, in a directory the relay and the sync share: the
- * relay blocks an author and records what it erases, the sync counts those ids as held when it
- * reconciles, so no peer's copy is ever needed again. An author is blocked while its directory exists.
- * One append-only file per author, day of `created_at` and [writer], so each file has one writer.
+ * The blocked authors and the ids of their events, in a directory the relay and the sync share, or
+ * that the sync keeps a [copy] of: the relay blocks an author and records what it erases, the sync
+ * counts those ids as held when it reconciles, so no peer's copy is ever needed again. An author is
+ * blocked while its directory exists. One append-only file per author, day of `created_at` and
+ * [writer], so each file has one writer, and its length says how much of it a copy has.
  */
 class BlockedLedger(
     private val root: File,
@@ -58,6 +68,8 @@ class BlockedLedger(
     private val nowMs: () -> Long = System::currentTimeMillis,
     /** Ids whose prefixes stay in memory for [recordIfNew], at most 32 bytes each. */
     private val maxCachedIds: Long = MAX_CACHED_IDS,
+    /** Set where this directory is the sync's own copy of the relay's; null where it is the relay's. */
+    private val copy: LedgerCopy? = null,
 ) {
     @Volatile private var authors: Set<HexKey> = emptySet()
 
@@ -107,14 +119,22 @@ class BlockedLedger(
         }
     }
 
-    /** The relay's mark that this directory is the one it blocks in, for [relayWritesHere]. */
+    /** The relay's mark that this directory is the one it blocks in, for [relayWritesHere]; it holds the ledger's own id. */
     fun markRelay() {
         Files.createDirectories(root.toPath())
-        Files.write(File(root, RELAY_MARK).toPath(), ByteArray(0))
+        idIn(File(root, RELAY_MARK)) ?: writeDurably(File(root, RELAY_MARK), newId())
     }
 
     /** False while no relay has marked this directory: its bans are kept elsewhere, or nowhere. */
     fun relayWritesHere(): Boolean = File(root, RELAY_MARK).exists()
+
+    /** Why this ledger may not be the relay's bans as they stand; null while it is. */
+    fun trouble(): String? =
+        when {
+            copy != null -> copy.trouble
+            relayWritesHere() -> null
+            else -> "BLOCKED_IDS_DIR holds no mark of the relay: it must be the relay's own directory, or its bans are not seen here"
+        }
 
     fun block(author: HexKey) {
         Files.createDirectories(File(root, checked(author)).toPath())
@@ -207,6 +227,8 @@ class BlockedLedger(
         onDay: (File, Boolean) -> Unit,
     ) {
         if (!answers(filter)) return
+        // Never answered short: an id left out here is an event downloaded again.
+        if (copy?.whole == false) throw IOException("the relay's ban ledger is not copied yet")
         val since = filter.since ?: Long.MIN_VALUE
         val until = filter.until ?: Long.MAX_VALUE
         for (author in filter.authors?.toSet()?.intersect(blocked()) ?: blocked()) {
@@ -217,6 +239,183 @@ class BlockedLedger(
             }
         }
     }
+
+    /**
+     * What the relay blocks and how much it holds of each author, for a sync that keeps a [copy].
+     * Throws where the directory cannot be read: an author left out reads as unblocked.
+     */
+    fun manifest(): LedgerManifest {
+        val ledger = idIn(File(root, RELAY_MARK)) ?: throw IOException("$root carries no mark of the relay")
+        return LedgerManifest(
+            ledger,
+            list(root).map { it.name }.filter(Hex::isHex64).mapNotNull { author ->
+                try {
+                    BlockedAuthor(author, banOf(author), daysOf(author, writer).values.sum())
+                } catch (_: NoSuchFileException) {
+                    // Unblocked since the listing; a file missing from an author still there is not that.
+                    if (File(root, author).exists()) throw IOException("$author changed while it was read")
+                    null
+                }
+            },
+        )
+    }
+
+    /** Whether [ban] is the block [author] is under now. */
+    fun isUnder(
+        author: HexKey,
+        ban: String,
+    ): Boolean = idIn(File(File(root, checked(author)), BAN_MARK)) == ban
+
+    /** The id of [author]'s present block, made on the first ask: an unblock deletes it, so a later block has another. */
+    @Synchronized
+    private fun banOf(author: HexKey): String {
+        val mark = File(File(root, author), BAN_MARK)
+        idIn(mark)?.let { return it }
+        // Not writeDurably, which would make an unblocked author's directory again. Synced, since a copy reads a new id as a new ban.
+        return newId().also { Files.write(mark.toPath(), it.toByteArray(), CREATE, TRUNCATE_EXISTING, WRITE, SYNC) }
+    }
+
+    /**
+     * Writes to [out] what this ledger holds of [author] past [held], a copy's bytes by day: for each
+     * day that differs its number, the offset, the length and the entries. A day the copy holds more
+     * of than this ledger does comes whole, from 0.
+     */
+    fun send(
+        author: HexKey,
+        held: Map<Long, Long>,
+        out: OutputStream,
+    ) {
+        val here = daysOf(checked(author), writer)
+        val data = DataOutputStream(out.buffered())
+        for (day in (here.keys + held.keys).sorted()) {
+            val size = here[day] ?: 0L
+            val theirs = held[day] ?: 0L
+            if (size == theirs) continue
+            val from = if (theirs < size) theirs else 0L
+            data.writeLong(day)
+            data.writeLong(from)
+            data.writeLong(size - from)
+            if (size > from) {
+                Files.newInputStream(File(File(root, author), "$day.$writer").toPath()).use { file ->
+                    file.skipNBytes(from)
+                    file.copyExactly(size - from) { bytes, n -> data.write(bytes, 0, n) }
+                }
+            }
+        }
+        data.flush()
+    }
+
+    /**
+     * Makes this copy block who [relay] blocks, and returns the authors whose ids it is behind on. An
+     * author the relay's ledger no longer names, or names under another ban, was unblocked there and is
+     * forgotten here. One that came from another ledger is kept: a relay that lost its directory
+     * unblocked nobody, and nothing can rebuild the ids.
+     */
+    fun adopt(relay: LedgerManifest): List<BlockedAuthor> {
+        if (relayWritesHere()) throw IOException("$root is the relay's own directory, and a copy needs one of its own")
+        val named = relay.authors.associateBy { it.author }
+        val here = list(root).map { it.name }.filter(Hex::isHex64).associateWithTo(HashMap(), ::originOf)
+        for ((author, origin) in here.toMap()) {
+            val lifted = if (origin == null) author !in named else origin.ledger == relay.ledger && named[author]?.ban != origin.ban
+            if (!lifted) continue
+            unblock(author)
+            here.remove(author)
+        }
+        // Only what changed touches the disk, and the listing is read again once: this runs on every poll.
+        val changed = relay.authors.filter { here[it.author] != Origin(relay.ledger, it.ban) }
+        for (blocked in changed) {
+            val dir = File(root, checked(blocked.author))
+            Files.createDirectories(dir.toPath())
+            writeDurably(File(dir, BAN_MARK), "${relay.ledger} ${blocked.ban}")
+        }
+        if (changed.isNotEmpty()) refresh()
+        return relay.authors.filter { held(it).values.sum() != it.bytes }
+    }
+
+    /** The authors this copy blocks that [relay] does not: kept from a ledger the relay no longer has. */
+    fun keptBeyond(relay: LedgerManifest): Set<HexKey> = blocked() - relay.authors.mapTo(HashSet()) { it.author }
+
+    /** The bytes this copy has of [blocked], by day, as [send] takes them. */
+    fun held(blocked: BlockedAuthor): Map<Long, Long> = daysOf(checked(blocked.author), blocked.ban)
+
+    /** Appends what [send] wrote; an answer cut short keeps what came, and the next one goes on from there. */
+    fun receive(
+        blocked: BlockedAuthor,
+        input: InputStream,
+    ) {
+        val data = DataInputStream(input)
+        while (true) {
+            val day = data.readLongOrNull() ?: return
+            val from = data.readLong()
+            val length = data.readLong()
+            if (day < 0 || from < 0 || length < 0 || from % ENTRY_BYTES != 0L || length % ENTRY_BYTES != 0L) throw IOException("not a ban ledger's answer")
+            val file = File(File(root, checked(blocked.author)), "$day.${blocked.ban}")
+            val size = if (file.exists()) whole(Files.size(file.toPath())) else 0L
+            if (from != size) {
+                if (from != 0L) throw IOException("asked for day $day from $size and was sent it from $from")
+                // The relay lost the end of this day. Kept under another name, still read: those ids were erased.
+                Files.move(file.toPath(), File(file.parentFile, "${file.name}-${System.nanoTime()}").toPath())
+                tallies.remove(file)
+            }
+            if (length == 0L) continue
+            try {
+                FileChannel.open(file.toPath(), CREATE, WRITE).use { channel ->
+                    var at = from
+                    data.copyExactly(length) { bytes, n ->
+                        val chunk = ByteBuffer.wrap(bytes, 0, n)
+                        while (chunk.hasRemaining()) at += channel.write(chunk, at)
+                    }
+                }
+            } finally {
+                // Cut short too: what came is on disk, and the ids cached for the day lack it.
+                forgetCached(blocked.author, day)
+            }
+        }
+    }
+
+    @Synchronized
+    private fun forgetCached(
+        author: HexKey,
+        day: Long,
+    ) {
+        days.remove(author to day)?.let { cachedIds -= it.size }
+    }
+
+    private data class Origin(
+        val ledger: String,
+        val ban: String,
+    )
+
+    /** The ledger and ban this copy has [author] from; null where a crash came before it was written. */
+    private fun originOf(author: HexKey): Origin? =
+        readMark(File(File(root, author), BAN_MARK))
+            ?.split(' ')
+            ?.takeIf { it.size == 2 && it.all(LedgerManifest::isId) }
+            ?.let { (ledger, ban) -> Origin(ledger, ban) }
+
+    private fun idIn(mark: File): String? = readMark(mark)?.takeIf(LedgerManifest::isId)
+
+    private fun readMark(mark: File): String? =
+        try {
+            Files.readAllBytes(mark.toPath()).decodeToString().trim()
+        } catch (_: NoSuchFileException) {
+            null
+        }
+
+    /** The whole entries of each of [author]'s days under [suffix], in bytes. */
+    private fun daysOf(
+        author: HexKey,
+        suffix: String,
+    ): Map<Long, Long> =
+        list(File(root, author))
+            .mapNotNull { file ->
+                val day =
+                    file.name
+                        .removeSuffix(".$suffix")
+                        .takeIf { it != file.name }
+                        ?.toLongOrNull() ?: return@mapNotNull null
+                day to whole(Files.size(file.toPath()))
+            }.toMap()
 
     private fun matches(
         filter: Filter,
@@ -314,6 +513,40 @@ class BlockedLedger(
 
         private const val RELAY_MARK = ".relay"
 
+        /** In an author's directory: the id of its ban, and in a copy the ledger's before it. */
+        private const val BAN_MARK = ".ban"
+
+        private const val COPY_BUFFER_BYTES = 1 shl 16
+
+        private val random = SecureRandom()
+
+        private fun newId(): String = Hex.encode(ByteArray(LedgerManifest.ID_BYTES).also(random::nextBytes))
+
+        /** [bytes] without the torn entry at their end. */
+        private fun whole(bytes: Long): Long = bytes / ENTRY_BYTES * ENTRY_BYTES
+
+        private inline fun InputStream.copyExactly(
+            length: Long,
+            onChunk: (ByteArray, Int) -> Unit,
+        ) {
+            val buffer = ByteArray(minOf(length, COPY_BUFFER_BYTES.toLong()).toInt())
+            var left = length
+            while (left > 0) {
+                val n = read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+                if (n < 0) throw EOFException("$left byte(s) short")
+                onChunk(buffer, n)
+                left -= n
+            }
+        }
+
+        /** Null at a clean end; an end inside the number throws. */
+        private fun DataInputStream.readLongOrNull(): Long? {
+            val first = read()
+            if (first < 0) return null
+            val rest = ByteArray(Long.SIZE_BYTES - 1).also(::readFully)
+            return rest.fold(first.toLong()) { value, byte -> (value shl 8) or (byte.toLong() and 0xff) }
+        }
+
         /** How far behind the other process's blocks and unblocks this one may be. */
         const val REFRESH_MS = 5_000L
 
@@ -339,6 +572,7 @@ class BlockedLedger(
         fun fromEnv(
             env: Map<String, String>,
             writer: String,
-        ): BlockedLedger? = env["BLOCKED_IDS_DIR"]?.trim()?.takeIf { it.isNotEmpty() }?.let { BlockedLedger(File(it), writer) }
+            copy: LedgerCopy? = null,
+        ): BlockedLedger? = env["BLOCKED_IDS_DIR"]?.trim()?.takeIf { it.isNotEmpty() }?.let { BlockedLedger(File(it), writer, copy = copy) }
     }
 }

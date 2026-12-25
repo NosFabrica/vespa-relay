@@ -4,6 +4,17 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## The sync can copy the ban ledger over HTTP (December 2026)
+
+`BLOCKED_IDS_DIR` no longer has to be one directory both processes mount. Set `BLOCKED_IDS_PORT` on the
+relay and `SYNC_BLOCKED_IDS_URL` on the sync, each with a `BLOCKED_IDS_DIR` of its own; see
+[configuration.md](configuration.md#when-the-relay-and-the-sync-share-no-disk).
+
+- **Nothing changes unless you set them.** A shared directory, compose's default, works as before.
+- **Upgrade the relay first.** A sync with the url set runs no reconcile until the relay answers it.
+- **An existing ledger is served as it is.** Give the sync an empty directory, not a copy of the relay's:
+  the sync refuses one the relay marked.
+
 ## Banning an author erases in the background, and the mirror stops downloading them (December 2026)
 
 A NIP-86 `banpubkey` used to erase the author in one delete that held every writer until it ended,
@@ -15,7 +26,8 @@ the sync, which counts them as held. See
 ### What to do
 
 - **Outside compose, set `BLOCKED_IDS_DIR`** to one directory both processes can write, on both.
-  Compose sets it on the shared volume. Two Kubernetes pods need one volume mounted in both.
+  Compose sets it on the shared volume. Two Kubernetes pods need one volume mounted in both, or the
+  HTTP copy above.
 - **Keep `RELAY_STATE_FILE` set.** Without it a restart lifts every ban on the relay, while the mirror
   still drops those authors. The relay says so at boot.
 

@@ -22,11 +22,14 @@ package com.nosfabrica.vespa.relay
 
 import com.nosfabrica.vespa.eventstore.EngineTuning
 import com.nosfabrica.vespa.relay.blocked.BlockedLedger
+import com.nosfabrica.vespa.relay.blocked.LedgerCopy
 import com.nosfabrica.vespa.relay.config.RouterConfigLoader
 import com.nosfabrica.vespa.relay.identity.RelayIdentity
 import com.nosfabrica.vespa.relay.identity.adminPubkeysFromEnv
+import com.nosfabrica.vespa.relay.ingest.BlockedIdsPoller
 import com.nosfabrica.vespa.relay.ingest.ParseAudit
 import com.nosfabrica.vespa.relay.ingest.RelayWriter
+import com.nosfabrica.vespa.relay.ingest.blockedIdsUrlFromEnv
 import com.nosfabrica.vespa.relay.ingest.ingestDialFromEnv
 import com.nosfabrica.vespa.relay.ingest.knownIdsProbe
 import com.nosfabrica.vespa.relay.ingest.newestVersionsProbe
@@ -87,6 +90,9 @@ private const val DEFAULT_STATUS_PORT = 7778
 /** Matched to the mirror's own progress tick. */
 private const val DEFAULT_STATUS_INTERVAL_SECONDS = 30L
 
+/** How long the engine's start waits for a first copy of the relay's ban ledger; reconciles fail until there is one. */
+private const val BLOCKED_IDS_WAIT_SECONDS = 60L
+
 /** `SYNC_STATUS_INTERVAL_SECONDS`. */
 private fun statusInterval(env: Map<String, String>): Long = env.strictLong("SYNC_STATUS_INTERVAL_SECONDS", 1L..Long.MAX_VALUE) ?: DEFAULT_STATUS_INTERVAL_SECONDS
 
@@ -146,6 +152,7 @@ fun main() {
 
     // Before the store opens, read-only: the relay is the index's only writer.
     val dial = ingestDialFromEnv(env, relayUrl)
+    val blockedIdsUrl = blockedIdsUrlFromEnv(env)
     val statusPort = env.strictInt("SYNC_STATUS_PORT", 0..65_535) ?: DEFAULT_STATUS_PORT
     val statusEverySeconds = statusInterval(env)
     val icon = env["RELAY_ICON"]?.trim()?.takeIf { it.isNotEmpty() }
@@ -233,11 +240,16 @@ fun main() {
     val refusedFloor = config.streams.mapNotNull { it.filter.since }.fold(SyncCoverage.PLAUSIBLE_FLOOR, ::minOf)
     val refusedIds = RefusedIds.fromEnv(env, refusedFloor)
 
-    val blockedIds = BlockedLedger.fromEnv(env, "sync")
+    val ledgerCopy = blockedIdsUrl?.let { LedgerCopy() }
+    val blockedIds = BlockedLedger.fromEnv(env, "sync", ledgerCopy)
     if (blockedIds == null) {
         System.err.println("router: BLOCKED_IDS_DIR unset — an author the relay bans is downloaded again on every reconcile, and refused there")
     } else {
         blockedIds.blocked().takeIf { it.isNotEmpty() }?.let { System.err.println("router: ${it.size} blocked author(s): their events are dropped, and their erased ids count as held") }
+    }
+
+    if (blockedIdsUrl != null && blockedIds!!.relayWritesHere()) {
+        error("SYNC_BLOCKED_IDS_URL is set and BLOCKED_IDS_DIR is the relay's own directory. Give this process one of its own, or unset the url to share it.")
     }
 
     // Opt-in: a sync running without a relay has no readers to yield to.
@@ -254,6 +266,8 @@ fun main() {
     }
 
     keyChecked.await()
+    // Not before the key check, which waits for the relay to be up.
+    val blockedIdsPoller = blockedIdsUrl?.let { BlockedIdsPoller(it, blockedIds!!, ledgerCopy!!, identity).start() }
     // Its own scope: the writer outlives the engine's, which is cancelled first at shutdown.
     // One batch per ingest worker at once, all on this socket.
     val writer = RelayWriter(dial, relayUrl, identity, CoroutineScope(Dispatchers.IO + SupervisorJob()), concurrentBatches = config.ingestConcurrency)
@@ -296,6 +310,9 @@ fun main() {
         println("vespa-sync status page on http://localhost:$statusPort/ (refreshed every ${statusEverySeconds}s)")
     }
 
+    if (blockedIdsPoller?.awaitWhole(BLOCKED_IDS_WAIT_SECONDS) == false) {
+        System.err.println("router: no whole copy of the relay's ban ledger after ${BLOCKED_IDS_WAIT_SECONDS}s; starting without reconciles until there is one")
+    }
     BootClock.mark("sync: status page published, starting the engine")
     engine.start()
     BootClock.mark("sync: engine started (streams and visits launched)")
@@ -347,6 +364,7 @@ fun main() {
             shutdownStep("close the parse audit") { parseAudit?.close() }
             shutdownStep("close the refused ids") { refusedIds.close() }
             shutdownStep("close the pressure poller") { poller?.close() }
+            shutdownStep("close the ban ledger poller") { blockedIdsPoller?.close() }
             shutdownStep("close the bands") { bands.close() }
             shutdownStep("close the sweep state") { sweepState.close() }
             shutdownStep("close the store") { store.close() }

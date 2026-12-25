@@ -60,6 +60,6 @@ private val READ_ONLY_DEFAULTS =
         "EXPIRATION_SWEEP_SECONDS" to "0",
     )
 
-private val WRITE_PATH_SETTINGS = listOf("PUBLISH_IN_FLIGHT_PER_CONNECTION", "REJECT_FUTURE_SECONDS", "ALLOW_PUBKEYS", "DENY_PUBKEYS", "ALLOW_KINDS", "DENY_KINDS")
+private val WRITE_PATH_SETTINGS = listOf("PUBLISH_IN_FLIGHT_PER_CONNECTION", "REJECT_FUTURE_SECONDS", "ALLOW_PUBKEYS", "DENY_PUBKEYS", "ALLOW_KINDS", "DENY_KINDS", "BLOCKED_IDS_PORT")
 
 private fun Map<String, String>.setting(key: String): String? = this[key]?.trim()?.takeIf { it.isNotEmpty() }

@@ -156,7 +156,7 @@ common/…/relay/
   identity/                   RelayIdentity (RELAY_NSEC: NIP-11 self, NIP-42, NIP-66 monitor) and PubKeys,
                               every pubkey setting (npub only, no bare hex) + adminPubkeysFromEnv;
                               every process reads RELAY_NSEC and RELAY_ADMIN_PUBKEYS, so one parser each
-  blocked/                    BlockedLedger (BLOCKED_IDS_DIR: banned authors and their erased ids, shared by relay and sync)
+  blocked/                    BlockedLedger (BLOCKED_IDS_DIR: banned authors and their erased ids, shared by relay and sync, or copied: LedgerManifest)
   pressure/ServingPressure.kt EWMA of client read latency, served on GET /pressure
   pulse/                      PulseDocument (the store's own counters as GET /pulse.json), PulseSettings
                               (PULSE_* parsing, the fail-closed admin check); here because every process
@@ -177,7 +177,7 @@ peers/…/relay/
   ingest/, progress/          IngestPipeline (the relay's write path, as quartz's EventIngest: its publishes and
                               the mirror lane; the sync runs one ahead of its RelayWriter, the only way it writes), StoreProbes, BatchFill, BisectingInsert, ProbeGate,
                               ProbeTrouble, ParseAudit, refused/, IngestTarget (the relay dial and its NIP-11 key
-                              check, for both client processes); Processors, InFlight, StoreCalls, StatusVocabulary
+                              check, for both client processes), BlockedIdsPoller (SYNC_BLOCKED_IDS_URL: the sync's copy of the ban ledger); Processors, InFlight, StoreCalls, StatusVocabulary
                               (Shared/Mirror/MonitorTerms: the glossary per plane)
 monitor/…/relay/
   MonitorMain.kt              entrypoint (MONITOR_*, monitor.conf); its own PeerClient and RelayWriter
@@ -209,7 +209,7 @@ relay/…/relay/
   server/                     NostrRelayServer, LensRequiredPolicy (REQUIRE_READ_LENS), MultiAddressAuthPolicy, ProtectedEventPolicy (NIP-70), PublishSlots (PUBLISH_IN_FLIGHT_PER_CONNECTION), TrustNotice,
                               SearchGate (SEARCH_CONCURRENCY_PER_CONNECTION), ReplayGate (REPLAY_CONCURRENCY, REPLAY_QUEUE), HttpServer, RelayInfo (RELAY_NAME), RelayIcon
                               (RELAY_ICON), RelayWebSocket, HttpRelayRoutes (quartz's HttpRelayHandler) + HttpRelayGate (HTTP_RELAY*: NIP-FE, a client frame POSTed to /), Nip86Route, OpenRankingRoutes (ORE_ENABLED: ORE-05 POST /search/pubkeys, the backend Brainstorm's server proxies),
-                              BanListFile, ConnectionCountListener (LOG_CONNECTIONS), ReadOnlyPolicy (RELAY_READ_ONLY: every EVENT refused;
+                              BanListFile, BlockedIdsSite (BLOCKED_IDS_PORT: the ban ledger over HTTP, the relay's own key only), ConnectionCountListener (LOG_CONNECTIONS), ReadOnlyPolicy (RELAY_READ_ONLY: every EVENT refused;
                               config/ReadOnlySettings turns off what writes)
   mcp/                        the Relay MCP (MCP_ENABLED; docs/decisions/mcp.md): RelayMcp (JSON-RPC, tools/list, the slot
                               semaphore), McpEras (2026-07-28 per request or the 2025 versions, headers against body), McpRoutes (POST /mcp, /mcp/{npub}, GET /mcp/search, GET /mcp/server-card), McpMetadata (serverInfo and the card, off the root server.json, the MCP Registry entry), EventsTools (events_search,

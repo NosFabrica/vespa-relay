@@ -649,6 +649,22 @@ writer needs no lock between the two processes, answers a window by reading only
 an unban one rename. Only the download side reads it: `UpstreamPush` has no events to send for those
 ids, and `RetractionAudit` must not take them for ours: it reads the ledger only to skip the by-id fetch.
 
+**Two nodes copy the ledger over HTTP, not over a shared filesystem.** One directory for both processes
+forces them onto one node where storage is node-local. The files are append-only, so a file's length says
+how much of it a copy has: the relay serves a manifest (each author, its ban's id, its bytes), and a copy
+that is behind posts its lengths by day and is sent the rest. Three choices in it:
+
+- *Auth is NIP-98 with the relay's own key.* The sync already holds it to write, so there is no new
+  secret, and a port exposed by mistake serves nobody. The signed url is checked against the request's
+  `Host`, since inside a cluster only the caller knows the name it dialled.
+- *An unban is an author missing from a ledger that still has its id.* Each ban has an id of its own, so
+  an unban and a new ban between two polls is seen too. A manifest with another ledger's id comes from a
+  relay that lost its directory: it unblocks nobody, because nothing can rebuild the ids.
+- *The ids the sync learns do not go back.* The relay refuses that author's writes anyway.
+
+A copy can be one poll behind, so an id erased since is downloaded once, dropped and recorded. Waiting
+for a fresh copy inside every reconcile window would cost a request per window to save that.
+
 **Ids stamped more than a day ahead are not kept.** A file is one day, and the author chooses the stamps,
 so keeping them would let one author fill the volume with files. No walk asks for those times.
 
