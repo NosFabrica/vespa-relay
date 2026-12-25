@@ -96,7 +96,7 @@ internal class ClientRelayReads(
     }
 
     override fun untail(subId: String) {
-        runCatching { client.unsubscribe(subId) }
+        val _ = runCatching { client.unsubscribe(subId) }
     }
 }
 

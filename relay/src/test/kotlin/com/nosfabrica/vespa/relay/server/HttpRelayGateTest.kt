@@ -68,7 +68,7 @@ class HttpRelayGateTest {
     fun `a command that throws still frees its slot`() =
         runBlocking {
             val gate = HttpRelayGate(total = 1)
-            runCatching { gate.through(refused = { "refused" }) { error("boom") } }
+            val _ = runCatching { gate.through(refused = { "refused" }) { error("boom") } }
             assertEquals("ran", gate.tryOnce())
         }
 }

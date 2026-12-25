@@ -95,7 +95,7 @@ class TrustReconcileProgressTest {
         assertEquals(1, out.size, "throttled inside the window")
 
         clock = 40_000
-        report(47, IllegalStateException("cold engine"))
+        val _ = report(47, IllegalStateException("cold engine"))
         assertEquals(2, out.size, "a loop still retrying says so")
         assertContains(out[1], "attempt 47")
     }

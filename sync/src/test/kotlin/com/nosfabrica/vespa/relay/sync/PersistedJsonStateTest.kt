@@ -142,7 +142,7 @@ class PersistedJsonStateTest {
                 var discarded = false
                 val read =
                     state(f).read(
-                        restore = { root -> ((root.getValue("a") as JsonObject).getValue("b") as JsonPrimitive).content.toLong() },
+                        restore = { root -> val _ = ((root.getValue("a") as JsonObject).getValue("b") as JsonPrimitive).content.toLong() },
                         discard = { discarded = true },
                     )
                 assertFalse(read, "for $text")

@@ -77,7 +77,7 @@ class TorTransportTest {
                 while (!server.isClosed) {
                     val socket = runCatching { server.accept() }.getOrNull() ?: return@thread
                     accepted.incrementAndGet()
-                    thread(isDaemon = true) { runCatching { serve(socket) } }
+                    thread(isDaemon = true) { val _ = runCatching { serve(socket) } }
                 }
             }
         }
@@ -147,12 +147,13 @@ class TorTransportTest {
             val transport = TorTransport(settings(port = socks.port), OkHttpClient())
             val client = transport.clientFor(onion)
             // The dial fails at the fake's hang-up; what is under test is what the proxy was asked.
-            runCatching {
-                client
-                    .newCall(Request.Builder().url("http://${java.net.URI(onion.url).host}/").build())
-                    .execute()
-                    .close()
-            }
+            val _ =
+                runCatching {
+                    client
+                        .newCall(Request.Builder().url("http://${java.net.URI(onion.url).host}/").build())
+                        .execute()
+                        .close()
+                }
             val ask = assertNotNull(socks.awaitAsk(), "the proxy was never asked to connect — nothing was routed through it")
             assertTrue(
                 ask.startsWith("domain:"),

@@ -95,15 +95,15 @@ class AuthRefusalProbe {
                                         else -> "SILENT"
                                     }
                                 rows[url.url] = Triple(tookMs, shape, attempt?.leader?.ids?.size ?: 0)
-                                runCatching { client.getOrCreateRelay(url).disconnect() }
+                                val _ = runCatching { client.getOrCreateRelay(url).disconnect() }
                             }
                         }
                     }
                 }
             }
         } finally {
-            runCatching { authenticator.destroy() }
-            runCatching { client.disconnect() }
+            val _ = runCatching { authenticator.destroy() }
+            val _ = runCatching { client.disconnect() }
             scope.cancel()
         }
         println("-".repeat(78))
@@ -175,11 +175,11 @@ class AuthRefusalProbe {
                         )
                     }
                 }
-                runCatching { client.getOrCreateRelay(url).disconnect() }
+                val _ = runCatching { client.getOrCreateRelay(url).disconnect() }
             }
         } finally {
-            runCatching { authenticator.destroy() }
-            runCatching { client.disconnect() }
+            val _ = runCatching { authenticator.destroy() }
+            val _ = runCatching { client.disconnect() }
             scope.cancel()
         }
         println("=".repeat(78))

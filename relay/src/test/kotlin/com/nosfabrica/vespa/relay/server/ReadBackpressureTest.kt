@@ -65,7 +65,7 @@ class ReadBackpressureTest {
             val resumes = InboundReads.resumes.get()
             val ingest = GatedIngest()
             withRawRelay(native, limits, ingest = ingest, soTimeoutMs = 60_000) { ws ->
-                val writer = Thread { runCatching { for (e in events) ws.text("""["EVENT",${e.toJson()}]""") } }.apply { start() }
+                val writer = Thread { val _ = runCatching { for (e in events) ws.text("""["EVENT",${e.toJson()}]""") } }.apply { start() }
                 // 36M characters against a 16M-character budget, none run: reads must pause however fast either side is.
                 val until = System.nanoTime() + 60_000_000_000L
                 while (InboundReads.pauses.get() == pauses && System.nanoTime() < until) Thread.sleep(50)

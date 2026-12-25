@@ -197,9 +197,9 @@ class WidthRescueLiveProbe {
                     }
                     println("=".repeat(100))
                 } finally {
-                    runCatching { authenticator.destroy() }
-                    runCatching { complaints.close() }
-                    runCatching { client.close() }
+                    val _ = runCatching { authenticator.destroy() }
+                    val _ = runCatching { complaints.close() }
+                    val _ = runCatching { client.close() }
                     scope.cancel()
                     ingest.closeIntake()
                     ingest.close()

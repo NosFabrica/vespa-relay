@@ -114,9 +114,9 @@ class RelayReachLiveProbe {
 
         report(rows)
 
-        runCatching { authenticator?.destroy() }
-        runCatching { complaints.close() }
-        runCatching { client.disconnect() }
+        val _ = runCatching { authenticator?.destroy() }
+        val _ = runCatching { complaints.close() }
+        val _ = runCatching { client.disconnect() }
         scope.cancel()
     }
 

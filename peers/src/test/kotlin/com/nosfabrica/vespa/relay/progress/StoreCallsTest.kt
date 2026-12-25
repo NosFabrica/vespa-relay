@@ -113,17 +113,18 @@ class StoreCallsTest {
 
             scope
                 .launch {
-                    runCatching { storeCall(StoreCalls.CALLER_INGEST_WRITE, StoreCalls.OP_BATCH_INSERT) { error("schema drift") } }
+                    val _ = runCatching { storeCall(StoreCalls.CALLER_INGEST_WRITE, StoreCalls.OP_BATCH_INSERT) { error("schema drift") } }
                 }.join()
 
             // Folded into `failed`, a clean shutdown would read as a store refusing work.
             scope
                 .launch {
-                    runCatching {
-                        storeCall(StoreCalls.CALLER_INGEST_WRITE, StoreCalls.OP_BATCH_INSERT) {
-                            throw CancellationException("shutting down")
+                    val _ =
+                        runCatching {
+                            storeCall(StoreCalls.CALLER_INGEST_WRITE, StoreCalls.OP_BATCH_INSERT) {
+                                throw CancellationException("shutting down")
+                            }
                         }
-                    }
                 }.join()
 
             val snapshot = calls.snapshot()

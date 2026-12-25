@@ -240,7 +240,7 @@ class StatsYqlTest {
         assertEquals(listOf(2023, 2024, 2025, 2026), slices.map { it.year })
         assertEquals(44, slices.sumOf { it.months.size })
 
-        slices.zipWithNext { a, b -> assertEquals(a.until + 1, b.since, "${a.year} must hand straight over to ${b.year}") }
+        val _ = slices.zipWithNext { a, b -> assertEquals(a.until + 1, b.since, "${a.year} must hand straight over to ${b.year}") }
         assertEquals(at("2023-01-01T00:00:00Z"), slices.first().since)
         // The last slice stops at now, which keeps future-dated events out of the newest bar.
         assertEquals(now, slices.last().until)

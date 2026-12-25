@@ -289,7 +289,7 @@ class ReachabilityProbeTest {
         thread(isDaemon = true) {
             while (!server.isClosed) {
                 val socket = runCatching { server.accept() }.getOrNull() ?: return@thread
-                thread(isDaemon = true) { runCatching { socket.use(handle) } }
+                thread(isDaemon = true) { val _ = runCatching { socket.use(handle) } }
             }
         }
     }

@@ -89,7 +89,7 @@ class CompressedInboundTest {
         wire.release()
         val out = generateSequence { channel.readInbound<Any>() }.toList()
         val fed = Fed(out, error, alloc.peak, decoder.inflatedBytes)
-        runCatching { channel.finishAndReleaseAll() }
+        val _ = runCatching { channel.finishAndReleaseAll() }
         return fed
     }
 
@@ -162,7 +162,7 @@ class CompressedInboundTest {
     @Test
     fun `over a socket, a compressed bomb closes 1009 after a NOTICE`() {
         withRawRelay(native = true, extensions = deflate, maxFrameBytes = cap.toInt()) { ws ->
-            runCatching { ws.compressed("""["EVENT",{"content":"${"0".repeat(64 shl 20)}"}]""", chunk = 16_384) }
+            val _ = runCatching { ws.compressed("""["EVENT",{"content":"${"0".repeat(64 shl 20)}"}]""", chunk = 16_384) }
             val frames = ws.untilClose()
             assertTrue(frames.any { it.opcode == 0x1 && it.text.startsWith("[\"NOTICE\"") }, "a NOTICE first")
             assertEquals(1009, frames.last().closeCode)

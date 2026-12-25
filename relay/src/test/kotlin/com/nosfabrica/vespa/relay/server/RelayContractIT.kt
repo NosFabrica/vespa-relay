@@ -985,7 +985,7 @@ class RelayContractIT {
                 ?.contentOrNull
 
         override fun close() {
-            runCatching { ws.sendClose(WebSocket.NORMAL_CLOSURE, "done").get(5, TimeUnit.SECONDS) }
+            val _ = runCatching { ws.sendClose(WebSocket.NORMAL_CLOSURE, "done").get(5, TimeUnit.SECONDS) }
         }
 
         companion object {

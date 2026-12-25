@@ -100,7 +100,7 @@ internal class CuckooFilter private constructor(
 
     /** Force every mapped page to disk. */
     fun flush() {
-        runCatching { (buffer as? MappedByteBuffer)?.force() }
+        val _ = runCatching { (buffer as? MappedByteBuffer)?.force() }
     }
 
     /** Flushes. A `MappedByteBuffer` cannot be unmapped, so the mapping lives until the filter is collected. */

@@ -77,7 +77,7 @@ class NegentropyDropsSocketTest {
                 s.getOutputStream().write(byteArrayOf(0x88.toByte(), body.size.toByte()) + body)
                 s.getOutputStream().flush()
                 // Hold the socket until the client answers the close.
-                runCatching { input.readAllBytes() }
+                val _ = runCatching { input.readAllBytes() }
             }
         }
         return server

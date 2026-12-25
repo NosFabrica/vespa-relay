@@ -102,8 +102,8 @@ class RelayShapesProbe {
                 println("    GRADE            ${label?.let { "${it[1]} — ${it[RelayVerdictRecord.LABEL_EVIDENCE_INDEX]}" } ?: "none written"}")
             }
         } finally {
-            runCatching { authenticator.destroy() }
-            runCatching { client.disconnect() }
+            val _ = runCatching { authenticator.destroy() }
+            val _ = runCatching { client.disconnect() }
             scope.cancel()
         }
         println("=".repeat(96))

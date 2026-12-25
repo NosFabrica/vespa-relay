@@ -130,12 +130,12 @@ class KtorTransportTest {
         val big = """["EVENT",{"id":"${"6".repeat(64)}","content":"${"m".repeat(900_000)}"}]""".toByteArray()
         // Ktor refuses from a header, so the rest of a send may meet a closed socket.
         withRawRelay(native = false) { ws ->
-            runCatching { ws.send(big) }
+            val _ = runCatching { ws.send(big) }
             ws.assertRefusedFromHeader()
         }
         // Each fragment is under Ktor's frame cap: the route joins them and closes on the total itself.
         withRawRelay(native = false) { ws ->
-            runCatching { ws.fragmented(big, chunk = 100_000) }
+            val _ = runCatching { ws.fragmented(big, chunk = 100_000) }
             assertEquals(1009, ws.untilClose(withinMs = 5_000).last().closeCode)
         }
     }

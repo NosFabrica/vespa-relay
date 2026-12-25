@@ -168,7 +168,7 @@ class AbortCensusLiveProbe {
                     },
                 )
             got.await(SEED_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
-            runCatching { socket.close(1000, null) }
+            val _ = runCatching { socket.close(1000, null) }
             for (event in seen.toList()) {
                 runCatching { store.insert(event) }.onSuccess { stored++ }
             }
@@ -274,10 +274,10 @@ class AbortCensusLiveProbe {
                     }
                 } finally {
                     System.setErr(realErr)
-                    runCatching { pages.close() }
-                    runCatching { complaints.close() }
-                    runCatching { authenticator.destroy() }
-                    runCatching { client.disconnect() }
+                    val _ = runCatching { pages.close() }
+                    val _ = runCatching { complaints.close() }
+                    val _ = runCatching { authenticator.destroy() }
+                    val _ = runCatching { client.disconnect() }
                     ingest.closeIntake()
                     scope.cancel()
                 }

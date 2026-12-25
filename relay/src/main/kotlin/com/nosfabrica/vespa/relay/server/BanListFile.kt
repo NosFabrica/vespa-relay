@@ -99,7 +99,7 @@ object BanListFile {
     private fun JsonObject.requireTyped(path: String) {
         for (key in KIND_LISTS) {
             listAt(path, key).forEachIndexed { i, element ->
-                (element as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: refuse(path, "$key[$i] is not a kind number")
+                val _ = (element as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: refuse(path, "$key[$i] is not a kind number")
             }
         }
         for (key in ENTRY_LISTS) {

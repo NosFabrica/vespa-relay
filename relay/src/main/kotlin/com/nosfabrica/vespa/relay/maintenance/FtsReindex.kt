@@ -103,7 +103,7 @@ fun launchFtsReindex(
             } while (!progress.done)
             println("fts: reindex complete — $total event(s) in ${fmtDuration(System.currentTimeMillis() - startedMs)}")
             // A leftover cursor would resume a finished walk from its tail on the next boot.
-            runCatching { File(cursorFile).delete() }
+            val _ = runCatching { File(cursorFile).delete() }
         } catch (e: CancellationException) {
             // Shutdown mid-walk: the cursor is saved and the next boot resumes.
             throw e

@@ -154,13 +154,14 @@ class DialPermitTest {
         for ((i, server) in servers.withIndex()) {
             val other = local[1 - i]
             thread(isDaemon = true) {
-                runCatching {
-                    server.accept().use { socket ->
-                        val input = socket.getInputStream().bufferedReader()
-                        while (input.readLine().orEmpty().isNotEmpty()) {}
-                        if (!dialled.getValue(other).await(HOLD_SECONDS, TimeUnit.SECONDS)) gaveUp += local[i]
+                val _ =
+                    runCatching {
+                        server.accept().use { socket ->
+                            val input = socket.getInputStream().bufferedReader()
+                            while (input.readLine().orEmpty().isNotEmpty()) {}
+                            if (!dialled.getValue(other).await(HOLD_SECONDS, TimeUnit.SECONDS)) gaveUp += local[i]
+                        }
                     }
-                }
             }
         }
         try {

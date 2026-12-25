@@ -40,7 +40,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
 import io.ktor.utils.io.ByteWriteChannel
-import io.ktor.utils.io.readRemaining
+import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
@@ -229,7 +229,7 @@ private suspend fun ApplicationCall.respondBusy(gate: HttpRelayGate) = respondNo
 /** The body, or null when it is over [max]. The +1 read catches a lying Content-Length and chunked uploads. */
 internal suspend fun ApplicationCall.receiveBounded(max: Long): ByteArray? {
     if ((request.contentLength() ?: 0) > max) return null
-    return receiveChannel().readRemaining(max + 1).readByteArray().takeIf { it.size <= max }
+    return receiveChannel().readBuffer(max + 1).readByteArray().takeIf { it.size <= max }
 }
 
 /** Unset limits are the defaults', so the body cap and the engine's cap never disagree. */

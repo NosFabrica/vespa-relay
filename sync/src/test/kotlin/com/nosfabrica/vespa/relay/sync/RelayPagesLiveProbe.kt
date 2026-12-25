@@ -158,9 +158,9 @@ class RelayPagesLiveProbe {
                 client.unsubscribe(TAIL_SUB)
             }
         } finally {
-            runCatching { pages.close() }
-            runCatching { authenticator.destroy() }
-            runCatching { client.disconnect() }
+            val _ = runCatching { pages.close() }
+            val _ = runCatching { authenticator.destroy() }
+            val _ = runCatching { client.disconnect() }
             scope.cancel()
         }
         println("=".repeat(90))
