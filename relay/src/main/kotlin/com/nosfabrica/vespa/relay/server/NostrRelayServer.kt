@@ -27,6 +27,7 @@ import com.nosfabrica.vespa.eventstore.LiveGate
 import com.nosfabrica.vespa.eventstore.PartialServed
 import com.nosfabrica.vespa.eventstore.ReadDeadline
 import com.nosfabrica.vespa.eventstore.ReadShape
+import com.nosfabrica.vespa.eventstore.StoreGateState
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
 import com.vitorpamplona.negentropy.storage.IStorage
@@ -122,6 +123,8 @@ class NostrRelayServer(
     private val publishSlots: PublishSlots = PublishSlots(),
     // RELAY_READ_ONLY: every EVENT refused, before any other policy reads it.
     readOnly: Boolean = false,
+    // The store's gate, asked per command; null leaves refusing to the store.
+    storeGate: (() -> StoreGateState)? = null,
 ) : RelayServerBase(
         // Cheap rejections first; only the policies an operator configured are installed.
         policyBuilder = {
@@ -137,6 +140,8 @@ class NostrRelayServer(
                     if (requireReadLens) LensRequiredPolicy() else null,
                     VerifyAuthOnlyPolicy,
                     MultiAddressAuthPolicy(relayUrl, alsoServedAt(), onAuthenticated),
+                    // After every final refusal, before the lane tags: what it refuses may be sent again.
+                    storeGate?.let(::StoreGatePolicy),
                     // After the lens and auth gates, so a refused read hears why before it hears "busy".
                     replays.policy(),
                     PartialNotice(),

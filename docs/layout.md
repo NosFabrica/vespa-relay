@@ -28,6 +28,7 @@ common/src/main/kotlin/com/nosfabrica/vespa/relay/
   util/QuartzLogLevel.kt    QUARTZ_LOG_LEVEL, split from ParseAudit — the one
                             piece of it both processes read
   store/SchemaDeploy.kt     the relay's every-boot schema deploy over the store's IF_CHANGED
+  store/StoreGate.kt        what is held off a reloading Vespa: settings, log lines, document
   store/StoreTopology.kt    STORE_WRITERS, the one writer topology both open
   util/Format.kt            fmtDuration — the one formatter both processes print
   (test) arch/              the guards that read the checkout instead of

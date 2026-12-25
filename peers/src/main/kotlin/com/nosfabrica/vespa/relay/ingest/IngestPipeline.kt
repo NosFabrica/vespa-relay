@@ -96,6 +96,8 @@ class IngestPipeline(
     private val probeTimeoutMs: Long = PROBE_TIMEOUT_MS,
     /** Told once per worker whose loop an uncaught throwable ended; nothing restarts it, so its owner decides what follows. */
     private val onWorkerStopped: ((worker: Int, cause: Throwable) -> Unit)? = null,
+    /** Suspends while the store holds writes: a batch not taken stays queued, and the full queue is what pauses the walks. */
+    private val awaitWritable: suspend () -> Unit = {},
 ) : EventIngest {
     private class Inbound(
         val event: Event,
@@ -323,6 +325,7 @@ class IngestPipeline(
         val batch = ArrayList<Inbound>(batchSize)
         val source = inbound.asBatchSource()
         while (scope.isActive) {
+            awaitWritable()
             servingPressure?.backoffMs()?.takeIf { it > 0 }?.let { delay(it) }
             val open = fillTurn?.withLock { fill.fill(source, batch, ::budgetOpen) } ?: fill.fill(source, batch, ::budgetOpen)
             if (!open) break

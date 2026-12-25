@@ -23,6 +23,7 @@ package com.nosfabrica.vespa.relay
 import com.nosfabrica.vespa.eventstore.AcceptPartial
 import com.nosfabrica.vespa.eventstore.EngineTuning
 import com.nosfabrica.vespa.eventstore.SchemaDeploy
+import com.nosfabrica.vespa.eventstore.StoreGateSettings
 import com.nosfabrica.vespa.eventstore.VespaEventStore
 import com.nosfabrica.vespa.eventstore.search.SearchExpansionLimits
 import com.nosfabrica.vespa.relay.blocked.BlockedLedger
@@ -117,8 +118,14 @@ import com.nosfabrica.vespa.relay.server.serveBlockedIds
 import com.nosfabrica.vespa.relay.server.serveRelay
 import com.nosfabrica.vespa.relay.store.STORE_WRITERS
 import com.nosfabrica.vespa.relay.store.VespaEndpoints
+import com.nosfabrica.vespa.relay.store.awaitFirstLook
+import com.nosfabrica.vespa.relay.store.awaitWritable
 import com.nosfabrica.vespa.relay.store.deployBundledSchema
+import com.nosfabrica.vespa.relay.store.gateAlarmMillis
+import com.nosfabrica.vespa.relay.store.gateDocument
+import com.nosfabrica.vespa.relay.store.logStoreGate
 import com.nosfabrica.vespa.relay.store.providerRefreshSeconds
+import com.nosfabrica.vespa.relay.store.storeGateFromEnv
 import com.nosfabrica.vespa.relay.store.vespaEndpoints
 import com.nosfabrica.vespa.relay.util.BootClock
 import com.nosfabrica.vespa.relay.util.BootTask
@@ -174,6 +181,8 @@ fun main() {
     val storeOpenedAt = System.currentTimeMillis()
     // Runs behind the server and is awaited nowhere; blocking the port on it makes a restart an outage.
     val maintenance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    logStoreGate("relay", store, boot.gateAlarmMs, maintenance)
+    if (!awaitFirstLook(store)) BootClock.mark("relay: serving with writes held — ${store.gate?.value?.writes?.detail}")
     startMaintenance(boot, store, maintenance)
     val statsSnapshot = startStats(boot, store, maintenance)
     val profile = startProfile(boot, store, maintenance)
@@ -186,7 +195,7 @@ fun main() {
     val relay = buildRelay(boot, store, servingPressure, TrustNotice(store, maintenance), ingest, mirror)
     // The retraction audit's deletes, from a sync that forwards here; see MirrorDelete.
     if (!boot.readOnly) boot.identity?.let { relay.eventCommandHandler = MirrorDeleteHandler(it.pubKey, purge = { filter -> store.delete(filter) }) }
-    val sweeper = ExpirationSweeper(store, boot.expirationSweepSeconds).start()
+    val sweeper = ExpirationSweeper(store, boot.expirationSweepSeconds, ready = store::awaitCorpus).start()
     val banSweeper = startBanSweeper(boot, store)
     val blockedIdsSite = startBlockedIdsSite(boot)
     applyQuartzLogLevel(env)
@@ -268,6 +277,9 @@ private class Boot(
     /** RELAY_READ_ONLY: the store opens read-only, every EVENT is refused, and nothing that writes is started. */
     val readOnly: Boolean,
     val mcp: McpConfig?,
+    /** What is held off a Vespa that is reloading or short of memory; null holds nothing. */
+    val storeGate: StoreGateSettings?,
+    val gateAlarmMs: Long,
 )
 
 /** The pulse site's settings, resolved with the rest so a port with no administrator stops the boot early. */
@@ -414,6 +426,8 @@ private fun readSettings(given: Map<String, String>): Boot {
         pulse = pulseFromEnv(env, adminPubkeys),
         readOnly = readOnly,
         mcp = mcp,
+        storeGate = storeGateFromEnv(env),
+        gateAlarmMs = gateAlarmMillis(env),
     )
 }
 
@@ -467,6 +481,7 @@ private fun openStore(boot: Boot): VespaEventStore =
         searchExpansion = boot.searchExpansion,
         slowQueryThresholdMillis = boot.pulse.slowReadMs,
         tuning = boot.storeTuning,
+        gate = boot.storeGate,
     )
 
 /** The background repairs and the metrics line, each only when switched on. */
@@ -475,13 +490,17 @@ private fun startMaintenance(
     store: VespaEventStore,
     scope: CoroutineScope,
 ) {
-    if (boot.switches.reindexFts) launchFtsReindex(scope, store, boot.files.ftsCursor.path, boot.reindexKinds)
-    boot.orphanSweepDryRun?.let { dryRun -> launchOrphanScoreSweep(scope, store, dryRun) }
+    scope.launch {
+        store.awaitCorpus()
+        if (boot.switches.reindexFts) launchFtsReindex(scope, store, boot.files.ftsCursor.path, boot.reindexKinds)
+        boot.orphanSweepDryRun?.let { dryRun -> launchOrphanScoreSweep(scope, store, dryRun) }
+    }
     // On by default: the page is gated, these counters are not, and a diagnostic nobody enables is missing.
     StoreMetricsLog.startLogging("relay", store, boot.switches.storeMetricsLogSeconds)
     val verifyRepair = boot.trustVerifyRepair
     if (boot.switches.trustReconcile || verifyRepair != null) {
         scope.launch {
+            store.awaitCorpus()
             if (boot.switches.trustReconcile) {
                 println("trust: reconciling in the background — ranked search may return less until this finishes")
                 val startedMs = System.currentTimeMillis()
@@ -502,17 +521,18 @@ private fun startStats(
     scope: CoroutineScope,
 ): StatsSnapshot {
     val charts = boot.stats.chartsSeconds
+    val gate = { store.gate?.value?.let { gateDocument(it, boot.gateAlarmMs) } }
     if (boot.readOnly) {
         println("stats: RELAY_READ_ONLY — no rollup; /stats.json answers 503 and says so")
-        return StatsSnapshot(offBecause = "This is a read-only instance of the relay; its corpus statistics are served by the relay that writes the store.")
+        return StatsSnapshot(gateNow = gate, offBecause = "This is a read-only instance of the relay; its corpus statistics are served by the relay that writes the store.")
     }
     if (charts == 0L) {
         println("stats: STATS_INTERVAL_SECONDS=0 — no rollup; /stats.json answers 503 and says so")
-        return StatsSnapshot(offBecause = "This relay's operator has turned the corpus statistics off (STATS_INTERVAL_SECONDS=0).")
+        return StatsSnapshot(gateNow = gate, offBecause = "This relay's operator has turned the corpus statistics off (STATS_INTERVAL_SECONDS=0).")
     }
-    val snapshot = StatsSnapshot()
+    val snapshot = StatsSnapshot(gateNow = gate)
     val rollup = StatsRollup(StatsVespa(store.engine), relayUrl = boot.endpoint.ws.url)
-    launchStatsRollup(scope, rollup, snapshot, charts)
+    launchStatsRollup(scope, rollup, snapshot, charts, ready = store::awaitCorpus)
     return snapshot
 }
 
@@ -542,7 +562,7 @@ private fun startProfile(
 ): Profile =
     Profile(boot.nip11) { source ->
         // A read-only relay publishes nothing, its own profile included: the writing relay's is the one.
-        boot.identity?.takeUnless { boot.readOnly }?.let { RelayProfilePublisher(scope, RelayProfile(store, it, boot.endpoint.ws), source) }
+        boot.identity?.takeUnless { boot.readOnly }?.let { RelayProfilePublisher(scope, RelayProfile(store, it, boot.endpoint.ws), source, ready = { awaitWritable(store) }) }
     }.also { it.publish() }
 
 private fun buildRelay(
@@ -576,6 +596,7 @@ private fun buildRelay(
         mirrorLane = mirror?.let { pipeline -> boot.identity?.let { MirrorLane(it.pubKey, pipeline) } },
         publishSlots = boot.publishSlots,
         readOnly = boot.readOnly,
+        storeGate = store.gate?.let { gate -> { gate.value } },
     )
 
 /**
@@ -647,6 +668,7 @@ private fun startPulseSite(
                 title = "Eventstore pulse — relay",
                 scope = "The serving relay's own store: what reads cost, what the engine did, and what the write path is waiting on.",
                 clientDerived = pulse.clientDetail,
+                gateAlarmMillis = boot.gateAlarmMs,
             ),
         icon = pulse.icon,
     ).also {
@@ -682,7 +704,10 @@ private fun startBanSweeper(
     }
     return BanSweeper(
         banned = { bans.listBannedPubkeys().mapTo(HashSet()) { it.first } },
-        erase = store::eraseAuthor,
+        erase = { author, onErased ->
+            store.awaitCorpus()
+            store.eraseAuthor(author, onErased)
+        },
         ledger = boot.blockedIds,
     ).start()
 }
