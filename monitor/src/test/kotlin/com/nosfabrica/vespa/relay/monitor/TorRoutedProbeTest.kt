@@ -52,7 +52,7 @@ class TorRoutedProbeTest {
             thread(isDaemon = true) {
                 while (!server.isClosed) {
                     val socket = runCatching { server.accept() }.getOrNull() ?: return@thread
-                    thread(isDaemon = true) { runCatching { serve(socket) } }
+                    thread(isDaemon = true) { val _ = runCatching { serve(socket) } }
                 }
             }
         }

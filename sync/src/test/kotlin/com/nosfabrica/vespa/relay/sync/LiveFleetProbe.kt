@@ -178,8 +178,8 @@ class LiveFleetProbe {
         }
         fleet.churnReport()
 
-        runCatching { client.unsubscribe(SUB) }
-        runCatching { client.disconnect() }
+        val _ = runCatching { client.unsubscribe(SUB) }
+        val _ = runCatching { client.disconnect() }
         scope.cancel()
         clients.forEach { it.dispatcher.executorService.shutdownNow() }
     }
@@ -595,8 +595,13 @@ class LiveFleetProbe {
             val open = byEndpoint[endpoint].orEmpty().filterNot { it.isClosed }
             open.forEach { socket ->
                 when (kind) {
-                    RESET -> runCatching { socket.shutdownInput() }
-                    BLACKHOLE -> socket.frozen = true
+                    RESET -> {
+                        val _ = runCatching { socket.shutdownInput() }
+                    }
+
+                    BLACKHOLE -> {
+                        socket.frozen = true
+                    }
                 }
             }
             return open.size

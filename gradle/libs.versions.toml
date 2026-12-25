@@ -1,6 +1,6 @@
 # Why each pin is what it is: docs/decisions/dependency-pins.md. Keep this file to the pins.
 [versions]
-kotlin = "2.4.0"
+kotlin = "2.5.0"
 app = "0.1.0"
 # A release on Nostr + Blossom, through Magpie (settings.gradle.kts). Every module forces it and maps
 # quartz's JitPack group onto it (build-logic); a bump is checked with `./gradlew :relay:dependencies
@@ -9,10 +9,10 @@ quartz = "2.35.0"
 # Not done until the store's integration gate has run against this commit (AGENTS.md, Commands).
 vespaEventStore = "ca0529cd32a8"
 coroutines = "1.11.0"
-serialization = "1.11.0"
-ktor = "3.5.1"
-okhttp = "5.4.0"
-typesafeConfig = "1.4.9"
+serialization = "1.13.0"
+ktor = "3.6.3"
+okhttp = "5.5.1"
+typesafeConfig = "1.4.10"
 jsonSchemaValidator = "3.0.9"
 spotless = "8.12.0"
 ktlint = "1.8.0"

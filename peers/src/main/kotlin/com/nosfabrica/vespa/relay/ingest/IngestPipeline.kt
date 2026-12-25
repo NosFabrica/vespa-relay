@@ -312,7 +312,7 @@ class IngestPipeline(
                     "${loopsRunning.get() - 1} of $workers worker(s) left to drain the queue",
             )
             workersStopped.incrementAndGet()
-            onWorkerStopped?.let { hook -> runCatching { hook(worker, e) } }
+            val _ = onWorkerStopped?.let { hook -> runCatching { hook(worker, e) } }
             throw e
         } finally {
             loopsRunning.decrementAndGet()
@@ -1043,7 +1043,7 @@ class IngestPipeline(
      * worker took is answered as shutting down: every submission hears exactly once.
      */
     override fun close() {
-        runCatching { pool.close() }
+        val _ = runCatching { pool.close() }
         while (true) {
             val left = inbound.tryReceive().getOrNull() ?: break
             queued.decrementAndGet()

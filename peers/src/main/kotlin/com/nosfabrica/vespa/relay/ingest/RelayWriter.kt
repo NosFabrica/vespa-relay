@@ -355,13 +355,14 @@ class RelayWriter(
     override fun close() {
         redialing.cancel()
         limitWatch.cancel()
-        runCatching { client.releaseConnection(dial) }
-        runCatching { authenticator.destroy() }
-        runCatching { client.close() }
-        runCatching {
-            okhttp.dispatcher.executorService.shutdown()
-            okhttp.connectionPool.evictAll()
-        }
+        val _ = runCatching { client.releaseConnection(dial) }
+        val _ = runCatching { authenticator.destroy() }
+        val _ = runCatching { client.close() }
+        val _ =
+            runCatching {
+                okhttp.dispatcher.executorService.shutdown()
+                okhttp.connectionPool.evictAll()
+            }
     }
 
     companion object {

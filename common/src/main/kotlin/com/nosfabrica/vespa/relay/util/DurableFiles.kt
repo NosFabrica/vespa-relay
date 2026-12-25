@@ -94,7 +94,7 @@ fun quarantine(
 private fun syncDirectory(dir: File) {
     val interrupted = Thread.interrupted()
     try {
-        runCatching { FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) } }
+        val _ = runCatching { FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) } }
     } finally {
         if (interrupted) Thread.currentThread().interrupt()
     }

@@ -106,7 +106,7 @@ class InboundFrameDecoderFuzzTest {
             if (seen.lastOrNull()?.startsWith("error") == true) break
         }
         // Netty's aggregator throws on a close mid-message: teardown, not a reading.
-        runCatching { channel.finishAndReleaseAll() }
+        val _ = runCatching { channel.finishAndReleaseAll() }
         return seen
     }
 

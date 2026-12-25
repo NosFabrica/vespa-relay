@@ -94,8 +94,8 @@ class AuthGatedFetchProbe {
                 )
             }
         } finally {
-            runCatching { authenticator.destroy() }
-            runCatching { client.disconnect() }
+            val _ = runCatching { authenticator.destroy() }
+            val _ = runCatching { client.disconnect() }
             scope.cancel()
         }
         println("=".repeat(78))

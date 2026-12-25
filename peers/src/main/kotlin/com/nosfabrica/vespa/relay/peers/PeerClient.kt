@@ -124,13 +124,14 @@ class PeerClient(
 
     /** Stop dialling. Called after the owner's own scopes are cancelled. */
     override fun close() {
-        runCatching { authenticator?.destroy() }
-        responder?.listener?.let { runCatching { client.removeConnectionListener(it) } }
-        runCatching { client.close() }
-        runCatching {
-            okhttp.dispatcher.executorService.shutdown()
-            okhttp.connectionPool.evictAll()
-        }
+        val _ = runCatching { authenticator?.destroy() }
+        val _ = responder?.listener?.let { runCatching { client.removeConnectionListener(it) } }
+        val _ = runCatching { client.close() }
+        val _ =
+            runCatching {
+                okhttp.dispatcher.executorService.shutdown()
+                okhttp.connectionPool.evictAll()
+            }
     }
 
     companion object {

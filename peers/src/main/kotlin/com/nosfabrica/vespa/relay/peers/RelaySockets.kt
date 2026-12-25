@@ -73,7 +73,7 @@ class RelaySockets(
      */
     private fun close(url: NormalizedRelayUrl) {
         if (url !in client.availableRelaysFlow().value) return
-        runCatching { client.getOrCreateRelay(url).disconnect(RELEASED) }
+        val _ = runCatching { client.getOrCreateRelay(url).disconnect(RELEASED) }
     }
 
     companion object {

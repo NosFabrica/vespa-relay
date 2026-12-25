@@ -123,7 +123,7 @@ class MonitorReplayProbe {
             System.err.println("replay: wrote ${rows.size} record(s) to $out")
         } finally {
             ticker.cancel()
-            runCatching { peers.close() }
+            val _ = runCatching { peers.close() }
             scope.cancel()
         }
     }

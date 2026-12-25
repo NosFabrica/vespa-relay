@@ -87,7 +87,7 @@ class SchedulerStrayCancellationTest {
                 }
             val m = AliasMonitor(listOf(first, second), CoroutineScope(Dispatchers.Unconfined), source = source)
             // The caller is active throughout: this cancellation is not its own.
-            runCatching { m.runPass() }
+            val _ = runCatching { m.runPass() }
             assertEquals(listOf("first", "second"), ran.toList(), "a pass's stray CancellationException skipped every pass after it")
         }
 }

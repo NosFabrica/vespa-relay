@@ -103,8 +103,8 @@ class FitnessBudgetLiveProbe {
             runBlocking {
                 for (leg in legs) {
                     val url = leg.url
-                    leg.preProbeMs = timed { runCatching { reachability.reach(url) } }
-                    leg.documentMs = timed { runCatching { document.read(url) } }
+                    leg.preProbeMs = timed { val _ = runCatching { reachability.reach(url) } }
+                    leg.documentMs = timed { val _ = runCatching { document.read(url) } }
                     var window: AliasProbe.Window? = null
                     leg.ladderMs =
                         timed {

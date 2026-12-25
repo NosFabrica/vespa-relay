@@ -67,14 +67,14 @@ class SearchGate(
         try {
             lane.slots.acquire()
         } catch (e: Throwable) {
-            leave()
+            val _ = leave()
             throw e
         }
         val held = AtomicBoolean(true)
         val release = {
             if (held.compareAndSet(true, false)) {
                 lane.slots.release()
-                leave()
+                val _ = leave()
             }
         }
         try {

@@ -271,7 +271,7 @@ class DeflateSavingsBench {
                 }
             } catch (_: IOException) {
             } finally {
-                sockets.forEach { runCatching { it.close() } }
+                sockets.forEach { val _ = runCatching { it.close() } }
             }
         }
 

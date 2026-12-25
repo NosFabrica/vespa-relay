@@ -90,7 +90,7 @@ class UnpageableLegLiveProbe {
                 }
             }
         } finally {
-            runCatching { client.disconnect() }
+            val _ = runCatching { client.disconnect() }
             scope.cancel()
         }
         println("=".repeat(90))

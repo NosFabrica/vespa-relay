@@ -99,7 +99,7 @@ class AliasFoldLiveProbe {
 
                         override fun release(url: NormalizedRelayUrl) {
                             outstanding.compute(url) { _, n -> ((n ?: 1) - 1).takeIf { it > 0 } }
-                            runCatching { client.getOrCreateRelay(url).disconnect() }
+                            val _ = runCatching { client.getOrCreateRelay(url).disconnect() }
                         }
                     }
                 val folding =
@@ -157,8 +157,8 @@ class AliasFoldLiveProbe {
                 println("    sockets: ${claims.get()} claimed, ${outstanding.size} still held at the end")
             }
         } finally {
-            runCatching { authenticator.destroy() }
-            runCatching { client.disconnect() }
+            val _ = runCatching { authenticator.destroy() }
+            val _ = runCatching { client.disconnect() }
             scope.cancel()
         }
         println("=".repeat(78))

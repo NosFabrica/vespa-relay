@@ -206,7 +206,7 @@ class ParseAudit(
         if (Log.sink === this) Log.sink = delegate
         flusher?.interrupt()
         // Joined, not just interrupted: a flusher mid-writeReport() shares the temp file.
-        runCatching { flusher?.join(FLUSHER_JOIN_MS) }
+        val _ = runCatching { flusher?.join(FLUSHER_JOIN_MS) }
         runCatching { writeReport() }
             .onFailure { System.err.println("parse audit: could not write ${outFile.path}: ${it.message}") }
     }

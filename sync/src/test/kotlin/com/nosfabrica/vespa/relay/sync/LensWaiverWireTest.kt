@@ -145,7 +145,7 @@ class LensWaiverWireTest {
             val sync = ClientWindowSync(client, FilterWidths(), idleTimeoutMs = 2_000, waivers = waivers)
             val window = Filter(kinds = listOf(1), since = 100, until = 200)
             val local = NegentropyLocalIndex.of(NostrSemanticsStore(InMemoryEventIndex()))
-            runCatching { sync.reconcile(url, window, local, 1_000, null, {}, {}) }
+            val _ = runCatching { sync.reconcile(url, window, local, 1_000, null, {}, {}) }
             sync.page(url, window) {}
         }
 
@@ -153,7 +153,7 @@ class LensWaiverWireTest {
     fun `the retraction audit reconciles and fetches with the waiver`() =
         assertWaivedOnlyWhereTaken { client, url ->
             val reads = ClientRetractionReads(client, waivers)
-            runCatching { reads.reconcileIds(url, Filter(kinds = listOf(30382)), emptyList()) }
+            val _ = runCatching { reads.reconcileIds(url, Filter(kinds = listOf(30382)), emptyList()) }
             reads.fetchIds(url, listOf("d".repeat(64))) {}
         }
 

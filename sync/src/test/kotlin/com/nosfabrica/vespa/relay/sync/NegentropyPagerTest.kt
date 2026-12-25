@@ -198,7 +198,7 @@ class NegentropyPagerTest {
         val sorted = covered.sortedBy { it.first }
         assertEquals(since, sorted.first().first, "sweep starts at the leg's floor")
         assertEquals(until, sorted.last().last, "sweep ends at the leg's ceiling")
-        sorted.zipWithNext { a, b -> assertEquals(a.last + 1, b.first, "windows must be contiguous: $a then $b") }
+        val _ = sorted.zipWithNext { a, b -> assertEquals(a.last + 1, b.first, "windows must be contiguous: $a then $b") }
     }
 
     // ---- (1) our side --------------------------------------------------------
@@ -242,9 +242,10 @@ class NegentropyPagerTest {
             val peer = FakePeer(Density(perSecond = 1))
             pager(index, peer).sweep(mirror, relay, notes, leg(1_000, 1_999)) {}
 
-            peer.asked.zipWithNext { a, b ->
-                assertTrue(b.last < a.first, "windows must descend: asked $a then $b")
-            }
+            val _ =
+                peer.asked.zipWithNext { a, b ->
+                    assertTrue(b.last < a.first, "windows must descend: asked $a then $b")
+                }
         }
 
     @Test
@@ -260,9 +261,10 @@ class NegentropyPagerTest {
             assertTrue(announced.size > 1, "a leg 100x the target must be cut, or this test proves nothing")
             assertEquals(1_999L, announced.first().last, "the first window announced is the newest")
             assertEquals(1_000L, announced.last().first, "the last one reaches the leg's floor")
-            announced.zipWithNext { a, b ->
-                assertTrue(b.first < a.first, "the cursor must only go back: announced $a then $b")
-            }
+            val _ =
+                announced.zipWithNext { a, b ->
+                    assertTrue(b.first < a.first, "the cursor must only go back: announced $a then $b")
+                }
         }
 
     @Test

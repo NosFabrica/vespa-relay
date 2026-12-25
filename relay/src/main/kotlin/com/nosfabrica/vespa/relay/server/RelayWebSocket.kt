@@ -191,11 +191,12 @@ fun Route.nostrRelay(
             launch {
                 // The close frame queues behind the congestion that tripped this; cancelling the
                 // session closes the socket regardless.
-                runCatching {
-                    withTimeoutOrNull(CLOSE_GRACE_MS) {
-                        close(CloseReason(CloseReason.Codes.TRY_AGAIN_LATER, "slow consumer: outbound buffer full"))
+                val _ =
+                    runCatching {
+                        withTimeoutOrNull(CLOSE_GRACE_MS) {
+                            close(CloseReason(CloseReason.Codes.TRY_AGAIN_LATER, "slow consumer: outbound buffer full"))
+                        }
                     }
-                }
                 this@webSocketRaw.cancel()
             }
         }
@@ -293,7 +294,7 @@ private suspend fun WebSocketSession.readFrames(
                     }
                     if (text) parts.add(frame.data)
                     if (frame.fin) {
-                        val joined = parts.singleOrNull() ?: ByteArray(size.toInt()).also { all -> parts.fold(0) { at, p -> p.copyInto(all, at).let { at + p.size } } }
+                        val joined = parts.singleOrNull() ?: ByteArray(size.toInt()).also { all -> val _ = parts.fold(0) { at, p -> p.copyInto(all, at).let { at + p.size } } }
                         parts = null
                         if (text) inbox.put(String(joined, Charsets.UTF_8))
                     }

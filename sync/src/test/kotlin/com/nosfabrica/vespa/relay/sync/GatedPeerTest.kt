@@ -164,7 +164,7 @@ class GatedPeerTest {
     @Test
     fun `a NEG-ERR asking for AUTH signs in too`() =
         withRouter({ GatedPeer(it, cards, membersOnly = true, gated = false) }) { router, peer, _ ->
-            runCatching { ClientRetractionReads(router.client, router.waivers).reconcileIds(url, ask, emptyList()) }
+            val _ = runCatching { ClientRetractionReads(router.client, router.waivers).reconcileIds(url, ask, emptyList()) }
             while (peer.auths.get() == 0) delay(20)
             val diff = ClientRetractionReads(router.client, router.waivers).reconcileIds(url, ask, emptyList())
             assertEquals(cards.size, diff.needIds.size)

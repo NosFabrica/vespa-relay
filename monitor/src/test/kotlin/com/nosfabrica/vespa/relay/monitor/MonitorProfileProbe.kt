@@ -211,7 +211,7 @@ class MonitorProfileProbe {
             System.err.println(report)
         } finally {
             sampler.cancel()
-            runCatching { peers.close() }
+            val _ = runCatching { peers.close() }
             scope.cancel()
         }
     }

@@ -66,7 +66,7 @@ class RelayDocumentTest {
                     socket.getOutputStream().flush()
                 }
                 // The client hanging up is the only way out of a read that is never answered.
-                runCatching { while (socket.getInputStream().read() >= 0) {} }
+                val _ = runCatching { while (socket.getInputStream().read() >= 0) {} }
                 closed.complete(Unit)
             }
         }

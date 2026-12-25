@@ -104,7 +104,7 @@ class RealRelayDrainProbe {
                 println("  %-32s   until=%d, %s".format("", until, note))
             }
         } finally {
-            runCatching { client.disconnect() }
+            val _ = runCatching { client.disconnect() }
             scope.cancel()
         }
         println("=".repeat(78))
@@ -178,7 +178,7 @@ class RealRelayDrainProbe {
                 }
             }
         } finally {
-            runCatching { client.disconnect() }
+            val _ = runCatching { client.disconnect() }
             scope.cancel()
         }
         println("=".repeat(78))
