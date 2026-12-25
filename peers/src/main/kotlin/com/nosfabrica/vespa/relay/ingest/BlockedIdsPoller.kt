@@ -119,18 +119,28 @@ class BlockedIdsPoller(
     /** One round: who is blocked, then the ids of each author this copy is behind on. */
     internal fun poll() {
         val manifest = ask("blocked", null) { LedgerManifest.parse(it.body.string()) }
-        for (blocked in ledger.adopt(manifest)) fetch(blocked)
-        copy.whole = true
-        copy.trouble = null
-        firstWhole.countDown()
+        // Every one, whatever became of another: an author unblocked meanwhile must not hold up the rest.
+        val current = ledger.adopt(manifest).count { !fetch(it) } == 0
+        if (current) {
+            copy.whole = true
+            firstWhole.countDown()
+        }
+        if (copy.whole) copy.trouble = null
         sayKept(ledger.keptBeyond(manifest))
     }
 
-    private fun fetch(blocked: BlockedAuthor) {
-        ask("blocked/${blocked.author}/${blocked.ban}", HeldDays.encode(ledger.held(blocked)).toRequestBody()) { ledger.receive(blocked, it.body.byteStream()) }
+    /** False when the ban was lifted since the manifest, which the next round's will say. */
+    private fun fetch(blocked: BlockedAuthor): Boolean {
+        val stands =
+            ask("blocked/${blocked.author}/${blocked.ban}", HeldDays.encode(ledger.held(blocked)).toRequestBody(), mayBeGone = true) {
+                if (it.code != HTTP_NOT_FOUND) ledger.receive(blocked, it.body.byteStream())
+                it.code != HTTP_NOT_FOUND
+            }
+        if (!stands) return false
         val held = ledger.held(blocked).values.sum()
         // An answer that ended early between two days looks like a whole one.
         if (held < blocked.bytes) throw IOException("the relay sent $held of ${blocked.bytes} byte(s) of ${blocked.author.take(12)}…")
+        return true
     }
 
     private fun sayKept(now: Set<HexKey>) {
@@ -146,6 +156,8 @@ class BlockedIdsPoller(
     private fun <T> ask(
         path: String,
         body: RequestBody?,
+        /** Whether [read] takes a 404 as an answer. */
+        mayBeGone: Boolean = false,
         read: (Response) -> T,
     ): T {
         val to = url.newBuilder().addPathSegments(path).build()
@@ -160,7 +172,7 @@ class BlockedIdsPoller(
                 .method(method, body)
                 .build()
         return http.newCall(request).execute().use { response ->
-            if (response.code != 200) throw IOException("HTTP ${response.code}: ${response.peekBody(200).string()}")
+            if (response.code != 200 && !(mayBeGone && response.code == HTTP_NOT_FOUND)) throw IOException("HTTP ${response.code}: ${response.peekBody(200).string()}")
             read(response)
         }
     }
@@ -172,5 +184,6 @@ class BlockedIdsPoller(
 
     private companion object {
         const val IDLE_SECONDS = 30L
+        const val HTTP_NOT_FOUND = 404
     }
 }

@@ -40,6 +40,8 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.READ
+import java.nio.file.StandardOpenOption.SYNC
+import java.nio.file.StandardOpenOption.TRUNCATE_EXISTING
 import java.nio.file.StandardOpenOption.WRITE
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
@@ -269,8 +271,8 @@ class BlockedLedger(
     private fun banOf(author: HexKey): String {
         val mark = File(File(root, author), BAN_MARK)
         idIn(mark)?.let { return it }
-        // Not writeDurably, which would make an unblocked author's directory again.
-        return newId().also { Files.write(mark.toPath(), it.toByteArray()) }
+        // Not writeDurably, which would make an unblocked author's directory again. Synced, since a copy reads a new id as a new ban.
+        return newId().also { Files.write(mark.toPath(), it.toByteArray(), CREATE, TRUNCATE_EXISTING, WRITE, SYNC) }
     }
 
     /**
@@ -284,7 +286,7 @@ class BlockedLedger(
         out: OutputStream,
     ) {
         val here = daysOf(checked(author), writer)
-        val data = DataOutputStream(out)
+        val data = DataOutputStream(out.buffered())
         for (day in (here.keys + held.keys).sorted()) {
             val size = here[day] ?: 0L
             val theirs = held[day] ?: 0L
@@ -312,16 +314,21 @@ class BlockedLedger(
     fun adopt(relay: LedgerManifest): List<BlockedAuthor> {
         if (relayWritesHere()) throw IOException("$root is the relay's own directory, and a copy needs one of its own")
         val named = relay.authors.associateBy { it.author }
-        for (author in list(root).map { it.name }.filter(Hex::isHex64)) {
-            val origin = originOf(author)
+        val here = list(root).map { it.name }.filter(Hex::isHex64).associateWithTo(HashMap(), ::originOf)
+        for ((author, origin) in here.toMap()) {
             val lifted = if (origin == null) author !in named else origin.ledger == relay.ledger && named[author]?.ban != origin.ban
-            if (lifted) unblock(author)
+            if (!lifted) continue
+            unblock(author)
+            here.remove(author)
         }
-        for (blocked in relay.authors) {
-            block(blocked.author)
-            val origin = Origin(relay.ledger, blocked.ban)
-            if (originOf(blocked.author) != origin) writeDurably(File(File(root, blocked.author), BAN_MARK), "${origin.ledger} ${origin.ban}")
+        // Only what changed touches the disk, and the listing is read again once: this runs on every poll.
+        val changed = relay.authors.filter { here[it.author] != Origin(relay.ledger, it.ban) }
+        for (blocked in changed) {
+            val dir = File(root, checked(blocked.author))
+            Files.createDirectories(dir.toPath())
+            writeDurably(File(dir, BAN_MARK), "${relay.ledger} ${blocked.ban}")
         }
+        if (changed.isNotEmpty()) refresh()
         return relay.authors.filter { held(it).values.sum() != it.bytes }
     }
 
@@ -350,7 +357,8 @@ class BlockedLedger(
                 Files.move(file.toPath(), File(file.parentFile, "${file.name}-${System.nanoTime()}").toPath())
                 tallies.remove(file)
             }
-            if (length > 0) {
+            if (length == 0L) continue
+            try {
                 FileChannel.open(file.toPath(), CREATE, WRITE).use { channel ->
                     var at = from
                     data.copyExactly(length) { bytes, n ->
@@ -358,8 +366,10 @@ class BlockedLedger(
                         while (chunk.hasRemaining()) at += channel.write(chunk, at)
                     }
                 }
+            } finally {
+                // Cut short too: what came is on disk, and the ids cached for the day lack it.
+                forgetCached(blocked.author, day)
             }
-            forgetCached(blocked.author, day)
         }
     }
 
@@ -519,7 +529,7 @@ class BlockedLedger(
             length: Long,
             onChunk: (ByteArray, Int) -> Unit,
         ) {
-            val buffer = ByteArray(COPY_BUFFER_BYTES)
+            val buffer = ByteArray(minOf(length, COPY_BUFFER_BYTES.toLong()).toInt())
             var left = length
             while (left > 0) {
                 val n = read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
