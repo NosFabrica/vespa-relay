@@ -95,6 +95,7 @@ class CorpusIngestBench {
                 audit = null,
                 servingPressure = null,
                 scope = scope,
+                logPrefix = "router",
                 // The probes SyncMain and RelayMain wire, not a copy that could drift from them.
                 knownIds = if (probes) store.knownIdsProbe() else null,
                 newestVersions = if (probes) store.newestVersionsProbe() else null,

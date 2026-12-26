@@ -59,7 +59,7 @@ class MonitorStatusTest {
     @Test
     fun `the monitor's own store calls are on its page, defined in its words`(): Unit =
         runBlocking {
-            val calls = StoreCalls()
+            val calls = StoreCalls("router")
             calls.track("monitor.verdicts", "query") { Unit }
             val data =
                 MonitorStatus(rows(), everySeconds = 30, storeCalls = calls)

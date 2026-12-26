@@ -68,7 +68,7 @@ class IngestShutdownTest {
     ): Pair<Boolean, Map<Int, List<IEventStore.InsertOutcome>>> =
         runBlocking {
             val scope = CoroutineScope(SupervisorJob())
-            val pipeline = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 4), null, null, scope)
+            val pipeline = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 4), null, null, scope, "router")
             val heard = ConcurrentHashMap<Int, MutableList<IEventStore.InsertOutcome>>()
             repeat(count) { i -> pipeline.submit(note(i), skipVerify = true) { heard.computeIfAbsent(i) { mutableListOf() }.add(it) } }
             pipeline.start()

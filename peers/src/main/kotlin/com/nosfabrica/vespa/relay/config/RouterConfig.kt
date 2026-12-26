@@ -80,6 +80,9 @@ data class RouterConfig(
     /** Every (stream, url) pair whose direction pushes our events up to the upstream. */
     fun upUpstreams(): List<SyncUpstream> = upstreamsFor(SyncDirection.UP)
 
+    /** Every relay the operator wrote down, in a stream's `urls` or a `peers` entry, as opposed to one read out of an event. */
+    fun namedUrls(): Set<NormalizedRelayUrl> = streams.flatMapTo(HashSet()) { it.urls } + peers.keys
+
     /** The streams whose relay list is discovered from the store, not configured. */
     fun discoveryStreams(): List<SyncStream> = streams.filter { it.discovery != null }
 

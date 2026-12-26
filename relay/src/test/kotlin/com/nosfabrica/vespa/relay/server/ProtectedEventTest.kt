@@ -53,7 +53,7 @@ class ProtectedEventTest {
     private val index = InMemoryEventIndex()
     private val store = NostrSemanticsStore(index, relay = relayUrl)
     private val scope = CoroutineScope(Job())
-    private val pipeline = IngestPipeline(store, relayIngestFromEnv(emptyMap()).tuning!!, audit = null, servingPressure = null, scope = scope, knownIds = index::existingIds).also { it.start() }
+    private val pipeline = IngestPipeline(store, relayIngestFromEnv(emptyMap()).tuning!!, audit = null, servingPressure = null, scope = scope, logPrefix = "relay", knownIds = index::existingIds).also { it.start() }
     private val server = NostrRelayServer(store, relayUrl, requireReadLens = false, ingest = pipeline)
 
     private val author = NostrSignerSync()

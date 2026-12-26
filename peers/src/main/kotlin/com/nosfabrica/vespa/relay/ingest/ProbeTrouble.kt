@@ -26,6 +26,7 @@ package com.nosfabrica.vespa.relay.ingest
  */
 internal class ProbeTrouble(
     private val name: String,
+    private val logPrefix: String,
     private val firstPauseMs: Long = 5_000,
     private val maxPauseMs: Long = 300_000,
     private val logEveryMs: Long = 60_000,
@@ -58,7 +59,7 @@ internal class ProbeTrouble(
         if (at - loggedAt >= logEveryMs) {
             loggedAt = at
             System.err.println(
-                "router: ingest $name probe FAILED ($total so far) — ${e.javaClass.simpleName}: ${e.message?.take(200)}; " +
+                "$logPrefix: ingest $name probe FAILED ($total so far) — ${e.javaClass.simpleName}: ${e.message?.take(200)}; " +
                     "batches go to the store unprobed for ${pauseMs / 1000}s",
             )
         }

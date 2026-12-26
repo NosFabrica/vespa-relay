@@ -79,7 +79,7 @@ class IngestEphemeralDecouplingTest {
         offer: List<Event>,
         scope: CoroutineScope,
     ): Pair<IngestPipeline, List<CompletableDeferred<IEventStore.InsertOutcome>>> {
-        val pipeline = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1000), audit = null, servingPressure = null, scope = scope, knownIds = index::existingIds)
+        val pipeline = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1000), audit = null, servingPressure = null, scope = scope, logPrefix = "router", knownIds = index::existingIds)
         val heard = offer.map { CompletableDeferred<IEventStore.InsertOutcome>() }
         offer.forEachIndexed { i, e -> pipeline.submit(e, skipVerify = false) { heard[i].complete(it) } }
         pipeline.start()

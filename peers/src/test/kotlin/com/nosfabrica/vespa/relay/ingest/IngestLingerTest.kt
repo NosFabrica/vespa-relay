@@ -60,7 +60,7 @@ class IngestLingerTest {
         concurrency: Int,
         lingerMs: Long,
         scope: CoroutineScope,
-    ) = IngestPipeline(store, IngestTuning(concurrency, 1_000, queue = 1_000 * concurrency, lingerMs = lingerMs), null, null, scope)
+    ) = IngestPipeline(store, IngestTuning(concurrency, 1_000, queue = 1_000 * concurrency, lingerMs = lingerMs), null, null, scope, "router")
 
     @Test
     fun `a lone publish on an idle relay is not held for the linger`() =

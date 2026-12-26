@@ -141,7 +141,7 @@ class VisitPoolWidthTest {
                     trusted = false,
                 ),
             )
-        val ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, null, null)
+        val ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router", null, null)
         ingest.start()
         return VisitPool(
             reads = relay,

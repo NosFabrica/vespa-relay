@@ -119,14 +119,24 @@ class BlockedIdsPoller(
     /** One round: who is blocked, then the ids of each author this copy is behind on. */
     internal fun poll() {
         val manifest = ask("blocked", null) { LedgerManifest.parse(it.body.string()) }
-        // Every one, whatever became of another: an author unblocked meanwhile must not hold up the rest.
-        val current = ledger.adopt(manifest).count { !fetch(it) } == 0
+        // Every one, whatever became of another: an author unblocked meanwhile, or one that failed, must not hold up the rest.
+        var current = true
+        var failure: IOException? = null
+        for (author in ledger.adopt(manifest)) {
+            try {
+                if (!fetch(author)) current = false
+            } catch (e: IOException) {
+                if (Thread.currentThread().isInterrupted) throw e
+                failure = failure ?: e
+            }
+        }
+        sayKept(ledger.keptBeyond(manifest))
+        failure?.let { throw it }
         if (current) {
             copy.whole = true
             firstWhole.countDown()
         }
         if (copy.whole) copy.trouble = null
-        sayKept(ledger.keptBeyond(manifest))
     }
 
     /** False when the ban was lifted since the manifest, which the next round's will say. */

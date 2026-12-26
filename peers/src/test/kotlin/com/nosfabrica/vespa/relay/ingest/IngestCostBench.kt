@@ -83,6 +83,7 @@ class IngestCostBench {
                 audit = null,
                 servingPressure = null,
                 scope = scope,
+                logPrefix = "router",
                 knownIds = if (arm.probe) store.engine::existingIds else null,
                 newestVersions =
                     if (!arm.probe) {

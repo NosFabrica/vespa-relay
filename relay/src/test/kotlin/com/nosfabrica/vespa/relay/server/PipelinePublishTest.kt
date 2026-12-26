@@ -62,7 +62,7 @@ class PipelinePublishTest {
             val index = InMemoryEventIndex()
             val store = NostrSemanticsStore(index, relay = relayUrl)
             val scope = CoroutineScope(Job())
-            val pipeline = IngestPipeline(store, IngestTuning(2, 500), audit = null, servingPressure = null, scope = scope, knownIds = index::existingIds).also { it.start() }
+            val pipeline = IngestPipeline(store, IngestTuning(2, 500), audit = null, servingPressure = null, scope = scope, logPrefix = "relay", knownIds = index::existingIds).also { it.start() }
             val server = NostrRelayServer(store, relayUrl, requireReadLens = false, ingest = pipeline)
 
             val watcherOut = Collections.synchronizedList(mutableListOf<String>())

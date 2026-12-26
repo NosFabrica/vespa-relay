@@ -119,9 +119,9 @@ class RosterReadsTest {
     fun `one read a rebuild builds the roster that a read per stream built`(): Unit =
         runBlocking {
             val store = seeded()
-            val perCallCalls = StoreCalls()
+            val perCallCalls = StoreCalls("router")
             val expected = withContext(perCallCalls) { perCall(store).rebuild() }
-            val onceCalls = StoreCalls()
+            val onceCalls = StoreCalls("router")
             val actual = withContext(onceCalls) { once(store).rebuild() }
 
             assertEquals(expected.shape(), actual.shape())

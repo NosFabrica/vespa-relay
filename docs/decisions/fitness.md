@@ -695,15 +695,16 @@ NEG-OPEN refused in words `Refusal` does not know as load is published as
 The order also decides which facts a per-url deadline cut leaves on the record.
 
 **`rtt-open` is the document call's first connect, and a redirect stays on the
-url's host.** The NIP-11 client follows redirects, and one call's listener sees
-every connect it makes, so a 301 from `http://` to `https://` overwrote `openMs`
+url's host.** One document's listener sees every connect its requests make, so a 301 from `http://` to `https://` overwrote `openMs`
 with the TLS connect to `:443`, an address the `ws://` dial never opens.
 `ConnectTimer` now keeps the first completed connect, the one to the url's own
 address. Redirects are still followed for the document on the url's own host,
 since an `http`→`https` or trailing-slash 301 is that server answering for the
 address the websocket shares; a document served by another host is dropped, since
-its software and NIPs would describe another server under this url's signature,
-and the websocket dial does not follow a redirect there either.
+its software and NIPs would describe another server under this url's signature.
+The other host is not asked at all: `RelayDocument` follows each redirect itself,
+since OkHttp's own following connects to whatever address a stranger's `Location`
+names. The websocket dial follows no redirect, on any host.
 `ConnectTimerRedirectTest` and `RelayDocumentTest` hold both.
 
 **A document's clock starts when its call leaves the queue.** The ten-second
@@ -711,7 +712,7 @@ wall clock covered the wait for one of the dispatcher's slots, four per host, so
 documents queued behind slow ones on a many-path host expired without being
 asked, and the record lost the software, the NIPs and `rtt-open` (never a
 verdict). The clock is now OkHttp's `callTimeout`, which starts when the call is
-dispatched, and the wall clock over queue and call together is a looser
+dispatched and again for each same-host redirect, and the wall clock over queue and call together is a looser
 `OUTER_FACTOR` of it, there only so a slot that never frees cannot hang the
 batch, which joins every document. `RelayDocumentTest` queues a document behind
 one that holds its slot for a whole clock.

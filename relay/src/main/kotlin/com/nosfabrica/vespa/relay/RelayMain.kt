@@ -49,6 +49,7 @@ import com.nosfabrica.vespa.relay.mcp.EventGroupings
 import com.nosfabrica.vespa.relay.mcp.McpConfig
 import com.nosfabrica.vespa.relay.mcp.RelayMcp
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
+import com.nosfabrica.vespa.relay.progress.StoreCalls
 import com.nosfabrica.vespa.relay.pulse.PulseDocument
 import com.nosfabrica.vespa.relay.pulse.StoreMetricsLog
 import com.nosfabrica.vespa.relay.pulse.TrustDocument
@@ -58,6 +59,7 @@ import com.nosfabrica.vespa.relay.pulse.pulsePublicUrl
 import com.nosfabrica.vespa.relay.pulse.pulseSlowReadMs
 import com.nosfabrica.vespa.relay.server.ConnectionCountListener
 import com.nosfabrica.vespa.relay.server.HttpRelay
+import com.nosfabrica.vespa.relay.server.LaneHealth
 import com.nosfabrica.vespa.relay.server.MirrorDeleteHandler
 import com.nosfabrica.vespa.relay.server.MirrorLane
 import com.nosfabrica.vespa.relay.server.Nip11Info
@@ -126,6 +128,7 @@ import com.nosfabrica.vespa.relay.util.cacheDnsBriefly
 import com.nosfabrica.vespa.relay.util.exitOnBootFailure
 import com.nosfabrica.vespa.relay.util.loadTimeZoneRules
 import com.nosfabrica.vespa.relay.util.removedSettingsNote
+import com.nosfabrica.vespa.relay.util.repeatEvery
 import com.nosfabrica.vespa.relay.util.setting
 import com.nosfabrica.vespa.relay.util.shutdownStep
 import com.nosfabrica.vespa.relay.util.strictFlag
@@ -180,10 +183,12 @@ fun main() {
     val statsSnapshot = startStats(boot, store, maintenance)
     val profile = startProfile(boot, store, maintenance)
     val servingPressure = ServingPressure(thresholdMs = boot.pressureThresholdMs)
+    val storeCalls = StoreCalls("relay")
     // Its own scope: shutdown stops the writers after the connections, never before.
-    val ingestScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val ingestScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + storeCalls)
     val ingest = if (boot.readOnly) null else startIngest(boot, store, ingestScope)
     val mirror = if (boot.readOnly) null else startMirrorLane(boot, store, ingestScope, servingPressure)
+    watchLanes(listOfNotNull(ingest?.let { "publish" to it }, mirror?.let { "mirror lane" to it }), storeCalls, maintenance)
     if (!boot.readOnly) BootClock.mark("relay: ingest started (publishes, mirror lane)")
     val relay = buildRelay(boot, store, servingPressure, TrustNotice(store, maintenance), ingest, mirror)
     // The retraction audit's deletes, from a sync that forwards here; see MirrorDelete.
@@ -599,7 +604,7 @@ private fun startMirrorLane(
     }
     val tuning = boot.mirrorIngest
     println("relay: the mirror lane writes what the sync forwards, ${tuning.concurrency} worker(s) of up to ${tuning.batch} event(s)")
-    return probedIngestPipeline(store, tuning, scope, servingPressure = pressure, bootName = "relay: mirror lane", onWorkerStopped = exitOnStoppedWorker("mirror lane"))
+    return probedIngestPipeline(store, tuning, scope, "relay: mirror lane", servingPressure = pressure, bootName = "relay: mirror lane", onWorkerStopped = exitOnStoppedWorker("mirror lane"))
         .also(IngestPipeline::start)
 }
 
@@ -614,7 +619,23 @@ private fun startIngest(
         "relay: publishes write through " +
             (tuning?.let { "the ingest pipeline, ${it.concurrency} worker(s) of up to ${it.batch} event(s), a narrow batch waiting up to ${it.lingerMs}ms for more" } ?: "quartz's ingest queue, batches of up to ${boot.ingest.batch}"),
     )
-    return tuning?.let { probedIngestPipeline(store, it, scope, bootName = "relay: publishes", onWorkerStopped = exitOnStoppedWorker("publish")).also(IngestPipeline::start) }
+    return tuning?.let { probedIngestPipeline(store, it, scope, "relay: publishes", bootName = "relay: publishes", onWorkerStopped = exitOnStoppedWorker("publish")).also(IngestPipeline::start) }
+}
+
+/** Each write lane's [LaneHealth], and every store call out too long, on one clock. */
+private fun watchLanes(
+    lanes: List<Pair<String, IngestPipeline>>,
+    storeCalls: StoreCalls,
+    scope: CoroutineScope,
+) {
+    if (lanes.isEmpty()) return
+    val watched = lanes.map { (name, pipeline) -> LaneHealth(name, pipeline, storeCalls) }
+    scope.launch {
+        repeatEvery(LaneHealth.LANE_HEALTH_INTERVAL_MS, "ingest health", logPrefix = "relay") {
+            for (lane in watched) lane.lines().forEach(System.err::println)
+            storeCalls.warnSlow().forEach(System.err::println)
+        }
+    }
 }
 
 /**

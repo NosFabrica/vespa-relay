@@ -36,9 +36,10 @@ fun probedIngestPipeline(
     store: VespaEventStore,
     tuning: IngestTuning,
     scope: CoroutineScope,
+    logPrefix: String,
     audit: ParseAudit? = null,
     servingPressure: ServingPressure? = null,
     refusals: RefusalSink = RefusalSink.None,
     bootName: String? = null,
     onWorkerStopped: ((worker: Int, cause: Throwable) -> Unit)? = null,
-): IngestPipeline = IngestPipeline(store, tuning, audit, servingPressure, scope, store.knownIdsProbe(), store.newestVersionsProbe(), refusals, bootName = bootName, onWorkerStopped = onWorkerStopped)
+): IngestPipeline = IngestPipeline(store, tuning, audit, servingPressure, scope, logPrefix, store.knownIdsProbe(), store.newestVersionsProbe(), refusals, bootName = bootName, onWorkerStopped = onWorkerStopped)

@@ -322,7 +322,8 @@ operator page shows and why is
   seconds went, from settings read to the first event stored.
 - The health line, once a minute: heap, ingest queue depth against capacity,
   ev/s in and out, relays transferring, fatals, events lost to store errors,
-  `wedged` with the oldest batch's age.
+  `wedged` with the oldest batch's age. The relay prints its lanes' only while
+  one is in trouble.
 - `/stats.json` and `/stats.html` on the relay, the mirror (`SYNC_STATUS_PORT`,
   7778) and the monitor; `/observer_stats.html` and `/pressure` on the relay.
   One relay is looked up with `jq` over the document, not on the page.

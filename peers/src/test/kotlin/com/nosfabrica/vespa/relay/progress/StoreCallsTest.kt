@@ -80,7 +80,7 @@ class StoreCallsTest {
     @Test
     fun `a call is booked while it runs and gone the moment it returns`() {
         val clock = Clock()
-        val calls = StoreCalls(now = clock)
+        val calls = StoreCalls("router", now = clock)
 
         calls.whileOut(Triple(StoreCalls.CALLER_INGEST_DEDUP, StoreCalls.OP_EXISTING_IDS, StoreCalls.ids(2_048))) {
             clock.ms += 794_000
@@ -108,7 +108,7 @@ class StoreCallsTest {
     @Test
     fun `a throw is failed, a cancellation is not, and both release the row`() =
         runBlocking {
-            val calls = StoreCalls()
+            val calls = StoreCalls("router")
             val scope = CoroutineScope(Dispatchers.Default + calls)
 
             scope
@@ -141,7 +141,7 @@ class StoreCallsTest {
     @Test
     fun `a dispatcher hop keeps the registry, so ingest's own worker pool books its calls`() =
         runBlocking {
-            val calls = StoreCalls()
+            val calls = StoreCalls("router")
             // The element surviving ingest's own dispatcher and `Dispatchers.IO` beneath it is the claim.
             val pool = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
             try {
@@ -163,7 +163,7 @@ class StoreCallsTest {
     @Test
     fun `a call outside a scope carrying the registry is untracked, never misattributed`() =
         runBlocking {
-            val calls = StoreCalls()
+            val calls = StoreCalls("router")
 
             val answer = storeCall(StoreCalls.CALLER_HEAL_RESOLVE, StoreCalls.OP_QUERY) { 42 }
 
@@ -174,7 +174,7 @@ class StoreCallsTest {
     @Test
     fun `the rows are longest-running first and the age bands partition them`() {
         val clock = Clock()
-        val calls = StoreCalls(now = clock)
+        val calls = StoreCalls("router", now = clock)
         val hold = CompletableDeferred<Unit>()
         val scope = CoroutineScope(Dispatchers.Default + calls)
 
@@ -228,7 +228,7 @@ class StoreCallsTest {
     @Test
     fun `a slow call is named once, then again on its own clock`() {
         val clock = Clock()
-        val calls = StoreCalls(slowAfterMs = 60_000, rewarnAfterMs = 300_000, now = clock)
+        val calls = StoreCalls("router", slowAfterMs = 60_000, rewarnAfterMs = 300_000, now = clock)
 
         calls.whileOut(Triple(StoreCalls.CALLER_INGEST_DEDUP, StoreCalls.OP_EXISTING_IDS, StoreCalls.ids(2_048))) {
             clock.ms += 30_000
@@ -254,7 +254,7 @@ class StoreCallsTest {
     @Test
     fun `the wedge line names the longest call, and says so when there is none`() {
         val clock = Clock()
-        val calls = StoreCalls(now = clock)
+        val calls = StoreCalls("router", now = clock)
 
         assertNull(calls.describeOldest(), "no store call out is not a fault — it says the workers are held elsewhere")
 
@@ -274,7 +274,7 @@ class StoreCallsTest {
     @Test
     fun `the warning can be turned off without turning off the report`() {
         val clock = Clock()
-        val calls = StoreCalls(slowAfterMs = 0, now = clock)
+        val calls = StoreCalls("router", slowAfterMs = 0, now = clock)
 
         calls.whileOut(Triple(StoreCalls.CALLER_VISIT_NEGENTROPY, StoreCalls.OP_SNAPSHOT_IDS, "kinds 1")) {
             clock.ms += 3_600_000
@@ -322,7 +322,7 @@ class StoreCallsTest {
         // The page is told, so a row is marked at the operator's bound and not at the page's copy of the default.
         assertEquals(90L, parsed.snapshot().slowAfterSec)
         assertEquals(0L, StoreCalls.fromEnv(mapOf("SYNC_STORE_SLOW_SEC" to "0")).snapshot().slowAfterSec, "off is published as off")
-        val tuned = StoreCalls(slowAfterMs = 90_000, now = clock)
+        val tuned = StoreCalls("router", slowAfterMs = 90_000, now = clock)
         tuned.whileOut(Triple(StoreCalls.CALLER_INGEST_WRITE, StoreCalls.OP_BATCH_INSERT, null)) {
             clock.ms += 80_000
             assertTrue(tuned.warnSlow().isEmpty(), "80s is inside a 90s bound")

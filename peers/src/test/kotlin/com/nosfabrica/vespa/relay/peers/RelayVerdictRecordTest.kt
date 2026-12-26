@@ -590,7 +590,7 @@ class RelayVerdictRecordTest {
     @Test
     fun `every store call an edit makes is booked, the record read included`() =
         runBlocking {
-            val calls = StoreCalls()
+            val calls = StoreCalls("router")
             withContext(calls) {
                 RelayVerdictRecord(newStore(), signer).publishFitness(alias, "prime", "answered", pageable = null, nip77 = null)
             }

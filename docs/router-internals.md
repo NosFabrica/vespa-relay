@@ -792,8 +792,8 @@ timeless, so one published in 2023 that nobody revised says what its author
 still means, while a verdict nobody has re-taken for a month is how a dead relay
 stays in the fan-out for a month — and which of those a given filter is asking
 for is the operator's knowledge, not a thing to read off a kind or a tag.
-`RelaySource.DEFAULT_MAX_AGE_SECONDS` is a documented number to reach for, and
-the shipped config writes it explicitly on every verdict read. `refreshSeconds` is
+14 hours, two default sweeps plus slack, is the number to reach for, and the
+shipped config writes it explicitly on every verdict read. `refreshSeconds` is
 per source for the same kind of reason — see the cadence note below.
 
 **An ungated stream is a warning, not a parse error.** The old rule — a scan

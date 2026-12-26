@@ -25,7 +25,6 @@ import com.nosfabrica.vespa.eventstore.engine.async.QUERY_FANOUT
 import com.nosfabrica.vespa.eventstore.engine.async.mapBounded
 import com.nosfabrica.vespa.eventstore.engine.metrics.IngestStats
 import com.nosfabrica.vespa.eventstore.isStoreRefusingWrites
-import com.nosfabrica.vespa.relay.ingest.ParseAudit
 import com.nosfabrica.vespa.relay.ingest.refused.IngestOrigin
 import com.nosfabrica.vespa.relay.ingest.refused.RefusalSink
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
@@ -54,7 +53,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -81,6 +82,8 @@ class IngestPipeline(
     // Clients first: ingest yields when their reads slow down.
     private val servingPressure: ServingPressure?,
     private val scope: CoroutineScope,
+    /** The owning process and lane, on every line this logs: `router`, `relay: publishes`. */
+    private val logPrefix: String,
     /** Which of these ids the store already holds. Null disables the probe, which is only slower, never wrong. */
     private val knownIds: (suspend (List<String>) -> Set<String>)? = null,
     /** The newest stored version of each `(kind, author)` address. Null leaves supersession to the store. */
@@ -120,7 +123,7 @@ class IngestPipeline(
     /** How many events one worker takes per pass, capped to its fair share of the channel. */
     private val batchSize = tuning.batch.coerceAtMost((capacity / workers).coerceAtLeast(1))
 
-    private val inbound = Channel<Inbound>(capacity)
+    private val inbound = Channel<Inbound>(capacity, onUndeliveredElement = ::undelivered)
 
     private val fill = BatchFill(batchSize, tuning.lingerMs)
 
@@ -188,9 +191,9 @@ class IngestPipeline(
     private val versionGate = ProbeGate(minHitRate = 0.20)
 
     /** Probes that threw. A failed probe teaches its gate nothing, so it is counted and backed off here instead. */
-    private val idProbeTrouble = ProbeTrouble("id")
+    private val idProbeTrouble = ProbeTrouble("id", logPrefix)
 
-    private val versionProbeTrouble = ProbeTrouble("version")
+    private val versionProbeTrouble = ProbeTrouble("version", logPrefix)
 
     /** When each worker entered its current batch pass, or 0 while it waits on the channel. */
     private val busySince = AtomicLongArray(workers)
@@ -204,16 +207,13 @@ class IngestPipeline(
     fun start() {
         if (batchSize < configuredBatch) {
             System.err.println(
-                "router: SYNC_INGEST_BATCH=$configuredBatch capped to $batchSize — " +
-                    "$workers worker(s) share a $capacity-event queue. Every commit serializes on the store's " +
-                    "one writer mutex, so a narrow batch buys nothing back: it writes fewer surviving events per " +
-                    "lock hold and takes the lock more often. Fewer, WIDER workers ingest faster on a mirror " +
-                    "(measured 9x) — at the cost of a longer lock hold for every other writer",
+                "$logPrefix: ingest batch $configuredBatch capped to $batchSize — $workers worker(s) share a " +
+                    "$capacity-event queue. Fewer, wider workers ingest faster: each write takes the store's one lock",
             )
         }
         if (knownIds != null && batchSize < PROBE_MIN_VERIFIABLE) {
             System.err.println(
-                "router: ingest batch $batchSize is under the $PROBE_MIN_VERIFIABLE-event width the dedup " +
+                "$logPrefix: ingest batch $batchSize is under the $PROBE_MIN_VERIFIABLE-event width the dedup " +
                     "probe needs — duplicates will be verified before the store rejects them",
             )
         }
@@ -254,37 +254,36 @@ class IngestPipeline(
                     }
                 }
             } ?: 0L
-        // Counted before the send and taken back if it fails, or a fast worker decrements first.
+        // Counted before the send, or a fast worker decrements first; [undelivered] takes it back.
         queued.incrementAndGet()
-        var handedOff = false
+        submitted.incrementAndGet()
         try {
             val inbound = Inbound(event, skipVerify, origin, onOutcome, weight)
             // The fast path first, so `parked` counts only a send that suspends.
-            if (this.inbound.trySend(inbound).isSuccess) {
-                handedOff = true
-            } else {
+            if (!this.inbound.trySend(inbound).isSuccess) {
                 val held = origin.url?.let { parked.getOrPut(it) { AtomicInteger() } }
                 held?.incrementAndGet()
                 try {
                     this.inbound.send(inbound)
-                    handedOff = true
                 } finally {
                     held?.decrementAndGet()
                 }
             }
-            submitted.incrementAndGet()
             bootName?.let { BootClock.once("$it: first event submitted") }
         } catch (_: ClosedSendChannelException) {
-            // Shutdown raced this event in. A publish still hears once, as quartz's own queue
-            // answers it: EventIngest owes every submission exactly one callback.
-            onOutcome?.let { deliver(it, SHUTTING_DOWN) }
-        } finally {
-            // `send` also throws CancellationException on shutdown.
-            if (!handedOff) {
-                queued.decrementAndGet()
-                intakeBudget?.release(weight)
-            }
+            // Shutdown raced this event in; [undelivered] answered it.
         }
+    }
+
+    /**
+     * Takes back what [submit] counted for an event no worker will take, and answers it. Called by the
+     * channel, the only one that knows: a cancelled `send` throws whether or not its event was delivered.
+     */
+    private fun undelivered(inbound: Inbound) {
+        queued.decrementAndGet()
+        submitted.decrementAndGet()
+        intakeBudget?.release(inbound.weight)
+        inbound.onOutcome?.let { deliver(it, SHUTTING_DOWN) }
     }
 
     /** A publish: answered once with its outcome, from a worker thread. */
@@ -304,11 +303,10 @@ class IngestPipeline(
         loopsRunning.incrementAndGet()
         try {
             drain(worker)
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Throwable) {
+            if (e is CancellationException) currentCoroutineContext().ensureActive()
             System.err.println(
-                "router: ingest worker $worker STOPPED on ${e.javaClass.simpleName}: ${e.message} — " +
+                "$logPrefix: ingest worker $worker STOPPED on ${e.javaClass.simpleName}: ${e.message} — " +
                     "${loopsRunning.get() - 1} of $workers worker(s) left to drain the queue",
             )
             workersStopped.incrementAndGet()
@@ -348,9 +346,9 @@ class IngestPipeline(
                 // The write tallies every event it is handed, through its own callbacks.
                 untallied = 0
                 insertIsolating(valid, batch, answers, origins)
-            } catch (e: CancellationException) {
-                throw e
             } catch (e: Exception) {
+                // Our own cancellation ends the worker; a stray one costs the batch, like any fault.
+                currentCoroutineContext().ensureActive()
                 lostToFault(untallied, e)
             } catch (e: StackOverflowError) {
                 // A pathological event costs its batch, never the worker; other Errors still end it.
@@ -374,7 +372,7 @@ class IngestPipeline(
         }
         val signature = "fault ${e.javaClass.name}: ${e.message?.take(200)}"
         if (poisonSeen.size < POISON_SAMPLE_LIMIT && poisonSeen.add(signature)) {
-            System.err.println("router: ingest batch pass FAILED, $untallied event(s) lost — ${e.javaClass.simpleName}: ${e.message}")
+            System.err.println("$logPrefix: ingest batch pass FAILED, $untallied event(s) lost — ${e.javaClass.simpleName}: ${e.message}")
             e.printStackTrace()
         }
     }
@@ -616,7 +614,7 @@ class IngestPipeline(
         insertBisecting(
             events = events,
             // Booked apart from the probes: this waits on the writer mutex, they wait on the query path.
-            write = { batch -> storeCall(StoreCalls.CALLER_INGEST_WRITE, StoreCalls.OP_BATCH_INSERT, StoreCalls.events(batch.size)) { writer.batchInsert(batch) } },
+            write = { batch -> storeCall(StoreCalls.CALLER_INGEST_WRITE, StoreCalls.OP_BATCH_INSERT, StoreCalls.events(batch.size)) { strayAsFault { writer.batchInsert(batch) } } },
             onOutcomes = { written, outcomes ->
                 owed = outcomes.size
                 // A misattributed rejection would suppress a wanted id, so only attribution is withheld.
@@ -700,9 +698,8 @@ class IngestPipeline(
                     .chunked(dedupChunk)
                     .flatMapTo(HashSet()) { probe(it) }
             }
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             reportBookkeepingFailure("stored-despite probe", e, "the refused batch is answered refused whole")
             emptySet()
         }
@@ -718,8 +715,6 @@ class IngestPipeline(
         // Bookkeeping: a sink that throws must not cost the event's batch, which is already tallied.
         try {
             refusals.onRefused(event, origin, reason)
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
             reportBookkeepingFailure("refusal sink", e, "the counts stand, the refusal record is lost")
         }
@@ -733,7 +728,7 @@ class IngestPipeline(
     ) {
         val signature = "$where ${e.javaClass.name}: ${e.message?.take(200)}"
         if (poisonSeen.size >= POISON_SAMPLE_LIMIT || !poisonSeen.add(signature)) return
-        System.err.println("router: ingest $where FAILED — ${e.javaClass.simpleName}: ${e.message}; $consequence")
+        System.err.println("$logPrefix: ingest $where FAILED — ${e.javaClass.simpleName}: ${e.message}; $consequence")
         e.printStackTrace()
     }
 
@@ -857,6 +852,15 @@ class IngestPipeline(
         read: suspend () -> T,
     ): T = withTimeoutOrNull(probeTimeoutMs) { read() } ?: throw ProbeTimeoutException(name, probeTimeoutMs)
 
+    /** [block], where a cancellation that is not this worker's own is a failure like any other, never the end of the worker. */
+    private suspend fun <T> strayAsFault(block: suspend () -> T): T =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            throw IllegalStateException("cancelled from inside the call: ${e.message}", e)
+        }
+
     /** [read]'s answer, or null when it threw: counted, logged and backed off in [trouble]. */
     private suspend fun <T> probing(
         trouble: ProbeTrouble,
@@ -864,10 +868,9 @@ class IngestPipeline(
     ): T? =
         try {
             read().also { trouble.succeeded() }
-        } catch (e: CancellationException) {
-            // Swallowed, a shutdown cancellation would write into a closing store.
-            throw e
         } catch (e: Exception) {
+            // Swallowed, a shutdown cancellation would write into a closing store.
+            currentCoroutineContext().ensureActive()
             trouble.failed(e)
             null
         }
@@ -912,9 +915,9 @@ class IngestPipeline(
         val signature = "${error.javaClass.name}: ${error.message}"
         if (!poisonSeen.add(signature)) return
         System.err.println(
-            "router: store rejected event ${event.id} (kind ${event.kind}, pubkey ${event.pubKey}) — " +
+            "$logPrefix: store rejected event ${event.id} (kind ${event.kind}, pubkey ${event.pubKey}) — " +
                 "${error.javaClass.simpleName}: ${error.message}\n" +
-                "router: the event, verbatim: ${event.toJson().take(POISON_JSON_CHARS)}",
+                "$logPrefix: the event, verbatim: ${event.toJson().take(POISON_JSON_CHARS)}",
         )
     }
 
@@ -925,7 +928,7 @@ class IngestPipeline(
     ) {
         if (misalignmentReported.compareAndSet(false, true)) {
             System.err.println(
-                "router: BUG — batchInsert returned $got outcome(s) for $sent event(s). Rejections cannot be " +
+                "$logPrefix: BUG — batchInsert returned $got outcome(s) for $sent event(s). Rejections cannot be " +
                     "attributed to the events that earned them, so refused-id recording is suppressed for " +
                     "these batches. Counters remain correct.",
             )
@@ -949,7 +952,7 @@ class IngestPipeline(
                 describeGate("id", idGate, knownIds != null, idProbeTrouble.failures()),
                 describeGate("version", versionGate, newestVersions != null, versionProbeTrouble.failures()),
             )
-        return if (parts.isEmpty()) "" else "router: ingest probes ${parts.joinToString(", ")}"
+        return if (parts.isEmpty()) "" else "$logPrefix: ingest probes ${parts.joinToString(", ")}"
     }
 
     private fun describeGate(
@@ -1103,8 +1106,6 @@ class IngestPipeline(
     ) {
         try {
             onOutcome(outcome)
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
             reportBookkeepingFailure("outcome callback", e, "that submission's answer is lost")
         }
