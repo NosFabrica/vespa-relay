@@ -191,6 +191,14 @@ class SyncBands(
         return true
     }
 
+    /** When this band's audit was last attempted, or 0. */
+    fun auditAttemptedAt(
+        stream: String,
+        url: NormalizedRelayUrl,
+        filter: Filter,
+        band: String = "",
+    ): Long = VerifiedKey(stream, filter.toJson(), url.url, band).let { maxOf(attempts[it] ?: 0L, incomplete[it]?.at ?: 0L) }
+
     /**
      * An audit that compared but left ids undownloaded: its clock stays where it was, so this
      * backs off the next attempt instead. Returns how many have ended so in a row.

@@ -190,9 +190,9 @@ That is what a stream wants when its upstream is the source of truth for the
 records in the ask and its past must be re-read as of today rather than taken
 on trust.
 
-One band is walked per visit, youngest first, so the cheap frequent re-check of
-recent history always gets its turn and the long walk of the tail takes one only
-when nothing newer is due.
+One band is audited per visit: of those due, the one attempted longest ago,
+youngest first between equals. So a band that is always due, or that never
+completes, cannot keep the older ones from their turn.
 
 Each band keeps its own clock, and its own paging cursor and coverage. Those are
 keyed by the band, never by its window: the window slides with `now`, and a key

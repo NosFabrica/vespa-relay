@@ -117,6 +117,16 @@ internal class AuditSchedule(
         band: String = "",
     ): Boolean = clockFor(ask, url, negentropySyncThePastSeconds, band, now).dueBy(now)
 
+    /** When this ask's audit of [band] was last attempted, on the filter its clock is kept under; 0 when never. */
+    fun attemptedAt(
+        ask: RosterBuilder.Ask,
+        url: NormalizedRelayUrl,
+        band: String,
+    ): Long {
+        val filter = if (ask.stream.deleteMissing == DeleteMissing.OFF) ask.filter else retraction?.ownedAskOf(ask.stream, ask.filter) ?: return 0L
+        return bands.auditAttemptedAt(ask.stream.name, url, filter, band)
+    }
+
     /** One pass over the roster for every stream at once; the caller caches the result. */
     fun rows(
         roster: Map<NormalizedRelayUrl, Map<String, RosterBuilder.UnitAsks>>,

@@ -921,24 +921,42 @@ internal class VisitPool(
         }
         val now = nowSeconds()
         // Dueness (read-only), then the cap, then the claim: any other order spends a permit or an
-        // attempt on work that never runs. Youngest band first, one band per visit.
+        // attempt on work that never runs.
         val due =
-            SyncTier.tile(tiers).firstOrNull { (tier, _, _) ->
-                schedule.isDue(ask, url, tier.everySeconds, now, SyncTier.bandIdOf(tiers, tier))
-            } ?: return
-        val (tier, olderEdge, newerEdge) = due
-        val band = SyncTier.bandIdOf(tiers, tier)
+            SyncTier
+                .tile(tiers)
+                .filter { (tier, _, _) -> schedule.isDue(ask, url, tier.everySeconds, now, SyncTier.bandIdOf(tiers, tier)) }
+                // Longest unattempted first, youngest first between equals: a band always due must not starve the older ones.
+                .sortedBy { (tier, _, _) -> schedule.attemptedAt(ask, url, SyncTier.bandIdOf(tiers, tier)) }
+        if (due.isEmpty()) return
         val hold = limits.tryHold(ask.stream.name, POOL_NEGENTROPY) ?: return
         try {
+            // One band per visit; a due band inside its attempt spacing gives its turn to the next.
+            val (tier, olderEdge, newerEdge) = due.firstOrNull { (tier, _, _) -> claimAudit(ask, url, tier.everySeconds, now, SyncTier.bandIdOf(tiers, tier)) } ?: return
+            val band = SyncTier.bandIdOf(tiers, tier)
             if (ask.stream.deleteMissing != DeleteMissing.OFF) {
-                retractionIfDue(ask, url, tier.everySeconds, ongoingVisit, sharedAuthors, band)
+                retract(ask, url, ongoingVisit, sharedAuthors)
             } else {
-                sweepAudit(ask, url, tier, olderEdge, newerEdge, band, now, ongoingVisit)
+                sweepAudit(ask, url, olderEdge, newerEdge, band, now, ongoingVisit)
             }
         } finally {
             hold.release()
         }
     }
+
+    /** Claims one attempt at this band's audit, on the clock its stream schedules it by; true commits the caller to running it. */
+    private fun claimAudit(
+        ask: RosterBuilder.Ask,
+        url: NormalizedRelayUrl,
+        everySeconds: Long,
+        now: Long,
+        band: String,
+    ): Boolean =
+        if (ask.stream.deleteMissing == DeleteMissing.OFF) {
+            bands.claimAudit(ask.stream.name, url, ask.filter, everySeconds, now, band)
+        } else {
+            retraction?.claimAudit(ask.stream, url, ask.filter, everySeconds, band) == true
+        }
 
     /**
      * Reconciles the ask's whole past in windows and downloads only the diff. The filter goes
@@ -948,7 +966,6 @@ internal class VisitPool(
     private suspend fun sweepAudit(
         ask: RosterBuilder.Ask,
         url: NormalizedRelayUrl,
-        tier: SyncTier,
         olderEdge: Long?,
         newerEdge: Long?,
         band: String,
@@ -956,14 +973,11 @@ internal class VisitPool(
         ongoingVisit: OngoingVisit,
     ) {
         val stream = ask.stream
-        // Read before the claim, which would stamp this audit's own clock.
         val verifiedBefore = bands.verifiedAt(stream.name, url, ask.filter, band)
-        if (!bands.claimAudit(stream.name, url, ask.filter, tier.everySeconds, now, band)) return
         val auditStarted = now
         var received = 0
         ongoingVisit.stage = NEGENTROPY
         val window = ask.filter.windowed(olderEdge, newerEdge, now)
-        val acks = IngestAcks()
         val outcome =
             pager.sweep(
                 // The cursor's identity. Band-qualified, or every band of a stream would resume
@@ -980,11 +994,12 @@ internal class VisitPool(
                     ongoingVisit.lastActivityMs = System.currentTimeMillis()
                     ongoingVisit.pagingUntil = since
                 },
+                awaitStored = { storedAll(it, stream.name, url, ongoingVisit) },
             ) { event ->
                 received++
                 arrived(url, ongoingVisit)
                 if (ask.filter.match(event)) {
-                    ingest.submit(event, stream.trusted, IngestOrigin(url, healContent = stream.healContent, healRetractions = stream.healRetractions), acks.track())
+                    ingest.submit(event, stream.trusted, IngestOrigin(url, healContent = stream.healContent, healRetractions = stream.healRetractions), track())
                 }
             }
         counters.auditsRun.incrementAndGet()
@@ -1007,9 +1022,12 @@ internal class VisitPool(
             // A window did reconcile, so the band is ordinary work again whatever it looked like before.
             bands.clearCannotReconcile(stream.name, url, ask.filter, band)
         }
-        if (outcome.complete && storedAll(acks, stream.name, url, ongoingVisit) == IngestAcks.Verdicts.Stored) {
+        if (outcome.complete) {
             // The sweep stops `slackSeconds` short of its start, so the claim does too.
             bands.recordStreamAudit(stream, url, ask.filter, window, olderEdge, newerEdge, verifiedAt = auditStarted - pager.slackSeconds, band = band)
+        } else if (outcome.negentropyUsable && outcome.refusedWindows > 0 && !outcome.advanced) {
+            // Nothing new was read and the relay refused what is left: wait longer before asking again.
+            bands.noteIncompleteAudit(stream.name, url, ask.filter, band, auditStarted)
         }
         System.err.println(
             "router: audit ${stream.name}${if (band.isEmpty()) "" else " [$band]"} ${url.url} — $received event(s) recovered, " +
@@ -1023,6 +1041,7 @@ internal class VisitPool(
                     }
                 ) +
                 (if (outcome.refusedWindows > 0) ", ${outcome.refusedWindows} window(s) REFUSED and not claimed" else "") +
+                (if (outcome.unstoredWindows > 0) ", ${outcome.unstoredWindows} window(s) read but not stored and not claimed" else "") +
                 ", last verified ${verifiedBefore?.let { "${auditStarted - it}s ago" } ?: "never"}",
         )
     }
@@ -1052,17 +1071,14 @@ internal class VisitPool(
         now: Long,
     ): Filter = SyncTier.windowedFilter(this, now, olderEdge, newerEdge)
 
-    /** The retraction audit for one ask, on the same clock as every other audit. */
-    private suspend fun retractionIfDue(
+    /** The retraction audit for one ask whose attempt is claimed. */
+    private suspend fun retract(
         ask: RosterBuilder.Ask,
         url: NormalizedRelayUrl,
-        negentropySyncThePastSeconds: Long,
         ongoingVisit: OngoingVisit,
         sharedAuthors: Set<String>,
-        band: String = "",
     ) {
         val retraction = retraction ?: return
-        if (!retraction.claimAudit(ask.stream, url, ask.filter, negentropySyncThePastSeconds, band)) return
         ongoingVisit.stage = RETRACTING
         retraction.reconcileAndDelete(
             ask.stream,

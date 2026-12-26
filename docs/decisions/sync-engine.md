@@ -204,7 +204,22 @@ durably, through the band recorded on top of it. Returning quartz's
 `downloaded == 0 && ...`, and a walk over several width chunks let one chunk
 that delivered mask a later one that was turned away.
 
-**`complete` is `refusedWindows == 0`, not an empty stack.** A sweep that
+**The cursor claims a window when the store has its events, not when they are
+submitted.** Submitted events still in the queue at a shutdown are answered
+`SHUTTING_DOWN`, and a cursor already past them made the next audit skip that
+ground and record it verified. Each window has its own `IngestAcks`, and windows
+are claimed in order as they are answered. The sweep does not wait between
+windows: it looks at the answers it has, and waits only when it stops, once, up
+to the first window the store leaves unanswered.
+
+**An incomplete sweep keeps its cursor.** One refused window dropped it, so every
+audit walked the whole leg again. Held, the next audit starts at the first window
+that was not claimed. If that window is never served, the ground above it would
+never be compared again, so the claim carries `begunAt` and is dropped once that
+is past the staleness bound. An audit whose cursor did not move and that was
+refused a window backs off like any incomplete audit (`noteIncompleteAudit`).
+
+**`complete` is no refused and no unstored window, not an empty stack.** A sweep that
 walked every window and was refused on one reached the end and said true,
 so the band settled over ground no REQ had been served for and every later
 audit was told there was nothing to find. The stack being empty means the

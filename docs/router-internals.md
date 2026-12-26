@@ -575,7 +575,7 @@ verified" it made every audit re-fire on each visit — 13 sweeps of one relay
 in 40 minutes, measured). Callers fall back to `fullAt` where no stamp exists,
 so a fresh ask that DELIVERED pages still runs its first audit one
 `negentropySyncThePastSeconds` after its catch-up, and one whose pages came back empty (no
-band) audits on its very first visit. `VisitPool.attemptSpacingSeconds` is the
+band) audits on its very first visit. `SyncBands.attemptSpacingSeconds` is the
 other half: an audit that cannot COMPLETE advances no clock, so attempts
 themselves are spaced instead of retried on the revisit floor.
 
@@ -1202,8 +1202,8 @@ dense second. All three now live upstream (`NegentropyLocalIndex`,
 `targetWindow`, `NegentropySyncResult.peerCap`, `onUnreconcilableWindow` — see
 amethyst#3871), and this class shrank to what survives a call:
 
-- **the cursor** (`SweepState`), written per finished window under
-  `{stream: {filter: {relay: {downTo, upTo, at}}}}`, because quartz forgets
+- **the cursor** (`SweepState`), written per window whose events are stored, under
+  `{stream: {filter: {relay: {downTo, upTo, at, begunAt}}}}`, because quartz forgets
   everything between calls and a band is only recorded per leg;
 - **the per-peer window size**, learned from `peerCap` across syncs and
   persisted, so a restart does not re-walk the ladder;
