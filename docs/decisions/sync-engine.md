@@ -1,6 +1,6 @@
 # Sync engine decisions
 
-The history behind `sync/.../{SyncEngine,SyncBands,NegentropyPager,NegentropyDrops,
+The history behind `sync/.../{SyncEngine,SyncBands,AskLedger,NegentropyPager,NegentropyDrops,
 SweepState,RosterBuilder,RetractionAudit}.kt`, moved out of the source so the
 code reads on its own. One paragraph per decision; `git log -L` on the
 function finds the commit.
@@ -446,7 +446,7 @@ the completed reconcile, not the download.
 its clock where it was, so a relay that never answered one by-id chunk in full
 had the whole audit (store snapshot, reconcile, delete pass) re-run at every
 attempt spacing instead of once per period, and at once after every restart,
-since the attempt stamps live in memory. `SyncBands.noteIncompleteAudit`
+since the attempt stamps live in memory. `AskLedger.noteIncompleteAudit`
 counts the short audits in a row and doubles the spacing per one, capped at
 the audit's own period; the count is persisted (`#incompleteAudits`) and ends
 on the next verified record. It claims no coverage: the band stays unverified.

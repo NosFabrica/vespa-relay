@@ -140,10 +140,10 @@ internal class RetractionAudit(
         negentropySyncThePastSeconds: Long,
     ): AuditClock {
         val ownedAsk = ownedAskOf(stream, ask) ?: return AuditClock.NOT_SCHEDULED
-        return AuditClock.of(bands.auditDueAt(stream.name, url, ownedAsk, negentropySyncThePastSeconds))
+        return AuditClock.of(bands.asks.auditDueAt(stream.name, url, ownedAsk, negentropySyncThePastSeconds))
     }
 
-    /** [SyncBands.claimAudit] on the owned ask. True commits the caller to running the reconcile. */
+    /** [AskLedger.claimAudit] on the owned ask. True commits the caller to running the reconcile. */
     fun claimAudit(
         stream: SyncStream,
         url: NormalizedRelayUrl,
@@ -151,7 +151,7 @@ internal class RetractionAudit(
         negentropySyncThePastSeconds: Long,
     ): Boolean {
         val ownedAsk = ownedAskOf(stream, ask) ?: return false
-        return bands.claimAudit(stream.name, url, ownedAsk, negentropySyncThePastSeconds)
+        return bands.asks.claimAudit(stream.name, url, ownedAsk, negentropySyncThePastSeconds)
     }
 
     /**
@@ -244,7 +244,7 @@ internal class RetractionAudit(
         }
         if (compared && !observed.drained) {
             // The clock stays put, so without a backoff the whole audit would re-run at every attempt spacing.
-            val inARow = bands.noteIncompleteAudit(stream.name, url, ownedAsk)
+            val inARow = bands.asks.noteIncompleteAudit(stream.name, url, ownedAsk)
             System.err.println(
                 "router: ${stream.name} ${url.url} did not answer every by-id ask in full — the band stays unverified" +
                     " ($inARow audit(s) in a row; the next waits longer)",
@@ -260,7 +260,7 @@ internal class RetractionAudit(
         }
         if (!believed) {
             // One backoff per audit: a short download above has already counted this one.
-            if (observed.drained) bands.noteIncompleteAudit(stream.name, url, ownedAsk)
+            if (observed.drained) bands.asks.noteIncompleteAudit(stream.name, url, ownedAsk)
             if (diff.haveIds.isNotEmpty()) withheld.incrementAndGet()
             System.err.println(
                 "router: ${stream.name} ${url.url} answered $peerHeld of the ${mine.size} record(s) we hold — too few to believe; " +

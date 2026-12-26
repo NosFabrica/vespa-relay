@@ -130,7 +130,7 @@ class VisitPoolAuditTest {
         val unmeasured = Windows()
         val bands = audit(unmeasured, speaksNegentropy = null)
         assertEquals(listOf(young), unmeasured.bands.toList())
-        assertNotNull(bands.verifiedAt("s", url, notes, young.id), "and a clean audit is recorded")
+        assertNotNull(bands.asks.verifiedAt("s", url, notes, young.id), "and a clean audit is recorded")
     }
 
     @Test
@@ -149,16 +149,16 @@ class VisitPoolAuditTest {
                 override suspend fun putAll(docs: List<EventDoc>) = error("the engine refused the write")
             }
         val bands = audit(Windows(recovers = PoolFixture.event(1, now - 3_600)), index = failing)
-        assertNull(bands.verifiedAt("s", url, notes, young.id))
+        assertNull(bands.asks.verifiedAt("s", url, notes, young.id))
     }
 
     @Test
     fun `an audit with a refused window verifies nothing and waits longer to try again`() {
         val bands = audit(Windows(refusesYoung = true))
-        assertNull(bands.verifiedAt("s", url, notes, young.id))
-        val spacing = SyncBands.attemptSpacingSeconds(young.everySeconds)
+        assertNull(bands.asks.verifiedAt("s", url, notes, young.id))
+        val spacing = AskLedger.attemptSpacingSeconds(young.everySeconds)
         val at = System.currentTimeMillis() / 1000 + spacing + 60
-        assertFalse(bands.claimAudit("s", url, notes, young.everySeconds, at, young.id), "past the plain spacing, inside the longer one")
+        assertFalse(bands.asks.claimAudit("s", url, notes, young.everySeconds, at, young.id), "past the plain spacing, inside the longer one")
     }
 
     @Test
@@ -166,7 +166,7 @@ class VisitPoolAuditTest {
         val windows = Windows(refusesYoung = true)
         val bands = audit(windows, visits = 2)
         assertEquals(listOf(young, old), windows.bands.toList())
-        assertNotNull(bands.verifiedAt("s", url, notes, old.id))
+        assertNotNull(bands.asks.verifiedAt("s", url, notes, old.id))
     }
 
     @Test
@@ -174,7 +174,7 @@ class VisitPoolAuditTest {
         val always = young.copy(everySeconds = 0)
         val bands = SyncBands(null)
         // Run half an hour ago, so its spacing is over and it is due again.
-        assertTrue(bands.claimAudit("s", url, notes, 0, now - 1_800, always.id))
+        assertTrue(bands.asks.claimAudit("s", url, notes, 0, now - 1_800, always.id))
         val windows = Windows()
         audit(windows, stream.copy(negentropyTiers = listOf(always, old)), bands = bands)
         assertEquals(listOf(old), windows.bands.toList())

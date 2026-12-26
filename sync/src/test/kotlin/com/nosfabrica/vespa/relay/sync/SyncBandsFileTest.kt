@@ -59,10 +59,10 @@ class SyncBandsFileTest {
         val (relay, bravo, charlie) = listOf("relay", "bravo", "charlie").map { RelayUrlNormalizer.normalize("wss://$it.example/") }
 
         assertEquals(at + 700, bands.band("content", relay, content)?.fullAt)
-        assertEquals(at + 3000, bands.verifiedAt("profiles", relay, Filter(kinds = listOf(0))))
-        assertEquals(at + 12, bands.verifiedAt("content", relay, content, "rest"))
-        assertEquals(true, bands.cannotReconcile("content", bravo, content, at = at + 60))
-        assertEquals("auth-required: pay up", bands.unreadable("scores", relay, scores, at = at + 60)?.said)
-        assertEquals(at + 40, bands.auditAttemptedAt("scores", charlie, scores))
+        assertEquals(at + 3000, bands.asks.verifiedAt("profiles", relay, Filter(kinds = listOf(0))))
+        assertEquals(at + 12, bands.asks.verifiedAt("content", relay, content, "rest"))
+        assertEquals(true, bands.asks.cannotReconcile("content", bravo, content, at = at + 60))
+        assertEquals("auth-required: pay up", bands.asks.unreadable("scores", relay, scores, at = at + 60)?.said)
+        assertEquals(at + 40, bands.asks.auditAttemptedAt("scores", charlie, scores))
     }
 }

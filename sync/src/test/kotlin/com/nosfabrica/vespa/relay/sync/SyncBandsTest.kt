@@ -149,20 +149,20 @@ class SyncBandsTest {
     fun `verifiedAt advances with every reconcile and survives a reboot, quartz's fullAt does neither`() {
         val f = tempFile()
         val c = SyncBands(f)
-        assertNull(c.verifiedAt(mirror, relay, profiles), "no reconcile yet, no claim")
+        assertNull(c.asks.verifiedAt(mirror, relay, profiles), "no reconcile yet, no claim")
         val first = now() - 600
         c.record(mirror, relay, profiles, null, null, paged = false, reconciledThrough = first)
-        assertEquals(first, c.verifiedAt(mirror, relay, profiles))
+        assertEquals(first, c.asks.verifiedAt(mirror, relay, profiles))
         val second = now() - 60
         c.record(mirror, relay, profiles, null, null, paged = false, reconciledThrough = second)
-        assertEquals(second, c.verifiedAt(mirror, relay, profiles), "the SECOND reconcile advances the clock")
+        assertEquals(second, c.asks.verifiedAt(mirror, relay, profiles), "the SECOND reconcile advances the clock")
         // A paged record is a walk, not a verification, so the clock holds.
         c.record(mirror, relay, profiles, now() - 30, now(), paged = true)
-        assertEquals(second, c.verifiedAt(mirror, relay, profiles))
+        assertEquals(second, c.asks.verifiedAt(mirror, relay, profiles))
         c.flush()
         val rebooted = SyncBands(f)
-        assertEquals(second, rebooted.verifiedAt(mirror, relay, profiles), "the stamp rides the band file")
-        assertNull(rebooted.verifiedAt(mirror, other, profiles), "per relay, like the band it belongs to")
+        assertEquals(second, rebooted.asks.verifiedAt(mirror, relay, profiles), "the stamp rides the band file")
+        assertNull(rebooted.asks.verifiedAt(mirror, other, profiles), "per relay, like the band it belongs to")
         f.delete()
     }
 
@@ -171,18 +171,18 @@ class SyncBandsTest {
         val f = tempFile()
         val at = now()
         val c = SyncBands(f)
-        assertFalse(c.cannotReconcile(mirror, relay, profiles, "tier:all", at), "nothing measured is not a verdict")
-        repeat(SyncBands.STRIKES_BEFORE_IMPOSSIBLE) { c.noteCannotReconcile(mirror, relay, profiles, "tier:all", "declined the NEG-OPEN", at) }
-        assertTrue(c.cannotReconcile(mirror, relay, profiles, "tier:all", at))
+        assertFalse(c.asks.cannotReconcile(mirror, relay, profiles, "tier:all", at), "nothing measured is not a verdict")
+        repeat(AskLedger.STRIKES_BEFORE_IMPOSSIBLE) { c.asks.noteCannotReconcile(mirror, relay, profiles, "tier:all", "declined the NEG-OPEN", at) }
+        assertTrue(c.asks.cannotReconcile(mirror, relay, profiles, "tier:all", at))
         // The state is the BAND's: a relay refusing one band says nothing about another, and
         // a band read under the wrong key is how a written record goes missing.
-        assertFalse(c.cannotReconcile(mirror, relay, profiles, "tier:2592000", at), "one band's verdict leaked onto another")
-        assertFalse(c.cannotReconcile(mirror, other, profiles, "tier:all", at), "one relay's verdict leaked onto another")
+        assertFalse(c.asks.cannotReconcile(mirror, relay, profiles, "tier:2592000", at), "one band's verdict leaked onto another")
+        assertFalse(c.asks.cannotReconcile(mirror, other, profiles, "tier:all", at), "one relay's verdict leaked onto another")
 
         c.flush()
         val rebooted = SyncBands(f)
-        assertTrue(rebooted.cannotReconcile(mirror, relay, profiles, "tier:all", at), "the verdict must ride the band file")
-        assertEquals(mapOf((mirror to relay.url) to "declined the NEG-OPEN"), rebooted.cannotReconcileByUnit(at))
+        assertTrue(rebooted.asks.cannotReconcile(mirror, relay, profiles, "tier:all", at), "the verdict must ride the band file")
+        assertEquals(mapOf((mirror to relay.url) to "declined the NEG-OPEN"), rebooted.asks.cannotReconcileByUnit(at))
         f.delete()
     }
 
@@ -190,20 +190,20 @@ class SyncBandsTest {
     fun `an ask that never had a verified pass is due on its first visit`() {
         val c = SyncBands(null)
         val week = 604_800L
-        assertNull(c.auditDueAt(mirror, relay, profiles, week), "no clock at all reads as never audited, which is due")
-        assertTrue(c.claimAudit(mirror, relay, profiles, week), "and the gate admits it on the first visit")
+        assertNull(c.asks.auditDueAt(mirror, relay, profiles, week), "no clock at all reads as never audited, which is due")
+        assertTrue(c.asks.claimAudit(mirror, relay, profiles, week), "and the gate admits it on the first visit")
 
         val verified = now() - 60
         c.record(mirror, relay, profiles, null, null, paged = false, reconciledThrough = verified)
-        assertEquals(verified + week, c.auditDueAt(mirror, relay, profiles, week), "a verified ask is due one period after its reconcile")
+        assertEquals(verified + week, c.asks.auditDueAt(mirror, relay, profiles, week), "a verified ask is due one period after its reconcile")
     }
 
     @Test
     fun `an audit that cannot complete is spaced, not retried on the revisit floor`() {
         // A quarter of the knob, floored at 15 minutes and capped at 6 hours.
-        assertEquals(900L, SyncBands.attemptSpacingSeconds(3600L))
-        assertEquals(21_600L, SyncBands.attemptSpacingSeconds(86_400L))
-        assertEquals(21_600L, SyncBands.attemptSpacingSeconds(604_800L), "a weekly audit still retries within a shift")
+        assertEquals(900L, AskLedger.attemptSpacingSeconds(3600L))
+        assertEquals(21_600L, AskLedger.attemptSpacingSeconds(86_400L))
+        assertEquals(21_600L, AskLedger.attemptSpacingSeconds(604_800L), "a weekly audit still retries within a shift")
     }
 
     @Test
@@ -211,16 +211,16 @@ class SyncBandsTest {
         val c = SyncBands(null)
         val negentropySyncThePastSeconds = 86_400L
         val t0 = now()
-        assertTrue(c.claimAudit(mirror, relay, profiles, negentropySyncThePastSeconds, now = t0), "never verified: due, and the claim is taken")
-        assertFalse(c.claimAudit(mirror, relay, profiles, negentropySyncThePastSeconds, now = t0 + 60), "inside the attempt spacing")
+        assertTrue(c.asks.claimAudit(mirror, relay, profiles, negentropySyncThePastSeconds, now = t0), "never verified: due, and the claim is taken")
+        assertFalse(c.asks.claimAudit(mirror, relay, profiles, negentropySyncThePastSeconds, now = t0 + 60), "inside the attempt spacing")
         assertTrue(
-            c.claimAudit(mirror, relay, profiles, negentropySyncThePastSeconds, now = t0 + SyncBands.attemptSpacingSeconds(negentropySyncThePastSeconds)),
+            c.asks.claimAudit(mirror, relay, profiles, negentropySyncThePastSeconds, now = t0 + AskLedger.attemptSpacingSeconds(negentropySyncThePastSeconds)),
             "spacing lapsed and still unverified: retry",
         )
         val verifiedAt = t0 + 30_000
         c.record(mirror, relay, profiles, null, null, paged = false, reconciledThrough = verifiedAt)
-        assertFalse(c.claimAudit(mirror, relay, profiles, negentropySyncThePastSeconds, now = verifiedAt + negentropySyncThePastSeconds - 1), "verified: not due")
-        assertTrue(c.claimAudit(mirror, relay, profiles, negentropySyncThePastSeconds, now = verifiedAt + negentropySyncThePastSeconds), "aged past the knob")
+        assertFalse(c.asks.claimAudit(mirror, relay, profiles, negentropySyncThePastSeconds, now = verifiedAt + negentropySyncThePastSeconds - 1), "verified: not due")
+        assertTrue(c.asks.claimAudit(mirror, relay, profiles, negentropySyncThePastSeconds, now = verifiedAt + negentropySyncThePastSeconds), "aged past the knob")
     }
 
     @Test

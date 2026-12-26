@@ -27,18 +27,8 @@ import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.PagedFetchRes
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.SyncCoverage
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonObjectBuilder
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -62,70 +52,14 @@ class SyncBands(
 
     private val coverageByStream = ConcurrentHashMap<String, SyncCoverage>()
 
+    /** The audit clocks and standing verdicts, in the same file. */
+    internal val asks = AskLedger(::changed) { stream, url, filter -> band(stream, url, filter)?.fullAt }
+
     /**
      * stream -> the relays it currently folds away, left out of the file but kept in memory so
      * an expired verdict resumes where it was. Replaced whole, never mutated, for the flusher.
      */
     private val folded = ConcurrentHashMap<String, Set<String>>()
-
-    /**
-     * The audit's own clock, advanced on every `reconciledThrough` record; quartz's `fullAt`
-     * is kept across merges and only serves before the first one.
-     */
-    private data class VerifiedKey(
-        val stream: String,
-        val filter: String,
-        val relay: String,
-        /** The age band this clock is for, empty for an unbanded stream. Never the window, which slides with `now`. */
-        val band: String = "",
-    )
-
-    private val verified = ConcurrentHashMap<VerifiedKey, Long>()
-
-    /**
-     * A band negentropy cannot verify whatever the clock says, because the relay would not open a
-     * NEG-OPEN for this ask: neither complete nor incomplete. The re-fetch plane covers it meanwhile.
-     */
-    data class CannotReconcile(
-        /** First windows refused in a row. `UNAVAILABLE` is also a failed dial, so one is not a verdict. */
-        val strikes: Int,
-        /** When the last was measured, so the verdict lapses and the band is tried again. */
-        val at: Long,
-        /** What the relay, or the transport, said. */
-        val why: String,
-    )
-
-    private val cannot = ConcurrentHashMap<VerifiedKey, CannotReconcile>()
-
-    /**
-     * An ask the relay refuses as policy ([StandingRefusal]) every time it is paged: neither
-     * covered nor outstanding, so the pool stops asking it until the reading lapses.
-     */
-    data class Unreadable(
-        /** Standing refusals since the last clean read; other endings neither add nor reset. */
-        val strikes: Int,
-        /** When the last was measured, so the verdict lapses and the ask is tried again. */
-        val at: Long,
-        /** How the walk ended, in the abort vocabulary. */
-        val reason: String,
-        /** What the relay said, when it said anything. */
-        val said: String?,
-    )
-
-    /** Keyed by the stream's name and its own filter, whatever band a refusal arrived in. */
-    private val unreadableAsks = ConcurrentHashMap<VerifiedKey, Unreadable>()
-
-    /** When each ask's audit was last claimed, complete or not. In memory only. */
-    private val attempts = ConcurrentHashMap<VerifiedKey, Long>()
-
-    /** Audits in a row that compared but could not download in full, and when the last one ended. */
-    data class IncompleteAudits(
-        val count: Int,
-        val at: Long,
-    )
-
-    /** Persisted, so a restart does not re-run an audit its backoff is still holding off. */
-    private val incomplete = ConcurrentHashMap<VerifiedKey, IncompleteAudits>()
 
     /** One piece of held state's owner: a coverage or stream key, the filter's JSON, the relay. */
     data class Held(
@@ -146,7 +80,7 @@ class SyncBands(
     ): Int {
         val held = HashSet<Held>()
         coverageByStream.forEach { (key, coverage) -> coverage.export().keys.forEach { held += Held(key, it.filter, it.relay) } }
-        for (map in listOf(verified.keys, cannot.keys, attempts.keys, incomplete.keys, unreadableAsks.keys)) map.forEach { held += Held(it.stream, it.filter, it.relay) }
+        held += asks.held()
         val clocksBefore = unowned.stamps()
         val doomed = unowned.expired(held, owned, now)
         if (doomed.isEmpty()) {
@@ -165,75 +99,10 @@ class SyncBands(
                 coverageByStream.replace(key, old, SyncCoverage(refetchThePastSecondsFor(key), onChange = { changed() }).also { it.restore(kept) })
             }
         }
-        for (map in listOf(verified.keys, cannot.keys, attempts.keys, incomplete.keys, unreadableAsks.keys)) map.removeIf { Held(it.stream, it.filter, it.relay) in doomed }
+        asks.forget(doomed)
         changed()
         System.err.println("router: forgot ${doomed.size} band(s) no roster unit has owned for ${UnownedClock.UNOWNED_TTL_SECONDS / 86_400}d")
         return doomed.size
-    }
-
-    /**
-     * The audit gate: due by [auditDueAt] and outside the attempt spacing, which grows with each
-     * [noteIncompleteAudit]. True claims the attempt, so an audit that cannot complete is not retried on every visit.
-     */
-    fun claimAudit(
-        stream: String,
-        url: NormalizedRelayUrl,
-        filter: Filter,
-        negentropySyncThePastSeconds: Long,
-        now: Long = System.currentTimeMillis() / 1000,
-        band: String = "",
-    ): Boolean {
-        val dueAt = auditDueAt(stream, url, filter, negentropySyncThePastSeconds, band)
-        if (dueAt != null && now < dueAt) return false
-        val key = VerifiedKey(stream, filter.toJson(), url.url, band)
-        val behind = incomplete[key]
-        val last = maxOf(attempts[key] ?: 0L, behind?.at ?: 0L)
-        if (now - last < attemptSpacingSeconds(negentropySyncThePastSeconds, behind?.count ?: 0)) return false
-        attempts[key] = now
-        return true
-    }
-
-    /** When this band's audit was last attempted, or 0. */
-    fun auditAttemptedAt(
-        stream: String,
-        url: NormalizedRelayUrl,
-        filter: Filter,
-        band: String = "",
-    ): Long = VerifiedKey(stream, filter.toJson(), url.url, band).let { maxOf(attempts[it] ?: 0L, incomplete[it]?.at ?: 0L) }
-
-    /**
-     * An audit that compared but left ids undownloaded: its clock stays where it was, so this
-     * backs off the next attempt instead. Returns how many have ended so in a row.
-     */
-    fun noteIncompleteAudit(
-        stream: String,
-        url: NormalizedRelayUrl,
-        filter: Filter,
-        band: String = "",
-        at: Long = System.currentTimeMillis() / 1000,
-    ): Int {
-        val key = VerifiedKey(stream, filter.toJson(), url.url, band)
-        val after = incomplete.compute(key) { _, was -> IncompleteAudits((was?.count ?: 0) + 1, at) }!!
-        changed()
-        return after.count
-    }
-
-    /**
-     * When this ask's audit comes due, the one arithmetic [claimAudit] gates on and the status
-     * page certifies by. Null is never audited, which is always due. Stamps nothing.
-     */
-    fun auditDueAt(
-        stream: String,
-        url: NormalizedRelayUrl,
-        filter: Filter,
-        negentropySyncThePastSeconds: Long,
-        band: String = "",
-    ): Long? {
-        // Only an unbanded stream falls back to the coverage's `fullAt`: bands share one coverage,
-        // so its `fullAt` would hand every band the first one's clock.
-        val own = verified[VerifiedKey(stream, filter.toJson(), url.url, band)]
-        val clock = own ?: (if (band.isEmpty()) band(stream, url, filter)?.fullAt else null) ?: 0L
-        return if (clock <= 0L) null else clock + negentropySyncThePastSeconds
     }
 
     /** When the band expires onto the re-fetch. Null before a first full pass or where the stream sets no period. */
@@ -247,119 +116,6 @@ class SyncBands(
         val fullAt = band(stream, url, filter)?.fullAt ?: 0L
         return if (fullAt <= 0L) null else fullAt + period
     }
-
-    /**
-     * One sweep of this band whose first window never reconciled. Returns the strikes so far;
-     * the band only reads as impossible once they reach [STRIKES_BEFORE_IMPOSSIBLE].
-     */
-    fun noteCannotReconcile(
-        stream: String,
-        url: NormalizedRelayUrl,
-        filter: Filter,
-        band: String,
-        why: String,
-        at: Long = System.currentTimeMillis() / 1000,
-    ): Int {
-        val key = VerifiedKey(stream, filter.toJson(), url.url, band)
-        val after = cannot.compute(key) { _, was -> CannotReconcile((was?.strikes ?: 0) + 1, at, why) }!!
-        changed()
-        return after.strikes
-    }
-
-    /** A window reconciled: the band is ordinary work again, whatever the last attempts looked like. */
-    fun clearCannotReconcile(
-        stream: String,
-        url: NormalizedRelayUrl,
-        filter: Filter,
-        band: String,
-    ) {
-        if (cannot.remove(VerifiedKey(stream, filter.toJson(), url.url, band)) != null) changed()
-    }
-
-    /**
-     * Whether negentropy cannot verify this band right now. Lapses on its own, so a relay that
-     * gains NIP-77 — or was merely unreachable for an hour — is tried again without an operator.
-     */
-    fun cannotReconcile(
-        stream: String,
-        url: NormalizedRelayUrl,
-        filter: Filter,
-        band: String = "",
-        at: Long = System.currentTimeMillis() / 1000,
-    ): Boolean {
-        val state = cannot[VerifiedKey(stream, filter.toJson(), url.url, band)] ?: return false
-        if (state.strikes < STRIKES_BEFORE_IMPOSSIBLE) return false
-        return at - state.at < CANNOT_RECONCILE_TTL_SECONDS
-    }
-
-    /** One standing refusal of this ask. Returns the strikes so far; it reads as unreadable at [STRIKES_BEFORE_UNREADABLE]. */
-    fun noteUnreadable(
-        stream: String,
-        url: NormalizedRelayUrl,
-        filter: Filter,
-        reason: String,
-        said: String?,
-        at: Long = System.currentTimeMillis() / 1000,
-    ): Int {
-        val key = VerifiedKey(stream, filter.toJson(), url.url)
-        val after = unreadableAsks.compute(key) { _, was -> Unreadable((was?.strikes ?: 0) + 1, at, reason, said) }!!
-        changed()
-        return after.strikes
-    }
-
-    /** The ask was read to the end: whatever the relay refused before, it serves it now. */
-    fun clearUnreadable(
-        stream: String,
-        url: NormalizedRelayUrl,
-        filter: Filter,
-    ) {
-        if (unreadableAsks.isEmpty()) return
-        if (unreadableAsks.remove(VerifiedKey(stream, filter.toJson(), url.url)) != null) changed()
-    }
-
-    /** The standing verdict on this ask, or null while it is ordinary work. Lapses on its own, so a relay that changes policy is read again. */
-    fun unreadable(
-        stream: String,
-        url: NormalizedRelayUrl,
-        filter: Filter,
-        at: Long = System.currentTimeMillis() / 1000,
-    ): Unreadable? {
-        if (unreadableAsks.isEmpty()) return null
-        val state = unreadableAsks[VerifiedKey(stream, filter.toJson(), url.url)] ?: return null
-        return state.takeIf { it.strikes >= STRIKES_BEFORE_UNREADABLE && at - it.at < UNREADABLE_TTL_SECONDS }
-    }
-
-    /** Every (stream, relay) with an ask it cannot read, to that verdict; one pass, as [cannotReconcileByUnit]. */
-    fun unreadableByUnit(at: Long = System.currentTimeMillis() / 1000): Map<Pair<String, String>, Unreadable> {
-        val out = HashMap<Pair<String, String>, Unreadable>()
-        unreadableAsks.forEach { (key, state) ->
-            if (state.strikes >= STRIKES_BEFORE_UNREADABLE && at - state.at < UNREADABLE_TTL_SECONDS) out[key.stream to key.relay] = state
-        }
-        return out
-    }
-
-    /**
-     * Every (stream, relay) with at least one band negentropy cannot walk, to what the relay
-     * said about it. Built in one pass: a per-row lookup would scan this map once per roster
-     * row, and the roster is thousands of rows wide.
-     */
-    fun cannotReconcileByUnit(at: Long = System.currentTimeMillis() / 1000): Map<Pair<String, String>, String> {
-        val out = HashMap<Pair<String, String>, String>()
-        cannot.forEach { (key, state) ->
-            if (state.strikes < STRIKES_BEFORE_IMPOSSIBLE) return@forEach
-            if (at - state.at >= CANNOT_RECONCILE_TTL_SECONDS) return@forEach
-            out[key.stream to key.relay] = state.why
-        }
-        return out
-    }
-
-    /** When this ask's history was last verified by a completed reconcile, or null before its first. */
-    fun verifiedAt(
-        stream: String,
-        url: NormalizedRelayUrl,
-        filter: Filter,
-        band: String = "",
-    ): Long? = verified[VerifiedKey(stream, filter.toJson(), url.url, band)]
 
     init {
         val pruned = load()
@@ -436,12 +192,7 @@ class SyncBands(
             presentOnly(observedByKind, now),
             drained,
         )
-        if (reconciledThrough != null) {
-            val key = VerifiedKey(stream, filter.toJson(), url.url, band)
-            verified[key] = reconciledThrough
-            incomplete.remove(key)
-            changed()
-        }
+        if (reconciledThrough != null) asks.noteVerified(stream, url, filter, band, reconciledThrough)
     }
 
     /**
@@ -551,10 +302,7 @@ class SyncBands(
             // floor below it, and a caller passing that floor to [legs] would re-walk the window.
             coverage(coverageKey).record(url, filter, window.since?.takeIf { it <= through }, null, paged = false, reconciledThrough = through, observedByKind = null, drained = false)
         }
-        val key = VerifiedKey(stream, filter.toJson(), url.url, band)
-        verified[key] = verifiedAt
-        incomplete.remove(key)
-        changed()
+        asks.noteVerified(stream, url, filter, band, verifiedAt)
     }
 
     /** [spans] cut at [now]; quartz accepts a stamp a day ahead, and a band ending there would skip the present. */
@@ -628,140 +376,28 @@ class SyncBands(
      */
     private fun load(): Int {
         var pruned = 0
-        val parsed =
-            state.read(restore = { root -> pruned = restore(root) }, discard = ::forgetEverything)
-        // A count from a parse that stopped is not a fact about the file.
-        if (!parsed) return 0
+        // Applied only once the whole file has parsed, so a half-read one leaves nothing to discard.
+        state.read(restore = { root -> pruned = apply(SyncBandsFormat.read(root)) }, discard = {})
         if (pruned > 0) {
             System.err.println("router: dropped $pruned pre-stream band(s) from ${file?.path} — flat keys name no stream, so nothing can ever claim them")
         }
         return pruned
     }
 
-    /** Fills the maps from the file's root and returns how many flat pre-stream keys it skipped. */
-    private fun restore(root: JsonObject): Int {
-        var pruned = 0
-        root.forEach { (streamOrFlatKey, v) ->
-            val o = v.jsonObject
-            if (streamOrFlatKey == BAND_CLOCKS) {
-                readByKey(o) { key, ts -> ts.jsonPrimitive.longOrNull?.let { verified[key] = it } }
-                return@forEach
+    /** Takes [doc] as what is held; returns how many flat keys it skipped. */
+    private fun apply(doc: SyncBandsFormat.Document): Int {
+        val now = System.currentTimeMillis() / 1000
+        doc.coverage.forEach { (key, bands) ->
+            // Cut on the way in too: a file written before the cut can hold an edge past the present.
+            val present = LinkedHashMap<SyncCoverage.BandKey, SyncCoverage.Band>()
+            bands.forEach { (at, band) ->
+                presentOnly(band.spans, now)?.takeIf { it.isNotEmpty() }?.let { present[at] = SyncCoverage.Band(it, band.fullAt) }
             }
-            if (streamOrFlatKey == UNOWNED_SINCE) {
-                o.forEach { (key, byFilter) ->
-                    byFilter.jsonObject.forEach { (filter, byRelay) ->
-                        byRelay.jsonObject.forEach { (relay, ts) ->
-                            ts.jsonPrimitive.longOrNull?.let { unowned.restore(Held(key, filter, relay), it) }
-                        }
-                    }
-                }
-                return@forEach
-            }
-            if (streamOrFlatKey == CANNOT_RECONCILE) {
-                readByKey(o) { key, entry -> cannotOf(entry.jsonObject)?.let { cannot[key] = it } }
-                return@forEach
-            }
-            if (streamOrFlatKey == UNREADABLE) {
-                readByKey(o) { key, entry -> unreadableOf(entry.jsonObject)?.let { unreadableAsks[key] = it } }
-                return@forEach
-            }
-            if (streamOrFlatKey == INCOMPLETE_AUDITS) {
-                readByKey(o) { key, entry -> incompleteOf(entry.jsonObject)?.let { incomplete[key] = it } }
-                return@forEach
-            }
-            // Told apart by shape: a filter is serialised JSON and can never be named `min`.
-            if (o["min"] != null) {
-                pruned++
-                return@forEach
-            }
-            val restored = LinkedHashMap<SyncCoverage.BandKey, SyncCoverage.Band>()
-            o.forEach { (filter, byRelay) ->
-                byRelay.jsonObject.forEach { (relay, band) ->
-                    bandOf(band.jsonObject)?.let { restored[SyncCoverage.BandKey(relay, filter)] = it }
-                    band.jsonObject["verifiedAt"]?.jsonPrimitive?.longOrNull?.let {
-                        verified[VerifiedKey(streamOrFlatKey, filter, relay)] = it
-                    }
-                }
-            }
-            if (restored.isNotEmpty()) coverage(streamOrFlatKey).restore(restored)
+            if (present.isNotEmpty()) coverage(key).restore(present)
         }
-        return pruned
-    }
-
-    /** Empties every map the file fills, so a half-read file leaves nothing behind. */
-    private fun forgetEverything() {
-        coverageByStream.clear()
-        verified.clear()
-        cannot.clear()
-        unreadableAsks.clear()
-        incomplete.clear()
-        unowned.clear()
-    }
-
-    /** One band, as it is written. */
-    private fun bandOf(
-        band: SyncCoverage.Band,
-        verifiedAt: Long?,
-    ): JsonObject =
-        buildJsonObject {
-            // The outer edges across every kind, so a build without per-kind spans still parses it.
-            put("min", band.minCreatedAt)
-            put("max", band.maxCreatedAt)
-            put("complete", band.complete)
-            put("fullAt", band.fullAt)
-            verifiedAt?.let { put("verifiedAt", it) }
-            put(
-                "spans",
-                buildJsonObject {
-                    band.spans.forEach { (kind, span) ->
-                        put(
-                            kind.toString(),
-                            buildJsonObject {
-                                put("min", span.min)
-                                put("max", span.max)
-                                put("complete", span.complete)
-                            },
-                        )
-                    }
-                },
-            )
-        }
-
-    /** One band as it is written, or null for an entry too damaged to restore. */
-    private fun bandOf(o: JsonObject): SyncCoverage.Band? {
-        // Cut on the way in too: a file written before the cut can hold an edge past the present.
-        val spans = runCatching { presentOnly(spansOf(o), System.currentTimeMillis() / 1000) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
-        return SyncCoverage.Band(
-            spans,
-            o["fullAt"]?.jsonPrimitive?.longOrNull ?: 0L,
-        )
-    }
-
-    /**
-     * The per-kind spans. A band written before spans existed is read as one span over
-     * [SyncCoverage.ALL_KINDS], and a span without `complete` inherits the band's.
-     */
-    private fun spansOf(o: JsonObject): Map<Int, SyncCoverage.Span> {
-        val bandComplete = o["complete"]?.jsonPrimitive?.booleanOrNull ?: false
-        o["spans"]?.jsonObject?.let { spans ->
-            return spans.entries.associate { (kind, v) ->
-                val span = v.jsonObject
-                kind.toInt() to
-                    SyncCoverage.Span(
-                        span.getValue("min").jsonPrimitive.long,
-                        span.getValue("max").jsonPrimitive.long,
-                        span["complete"]?.jsonPrimitive?.booleanOrNull ?: bandComplete,
-                    )
-            }
-        }
-        return mapOf(
-            SyncCoverage.ALL_KINDS to
-                SyncCoverage.Span(
-                    o.getValue("min").jsonPrimitive.long,
-                    o.getValue("max").jsonPrimitive.long,
-                    bandComplete,
-                ),
-        )
+        asks.restore(doc.asks)
+        doc.unownedSince.forEach { (held, since) -> unowned.restore(held, since) }
+        return doc.flatKeys
     }
 
     /** Every band this router holds, in the one shape the file holds and the status page reads. */
@@ -770,6 +406,7 @@ class SyncBands(
     /** The part of [snapshot] holding [held], looked up band by band: a request must not build the whole document. */
     internal fun snapshotOf(held: Collection<Held>): JsonObject =
         buildJsonObject {
+            val verified = asks.persisted().verified
             held.groupBy { it.key }.forEach { (stream, ofStream) ->
                 val coverage = coverageByStream[stream] ?: return@forEach
                 val skip = folded[stream].orEmpty()
@@ -785,7 +422,7 @@ class SyncBands(
                                     for ((_, _, relay) in ofFilter) {
                                         if (relay in skip) continue
                                         val band = coverage.band(NormalizedRelayUrl(relay), asked) ?: continue
-                                        put(relay, bandOf(band, verified[VerifiedKey(stream, filter, relay)]))
+                                        put(relay, SyncBandsFormat.bandOf(band, verified[AskKey(stream, filter, relay)]))
                                     }
                                 },
                             )
@@ -796,169 +433,17 @@ class SyncBands(
         }
 
     private fun build(): JsonObject =
-        buildJsonObject {
-            coverageByStream.forEach { (stream, coverage) ->
-                val byFilter = LinkedHashMap<String, LinkedHashMap<String, SyncCoverage.Band>>()
-                // Folded urls are skipped per entry, so a filter with every relay folded leaves no empty husk.
-                val skip = folded[stream].orEmpty()
-                coverage.export().forEach { (k, band) ->
-                    if (k.relay in skip) return@forEach
-                    byFilter.getOrPut(k.filter) { LinkedHashMap() }[k.relay] = band
-                }
-                // A stream that has only asked holds no bands and gets no group.
-                if (byFilter.isEmpty()) return@forEach
-                put(
-                    stream,
-                    buildJsonObject {
-                        byFilter.forEach { (filter, byRelay) ->
-                            put(
-                                filter,
-                                buildJsonObject {
-                                    byRelay.forEach { (relay, band) ->
-                                        put(relay, bandOf(band, verified[VerifiedKey(stream, filter, relay)]))
-                                    }
-                                },
-                            )
-                        }
+        SyncBandsFormat.write(
+            SyncBandsFormat.Document(
+                coverage =
+                    coverageByStream.mapValues { (stream, coverage) ->
+                        val skip = folded[stream].orEmpty()
+                        coverage.export().filterKeys { it.relay !in skip }
                     },
-                )
-            }
-            putBandClocks()
-            putCannotReconcile()
-            putUnreadable()
-            putIncompleteAudits()
-            putUnownedSince()
-        }
-
-    /**
-     * The banded audits' clocks, in a section of their own: a band's coverage is the stream's
-     * whole filter, so no per-band object exists to carry a `verifiedAt` across a restart.
-     */
-    private fun JsonObjectBuilder.putBandClocks() = putByKey(BAND_CLOCKS, verified.filterKeys { it.band.isNotEmpty() }) { JsonPrimitive(it) }
-
-    /** One impossible band, as it is written. */
-    private fun cannotOf(c: CannotReconcile): JsonObject =
-        buildJsonObject {
-            put("strikes", c.strikes)
-            put("at", c.at)
-            put("why", c.why)
-        }
-
-    /** One impossible band read back, or null for an entry too damaged to stand for one. */
-    private fun cannotOf(o: JsonObject): CannotReconcile? {
-        val strikes = o["strikes"]?.jsonPrimitive?.intOrNull ?: return null
-        val at = o["at"]?.jsonPrimitive?.longOrNull ?: return null
-        return CannotReconcile(strikes, at, o["why"]?.jsonPrimitive?.contentOrNull ?: "")
-    }
-
-    /** One unreadable ask, as it is written. */
-    private fun unreadableOf(u: Unreadable): JsonObject =
-        buildJsonObject {
-            put("strikes", u.strikes)
-            put("at", u.at)
-            put("reason", u.reason)
-            u.said?.let { put("said", it) }
-        }
-
-    /** One unreadable ask read back, or null for an entry too damaged to stand for one. */
-    private fun unreadableOf(o: JsonObject): Unreadable? {
-        val strikes = o["strikes"]?.jsonPrimitive?.intOrNull ?: return null
-        val at = o["at"]?.jsonPrimitive?.longOrNull ?: return null
-        return Unreadable(strikes, at, o["reason"]?.jsonPrimitive?.contentOrNull ?: "", o["said"]?.jsonPrimitive?.contentOrNull)
-    }
-
-    /** One audit backoff, as it is written. */
-    private fun incompleteOf(c: IncompleteAudits): JsonObject =
-        buildJsonObject {
-            put("count", c.count)
-            put("at", c.at)
-        }
-
-    /** One audit backoff read back, or null for an entry too damaged to stand for one. */
-    private fun incompleteOf(o: JsonObject): IncompleteAudits? {
-        val count = o["count"]?.jsonPrimitive?.intOrNull ?: return null
-        val at = o["at"]?.jsonPrimitive?.longOrNull ?: return null
-        return IncompleteAudits(count, at)
-    }
-
-    /**
-     * The bands negentropy cannot walk, in the same stream/band/filter/relay nesting as the
-     * clocks. Written apart from the coverage so a band with no coverage at all — which is
-     * exactly what one of these is — still has somewhere to say so.
-     */
-    private fun JsonObjectBuilder.putCannotReconcile() = putByKey(CANNOT_RECONCILE, cannot) { cannotOf(it) }
-
-    /** The asks a relay refuses as policy, so a restart does not ask each one twice more to learn it again. */
-    private fun JsonObjectBuilder.putUnreadable() = putByKey(UNREADABLE, unreadableAsks) { unreadableOf(it) }
-
-    /** The audits backing off an incomplete download, so a restart does not re-run one at once. */
-    private fun JsonObjectBuilder.putIncompleteAudits() = putByKey(INCOMPLETE_AUDITS, incomplete) { incompleteOf(it) }
-
-    /** [entries] under [section] in the stream/band/filter/relay nesting; nothing when empty. */
-    private fun <T> JsonObjectBuilder.putByKey(
-        section: String,
-        entries: Map<VerifiedKey, T>,
-        write: (T) -> JsonElement,
-    ) {
-        if (entries.isEmpty()) return
-        put(
-            section,
-            buildJsonObject {
-                entries.entries.groupBy { it.key.stream }.forEach { (stream, ofStream) ->
-                    put(
-                        stream,
-                        buildJsonObject {
-                            ofStream.groupBy { it.key.band }.forEach { (band, ofBand) ->
-                                put(
-                                    band,
-                                    buildJsonObject {
-                                        ofBand.groupBy { it.key.filter }.forEach { (filter, ofFilter) ->
-                                            put(filter, buildJsonObject { ofFilter.forEach { put(it.key.relay, write(it.value)) } })
-                                        }
-                                    },
-                                )
-                            }
-                        },
-                    )
-                }
-            },
+                asks = asks.persisted(),
+                unownedSince = unowned.stamps(),
+            ),
         )
-    }
-
-    /** The inverse of [putByKey]: every entry of a section, with the key it was filed under. */
-    private fun readByKey(
-        section: JsonObject,
-        read: (VerifiedKey, JsonElement) -> Unit,
-    ) {
-        section.forEach { (stream, byBand) ->
-            byBand.jsonObject.forEach { (band, byFilter) ->
-                byFilter.jsonObject.forEach { (filter, byRelay) ->
-                    byRelay.jsonObject.forEach { (relay, entry) -> read(VerifiedKey(stream, filter, relay, band), entry) }
-                }
-            }
-        }
-    }
-
-    /** The unowned clocks, so a restart does not hand every orphan a fresh grace period. */
-    private fun JsonObjectBuilder.putUnownedSince() {
-        val stamps = unowned.stamps()
-        if (stamps.isEmpty()) return
-        put(
-            UNOWNED_SINCE,
-            buildJsonObject {
-                stamps.entries.groupBy { it.key.key }.forEach { (key, ofKey) ->
-                    put(
-                        key,
-                        buildJsonObject {
-                            ofKey.groupBy { it.key.filter }.forEach { (filter, ofFilter) ->
-                                put(filter, buildJsonObject { ofFilter.forEach { put(it.key.relay, it.value) } })
-                            }
-                        },
-                    )
-                }
-            },
-        )
-    }
 
     companion object {
         /**
@@ -970,25 +455,6 @@ class SyncBands(
             walkedMin: Long,
             walkedTop: Long,
         ): Boolean = held == null || (walkedMin <= held.max && held.min <= walkedTop)
-
-        /**
-         * How long after an audit ran before the same ask may try again, whatever the outcome.
-         * Floored above the revisit floor, capped so a weekly audit still retries within a shift.
-         */
-        internal fun attemptSpacingSeconds(negentropySyncThePastSeconds: Long): Long = (negentropySyncThePastSeconds / 4).coerceIn(900L, 21_600L)
-
-        /** The spacing after [incompleteInARow] audits that left ids undownloaded: doubling, capped at the audit's own period. */
-        internal fun attemptSpacingSeconds(
-            negentropySyncThePastSeconds: Long,
-            incompleteInARow: Int,
-        ): Long {
-            val base = attemptSpacingSeconds(negentropySyncThePastSeconds)
-            if (incompleteInARow <= 0) return base
-            return (base shl incompleteInARow.coerceAtMost(MAX_BACKOFF_DOUBLINGS)).coerceAtMost(maxOf(base, negentropySyncThePastSeconds))
-        }
-
-        /** Enough doublings to reach any period from the spacing's floor, few enough that the shift cannot overflow. */
-        private const val MAX_BACKOFF_DOUBLINGS = 20
 
         /** No period, as a number quartz's `isStale` can hold. Zero would mean always stale. */
         internal const val NEVER = Long.MAX_VALUE
@@ -1014,39 +480,6 @@ class SyncBands(
             val tiers = catchUpBands(stream)
             return SyncTier.tile(tiers).firstOrNull { (_, older, newer) -> older == olderEdge && newer == newerEdge }?.let { SyncTier.keyFor(stream.name, tiers, it.first) }
         }
-
-        /**
-         * The band-clock section's key in the state file. `#` cannot start a HOCON key that
-         * reaches us as a stream name, so it can never collide with one.
-         */
-        private const val BAND_CLOCKS = "#bandClocks"
-
-        /** Where the impossible bands are written, beside [BAND_CLOCKS] and out of the url namespace. */
-        private const val CANNOT_RECONCILE = "#cannotReconcile"
-
-        /** Where the unreadable asks are written, beside [CANNOT_RECONCILE]. */
-        private const val UNREADABLE = "#unreadable"
-
-        /** Where the audit backoffs are written, beside [CANNOT_RECONCILE]. */
-        private const val INCOMPLETE_AUDITS = "#incompleteAudits"
-
-        /** Where the unowned clocks are written, out of the stream namespace like the others. */
-        private const val UNOWNED_SINCE = "#unownedSince"
-
-        /**
-         * First windows a band must lose in a row before it reads as impossible. More than one,
-         * because quartz's `UNAVAILABLE` is also a failed dial or a mid-reconcile silence.
-         */
-        const val STRIKES_BEFORE_IMPOSSIBLE = 3
-
-        /** How long that reading stands before the band is swept again. */
-        const val CANNOT_RECONCILE_TTL_SECONDS = 7L * 24 * 60 * 60
-
-        /** Standing refusals before an ask reads as unreadable. More than one, so a relay mid-deploy is not believed. */
-        const val STRIKES_BEFORE_UNREADABLE = 2
-
-        /** How long that reading stands before the ask is paged again: one REQ a day against a policy that rarely moves. */
-        const val UNREADABLE_TTL_SECONDS = 24L * 60 * 60
 
         /** `SYNC_STATE_FILE`, unset for in-memory. [streams] are the only source of a re-fetch period. */
         fun fromEnv(
