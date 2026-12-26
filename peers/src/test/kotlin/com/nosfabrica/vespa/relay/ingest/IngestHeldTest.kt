@@ -37,6 +37,7 @@ import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** While the store holds writes, ingest leaves its queue where it is and loses none of it. Fails without the wait. */
 class IngestHeldTest {
@@ -153,6 +154,8 @@ class IngestHeldTest {
             withTimeout(10_000) { while (writable.value) delay(5) }
             delay(300)
             assertFalse(pipeline.wedged(), "a hold is not a wedge")
+            assertEquals(0, pipeline.oldestBatchMs())
+            assertTrue(pipeline.hasBacklog(), "what is held is still to be written")
 
             writable.value = true
             withTimeout(10_000) { while (pipeline.accepted.get() < 1) delay(5) }
