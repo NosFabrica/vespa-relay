@@ -56,6 +56,7 @@ import io.netty.handler.codec.http.websocketx.WebSocketServerHandshakerFactory
 import io.netty.util.ReferenceCountUtil
 import io.netty.util.concurrent.ScheduledFuture
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -87,7 +88,12 @@ private const val ANSWER_SETTLE_MS = 1_000L
 /** How long a message may take to arrive while its bytes are held. */
 internal const val OPEN_MESSAGE_DEADLINE_MS = 120_000L
 
-private val inboundScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+private val inboundScope =
+    CoroutineScope(
+        SupervisorJob() + Dispatchers.Default +
+            // An Error a reader rethrows is the process's to hear of (watchForFatals), on whichever thread it ran.
+            CoroutineExceptionHandler { _, e -> Thread.currentThread().let { it.uncaughtExceptionHandler.uncaughtException(it, e) } },
+    )
 
 /**
  * Serves the relay's websocket on Netty directly, ahead of Ktor's HTTP/1.1 handler: an upgrade on `/` is
@@ -547,7 +553,6 @@ private class NativeWebSocketSession(
                 } catch (e: Throwable) {
                     // As on the Ktor path, where the throw leaves serve(): a connection that cannot answer its commands ends.
                     fail(e)
-                    // An Error is also the process's to hear of (watchForFatals).
                     if (e is Error) throw e
                 }
             }

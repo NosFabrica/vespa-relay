@@ -28,9 +28,12 @@ import io.netty.buffer.ByteBuf
 import io.netty.channel.embedded.EmbeddedChannel
 import io.netty.handler.codec.http.websocketx.CorruptedWebSocketFrameException
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** What every native connection holds of its input together is bounded, and a connection over it is told why it ends. */
@@ -115,10 +118,18 @@ class InboundBudgetTest {
     }
 
     @Test
-    fun `a connection whose reader dies of an Error ends instead of staying open unread`() {
-        withRawRelay(native = true, ingest = Failing()) { ws ->
-            ws.text("""["EVENT",${signer.sign<Event>(1_700_000_000L, 1, emptyArray(), "x").toJson()}]""")
-            ws.awaitEnd()
+    fun `a connection whose reader dies of an Error ends instead of staying open unread, and the process hears of it`() {
+        val heard = CompletableFuture<Throwable>()
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> heard.complete(e) }
+        try {
+            withRawRelay(native = true, ingest = Failing()) { ws ->
+                ws.text("""["EVENT",${signer.sign<Event>(1_700_000_000L, 1, emptyArray(), "x").toJson()}]""")
+                ws.awaitEnd()
+            }
+            assertIs<NoClassDefFoundError>(heard.get(10, TimeUnit.SECONDS))
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous)
         }
     }
 }
