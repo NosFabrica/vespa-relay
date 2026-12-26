@@ -72,6 +72,8 @@ class VisitPoolBackpressureTest {
         private val scope: CoroutineScope,
         private val end: PagedFetchResult.End,
         private val handsAnEvent: Boolean,
+        /** Whether a hook of ours is parked in the queue. */
+        private val parked: () -> Boolean,
         /** What the queue does while the page is out: fills to the brim, or nothing. */
         private val meanwhile: suspend () -> Unit,
     ) : RelayReads {
@@ -87,9 +89,9 @@ class VisitPoolBackpressureTest {
             pages.incrementAndGet()
             meanwhile()
             if (handsAnEvent) {
-                scope.launch { onEvent(event(pages.get())) }
-                // Long enough for the hook to reach the queue and park in it.
-                delay(HOOK_SETTLE_MS)
+                val hook = scope.launch { onEvent(event(pages.get())) }
+                // Until the event is in the queue, or its hook parked in front of it.
+                withTimeout(5_000) { while (!hook.isCompleted && !parked()) delay(5) }
             }
             return PagedFetchResult(0, end)
         }
@@ -141,10 +143,10 @@ class VisitPoolBackpressureTest {
             if (reServes) onEvent(event(parked + SAME_SECOND, event(parked).createdAt))
             h.fillIngest()
             h.scope.launch { onEvent(event(parked)) }
-            delay(HOOK_SETTLE_MS)
+            h.awaitParked()
             // The store catches up while the walk waits, as it does after a burst.
             h.scope.launch {
-                delay(HOOK_SETTLE_MS)
+                h.awaitWalkPaused()
                 h.ingest.start()
             }
             val end = if (delivered.isEmpty()) PagedFetchResult.End.UNPAGEABLE else PagedFetchResult.End.IDLE
@@ -225,11 +227,11 @@ class VisitPoolBackpressureTest {
         }
 
         val relay =
-            StalledRelay(scope, end, handsAnEvent) {
+            StalledRelay(scope, end, handsAnEvent, parked = { ingest.parkedOn(streams.single().urls.single()) > 0 }) {
                 if (fillsDuringThePage) fillIngest()
                 if (parksAForeignProducer) {
                     scope.launch { ingest.submit(event(FOREIGN), skipVerify = true, origin = IngestOrigin(streams.single().urls.single())) }
-                    delay(HOOK_SETTLE_MS)
+                    awaitParked()
                 }
             }
 
@@ -287,10 +289,23 @@ class VisitPoolBackpressureTest {
             onEvent: suspend (Event) -> Unit,
             make: (Int) -> Event,
         ) {
-            val url = streams.single().urls.single()
             scope.launch { repeat(ingest.capacity + FLOOD_SPARE) { onEvent(make(it)) } }
+            awaitParked()
+        }
+
+        /** Until a hook of ours is parked in the full queue. */
+        suspend fun awaitParked() {
+            val url = streams.single().urls.single()
             withTimeout(5_000) { while (ingest.parkedOn(url) < 1) delay(5) }
         }
+
+        private fun walkPaused(): Boolean = pool.inFlightFor(streams.single().name).relays.any { it.stage == Stage.PAUSED }
+
+        /** Until the walk has read its page as our stall and is waiting for the queue. */
+        suspend fun awaitWalkPaused() = withTimeout(5_000) { while (!walkPaused()) delay(5) }
+
+        /** Until a paused walk has given the queue up. */
+        suspend fun awaitPauseOver() = withTimeout(5_000) { while (walkPaused()) delay(5) }
 
         suspend fun countsAfterTheVisit(): Map<String, Long> = countsOnce { (it["visitsRun"] ?: 0L) >= 1L && (it["abortedVisits"] ?: 0L) >= 1L }
 
@@ -479,7 +494,8 @@ class VisitPoolBackpressureTest {
             val n = asked.size
             h.floodUntilParked(onEvent) { event(PAGE_BASE * n + it, createdAt) }
             h.scope.launch {
-                delay(HOOK_SETTLE_MS)
+                // A walk that ends instead of pausing never needs the drain.
+                h.awaitWalkPaused()
                 h.drainTo(0)
             }
             return PagedFetchResult(2, PagedFetchResult.End.IDLE)
@@ -580,7 +596,7 @@ class VisitPoolBackpressureTest {
                     gated = true,
                     readsOf = {
                         OneStallRelay(it, delivered = 0) {
-                            delay(HOOK_SETTLE_MS)
+                            h!!.awaitWalkPaused()
                             h!!.drainTo(h!!.ingest.capacity * 7 / 10)
                         }
                     },
@@ -611,7 +627,8 @@ class VisitPoolBackpressureTest {
                     readsOf = {
                         OneStallRelay(it, delivered = 2) {
                             // After the pause ran out: enough for the walk's own events to be stored, not for headroom.
-                            delay(1_500)
+                            h!!.awaitWalkPaused()
+                            h!!.awaitPauseOver()
                             h!!.drainTo(h!!.ingest.capacity * 9 / 10)
                         }.also { r -> relay = r }
                     },
@@ -663,7 +680,6 @@ class VisitPoolBackpressureTest {
 
     companion object {
         private const val KIND = 1
-        private const val HOOK_SETTLE_MS = 300L
         private const val FILL_BASE = 1_000_000
         private const val FOREIGN = 2_000_000
         private const val PAGE_BASE = 3_000_000

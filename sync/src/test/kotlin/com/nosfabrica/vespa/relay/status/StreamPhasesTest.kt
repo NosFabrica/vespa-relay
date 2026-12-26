@@ -72,19 +72,21 @@ class StreamPhasesTest {
 
     @Test
     fun `the elapsed clock survives progress within one phase`() {
-        val p = StreamPhases()
+        var now = 0L
+        val p = StreamPhases { now }
         p.set("s", rotating(10, 1))
-        Thread.sleep(1100)
+        now += 7_000
         p.set("s", rotating(11, 2))
 
-        assertTrue(p.snapshot().single().phaseForSec >= 1, "the clock is the phase's, not the last update's")
+        assertEquals(7L, p.snapshot().single().phaseForSec, "the clock is the phase's, not the last update's")
     }
 
     @Test
     fun `changing phase restarts the clock`() {
-        val p = StreamPhases()
+        var now = 0L
+        val p = StreamPhases { now }
         p.register("s")
-        Thread.sleep(1100)
+        now += 7_000
         p.set("s", rotating(3, 0))
 
         assertEquals(0L, p.snapshot().single().phaseForSec, "a new phase starts its own clock")

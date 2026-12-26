@@ -64,6 +64,7 @@ class AliasMonitor(
     private val retryEveryMs: Long? = DEFAULT_RETRY_MS,
     /** Brackets each sweep, so its reads of our own records come off one walk; the lane and the retry read the store. */
     private val sweepRecords: SweepRecords = SweepRecords.NONE,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     /** Starts and ends what one sweep reads our own records from. */
     interface SweepRecords {
@@ -139,7 +140,7 @@ class AliasMonitor(
 
     /** Start the scheduler. Calling it twice launches two, which would overlap. */
     fun start(): AliasMonitor {
-        val firstSweepAt = System.currentTimeMillis() + startupDelayMs
+        val firstSweepAt = nowMs() + startupDelayMs
         // Registered before the first sleep, so silence never reads as "not configured".
         dueAtMs = firstSweepAt
         source?.progress?.let { p ->
@@ -168,7 +169,7 @@ class AliasMonitor(
         var lastLookSec = firstSweepAt / 1000
         // Off the sweep's clock: a store that recovers minutes after a batch failed should not wait hours.
         val retryMs = retryEveryMs
-        var retryAt = retryMs?.let { System.currentTimeMillis() + it }
+        var retryAt = retryMs?.let { nowMs() + it }
         while (true) {
             // Biased to the first clause, so a sweep due beside a lane tick runs first.
             val job =
@@ -184,7 +185,7 @@ class AliasMonitor(
                     val ended = guarded("sweep") { runPass() } ?: Sweep.EMPTY
                     failedInARow = if (ended == Sweep.FAILED) failedInARow + 1 else 0
                     sweepAt =
-                        System.currentTimeMillis() +
+                        nowMs() +
                         when (ended) {
                             Sweep.EMPTY -> emptyRetryMs
                             Sweep.FAILED -> failedWaitMs(failedInARow)
@@ -195,21 +196,21 @@ class AliasMonitor(
 
                 Job.FAST_LANE -> {
                     // Taken before the read: a list created during it is in the next window, whether or not this one saw it.
-                    val lookingAt = System.currentTimeMillis() / 1000
+                    val lookingAt = nowMs() / 1000
                     // Advanced only past a tick whose read and every pass completed, so a failed one's window is looked at again.
                     if (guarded("fast lane") { runFastLane(lastLookSec) } == true) lastLookSec = lookingAt
-                    laneAt = laneEveryMs?.let { System.currentTimeMillis() + it }
+                    laneAt = laneEveryMs?.let { nowMs() + it }
                 }
 
                 Job.RETRY -> {
                     guarded("pending write retry") { flushPending() }
-                    retryAt = retryMs?.let { System.currentTimeMillis() + it }
+                    retryAt = retryMs?.let { nowMs() + it }
                 }
             }
         }
     }
 
-    private fun untilMs(atMs: Long): Long = atMs - System.currentTimeMillis()
+    private fun untilMs(atMs: Long): Long = atMs - nowMs()
 
     /** Doubling, because each retry dials every url the passes before the failed one still owe a verdict. */
     private fun failedWaitMs(inARow: Int): Long {

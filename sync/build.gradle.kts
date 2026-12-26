@@ -16,6 +16,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.typesafe.config)
     testImplementation(testFixtures(project(":ingest")))
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.kotlinx.serialization.json)
     testImplementation(libs.ktor.server.test.host)
 }

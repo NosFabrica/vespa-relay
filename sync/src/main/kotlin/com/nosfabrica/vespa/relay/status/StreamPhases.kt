@@ -28,7 +28,9 @@ import java.util.concurrent.ConcurrentHashMap
  * stream is never absent, and every phase reports its elapsed time so stillness can be told
  * from silence.
  */
-class StreamPhases {
+class StreamPhases(
+    private val nowMs: () -> Long = System::currentTimeMillis,
+) {
     sealed interface Phase {
         /** Registered, not yet visiting. */
         data object Starting : Phase
@@ -116,7 +118,7 @@ class StreamPhases {
 
     @Synchronized
     fun register(name: String) {
-        if (phases.putIfAbsent(name, Entry(Phase.Starting, System.currentTimeMillis())) == null) {
+        if (phases.putIfAbsent(name, Entry(Phase.Starting, nowMs())) == null) {
             order += name
         }
     }
@@ -147,7 +149,7 @@ class StreamPhases {
     ) {
         register(name)
         val existing = phases[name] ?: return
-        if (existing.phase::class != phase::class) existing.sinceMs = System.currentTimeMillis()
+        if (existing.phase::class != phase::class) existing.sinceMs = nowMs()
         existing.phase = phase
     }
 
@@ -160,7 +162,7 @@ class StreamPhases {
             Stream(
                 name = name,
                 phase = word(e.phase),
-                phaseForSec = (System.currentTimeMillis() - e.sinceMs) / 1000,
+                phaseForSec = (nowMs() - e.sinceMs) / 1000,
                 roster = rotating?.relays,
                 tails = rotating?.tailed,
                 queued = rotating?.queued,
@@ -175,7 +177,7 @@ class StreamPhases {
     fun report(): List<String> =
         order.mapNotNull { name ->
             val e = phases[name] ?: return@mapNotNull null
-            val elapsed = System.currentTimeMillis() - e.sinceMs
+            val elapsed = nowMs() - e.sinceMs
             "router: $name ${describe(e.phase, elapsed)}${stuck(e)}"
         }
 

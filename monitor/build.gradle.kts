@@ -18,6 +18,7 @@ dependencies {
     // api, so the graph says where the dependency is used.
     implementation(libs.okhttp)
     testImplementation(libs.ktor.server.test.host)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.kotlinx.serialization.json)
     testImplementation(libs.okhttp)
 }
