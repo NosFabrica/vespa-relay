@@ -45,6 +45,7 @@ import com.nosfabrica.vespa.relay.store.providerRefreshSeconds
 import com.nosfabrica.vespa.relay.store.vespaEndpoints
 import com.nosfabrica.vespa.relay.util.BootClock
 import com.nosfabrica.vespa.relay.util.BootTask
+import com.nosfabrica.vespa.relay.util.MAX_SECONDS
 import com.nosfabrica.vespa.relay.util.StatusRollup
 import com.nosfabrica.vespa.relay.util.applyQuartzLogLevel
 import com.nosfabrica.vespa.relay.util.cacheDnsBriefly
@@ -54,6 +55,7 @@ import com.nosfabrica.vespa.relay.util.relayAliasesFromEnv
 import com.nosfabrica.vespa.relay.util.removedSettingsNote
 import com.nosfabrica.vespa.relay.util.repeatEvery
 import com.nosfabrica.vespa.relay.util.shutdownStep
+import com.nosfabrica.vespa.relay.util.stopPageStep
 import com.nosfabrica.vespa.relay.util.strictChoice
 import com.nosfabrica.vespa.relay.util.strictInt
 import com.nosfabrica.vespa.relay.util.strictLong
@@ -231,7 +233,7 @@ private fun readSettings(env: Map<String, String>): MonitorSettings {
         identity = identity,
         dial = relayDialFromEnv(env, relayUrl, MONITOR_INGEST_URL_ENV),
         statusPort = env.strictInt("MONITOR_STATUS_PORT", 0..65_535) ?: DEFAULT_STATUS_PORT,
-        statusEverySeconds = env.strictLong("MONITOR_STATUS_INTERVAL_SECONDS", 1L..Long.MAX_VALUE) ?: DEFAULT_STATUS_INTERVAL_SECONDS,
+        statusEverySeconds = env.strictLong("MONITOR_STATUS_INTERVAL_SECONDS", 1L..MAX_SECONDS) ?: DEFAULT_STATUS_INTERVAL_SECONDS,
         wireLogMode = env.strictChoice("MONITOR_WIRE_LOG", setOf("sent", "full")) ?: "",
         icon = env["RELAY_ICON"]?.trim()?.takeIf { it.isNotEmpty() },
         storeMetricsLogSeconds = env.strictInt("STORE_METRICS_LOG_SECONDS") ?: 300,
@@ -297,7 +299,7 @@ private fun installShutdownHook(
     Runtime.getRuntime().addShutdownHook(
         Thread {
             shutdownStep("stop the status rollup", LOG) { rollup?.close() }
-            shutdownStep("stop the status page", LOG) { stopPage() }
+            stopPageStep("stop the status page", LOG) { stopPage() }
             shutdownStep("cancel the passes", LOG) { scope.cancel() }
             shutdownStep("close the peer client", LOG) { peers.close() }
             // After the passes: a verdict mid-write may still be on its way to the relay.

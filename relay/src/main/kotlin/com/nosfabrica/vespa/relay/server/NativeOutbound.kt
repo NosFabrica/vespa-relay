@@ -228,7 +228,7 @@ internal class NativeOutbound(
 
     /** Once a second on the event loop; false if the connection was ended as a slow consumer. */
     fun tick(): Boolean {
-        if (stalled() || queuedChars.overBudget(MAX_OUTGOING_CHARS)) {
+        if (stalled() || queuedChars.overBudget(MAX_OUTGOING_CHARS) || queuedChars.hoards(nowMs())) {
             endSlowConsumer()
             return false
         }
@@ -242,17 +242,18 @@ internal class NativeOutbound(
     }
 
     private fun stalled(): Boolean {
-        if (queuedChars.held() <= MAX_OUTGOING_CHARS) return false
         val since = unwritableSince
-        return since != IDLE && nowMs() - since >= WRITER_STALL_MS
+        return since != IDLE && queuedChars.stalled(nowMs() - since, MAX_OUTGOING_CHARS, WRITER_STALL_MS)
     }
+
+    /** Suspends while this client leaves too much unread for the process to answer it more ([QueuedChars.awaitRoom]). */
+    suspend fun awaitRoom() = queuedChars.awaitRoom()
 
     private fun endSlowConsumer() {
         if (closing) return
         closing = true
         channel.eventLoop().execute {
-            outbox.clear()
-            releasePendingLive()
+            dropUnsent()
             channel.writeAndFlush(CloseWebSocketFrame(WebSocketCloseStatus.TRY_AGAIN_LATER, "slow consumer: outbound buffer full"))
             channel.eventLoop().schedule({ channel.close() }, CLOSE_GRACE_MS, TimeUnit.MILLISECONDS)
         }
@@ -275,13 +276,13 @@ internal class NativeOutbound(
     /** The connection is gone: gives back everything it held. */
     fun end() {
         dropUnsent()
-        queuedChars.release()
         deflate?.end()
     }
 
     private fun dropUnsent() {
         closing = true
         outbox.clear()
+        queuedChars.release()
         releasePendingLive()
     }
 

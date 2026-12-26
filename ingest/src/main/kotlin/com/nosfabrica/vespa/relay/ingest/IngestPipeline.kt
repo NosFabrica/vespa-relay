@@ -44,6 +44,7 @@ import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicIntegerArray
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicLongArray
 
@@ -152,8 +153,14 @@ class IngestPipeline(
     /** Room in the byte budget: while it is spent, submits park and a lingering batch waits for nothing. */
     private fun budgetOpen(): Boolean = intakeBudget?.let { it.heldBytes < it.limit } ?: true
 
+    /** Parsed bytes held against [IngestTuning.queueBytes] right now; zero without a bound. */
+    internal fun heldBytes(): Long = intakeBudget?.heldBytes ?: 0L
+
     /** When each worker entered its current batch pass, or 0 while it waits on the channel. */
     private val busySince = AtomicLongArray(workers)
+
+    /** 1 for each worker whose batch waits for the store to take writes again. */
+    private val holding = AtomicIntegerArray(workers)
 
     /** Worker loops still running. Below [workers] means one exited and nothing drains its share. */
     private val loopsRunning = AtomicInteger()
@@ -304,8 +311,11 @@ class IngestPipeline(
                     if (refusals.tracksOrigins) valid.associateTo(HashMap(valid.size)) { batch[it].event.id to batch[it].origin } else emptyMap()
                 // The write tallies every event it is handed, through its own callbacks.
                 untallied = 0
-                // A hold is not a wedge: each resend is a pass begun anew.
-                write.insertIsolating(valid, batch, answers, origins) { busySince.set(worker, System.currentTimeMillis()) }
+                // A hold is not a wedge, however long it lasts, and each resend is a pass begun anew; its events still count as backlog.
+                write.insertIsolating(valid, batch, answers, origins) { held ->
+                    if (!held) busySince.set(worker, System.currentTimeMillis())
+                    holding.set(worker, if (held) 1 else 0)
+                }
             } catch (e: Exception) {
                 // Our own cancellation ends the worker; a stray one costs the batch, like any fault.
                 currentCoroutineContext().ensureActive()
@@ -351,7 +361,7 @@ class IngestPipeline(
         val now = System.currentTimeMillis()
         var oldest = 0L
         for (i in 0 until workers) {
-            busySince.get(i).takeIf { it != 0L }?.let { oldest = maxOf(oldest, now - it) }
+            busySince.get(i).takeIf { it != 0L && holding.get(i) == 0 }?.let { oldest = maxOf(oldest, now - it) }
         }
         return oldest
     }
@@ -375,7 +385,7 @@ class IngestPipeline(
         val now = System.currentTimeMillis()
         for (i in 0 until workers) {
             val since = busySince.get(i)
-            if (since == 0L || now - since < wedgeAfterMs) return false
+            if (since == 0L || holding.get(i) != 0 || now - since < wedgeAfterMs) return false
         }
         return true
     }

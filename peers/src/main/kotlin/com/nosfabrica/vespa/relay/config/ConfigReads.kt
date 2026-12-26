@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.config
 
+import com.nosfabrica.vespa.relay.util.MAX_SECONDS
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
 import com.typesafe.config.ConfigParseOptions
@@ -92,8 +93,15 @@ internal fun Config.longAtLeast(
     if (!hasPath(path)) return null
     val value = getLong(path)
     require(value >= min) { "router: $where has `$path = $value` — it must be at least $min" }
-    return value
+    return notPastMax(where, path, value)
 }
+
+/** Refuses a [value] that overflows as milliseconds or once added to a clock, which reads as due at once. */
+internal fun notPastMax(
+    where: String,
+    path: String,
+    value: Long,
+): Long = value.also { require(it <= MAX_SECONDS) { "router: $where has `$path = $it` — it must be at most $MAX_SECONDS" } }
 
 internal fun Config.intAtLeast(
     where: String,

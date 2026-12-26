@@ -30,11 +30,11 @@ internal class HeldWrites(
     private val firstPauseMs: Long,
     private val logPrefix: String,
 ) {
-    /** [events] through [send], then again only what was refused for the store; [onResend] before each repeat. */
+    /** [events] through [send], then again only what was refused for the store; [onHold] when a wait for the store begins (true) and ends. */
     suspend fun write(
         events: List<Event>,
         send: suspend (List<Event>) -> List<IEventStore.InsertOutcome>,
-        onResend: () -> Unit,
+        onHold: (Boolean) -> Unit,
     ): List<IEventStore.InsertOutcome> {
         val outcomes = send(events)
         if (outcomes.size != events.size) return outcomes
@@ -46,8 +46,12 @@ internal class HeldWrites(
             if (pause == firstPauseMs) System.err.println("$logPrefix: the relay's storage takes no writes; ${refused.size} event(s) are kept and sent again until it does")
             delay(pause)
             pause = (pause * 2).coerceAtMost(maxOf(RESEND_MAX_MS, firstPauseMs))
-            awaitWritable()
-            onResend()
+            onHold(true)
+            try {
+                awaitWritable()
+            } finally {
+                onHold(false)
+            }
             val again = send(refused.map { events[it] })
             if (again.size != refused.size) return merged
             refused.forEachIndexed { k, i -> merged[i] = again[k] }

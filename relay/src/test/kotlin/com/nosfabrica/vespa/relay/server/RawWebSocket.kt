@@ -29,6 +29,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.relay.server.backend.EventIngest
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.RelayLimits
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
+import io.ktor.server.engine.EmbeddedServer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import java.io.ByteArrayOutputStream
@@ -229,6 +230,7 @@ internal fun <T> withRawRelay(
     receiveBufferBytes: Int? = null,
     extensions: String? = null,
     inboundBudgetBytes: Long = defaultInboundBudget(limits),
+    onServer: (EmbeddedServer<*, *>) -> Unit = {},
     block: (RawWebSocket) -> T,
 ): T {
     val relay = NostrRelayServer(NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl), relayUrl, limits = limits, ingest = ingest)
@@ -246,7 +248,7 @@ internal fun <T> withRawRelay(
                     inboundBudgetBytes = inboundBudgetBytes,
                 ),
             wait = false,
-        )
+        ).also(onServer)
     return try {
         val port =
             runBlocking {

@@ -25,11 +25,13 @@ import com.nosfabrica.vespa.relay.mcp.relayMcp
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.server.config.defaultMaxFrameBytes
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
+import com.nosfabrica.vespa.relay.web.HttpPatience
 import com.nosfabrica.vespa.relay.web.IconedPage
 import com.nosfabrica.vespa.relay.web.StatsSnapshot
 import com.nosfabrica.vespa.relay.web.favicon
 import com.nosfabrica.vespa.relay.web.iconOverride
 import com.nosfabrica.vespa.relay.web.installPageDefaults
+import com.nosfabrica.vespa.relay.web.listenOn
 import com.nosfabrica.vespa.relay.web.respondPage
 import com.nosfabrica.vespa.relay.web.statsDocument
 import com.nosfabrica.vespa.relay.web.webModules
@@ -38,11 +40,11 @@ import com.vitorpamplona.quartz.nip11RelayInfo.Nip11RelayInformation
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationStopPreparing
 import io.ktor.server.application.ServerReady
 import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.application.install
 import io.ktor.server.engine.EmbeddedServer
-import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
@@ -122,6 +124,8 @@ fun serveRelay(
     nip11: Nip11Info,
     limits: RelayLimits = defaultRelayLimits(),
     socket: WebSocketOptions = WebSocketOptions(),
+    // How long an HTTP connection may stand still; no websocket is held to it.
+    patience: HttpPatience = HttpPatience(),
     supportedNips: List<Int> = BASE_SUPPORTED_NIPS,
     pages: RelayPages = RelayPages(),
     reports: RelayReports = RelayReports(),
@@ -161,14 +165,15 @@ fun serveRelay(
         }
 
     val engine: NettyApplicationEngine.Configuration.() -> Unit = {
-        connector { this.port = port }
         val frames = InboundLimits((socket.maxFrameBytes ?: defaultMaxFrameBytes(limits)).toLong(), limits.maxMessageLength?.let { it * 3L })
         val budget = ProcessBudget(socket.inboundBudgetBytes ?: defaultInboundBudget(limits))
         val inbound = NativeInbound(frames, limits.maxMessageLength, socket.openMessageDeadlineMs, socket.keepalive, budget)
-        channelPipelineConfig = { installNativeWebSocket(relay, inbound, onionLocation, socket.compression) }
+        listenOn(port, patience) { installNativeWebSocket(relay, inbound, onionLocation, socket.compression) }
     }
     return embeddedServer(Netty, configure = engine) {
         monitor.subscribe(ServerReady) { onReady() }
+        // Raised before Ktor stops the event loops, which would take the sockets with them.
+        monitor.subscribe(ApplicationStopPreparing) { closeNativeWebSockets(relay) }
         installPageDefaults()
 
         // A response hook, not a route: clients record Onion-Location off any response,

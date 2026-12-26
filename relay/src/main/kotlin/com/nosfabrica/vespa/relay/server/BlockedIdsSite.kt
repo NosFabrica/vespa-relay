@@ -23,6 +23,7 @@ package com.nosfabrica.vespa.relay.server
 import com.nosfabrica.vespa.relay.blocked.BlockedLedger
 import com.nosfabrica.vespa.relay.blocked.HeldDays
 import com.nosfabrica.vespa.relay.util.strictInt
+import com.nosfabrica.vespa.relay.web.listenOn
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip98HttpAuth.Nip98AuthVerifier
 import com.vitorpamplona.quartz.utils.Hex
@@ -117,7 +118,7 @@ fun serveBlockedIds(
     port: Int,
     ledger: BlockedLedger,
     relayKey: HexKey,
-): EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration> = embeddedServer(Netty, port = port) { routing { blockedIds(ledger, relayKey) } }.start(wait = false)
+): EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration> = embeddedServer(Netty, configure = { listenOn(port) }) { routing { blockedIds(ledger, relayKey) } }.start(wait = false)
 
 /** Every day since 1970 at 16 bytes each is a third of it. */
 private const val MAX_HELD_BYTES = 1L shl 20

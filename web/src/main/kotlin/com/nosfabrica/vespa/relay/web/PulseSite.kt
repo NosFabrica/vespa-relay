@@ -262,7 +262,7 @@ fun servePulseSite(
     public: Boolean = false,
 ): EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration> {
     val cached = CachedPage(pageWithIcon(page, icon))
-    return embeddedServer(Netty, port = port) {
+    return embeddedServer(Netty, configure = { listenOn(port) }) {
         installPulseDefaults()
         routing {
             get("/") { call.respondPage(cached) }

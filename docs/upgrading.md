@@ -4,6 +4,32 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## Reads no longer miss documents after a mass delete: the Vespa package changed (December 2026)
+
+- **The first boot redeploys the application package**, with no restart of Vespa and no reindex. Under
+  `AUTO_DEPLOY=false`, deploy it yourself: until then reads can miss documents for about half a second after a
+  mass delete, and writes decided in that gap stay wrong.
+- **What earlier runs stored wrongly is not repaired.**
+- **Vespa's memory stays at its peak document count after a mass delete**, until the store grows into it again.
+- **On two or more content nodes**, writes and strict reads are refused for longer around a node loss, and clients'
+  pages are marked partial where they were silently short. Before adding or removing a node, read the store's
+  `docs/scaling.md`: while documents move, reads can still be silently wrong.
+
+## Clients take turns at the store, and stalled HTTP connections are closed (December 2026)
+
+Nothing to do before the boot, unless Vespa has many more cores than the relay's machine.
+
+- **`REPLAY_CONCURRENCY` now defaults to 8 per core the relay sees, 32 to 128, where it was 128.** On four cores that
+  was as fast and far fairer. If Vespa runs on larger machines than the relay, set it: `128` is the old value.
+- **Searches have a bound across the relay, `SEARCH_CONCURRENCY`**, half of `REPLAY_CONCURRENCY` unless set. `0` restores
+  the old behaviour. COUNTs now wait for the same permits.
+- **A freed permit goes to the next connection in turn**, not to whoever asked first.
+- **`replays.running` in `/pressure` includes reads whose client has left**, until Vespa finishes them.
+- **`REPLAY_LARGE_CONCURRENCY` counts two sizes apart**, over 500 rows and over 2,000, that many of each.
+- **An HTTP connection that stalls is closed**, on every port: 60 s for a request or the rest of one, 60 s reading none
+  of an answer, 3 minutes idle between requests. Websockets, and answers the relay is still making, are not. A proxy
+  that keeps idle connections to the relay for longer than 3 minutes should be set below that.
+
 ## The Ktor websocket path is gone (December 2026)
 
 - **Drop `NATIVE_WEBSOCKET` from your configuration.** Every websocket is served on Netty directly, as
@@ -83,6 +109,17 @@ evidence. The rules changed, so no verdict signed under the old ones is read.
 - `SYNC_DIAGNOSE` is gone from compose. Nothing had read it.
 - The images Vespa, Temurin and Alpine come from are pinned by digest; a bump is an edit to
   `docker-compose.yml` or a Dockerfile.
+
+## Large pages no longer hold every REQ replay (December 2026)
+
+Nothing to do before the boot.
+
+- **At most `REPLAY_LARGE_CONCURRENCY` (8) of the relay's `REPLAY_CONCURRENCY` replays may be large**: a REQ that
+  could return over 500 rows. The rest of the large ones wait for each other, so a burst of 5,000-row
+  pages no longer stops small REQs, and holds less of Vespa's heap at once.
+- **A client that pages with a large `limit` can see its EOSE later when many do so at once.** On a machine with
+  more than four cores, raise it if `/pressure`'s `replays.waiting` stays above 0. `0` restores the old behaviour.
+- **`REPLAY_QUEUE` counts large pages and the rest apart**, so up to twice as many REQs may wait.
 
 ## Work is held off a Vespa that is reloading (December 2026)
 

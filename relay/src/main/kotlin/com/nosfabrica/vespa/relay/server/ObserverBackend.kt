@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.server
 
+import com.nosfabrica.vespa.eventstore.AbandonedReads
 import com.nosfabrica.vespa.eventstore.AcceptPartial
 import com.nosfabrica.vespa.eventstore.LiveGate
 import com.nosfabrica.vespa.eventstore.PartialServed
@@ -70,6 +71,7 @@ internal class ObserverBackend(
     private val coldChecks: ColdAuthorChecks = ColdAuthorChecks(),
     /** Taken inside the connection's search lane, so a reader waiting on its own lane holds no relay-wide permit. */
     private val replays: ReplayGate = ReplayGate(0),
+    private val outage: StoreOutage = StoreOutage(),
 ) : LiveSubscriptionBackend {
     /** Quartz's REQ path: [inner]'s registration, its replay and its live events both held to the gates. */
     override fun openSubscription(
@@ -106,13 +108,16 @@ internal class ObserverBackend(
             block: suspend (eose: () -> Unit) -> Unit,
         ) = ranked(ctx) {
             val read = pressure?.begin()
-            var permit = replays.tryEnter(filters)
+            val need = replays.needOf(filters)
+            var permit = replays.tryEnter(need)
             var lane: SearchGate.Permit? = null
+            val abandoned = AbandonedReads()
             try {
-                live.endingOnOverflow(queues = gate.gates(filters) || (permit == null && replays.gates(filters))) {
+                live.endingOnOverflow(queues = gate.gates(filters) || (permit == null && need != null)) {
                     lane = gate.enter(ctx, filters)
-                    if (permit == null) permit = replays.enter(filters)
-                    live.open(liveGates?.invoke(filters), currentCoroutineContext())
+                    if (permit == null) permit = need?.let { replays.enter(ctx.connectionId, it) }
+                    // The live events outlast this replay, so their checks do not run under [abandoned].
+                    val asked = currentCoroutineContext()
                     // Everything the read holds is given back at its EOSE, before the client hears it.
                     val eose = {
                         permit?.release()
@@ -120,10 +125,14 @@ internal class ObserverBackend(
                         read?.finish()
                         onEose()
                     }
-                    partial(ctx, eose, block)
+                    withContext(abandoned) {
+                        live.open(liveGates?.invoke(filters), asked)
+                        partial(ctx, eose, block)
+                    }
                 }
             } finally {
-                permit?.release()
+                // The engine may still be working for a client that left. Its permit waits for that; its lane does not.
+                permit?.let { abandoned.whenSettled(it::release) }
                 lane?.release()
                 // A no-op after the EOSE; a read that ended before it leaves the in-flight count unsampled.
                 read?.abandon()
@@ -147,12 +156,12 @@ internal class ObserverBackend(
     override suspend fun count(
         ctx: RequestContext,
         filters: List<Filter>,
-    ): Int = ranked(ctx) { timed { gate.throughPrompt(ctx, filters) { inner.count(ctx, filters) } } }
+    ): Int = ranked(ctx) { timed { gate.throughPrompt(ctx, filters) { replays.throughCount(ctx.connectionId, filters) { inner.count(ctx, filters) } } } }
 
     override suspend fun countResult(
         ctx: RequestContext,
         filters: List<Filter>,
-    ): CountResult = ranked(ctx) { timed { gate.throughPrompt(ctx, filters) { inner.countResult(ctx, filters) } } }
+    ): CountResult = ranked(ctx) { timed { gate.throughPrompt(ctx, filters) { replays.throughCount(ctx.connectionId, filters) { inner.countResult(ctx, filters) } } } }
 
     override suspend fun submit(
         event: Event,
@@ -180,7 +189,7 @@ internal class ObserverBackend(
         maxEntries: Int,
     ): IStorage? =
         if (filters.all { ReadShape.of(it).answersEveryConnectionAlike }) {
-            inner.sealedNegentropyStorage(filters, maxEntries)
+            outage.unnamed { inner.sealedNegentropyStorage(filters, maxEntries) }
         } else {
             ranked(ctx) { inner.sealedNegentropyStorage(ctx, filters, maxEntries) }
         }
@@ -193,8 +202,7 @@ internal class ObserverBackend(
         observer?.let { onObserver?.invoke(it) }
         val asked: CoroutineContext = observer?.let { StoreQueryContext(setOf(it)) } ?: EmptyCoroutineContext
         val bounded = ReadTimeLimit.of(ctx.policy)?.limit?.let { asked + ReadDeadline(it) } ?: asked
-        if (bounded === EmptyCoroutineContext) return block()
-        return withContext(bounded) { block() }
+        return outage.unnamed { if (bounded === EmptyCoroutineContext) block() else withContext(bounded) { block() } }
     }
 
     /**

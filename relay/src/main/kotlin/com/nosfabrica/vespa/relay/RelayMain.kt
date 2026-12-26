@@ -51,6 +51,7 @@ import com.nosfabrica.vespa.relay.util.cacheDnsBriefly
 import com.nosfabrica.vespa.relay.util.exitOnBootFailure
 import com.nosfabrica.vespa.relay.util.loadTimeZoneRules
 import com.nosfabrica.vespa.relay.util.shutdownStep
+import com.nosfabrica.vespa.relay.util.stopPageStep
 import com.nosfabrica.vespa.relay.util.watchForFatals
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -110,8 +111,8 @@ fun main() {
             // Cancelled and not waited for: an unfinished reconcile costs what it costs anyway.
             shutdownStep("cancel the maintenance", "relay") { maintenance.cancel() }
             // Before the store: the page reads counters the store is about to stop keeping.
-            shutdownStep("stop the pulse page", "relay") { pulseSite?.stop(0, 0) }
-            shutdownStep("stop the ban ledger's site", "relay") { blockedIdsSite?.stop(0, 0) }
+            stopPageStep("stop the pulse page", "relay") { pulseSite?.stop(0, 0) }
+            stopPageStep("stop the ban ledger's site", "relay") { blockedIdsSite?.stop(0, 0) }
             shutdownStep("stop the expiration sweeper", "relay") { sweeper.close() }
             shutdownStep("stop the ban sweeper", "relay") { banSweeper?.close() }
             shutdownStep("close the connections", "relay") { relay.close() }

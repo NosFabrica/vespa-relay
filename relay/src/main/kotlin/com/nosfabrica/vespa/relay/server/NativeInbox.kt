@@ -47,6 +47,8 @@ internal class NativeInbox(
     private val channel: io.netty.channel.Channel,
     private val reads: NativeInbound,
     private val decoder: InboundFrameDecoder,
+    /** Suspends while the client leaves too many answers unread for the next command to run. */
+    private val awaitRoom: suspend () -> Unit = {},
     private val closing: () -> Boolean,
 ) {
     /** Commands read and not yet run: a String, or an [OversizedMessage]. */
@@ -83,6 +85,7 @@ internal class NativeInbox(
 
                         fun crossed(mark: Long) = held <= mark && held + length > mark
                         if (depth.decrementAndGet() == RESUME_READS_AT || crossed(RESUME_READS_AT_CHARS) || crossed(INBOUND_SHARE_BYTES.toLong())) channel.eventLoop().execute(resumeIfShort)
+                        awaitRoom()
                         session.receive(if (item is OversizedMessage) refusable(item) else item as String)
                     }
                 } catch (e: CancellationException) {

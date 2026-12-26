@@ -56,6 +56,15 @@ class PulsePublicTest {
         assertEquals(false, pulsePublic(emptyMap(), clientDerived = false))
     }
 
+    @Test
+    fun `an origin that is no http url and a threshold past a day stop the boot`() {
+        assertEquals("https://pulse.example", pulsePublicUrl(mapOf("U" to "https://pulse.example/"), "U", 7780))
+        assertEquals("http://localhost:7780", pulsePublicUrl(emptyMap(), "U", 7780))
+        assertFailsWith<IllegalStateException> { pulsePublicUrl(mapOf("U" to "pulse.example"), "U", 7780) }
+        assertEquals(1_000L, pulseSlowReadMs(mapOf("S" to "1000"), "S", clientDetail = true, detailKey = "D"))
+        assertFailsWith<IllegalStateException> { pulseSlowReadMs(mapOf("S" to "${Long.MAX_VALUE}"), "S", clientDetail = true, detailKey = "D") }
+    }
+
     /**
      * The gate's own rule is unchanged for everyone else: no administrators and
      * not public is a boot that stops, never a document served to anyone.

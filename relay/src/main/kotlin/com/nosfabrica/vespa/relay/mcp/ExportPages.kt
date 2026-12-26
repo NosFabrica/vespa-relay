@@ -200,6 +200,6 @@ internal class ExportPages(
         private const val PAGE_SLACK = 64
 
         /** An event's `created_at`, read as [EVENT_ID] is. */
-        private val CREATED_AT = Regex(""""created_at"\s*:\s*(\d+)""")
+        private val CREATED_AT = Regex(""""created_at"\s*:\s*(-?\d+)""")
     }
 }

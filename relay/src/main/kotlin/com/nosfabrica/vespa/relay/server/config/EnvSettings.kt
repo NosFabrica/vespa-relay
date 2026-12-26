@@ -31,6 +31,7 @@ import com.nosfabrica.vespa.relay.server.OpenRankingConfig
 import com.nosfabrica.vespa.relay.server.PublishSlots
 import com.nosfabrica.vespa.relay.server.ReplayGate
 import com.nosfabrica.vespa.relay.server.SearchGate
+import com.nosfabrica.vespa.relay.util.MAX_SECONDS
 import com.nosfabrica.vespa.relay.util.strictChoice
 import com.nosfabrica.vespa.relay.util.strictFlag
 import com.nosfabrica.vespa.relay.util.strictInt
@@ -223,14 +224,23 @@ fun searchExpansionFromEnv(env: Map<String, String>): SearchExpansionLimits {
 fun searchConcurrencyPerConnectionFromEnv(env: Map<String, String>): Int = env.strictInt("SEARCH_CONCURRENCY_PER_CONNECTION", 0..Int.MAX_VALUE) ?: SearchGate.DEFAULT_PERMITS
 
 /**
- * `REPLAY_CONCURRENCY` and `REPLAY_QUEUE`: plain REQ replays the whole relay runs against the store at once, and
- * how many may wait for a turn before a new REQ is refused `rate-limited:`; see `ReplayGate`. 0 replays turns it off.
+ * `REPLAY_CONCURRENCY`, `REPLAY_LARGE_CONCURRENCY`, `SEARCH_CONCURRENCY` and `REPLAY_QUEUE`: plain replays the whole
+ * relay runs against the store at once, how many of them may be of each larger size, the ranked ones beside them, and
+ * how many may wait for a turn before a new REQ is refused `rate-limited:`; see `ReplayGate`. 0 replays bounds none.
  */
-fun replayGateFromEnv(env: Map<String, String>): ReplayGate =
-    ReplayGate(
-        permits = env.strictInt("REPLAY_CONCURRENCY", 0..MAX_REPLAY_CONCURRENCY) ?: ReplayGate.DEFAULT_PERMITS,
+fun replayGateFromEnv(
+    env: Map<String, String>,
+    limits: RelayLimits = relayLimitsFromEnv(env),
+): ReplayGate {
+    val permits = env.strictInt("REPLAY_CONCURRENCY", 0..MAX_REPLAY_CONCURRENCY) ?: ReplayGate.DEFAULT_PERMITS
+    return ReplayGate(
+        permits = permits,
         maxWaiting = env.strictInt("REPLAY_QUEUE", 0..MAX_REPLAY_QUEUE) ?: ReplayGate.DEFAULT_WAITING,
+        largePermits = env.strictInt("REPLAY_LARGE_CONCURRENCY", 0..MAX_REPLAY_CONCURRENCY) ?: ReplayGate.defaultLargePermits(permits),
+        limits = limits,
+        rankedPermits = env.strictInt("SEARCH_CONCURRENCY", 0..MAX_REPLAY_CONCURRENCY) ?: ReplayGate.defaultRankedPermits(permits),
     )
+}
 
 /**
  * `PUBLISH_IN_FLIGHT_PER_CONNECTION`: publishes one connection may have unanswered before its reader waits for an
@@ -439,7 +449,7 @@ private const val MAX_DEADLINE_SECONDS = 3_600
 fun rejectFutureSecondsFromEnv(env: Map<String, String>): Int = env.strictInt("REJECT_FUTURE_SECONDS", 0..Int.MAX_VALUE) ?: 0
 
 /** `EXPIRATION_SWEEP_SECONDS`, the NIP-40 sweep period. 0 or negative disables it. */
-fun expirationSweepSecondsFromEnv(env: Map<String, String>): Long = env.strictLong("EXPIRATION_SWEEP_SECONDS") ?: 3_600L
+fun expirationSweepSecondsFromEnv(env: Map<String, String>): Long = env.strictLong("EXPIRATION_SWEEP_SECONDS", Long.MIN_VALUE..MAX_SECONDS) ?: 3_600L
 
 /** A comma/space/newline list of ints. A non-numeric entry throws, as [PubKeys] does for keys. */
 private fun parseIntSet(

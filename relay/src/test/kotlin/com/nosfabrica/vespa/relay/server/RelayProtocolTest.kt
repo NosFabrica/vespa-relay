@@ -124,6 +124,27 @@ class RelayProtocolTest {
             }
         }
 
+    /** NIP-42: "relays MUST exclude kind:22242 events from being broadcasted to any client". */
+    @Test
+    fun `an AUTH event published as an EVENT is refused and reaches no subscriber`() =
+        runBlocking {
+            val out = Collections.synchronizedList(mutableListOf<String>())
+            val session = server.connect { out.add(it) }
+            try {
+                session.receive("""["REQ","sub",{"authors":["${signer.pubKey}"],"search":"include:spam"}]""")
+                awaitMessage(out) { it.startsWith("""["EOSE","sub"]""") }
+                val auth = signer.sign(RelayAuthEvent.build(relayUrl, "someone's challenge"))
+                session.receive("""["EVENT",${auth.toJson()}]""")
+                awaitMessage(out) { it.startsWith("""["OK","${auth.id}",false,""") }
+                val note = signer.sign<Event>(1_700_000_000L, 20_001, emptyArray(), "ephemeral, and delivered")
+                session.receive("""["EVENT",${note.toJson()}]""")
+                awaitMessage(out) { it.startsWith("""["EVENT","sub",""") && note.id in it }
+                assertTrue(out.none { it.startsWith("""["EVENT"""") && auth.id in it }, "an AUTH event was broadcast: $out")
+            } finally {
+                session.close()
+            }
+        }
+
     @Test
     fun `forged publishes are rejected before the store`() =
         runBlocking {

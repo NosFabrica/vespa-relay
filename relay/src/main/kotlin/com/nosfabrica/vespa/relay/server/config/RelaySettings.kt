@@ -25,12 +25,12 @@ import com.nosfabrica.vespa.relay.server.Nip11Info
 import com.nosfabrica.vespa.relay.server.selfIconUrl
 import com.nosfabrica.vespa.relay.util.setting
 import com.nosfabrica.vespa.relay.util.strictFlag
+import com.nosfabrica.vespa.relay.util.strictHttpUrl
 import com.nosfabrica.vespa.relay.util.strictInt
 import com.nosfabrica.vespa.relay.util.strictLong
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import java.io.File
-import java.net.URI
 
 /**
  * Where this relay answers: [ws] its NIP-42 identity, [http] the one origin a NIP-98 `u` must name
@@ -51,8 +51,14 @@ fun relayEndpointFromEnv(env: Map<String, String>): RelayEndpoint {
             ?: error("RELAY_URL is required — this relay's own ws url (NIP-42 identity / NIP-62 vanish scope).")
     val ws = RelayUrlNormalizer.normalizeOrNull(raw) ?: error("RELAY_URL '$raw' is not a valid relay url.")
     // The operator's spelling, not the normalized one: a NIP-98 `u` is compared as text.
-    return RelayEndpoint(ws, env.setting("RELAY_HTTP_URL") ?: raw.httpFromWs())
+    return RelayEndpoint(ws, env.strictHttpUrl("RELAY_HTTP_URL", "the address a browser opens the relay at, e.g. https://relay.example.com") ?: derivedHttpUrl(raw, ws))
 }
+
+/** The normalized url stands in where [raw] names no scheme, as `relay.example.com` may. */
+private fun derivedHttpUrl(
+    raw: String,
+    ws: NormalizedRelayUrl,
+): String = raw.httpFromWs().takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: ws.url.httpFromWs().trimEnd('/')
 
 /** The http/https origin of a ws/wss url, for NIP-98's `u` tag. */
 fun String.httpFromWs(): String =
@@ -104,14 +110,7 @@ fun syncPublicUrlFromEnv(env: Map<String, String>): String? = env.httpUrl("SYNC_
 internal fun Map<String, String>.httpUrl(
     key: String,
     what: String,
-): String? {
-    val raw = setting(key) ?: return null
-    val uri = runCatching { URI(raw) }.getOrNull()
-    check(uri != null && (uri.scheme == "https" || uri.scheme == "http") && !uri.host.isNullOrEmpty() && uri.query == null && uri.fragment == null) {
-        "$key=$raw is not an http(s) url with a host and no query: it is $what"
-    }
-    return raw.trimEnd('/')
-}
+): String? = strictHttpUrl(key, what)?.trimEnd('/')
 
 /** A week: a rollup slower than that is one nobody is reading, and the cap keeps seconds-to-millis whole. */
 private const val MAX_INTERVAL_SECONDS = 7 * 24 * 3_600L

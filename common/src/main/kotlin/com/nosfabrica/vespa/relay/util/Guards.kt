@@ -23,6 +23,7 @@ package com.nosfabrica.vespa.relay.util
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlin.concurrent.thread
 
 /** One step of a shutdown: a throw is logged under [what] and swallowed, so the steps after it still run. */
 inline fun shutdownStep(
@@ -37,6 +38,24 @@ inline fun shutdownStep(
         System.err.println("$logPrefix: shutdown could not $what: ${e.javaClass.simpleName}: ${e.message?.take(120)}")
     }
 }
+
+/**
+ * [shutdownStep] for stopping a page: given up at [timeoutMs], so the steps after it still run. Ktor
+ * stops each server from a hook of its own too, and the later of the two can wait on an ended event loop forever.
+ */
+fun stopPageStep(
+    what: String,
+    logPrefix: String = "router",
+    timeoutMs: Long = PAGE_STOP_MS,
+    stop: () -> Unit,
+) {
+    val stopping = thread(isDaemon = true, name = "stop-page") { shutdownStep(what, logPrefix, stop) }
+    stopping.join(timeoutMs)
+    if (stopping.isAlive) System.err.println("$logPrefix: shutdown did not $what within ${timeoutMs}ms; going on without it")
+}
+
+/** Past a page's own grace, and inside the ten seconds a container gets by default. */
+private const val PAGE_STOP_MS = 3_000L
 
 /**
  * Runs [tick] every [periodMs] until cancelled. A tick that throws is logged under [what] and

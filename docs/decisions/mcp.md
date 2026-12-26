@@ -137,9 +137,10 @@ The contract now ends such an export with `{"truncated":true,"reason":…,
 "returned":n}` and a clean end: no `id`, so no NDJSON reader takes it for an
 event, and a complete export never has one, so its absence means whole. A
 refusal before the first line is still an HTTP status. A reader that stops
-reading needs no guard of ours: measured with eight sockets that sent the request
-and never read, Ktor's own response write timeout (10 s) dropped each after about
-4 MB, and the slots freed; `McpOnRelayPortTest` pins that.
+reading holds its slot for 60 to 75 s, until the server closes a connection that
+reads nothing (`HttpPatience.reading`); `McpOnRelayPortTest` pins that the slot is
+freed. Ktor's response write timeout (10 s) did it sooner, and also cut an export
+read at 40 KB/s.
 
 **What is honest about deep ranked results.** A termless read streams from the
 store in granules of about 2,000 rows; a ranked one (`search` words, or a

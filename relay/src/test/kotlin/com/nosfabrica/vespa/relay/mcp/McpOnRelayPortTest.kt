@@ -26,6 +26,7 @@ import com.nosfabrica.vespa.relay.server.Nip11Info
 import com.nosfabrica.vespa.relay.server.NostrRelayServer
 import com.nosfabrica.vespa.relay.server.serveRelay
 import com.nosfabrica.vespa.relay.server.stopNow
+import com.nosfabrica.vespa.relay.web.HttpPatience
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -91,6 +92,7 @@ class McpOnRelayPortTest {
 
     private fun serving(
         concurrency: Int = McpConfig.DEFAULT_CONCURRENCY,
+        patience: HttpPatience = HttpPatience(),
         block: (base: String) -> Unit,
     ) {
         val mcp =
@@ -104,7 +106,7 @@ class McpOnRelayPortTest {
                 exportDeadline = 2.seconds,
                 log = {},
             )
-        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), mcp = mcp, wait = false)
+        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), mcp = mcp, patience = patience, wait = false)
         try {
             val port =
                 runBlocking {
@@ -290,10 +292,10 @@ class McpOnRelayPortTest {
     }
 
     @Test
-    fun `an export whose reader stops reading is dropped by the engine's write timeout and frees its slot`() {
+    fun `an export whose reader stops reading is closed and frees its slot`() {
         val wide = "x".repeat(2_000)
         publish(*(1..4_000).map { alice.sign<Event>(1_764_000_000L + it, 1, emptyArray(), "$it $wide") }.toTypedArray())
-        serving(concurrency = 1) { base ->
+        serving(concurrency = 1, patience = HttpPatience(reading = 2.seconds)) { base ->
             store.served.set(0)
             val port = URI(base).port
             Socket("127.0.0.1", port).use { stalled ->

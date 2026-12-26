@@ -168,6 +168,49 @@ class NativeOutboundTest {
         assertEquals(0, short.held())
     }
 
+    /** Many clients under their own budgets, none reading, exhaust a heap as surely as one far over its own. */
+    @Test
+    fun `past the process budget a connection that reads nothing is a slow consumer whatever it holds`() {
+        val short = ProcessBudget(limit = 150)
+        val out = outbound(budget = short)
+        out.reading(false)
+        out.offer("x".repeat(100))
+        now += PRESSED_STALL_MS - 1
+        short.add(100)
+        assertTrue(out.tick(), "it may still be reading")
+        now += 1
+        short.add(-100)
+        assertTrue(out.tick(), "the process is under its budget")
+        short.add(100)
+        assertFalse(out.tick())
+        assertEquals("close 1013", sent())
+        assertEquals(100, short.held(), "what it held left the budget at once, before its socket closed")
+    }
+
+    /** A client that reads a trickle never stalls: a few of them would hold the process over its budget for as long as they liked. */
+    @Test
+    fun `past the process budget a connection must read half of what it holds in thirty seconds`() {
+        val short = ProcessBudget(limit = 1_000_000)
+        val chars = QueuedChars(short)
+        chars.add(900_000)
+        assertFalse(chars.hoards(0), "the process is under its budget")
+        short.add(900_000)
+        assertFalse(chars.hoards(100_000), "the first look only starts the clock")
+        assertFalse(chars.hoards(100_000 + WRITER_STALL_MS - 1))
+        chars.add(-500_000)
+        assertFalse(chars.hoards(100_000 + WRITER_STALL_MS), "slow, and still reading")
+        chars.add(-100_000)
+        assertFalse(chars.hoards(100_000 + 2 * WRITER_STALL_MS - 1))
+        assertTrue(chars.hoards(100_000 + 2 * WRITER_STALL_MS), "a quarter of it in thirty seconds")
+        short.add(-900_000)
+        assertFalse(chars.hoards(100_000 + 2 * WRITER_STALL_MS), "the shortage is over")
+        short.add(900_000)
+        assertFalse(chars.hoards(100_000 + 3 * WRITER_STALL_MS), "and a new one starts a new clock")
+        chars.release()
+        assertFalse(chars.hoards(100_000 + 9 * WRITER_STALL_MS))
+        assertEquals(900_000, short.held())
+    }
+
     @Test
     fun `raised limits do not unbound the frame count`() {
         assertEquals(MAX_OUTGOING_FRAMES, outboundFrameCap(RelayLimits(maxFilters = 1_000, maxLimit = Int.MAX_VALUE)))

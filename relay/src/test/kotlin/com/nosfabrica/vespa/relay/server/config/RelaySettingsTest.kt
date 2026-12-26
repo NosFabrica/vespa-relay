@@ -58,6 +58,21 @@ class RelaySettingsTest {
     }
 
     @Test
+    fun `a RELAY_URL with no scheme still derives an http origin`() {
+        val endpoint = relayEndpointFromEnv(mapOf("RELAY_URL" to "relay.example"))
+        assertEquals("https://relay.example", endpoint.http)
+        assertEquals("https://relay.example/favicon.ico", endpoint.selfIconUrl)
+    }
+
+    @Test
+    fun `a RELAY_HTTP_URL that is no http url stops the boot`() {
+        for (bad in listOf("abc", "front.example", "wss://front.example", "https://")) {
+            assertContains(assertFailsWith<IllegalStateException>(bad) { relayEndpointFromEnv(base + ("RELAY_HTTP_URL" to bad)) }.message.orEmpty(), "RELAY_HTTP_URL")
+        }
+        assertEquals("http://front_1:8080/", relayEndpointFromEnv(base + ("RELAY_HTTP_URL" to "http://front_1:8080/")).http, "a container name, spelled as written")
+    }
+
+    @Test
     fun `the NIP-11 fields come from the environment, and a blank one is unset`() {
         val doc = nip11FromEnv(mapOf("RELAY_NAME" to "", "RELAY_DESCRIPTION" to "search", "RELAY_ICON" to " "), "ab".repeat(32), "https://relay.example/favicon.ico")
         assertEquals("vespa-relay", doc.name)

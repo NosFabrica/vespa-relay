@@ -115,7 +115,7 @@ object MonitorConfigLoader {
         require(value >= 30L) {
             "monitor: $MONITOR_CONFIG has `fastLaneSeconds = $value` — it must be at least 30, or 0 to turn the fast lane off"
         }
-        return value
+        return notPastMax(MONITOR_CONFIG, "fastLaneSeconds", value)
     }
 
     /**

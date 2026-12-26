@@ -21,6 +21,7 @@
 package com.nosfabrica.vespa.relay.peers
 
 import com.nosfabrica.vespa.relay.config.SyncStream
+import com.nosfabrica.vespa.relay.util.MAX_SECONDS
 import com.nosfabrica.vespa.relay.util.strictFlag
 import com.nosfabrica.vespa.relay.util.strictInt
 import com.nosfabrica.vespa.relay.util.strictLong
@@ -33,7 +34,6 @@ import java.net.Proxy
 import java.net.ProxySelector
 import java.net.SocketAddress
 import java.net.URI
-import java.time.Duration
 
 /** Is this a hidden service? quartz's own rule, so the router and the normalizer agree. */
 internal fun isOnion(url: NormalizedRelayUrl): Boolean = RelayUrlNormalizer.isOnion(url.url)
@@ -81,7 +81,7 @@ data class TorSettings(
                 socksHost = host,
                 socksPort = port,
                 routeAll = env.strictFlag("SYNC_TOR_ALL") ?: false,
-                connectTimeoutSec = env.strictLong("SYNC_TOR_CONNECT_TIMEOUT_SECONDS", 5L..Long.MAX_VALUE) ?: DEFAULT_CONNECT_TIMEOUT_SEC,
+                connectTimeoutSec = env.strictLong("SYNC_TOR_CONNECT_TIMEOUT_SECONDS", 5L..MAX_SECONDS) ?: DEFAULT_CONNECT_TIMEOUT_SEC,
                 maxSockets = env.strictInt("SYNC_TOR_MAX_SOCKETS", 1..512) ?: DEFAULT_MAX_SOCKETS,
             )
         }
@@ -130,7 +130,7 @@ class TorTransport(
                     // Every onion url is its own host to OkHttp, so the per-host cap rarely bites.
                     maxRequestsPerHost = settings.maxSockets
                 },
-            ).connectTimeout(Duration.ofSeconds(settings.connectTimeoutSec))
+            ).connectTimeout(PeerClient.connectWindow(settings.connectTimeoutSec))
             .build()
 
     fun routes(url: NormalizedRelayUrl): Boolean = settings.routeAll || isOnion(url)

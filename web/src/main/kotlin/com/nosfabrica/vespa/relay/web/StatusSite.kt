@@ -149,7 +149,7 @@ fun serveStatusSite(
     wait: Boolean = false,
 ): EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration> {
     val cached = CachedPage(pageWithIcon(page, icon))
-    return embeddedServer(Netty, port = port) {
+    return embeddedServer(Netty, configure = { listenOn(port) }) {
         installPageDefaults()
         routing {
             get("/") { call.respondPage(cached) }

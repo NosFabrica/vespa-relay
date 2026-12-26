@@ -27,6 +27,7 @@ import io.netty.channel.EventLoop
 import io.netty.util.concurrent.ScheduledFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -144,6 +145,14 @@ internal class EventLoopSessions(
     // A copy, since a tick can close a connection and so leave this set mid-walk.
     private fun tick() = sessions.toTypedArray().forEach { isolated(it::fail) { it.tick() } }
 
+    private fun goAway(relay: NostrRelayServer) {
+        try {
+            loop.execute { sessions.toTypedArray().forEach { isolated(it::fail) { it.goAway(relay) } } }
+        } catch (_: RejectedExecutionException) {
+            // The server stopped first, and its sockets with it.
+        }
+    }
+
     /** One connection's failure ends that connection; it never escapes into the shared task, which a periodic one would not survive. */
     private inline fun isolated(
         fail: (Throwable) -> Unit,
@@ -160,5 +169,7 @@ internal class EventLoopSessions(
         private val byLoop = ConcurrentHashMap<EventLoop, EventLoopSessions>()
 
         fun of(loop: EventLoop): EventLoopSessions = byLoop.computeIfAbsent(loop, ::EventLoopSessions)
+
+        fun goAway(relay: NostrRelayServer) = byLoop.values.forEach { it.goAway(relay) }
     }
 }

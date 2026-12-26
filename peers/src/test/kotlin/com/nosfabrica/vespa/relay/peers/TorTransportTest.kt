@@ -21,6 +21,7 @@
 package com.nosfabrica.vespa.relay.peers
 
 import com.nosfabrica.vespa.relay.config.RouterConfigLoader
+import com.nosfabrica.vespa.relay.util.MAX_SECONDS
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -323,5 +324,12 @@ class TorTransportTest {
         // A sub-5s connect timeout cannot survive a rendezvous.
         assertFailsWith<IllegalStateException> { TorSettings.fromEnv(base + ("SYNC_TOR_CONNECT_TIMEOUT_SECONDS" to "1")) }
         assertFailsWith<IllegalStateException> { TorSettings.fromEnv(base + ("SYNC_TOR_MAX_SOCKETS" to "9000")) }
+    }
+
+    @Test
+    fun `the longest connect timeouts the settings take still build a client`() {
+        val tor = assertNotNull(TorSettings.fromEnv(mapOf("SYNC_TOR_SOCKS" to "tor:9050", "SYNC_TOR_CONNECT_TIMEOUT_SECONDS" to "$MAX_SECONDS")))
+        assertTrue(TorTransport(tor, OkHttpClient()).clientFor(onion).connectTimeoutMillis > 0)
+        assertTrue(PeerClient.relayHttpBuilder(MAX_SECONDS, okhttp3.Dns.SYSTEM).build().connectTimeoutMillis > 0)
     }
 }

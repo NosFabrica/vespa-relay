@@ -84,6 +84,9 @@ internal fun ChannelPipeline.installNativeWebSocket(
     if (get(KTOR_HTTP1) != null) addBefore(KTOR_HTTP1, "nostrUpgrade", NativeWebSocketUpgrade(relay, inbound, onionLocation, compression))
 }
 
+/** Tells every native websocket of [relay] it is going away (1001), and returns at once: nothing waits for the clients. */
+internal fun closeNativeWebSockets(relay: NostrRelayServer) = EventLoopSessions.goAway(relay)
+
 /**
  * How the native transport reads: [frames] bounds a message, [maxMessageLength] is the engine's, which a
  * streamed message is padded past so quartz refuses it, and [openMessageDeadlineMs] bounds a held one. [budget]
@@ -189,7 +192,7 @@ internal class NativeWebSocketSession(
         loop = EventLoopSessions.of(channel.eventLoop())
         outbound = NativeOutbound(ctx, loop, outboundFrameCap(relay.limits), deflateTerms?.let { SocketDeflate(it, loop.deflate) }, ::fail)
         pongs = PongReplies(ctx)
-        inbox = NativeInbox(channel, inbound, decoder) { outbound.closing }
+        inbox = NativeInbox(channel, inbound, decoder, outbound::awaitRoom) { outbound.closing }
         val session =
             relay.connect(
                 object : SessionSink, LiveFrameSink {
@@ -360,12 +363,26 @@ internal class NativeWebSocketSession(
     private fun closeWhenAnswered() {
         val waited = nowMs() - endingSince
         val answered = inbox.answered && outbound.sent && waited >= ANSWER_SETTLE_MS
-        if (answered || waited >= CLOSE_GRACE_MS) endingClose?.let { sendClose(it) }
+        if (answered || waited >= CLOSE_GRACE_MS) {
+            endingClose?.let {
+                endingClose = null
+                sendClose(it)
+            }
+        }
     }
 
     private fun sendClose(close: CloseWebSocketFrame) {
+        endingClose?.release()
         endingClose = null
         outbound.close(close)
+    }
+
+    /** What is queued, as far as the socket takes it, then the close: [from] is shutting down and waits for nothing. */
+    fun goAway(from: NostrRelayServer) {
+        if (relay !== from || outbound.closing) return
+        outbound.drain()
+        stopInput()
+        sendClose(CloseWebSocketFrame(WebSocketCloseStatus.ENDPOINT_UNAVAILABLE, "relay shutting down"))
     }
 
     private fun end() {

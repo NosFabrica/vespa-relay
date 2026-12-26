@@ -28,6 +28,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -45,6 +46,20 @@ class GuardsTest {
         shutdownStep("close the bands") { ran += "bands" }
         shutdownStep("close the store") { ran += "store" }
         assertEquals(listOf("engine", "bands", "store"), ran, "the state files still get their last write")
+    }
+
+    @Test
+    fun `a page that never stops is given up, so the steps after it run`() {
+        val never = CountDownLatch(1)
+        val ran = mutableListOf<String>()
+        try {
+            stopPageStep("stop the status page", timeoutMs = 50) { never.await() }
+            shutdownStep("close the engine") { ran += "engine" }
+            stopPageStep("stop the pulse page") { ran += "pulse" }
+        } finally {
+            never.countDown()
+        }
+        assertEquals(listOf("engine", "pulse"), ran)
     }
 
     @Test

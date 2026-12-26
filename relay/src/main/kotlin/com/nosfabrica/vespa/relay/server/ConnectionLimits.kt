@@ -23,6 +23,7 @@ package com.nosfabrica.vespa.relay.server
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
 import com.nosfabrica.vespa.relay.server.config.messageBytes
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.RelayLimits
+import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicLong
 
 /** Outbound frames a connection may queue on top of one whole stored page before it is treated as a slow consumer. */
@@ -63,7 +64,9 @@ internal class ProcessBudget(
 /**
  * Characters queued to every connection: an eighth of the heap, a quarter of it in bytes at worst (UTF-16). No one page
  * the relay agreed to serve is cut for its size ([outboundFrameCap]), but many slow readers each holding a large page
- * would exhaust the heap: past this, a connection holding more than [MAX_OUTGOING_CHARS] of it is a slow consumer.
+ * would exhaust the heap: past this a connection's commands wait on its unread answers ([QueuedChars.awaitRoom]), and
+ * one holding more than [MAX_OUTGOING_CHARS], reading nothing for [PRESSED_STALL_MS], or reading too little of it
+ * ([QueuedChars.hoards]), is a slow consumer.
  */
 internal val PROCESS_OUTBOUND = ProcessBudget(Runtime.getRuntime().maxMemory() / 8)
 
@@ -102,6 +105,41 @@ internal class QueuedChars(
     /** Over [own] while the process is over its [budget]: the share of the shortage this connection must give back. */
     fun overBudget(own: Long): Boolean = held() > own && budget.exhausted()
 
+    /** A socket that took nothing for [waitedMs]: too long at [stallMs] over [own], or at [PRESSED_STALL_MS] while the process is over its budget. */
+    fun stalled(
+        waitedMs: Long,
+        own: Long,
+        stallMs: Long,
+    ): Boolean = (waitedMs >= stallMs && held() > own) || (waitedMs >= PRESSED_STALL_MS && overBudget(0))
+
+    private var hoardingSince = 0L
+    private var hoardedThen = NOT_HOARDING
+
+    /**
+     * Asked every second or so: the process has been over its [budget] for [WRITER_STALL_MS] and this connection, over
+     * [UNREAD_AT_PRESSURE_CHARS] throughout, has not given back half of what it held. A client reading a trickle never
+     * stalls, and a few of them would otherwise keep every other connection under the rules for a shortage.
+     */
+    @Synchronized
+    fun hoards(nowMs: Long): Boolean {
+        if (held <= UNREAD_AT_PRESSURE_CHARS || !budget.exhausted()) {
+            hoardedThen = NOT_HOARDING
+            return false
+        }
+        if (hoardedThen != NOT_HOARDING) {
+            if (nowMs - hoardingSince < WRITER_STALL_MS) return false
+            if (held > hoardedThen / 2) return true
+        }
+        hoardingSince = nowMs
+        hoardedThen = held
+        return false
+    }
+
+    /** Before a command runs: while the process is over its budget, a client's next answers wait for it to read these. */
+    suspend fun awaitRoom() {
+        while (overBudget(UNREAD_AT_PRESSURE_CHARS)) delay(ROOM_CHECK_MS)
+    }
+
     /** At close: whatever is still queued leaves the process budget, once. */
     @Synchronized
     fun release() {
@@ -110,6 +148,10 @@ internal class QueuedChars(
         budget.add(-held)
         held = 0
     }
+
+    private companion object {
+        const val NOT_HOARDING = -1L
+    }
 }
 
 /** Outbound characters a connection may hold queued without question; past it, only a stalled writer is a slow consumer. */
@@ -117,6 +159,13 @@ internal const val MAX_OUTGOING_CHARS = 16L * 1024 * 1024
 
 /** How long the writer may wait on one frame before a connection over [MAX_OUTGOING_CHARS] is a slow consumer. */
 internal const val WRITER_STALL_MS = 30_000L
+
+/** The same wait while the process is over [PROCESS_OUTBOUND]. */
+internal const val PRESSED_STALL_MS = 5_000L
+
+/** Characters a connection may have unread and still have its commands run while the process is over [PROCESS_OUTBOUND]. */
+private const val UNREAD_AT_PRESSURE_CHARS = 64L * 1024
+private const val ROOM_CHECK_MS = 50L
 
 /** How long a slow consumer's close frame gets before the session is torn down anyway. */
 internal const val CLOSE_GRACE_MS = 5_000L

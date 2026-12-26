@@ -20,11 +20,16 @@
  */
 package com.nosfabrica.vespa.relay.util
 
+import java.net.URI
+
 /*
  * The one way both processes read a number or a switch from the environment. Unset or blank
  * is null, for the caller's default; anything else either parses inside its range or stops the
  * boot, because a value read as the default is a setting nobody can see is not applied.
  */
+
+/** The longest a setting in seconds may ask for: past any "never", and still a time once in milliseconds and added to a clock. */
+const val MAX_SECONDS = 1_000_000_000_000L
 
 /** [key] as a whole number within [range]. */
 fun Map<String, String>.strictInt(
@@ -67,6 +72,20 @@ fun Map<String, String>.strictChoice(
 ): String? =
     setting(key)?.lowercase()?.also { value ->
         if (value !in choices) error("$key='$value' is not one of ${choices.sorted().joinToString()}.")
+    }
+
+/** [key] as an `http(s)` url with a host and no query or fragment, in the operator's own spelling. */
+fun Map<String, String>.strictHttpUrl(
+    key: String,
+    /** What the setting is, with an example, for the refusal. */
+    what: String,
+): String? =
+    setting(key)?.also { raw ->
+        val uri = runCatching { URI(raw) }.getOrNull()
+        // The authority, not `host`: java.net.URI finds no host in a name with an underscore.
+        check(uri != null && (uri.scheme == "https" || uri.scheme == "http") && !uri.rawAuthority.isNullOrEmpty() && uri.query == null && uri.fragment == null) {
+            "$key=$raw is not an http(s) url with a host and no query: it is $what"
+        }
     }
 
 /** [key] trimmed, or null when unset or blank: compose delivers `""` for an unset `${X:-}`. */

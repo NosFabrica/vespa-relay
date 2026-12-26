@@ -20,8 +20,11 @@
  */
 package com.nosfabrica.vespa.relay.server.config
 
+import kotlin.io.path.createDirectory
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteExisting
+import kotlin.io.path.getLastModifiedTime
+import kotlin.io.path.setLastModifiedTime
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -180,6 +183,26 @@ class RelayAddressesTest {
         clock.advanceASecond()
         addresses.alternates()
         assertEquals(1, said.size, "…and not again for the same content: $said")
+    }
+
+    @Test
+    fun `a file that could not be read is said once and read as soon as it can be`() {
+        // A directory stands in for a file our user may not read; granting that keeps the mtime, as here.
+        val file = createTempDirectory("onion").resolve("hostname").createDirectory()
+        val said = mutableListOf<String>()
+        val clock = MovableClock()
+        val addresses = RelayAddresses(hostnameFile = file, announce = { said += it }, nanoTime = clock)
+        val stamp = file.getLastModifiedTime()
+        assertEquals(emptySet(), addresses.alternates())
+        clock.advanceASecond()
+        assertEquals(emptySet(), addresses.alternates())
+        assertEquals(1, said.size, "$said")
+
+        file.deleteExisting()
+        file.writeText(hostname)
+        val _ = file.setLastModifiedTime(stamp)
+        clock.advanceASecond()
+        assertEquals(setOf("ws://$hostname/"), addresses.alternates().map { it.url }.toSet())
     }
 
     /** A `Long.MIN_VALUE` seed makes `now - last` overflow and skip the first look. */

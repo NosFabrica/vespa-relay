@@ -152,7 +152,13 @@ a day and counted under `cannotRun`, so its unit stops owing it.
 
 An idle window bounds one ask, and a visit is a sequence of them.
 `LEG_QUIET_GIVE_UP_MS` ends a visit whose relay has delivered nothing for a run
-of asks.
+of asks. A relay that keeps answering off the ask never goes idle: `StuckWalk`
+ends a walk that ignores its filter or never sends EOSE, and `StuckReconcile`
+a NIP-77 session that never settles.
+
+Over Tor a unit takes a slot (`TorSlots`) before it dials, and goes back to the
+queue without one. A tail keeps its relay's slot; a quarter of the slots are never
+given to a tail, or the first relays to tail would hold every socket.
 
 A unit that ends with a tail comes round again after half an hour, and one
 without after five minutes. Both waits shrink, down to a floor of a minute, for

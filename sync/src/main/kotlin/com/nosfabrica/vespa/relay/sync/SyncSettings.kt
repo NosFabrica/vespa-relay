@@ -37,6 +37,7 @@ import com.nosfabrica.vespa.relay.pulse.pulsePublicUrl
 import com.nosfabrica.vespa.relay.pulse.pulseSlowReadMs
 import com.nosfabrica.vespa.relay.store.providerRefreshSeconds
 import com.nosfabrica.vespa.relay.store.vespaEndpoints
+import com.nosfabrica.vespa.relay.util.MAX_SECONDS
 import com.nosfabrica.vespa.relay.util.relayAliasesFromEnv
 import com.nosfabrica.vespa.relay.util.strictFlag
 import com.nosfabrica.vespa.relay.util.strictInt
@@ -121,7 +122,7 @@ internal class SyncSettings(
             val dial = ingestDialFromEnv(env, relayUrl)
             val blockedIdsUrl = blockedIdsUrlFromEnv(env)
             val statusPort = env.strictInt("SYNC_STATUS_PORT", 0..65_535) ?: DEFAULT_STATUS_PORT
-            val statusEverySeconds = env.strictLong("SYNC_STATUS_INTERVAL_SECONDS", 1L..Long.MAX_VALUE) ?: DEFAULT_STATUS_INTERVAL_SECONDS
+            val statusEverySeconds = env.strictLong("SYNC_STATUS_INTERVAL_SECONDS", 1L..MAX_SECONDS) ?: DEFAULT_STATUS_INTERVAL_SECONDS
             val icon = env["RELAY_ICON"]?.trim()?.takeIf { it.isNotEmpty() }
             return SyncSettings(
                 vespaUrl = vespaUrl,

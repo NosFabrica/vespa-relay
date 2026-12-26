@@ -302,7 +302,7 @@ internal object StreamParser {
             "router: $where has `$path = $value` — it must be at least $MIN_PERIOD_SECONDS; a shorter period is a " +
                 "re-walk loop, not a schedule (a band that should be audited on every visit is a tier list's `every = 0`)"
         }
-        return value
+        return notPastMax(where, path, value)
     }
 
     /**
@@ -319,7 +319,7 @@ internal object StreamParser {
             "router: $where has `every = 0` — a re-fetch due on every visit re-pages the whole band each time and " +
                 "never finishes; give it a period"
         }
-        return value
+        return notPastMax(where, "every", value)
     }
 
     /** The shortest re-check period a scalar accepts; a tier list carries anything shorter. */

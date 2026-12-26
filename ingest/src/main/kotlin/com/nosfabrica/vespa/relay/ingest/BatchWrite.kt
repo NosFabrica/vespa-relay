@@ -75,7 +75,7 @@ internal class BatchWrite(
         batch: List<Inbound>,
         answers: Answers,
         origins: Map<String, IngestOrigin>,
-        onResend: () -> Unit,
+        onHold: (Boolean) -> Unit,
     ) {
         suspend fun send(part: List<Event>) = storeCall(StoreCalls.CALLER_INGEST_WRITE, StoreCalls.OP_BATCH_INSERT, StoreCalls.events(part.size)) { writer.batchInsert(part) }
         val events = valid.map { batch[it].event }
@@ -86,7 +86,7 @@ internal class BatchWrite(
         insertBisecting(
             events = events,
             // Booked apart from the probes: this waits on the writer mutex, they wait on the query path.
-            write = { part -> strayAsFault { held?.write(part, ::send, onResend) ?: send(part) } },
+            write = { part -> strayAsFault { held?.write(part, ::send, onHold) ?: send(part) } },
             onOutcomes = { written, outcomes ->
                 owed = outcomes.size
                 // A misattributed rejection would suppress a wanted id, so only attribution is withheld.

@@ -20,10 +20,11 @@
  */
 package com.nosfabrica.vespa.relay.sync
 
+import com.nosfabrica.vespa.relay.peers.TorTransport
+import com.nosfabrica.vespa.relay.peers.probeIdleMs
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.PagedFetchResult
-import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.fetchAllPages
 import com.vitorpamplona.quartz.nip01Core.relay.client.reqs.SubscriptionListener
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
@@ -61,7 +62,7 @@ internal interface RelayReads {
     fun untail(subId: String)
 }
 
-/** Quartz, unchanged, with the relay check folded in. */
+/** Quartz with the relay check folded in, and a walk that gets nowhere ended. */
 internal class ClientRelayReads(
     private val client: NostrClient,
 ) : RelayReads {
@@ -70,7 +71,7 @@ internal class ClientRelayReads(
         filter: Filter,
         idleTimeoutMs: Long,
         onEvent: suspend (Event) -> Unit,
-    ): PagedFetchResult = client.fetchAllPages(url, listOf(filter), idleTimeoutMs, onEvent = onEvent)
+    ): PagedFetchResult = client.fetchAllPagesOrGiveUp(url, filter, idleTimeoutMs, onEvent = onEvent)
 
     override suspend fun tail(
         subId: String,
@@ -157,4 +158,17 @@ internal object WalkEnding {
             PagedFetchResult.End.CANNOT_CONNECT,
             -> false
         }
+}
+
+/** [inner] with the circuit's connect budget added to a walk's silence window, which starts before the dial. */
+internal class TorPatientReads(
+    private val inner: RelayReads,
+    private val tor: TorTransport?,
+) : RelayReads by inner {
+    override suspend fun page(
+        url: NormalizedRelayUrl,
+        filter: Filter,
+        idleTimeoutMs: Long,
+        onEvent: suspend (Event) -> Unit,
+    ): PagedFetchResult = inner.page(url, filter, probeIdleMs(url, tor, idleTimeoutMs), onEvent)
 }
