@@ -147,3 +147,21 @@ injected reader, socket and extension, so its one-prompt and refusal rules are t
 `urlstate.js` holds both directions of the url as pure functions over the view's values, plus
 the one flag that stops a restore pushing what it restores; the tests that grepped app.js for
 `p.set("sort"` now write a url and read it back.
+
+**A results page is a longer ask, cut locally.** NIP-50 has no offset, and a ranked answer has no `until`
+cursor, so page two is only reachable as a longer prefix of the same ranking. The first ask stays one page and
+the pages behind it are a wider ask made once that is drawn. The wider answer is appended (`mergePages`), never
+adopted: an event published between the two could rank onto page one and renumber the list under the reader.
+`drained` needs an EOSE, because a read we stopped listening to came back short for our own reasons. The feed
+does not use this pager: its cursor is `until`.
+
+**The lens stamp is on the connection, not on the ask.** The relay refuses an unauthenticated read that names
+no lens. A dozen call sites ask about a subject rather than the reader (names, faces, scores, group names), and
+the next one would forget the token and read a `CLOSED` as "no such event", so `new Relay(url, { lensless: true })`
+adds `include:spam` to everything it sends. Sockets to other people's relays are never stamped: the token is this
+store's extension, and another NIP-50 relay would search for it as a word.
+
+**A `group:` link is minted only for an id that reads back as itself.** A group id is a stranger's string.
+Whitespace ends a token and a trailing `.,;!?` is sentence punctuation, so `group:hello.` would open the group
+`hello` under this one's name, with no error. `groupTokenizes` is compiled from the tokenizer's own pattern, and
+an id that fails it is drawn as text.
