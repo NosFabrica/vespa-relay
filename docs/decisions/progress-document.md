@@ -154,6 +154,15 @@ but the vocabulary's two-way check reads the union, and neither process may
 depend on the other. A missing or malformed file, or a name defined twice, stops
 the boot (`StatusVocabulary.load`) instead of the first document.
 
+**A status row serialises itself.** Every row type (`Processors`' and
+`StreamPhases`' rows, `InFlight`, `SyncProgress.Health`, `StoreCalls`') has one
+`document()` beside its fields, so a member is added in one place, and
+`golden/mirror.json` and `golden/monitor.json` pin the bytes, member order
+included. A processor's `counts` stay name and value: the pool's thirty-odd come
+from its own counters, the abort reasons and the fitness verdicts from enums, and
+a class per processor would list each name twice more, for names the glossary's
+two-way check already holds.
+
 **A cap is for a list the network can grow.** The survivors a fold names, the hosts under a reason and the store's rejection
 strings are bounded because strangers decide their length. A list our own source or config bounds (processors, a stream's
 rows, held urls) is published whole: a cap there only chose which rows an operator was not shown, and one dropped a

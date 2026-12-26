@@ -97,6 +97,65 @@ class MonitorStatusTest {
         assertTrue((unexplained intersect StatusVocabulary.TERMS.keys).isEmpty(), "filed under the mirror only: $unexplained")
     }
 
+    /** Every shape a monitor row takes: a pass in flight and what it holds, its work and why some was undecided, the shared-host census. */
+    private fun everyRow(): Processors =
+        Processors().apply {
+            of("fold").let { p ->
+                p.begin()
+                p.measuring(40, Processors.UNIT_HOST)
+                p.attempted(3)
+                p.holding("wss://slow.example/", "fingerprint")
+                p.nextPassAt { System.currentTimeMillis() + 60_000 }
+                p.counts { listOf(Processors.Count("sourced", 900), Processors.Count("recordedOnly", 8)) }
+                p.record(
+                    Processors.Work(
+                        stream = "content",
+                        candidates = 850,
+                        newUrls = 3,
+                        foldedAway = 0,
+                        consistent = 700,
+                        inconsistent = 12,
+                        unmeasured = 138,
+                        dialled = 800,
+                        decided = 712,
+                        undecided =
+                            listOf(
+                                Processors.Undecided("no TCP answer", parent = "unreachable", hosts = 4, top = listOf(Processors.HostCount("a.example", 2)), urls = 9),
+                                Processors.Undecided("quiet", hosts = 1, examples = listOf("b.example")),
+                            ),
+                    ),
+                )
+                p.record(Processors.Work(stream = "bare", candidates = 1, unmeasured = 0, dialled = 1, decided = 1))
+            }
+            of("fitness").let { p ->
+                p.begin()
+                p.finish()
+                p.reasons { listOf(Processors.Breakdown("a reason", 9)) }
+                p.sharedHosts(
+                    Processors.SharedHosts(
+                        hosts = 2,
+                        urls = 5,
+                        unproven = 1,
+                        top = listOf(Processors.SharedHost("c.example", 2, unproven = true, relays = listOf(Processors.FoldOf("wss://c.example/", Processors.FOLD_NONE)))),
+                    ),
+                )
+            }
+        }
+
+    /** The bytes the monitor's page reads, member order included. Clocks read zero, and the definitions are the glossary's own business. */
+    @Test
+    fun `the monitor's document is the golden one, byte for byte`(): Unit =
+        runBlocking {
+            val calls = StoreCalls("monitor")
+            calls.track("monitor.verdicts", "query") { Unit }
+            val doc = MonitorStatus(everyRow(), everySeconds = 30, relayUrl = "wss://relay.example/", storeCalls = calls).document()
+            val section = doc["monitor"]!!.jsonObject
+            val data = JsonObject(section["data"]!!.jsonObject - "terms")
+            val served = JsonObject(doc + ("monitor" to JsonObject(section + ("data" to data)))).toString()
+            val golden = javaClass.getResource("/golden/monitor.json")!!.readText().trimEnd()
+            assertEquals(golden, CLOCKS.replace(served) { "\"${it.groupValues[1]}\":0" })
+        }
+
     private fun members(o: JsonObject): Set<String> =
         o
             .flatMap { (member, value) ->
@@ -152,6 +211,9 @@ class MonitorStatusTest {
     }
 
     private companion object {
+        /** Every member read off the wall clock. */
+        val CLOCKS = Regex(""""(generatedAt|tookMs|phaseForSec|lastPassAt|lastPassSec|nextInSec|etaSec|quietForSec|heldForSec)":("[^"]*"|\d+)""")
+
         /** What the page imports, listed by hand so a change in the markup fails here. */
         val IMPORTS =
             listOf(

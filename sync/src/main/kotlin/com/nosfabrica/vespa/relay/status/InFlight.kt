@@ -20,6 +20,11 @@
  */
 package com.nosfabrica.vespa.relay.status
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
 /**
  * The relays a stream has a worker on right now, named rather than counted: not the roster,
  * not the queue. Published whole, quietest first.
@@ -29,6 +34,13 @@ class InFlight(
     /** How many more had a worker and are not named here. */
     val omitted: Int,
 ) {
+    /** One shape for a stream's `inFlight` and the root's `live`. */
+    internal fun document(): JsonObject =
+        buildJsonObject {
+            put("relays", JsonArray(relays.map { it.document() }))
+            put("omitted", omitted)
+        }
+
     /** One relay a worker is holding, and the clocks that say what it is doing with it. */
     class Relay(
         val relay: String,
@@ -57,7 +69,23 @@ class InFlight(
          * or the `since` of the negentropy window. Null in the guards, queued, or on a retraction.
          */
         val pagingUntil: Long? = null,
-    )
+    ) {
+        internal fun document(): JsonObject =
+            buildJsonObject {
+                put("relay", relay)
+                // Only on the root list; a stream's own list would repeat it.
+                stream?.let { put("stream", it) }
+                put("heldForSec", heldForSec)
+                // Absent when the worker has no transfer slot.
+                transferringForSec?.let { put("transferringForSec", it) }
+                put("events", events)
+                put("quietForSec", quietForSec)
+                stage?.let { put("doing", it) }
+                // Absent for a visit in none of the four pools.
+                pool?.let { put("pool", it) }
+                pagingUntil?.let { put("pagingUntil", it) }
+            }
+    }
 
     companion object {
         val NONE = InFlight(emptyList(), 0)

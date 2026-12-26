@@ -5525,7 +5525,6 @@ com/nosfabrica/vespa/relay/maintenance/StatsVespa$1
 @lambda-proxy com/nosfabrica/vespa/relay/maintenance/StatsRollup invoke ()Lkotlin/jvm/functions/Function0; ()Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/maintenance/StatsRollup _init_$lambda$0 ()J ()Ljava/lang/Long;
 com/nosfabrica/vespa/eventstore/engine/query/VespaQuery
 kotlinx/serialization/json/internal/BufferedJsonLexer
-com/nosfabrica/vespa/relay/maintenance/StatsTier
 @lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DelegatingMethodHandle$Holder reinvoke_L L5_L
 com/nosfabrica/vespa/relay/maintenance/StatsRollupKt
 com/nosfabrica/vespa/relay/maintenance/StatsRollupKt$launchStatsRollup$1
@@ -5551,23 +5550,17 @@ com/nosfabrica/vespa/relay/maintenance/RelayProfilePublisher
 @lambda-proxy com/nosfabrica/vespa/relay/RelayMainKt invoke (Lcom/nosfabrica/vespa/relay/Boot;Lkotlinx/coroutines/CoroutineScope;Lcom/nosfabrica/vespa/eventstore/VespaEventStore;)Lkotlin/jvm/functions/Function1; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/RelayMainKt startProfile$lambda$0 (Lcom/nosfabrica/vespa/relay/Boot;Lkotlinx/coroutines/CoroutineScope;Lcom/nosfabrica/vespa/eventstore/VespaEventStore;Lkotlin/jvm/functions/Function0;)Lcom/nosfabrica/vespa/relay/maintenance/RelayProfilePublisher; (Lkotlin/jvm/functions/Function0;)Lcom/nosfabrica/vespa/relay/maintenance/RelayProfilePublisher;
 com/nosfabrica/vespa/relay/Profile$publisher$1
 com/nosfabrica/vespa/relay/maintenance/RelayProfile
-com/nosfabrica/vespa/relay/maintenance/StatsRollup$WhenMappings
-com/nosfabrica/vespa/relay/maintenance/StatsRollup$syncSection$1
 com/nosfabrica/vespa/relay/maintenance/StatsRollup$kindsSection$2
 @lambda-proxy com/nosfabrica/vespa/relay/maintenance/RelayProfile invoke ()Lkotlin/jvm/functions/Function0; ()Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/maintenance/RelayProfile _init_$lambda$0 ()J ()Ljava/lang/Long;
-com/nosfabrica/vespa/relay/maintenance/StatsRollup$syncSection$section$1
 com/nosfabrica/vespa/relay/maintenance/RelayProfilePublisher$1
 com/nosfabrica/vespa/relay/maintenance/RelayProfilePublisher$2
 com/nosfabrica/vespa/relay/maintenance/StatsRollup$section$1
 com/nosfabrica/vespa/relay/maintenance/RelayProfilePublisher$3
 com/nosfabrica/vespa/relay/maintenance/StatsRollup$Attempts
-com/nosfabrica/vespa/relay/maintenance/StatsRollup$syncSection$section$1$mirrors$1
 com/nosfabrica/vespa/relay/maintenance/StatsRollup$kindsSection$2$counts$1
 com/nosfabrica/vespa/relay/maintenance/StatsRollup$attempt$1
 com/nosfabrica/vespa/eventstore/engine/doc/ServiceKey
 com/nosfabrica/vespa/eventstore/trust/TrustKeyingMigration$Migration
-com/nosfabrica/vespa/relay/maintenance/MirrorReport
-@lambda-proxy com/nosfabrica/vespa/relay/maintenance/MirrorReport invoke ()Lkotlin/jvm/functions/Function1; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/maintenance/MirrorReport lenient$lambda$0 (Lkotlinx/serialization/json/JsonBuilder;)Lkotlin/Unit; (Lkotlinx/serialization/json/JsonBuilder;)Lkotlin/Unit;
 com/nosfabrica/vespa/relay/maintenance/StatsYql
 com/nosfabrica/vespa/relay/maintenance/StatsYql$Scope
 kotlinx/coroutines/channels/ReceiveCatching
@@ -5596,7 +5589,6 @@ com/nosfabrica/vespa/relay/maintenance/StatsVespa$group$root$1
 kotlinx/coroutines/TimeoutKt
 kotlinx/coroutines/CopyableThrowable
 kotlinx/coroutines/TimeoutCancellationException
-com/nosfabrica/vespa/relay/maintenance/MirrorReport$Stream
 kotlinx/coroutines/TimeoutKt$withTimeoutOrNull$1
 kotlinx/coroutines/TimeoutCoroutine
 kotlinx/coroutines/EventLoopImplBase$DelayedRunnableTask
@@ -5607,13 +5599,10 @@ com/nosfabrica/vespa/eventstore/engine/client/VespaEventIndex$group$1
 @lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeSpecial L3II_L
 @lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DelegatingMethodHandle$Holder reinvoke_L LLII_L
 kotlinx/serialization/json/JsonArrayBuilder
-@lambda-proxy com/nosfabrica/vespa/relay/maintenance/MirrorReport invoke (Ljava/util/List;)Lkotlin/jvm/functions/Function1; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/maintenance/MirrorReport build$lambda$4$1 (Ljava/util/List;Lkotlinx/serialization/json/JsonArrayBuilder;)Lkotlin/Unit; (Lkotlinx/serialization/json/JsonArrayBuilder;)Lkotlin/Unit;
 com/nosfabrica/vespa/relay/ingest/StoreProbesKt
-@lambda-proxy com/nosfabrica/vespa/relay/maintenance/MirrorReport invoke (Ljava/util/List;)Lkotlin/jvm/functions/Function1; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/maintenance/MirrorReport build$lambda$4$2 (Ljava/util/List;Lkotlinx/serialization/json/JsonArrayBuilder;)Lkotlin/Unit; (Lkotlinx/serialization/json/JsonArrayBuilder;)Lkotlin/Unit;
 com/nosfabrica/vespa/relay/ingest/refused/RefusalSink
 com/nosfabrica/vespa/relay/ingest/refused/RefusalSink$Companion
 com/nosfabrica/vespa/relay/ingest/refused/RefusalSink$Companion$None$1
-@lambda-proxy com/nosfabrica/vespa/relay/maintenance/MirrorReport invoke (Ljava/util/List;)Lkotlin/jvm/functions/Function1; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/maintenance/MirrorReport build$lambda$4$2$0$0$0 (Ljava/util/List;Lkotlinx/serialization/json/JsonArrayBuilder;)Lkotlin/Unit; (Lkotlinx/serialization/json/JsonArrayBuilder;)Lkotlin/Unit;
 @lambda-proxy com/nosfabrica/vespa/relay/maintenance/StatsRollup invoke (Lcom/nosfabrica/vespa/relay/maintenance/StatsRollup$Attempts;)Lkotlin/jvm/functions/Function1; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/maintenance/StatsRollup section$lambda$0$1 (Lcom/nosfabrica/vespa/relay/maintenance/StatsRollup$Attempts;Lkotlinx/serialization/json/JsonObjectBuilder;)Lkotlin/Unit; (Lkotlinx/serialization/json/JsonObjectBuilder;)Lkotlin/Unit;
 @lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LLJJLL_L
 com/vitorpamplona/quartz/nip01Core/store/StoreQueryContext$Key
@@ -5625,7 +5614,6 @@ com/vitorpamplona/quartz/nip01Core/relay/server/backend/EventIngest
 com/nosfabrica/vespa/relay/ingest/IngestPipeline
 @lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder linkToTargetMethod LJJLL_L
 com/nosfabrica/vespa/eventstore/mapping/SearchIntent$Companion
-@lambda-proxy com/nosfabrica/vespa/relay/maintenance/StatsRollup invoke (Lcom/nosfabrica/vespa/relay/maintenance/StatsTier;JJLjava/util/LinkedHashMap;)Lkotlin/jvm/functions/Function1; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/maintenance/StatsRollup compute$lambda$1$0 (Lcom/nosfabrica/vespa/relay/maintenance/StatsTier;JJLjava/util/LinkedHashMap;Lkotlinx/serialization/json/JsonObjectBuilder;)Lkotlin/Unit; (Lkotlinx/serialization/json/JsonObjectBuilder;)Lkotlin/Unit;
 com/vitorpamplona/quartz/nip50Search/SearchQuery
 @lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder invokeStatic LJJLL_L
 com/vitorpamplona/quartz/nip50Search/SearchQuery$Companion
@@ -5961,7 +5949,6 @@ com/nosfabrica/vespa/relay/server/ObserverBackend
 kotlinx/coroutines/JobSupport$Finishing
 com/vitorpamplona/quartz/nip01Core/relay/server/EventCommandHandler
 com/nosfabrica/vespa/relay/server/MirrorDeleteHandler
-com/nosfabrica/vespa/relay/RelayMainKt$main$1$1
 @lambda-proxy com/nosfabrica/vespa/relay/server/MirrorDeleteHandler invoke ()Lkotlin/jvm/functions/Function0; ()Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/server/MirrorDeleteHandler _init_$lambda$0 ()J ()Ljava/lang/Long;
 com/nosfabrica/vespa/relay/maintenance/ExpirationSweeper
 com/nosfabrica/vespa/relay/maintenance/ExpirationSweeper$start$1
@@ -5994,7 +5981,6 @@ com/nosfabrica/vespa/relay/RelayMainKt$serve$2
 com/nosfabrica/vespa/relay/RelayMainKt$resourceText$1
 com/nosfabrica/vespa/relay/server/TrustDocument
 com/nosfabrica/vespa/relay/server/TrustDocument$reader$1
-com/nosfabrica/vespa/relay/RelayMainKt$serve$4
 com/nosfabrica/vespa/relay/server/Nip86Admin
 @lambda-proxy com/nosfabrica/vespa/relay/RelayMainKt invoke (Lcom/nosfabrica/vespa/relay/Boot;Lcom/nosfabrica/vespa/relay/server/Nip86Admin;)Lkotlin/jvm/functions/Function0; ()Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/RelayMainKt serve$lambda$2 (Lcom/nosfabrica/vespa/relay/Boot;Lcom/nosfabrica/vespa/relay/server/Nip86Admin;)Lkotlin/Unit; ()Lkotlin/Unit;
 com/nosfabrica/vespa/relay/server/HttpServerKt
@@ -7373,7 +7359,6 @@ io/ktor/util/TextKt
 io/ktor/server/plugins/cors/CORSUtilsKt
 io/ktor/server/plugins/cors/CORSKt$buildPlugin$1
 @lambda-proxy com/nosfabrica/vespa/relay/server/HttpServerKt$serveRelay$4 invoke (Lkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function1; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/server/HttpServerKt$serveRelay$4 invokeSuspend$lambda$1 (Lkotlin/jvm/functions/Function0;Lio/ktor/server/application/PluginBuilder;)Lkotlin/Unit; (Lio/ktor/server/application/PluginBuilder;)Lkotlin/Unit;
-com/nosfabrica/vespa/relay/server/HttpServerKt$serveRelay$4$2$1
 io/ktor/server/websocket/WebSockets
 io/ktor/server/websocket/WebSockets$Plugin
 io/ktor/websocket/WebSocketExtension
@@ -7454,7 +7439,6 @@ io/ktor/server/routing/HttpHeaderRouteSelector
 @lambda-proxy io/ktor/server/websocket/RoutingKt__RoutingKt invoke (Ljava/lang/String;ZLkotlin/jvm/functions/Function2;)Lkotlin/jvm/functions/Function1; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic io/ktor/server/websocket/RoutingKt__RoutingKt webSocketRaw$lambda$1$0$RoutingKt__RoutingKt (Ljava/lang/String;ZLkotlin/jvm/functions/Function2;Lio/ktor/server/routing/Route;)Lkotlin/Unit; (Lio/ktor/server/routing/Route;)Lkotlin/Unit;
 @lambda-proxy io/ktor/server/websocket/RoutingKt__RoutingKt invoke (Ljava/lang/String;ZLkotlin/jvm/functions/Function2;)Lkotlin/jvm/functions/Function1; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic io/ktor/server/websocket/RoutingKt__RoutingKt webSocketRaw$lambda$1$0$0$RoutingKt__RoutingKt (Ljava/lang/String;ZLkotlin/jvm/functions/Function2;Lio/ktor/server/routing/Route;)Lkotlin/Unit; (Lio/ktor/server/routing/Route;)Lkotlin/Unit;
 io/ktor/server/websocket/RoutingKt__RoutingKt$webSocketRaw$2$1$1$1
-com/nosfabrica/vespa/relay/server/HttpServerKt$serveRelay$4$4$1
 @lambda-proxy io/ktor/server/routing/RoutingBuilderKt invoke (Lkotlin/jvm/functions/Function2;)Lkotlin/jvm/functions/Function1; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic io/ktor/server/routing/RoutingBuilderKt get$lambda$0 (Lkotlin/jvm/functions/Function2;Lio/ktor/server/routing/Route;)Lkotlin/Unit; (Lio/ktor/server/routing/Route;)Lkotlin/Unit;
 com/nosfabrica/vespa/relay/web/WebAssetsKt
 com/nosfabrica/vespa/relay/web/WebAssetsKt$webModules$1
@@ -7473,10 +7457,7 @@ io/ktor/server/routing/PathSegmentConstantRouteSelector
 io/ktor/server/routing/PathSegmentTailcardRouteSelector
 @lambda-proxy com/nosfabrica/vespa/relay/server/HttpServerKt$serveRelay$4 invoke (Lcom/nosfabrica/vespa/relay/server/MutableRelayInfo;Ljava/lang/String;)Lkotlin/jvm/functions/Function0; ()Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/server/HttpServerKt$serveRelay$4 invokeSuspend$lambda$3$0 (Lcom/nosfabrica/vespa/relay/server/MutableRelayInfo;Ljava/lang/String;)Ljava/lang/String; ()Ljava/lang/String;
 com/nosfabrica/vespa/relay/web/WebAssetsKt$favicon$2
-com/nosfabrica/vespa/relay/server/HttpServerKt$serveRelay$4$4$3$1
 io/ktor/server/routing/PathSegmentParameterRouteSelector
-com/nosfabrica/vespa/relay/server/HttpServerKt$serveRelay$4$4$4$1
-com/nosfabrica/vespa/relay/server/HttpServerKt$serveRelay$4$4$5$1
 com/nosfabrica/vespa/relay/server/HttpServerKt$corpusStats$1$1
 com/nosfabrica/vespa/relay/server/HttpServerKt$corpusStats$1$2
 com/nosfabrica/vespa/relay/web/StatusSiteKt$statsDocument$1
@@ -8952,7 +8933,6 @@ com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1$watchdog$1
 com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1$writer$1$1
 com/nosfabrica/vespa/relay/server/OutboundQueue$drain$1
 @lambda-proxy com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1 invoke (Lcom/nosfabrica/vespa/relay/server/OutboundQueue;Ljava/util/concurrent/atomic/AtomicBoolean;Lio/ktor/server/websocket/DefaultWebSocketServerSession;)Lkotlin/jvm/functions/Function1; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1 invokeSuspend$lambda$0 (Lcom/nosfabrica/vespa/relay/server/OutboundQueue;Ljava/util/concurrent/atomic/AtomicBoolean;Lio/ktor/server/websocket/DefaultWebSocketServerSession;Ljava/lang/String;)Lkotlin/Unit; (Ljava/lang/String;)Lkotlin/Unit;
-com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1$2
 com/vitorpamplona/quartz/nip01Core/relay/server/SessionSink
 com/vitorpamplona/quartz/nip01Core/relay/server/SessionSink$Companion
 com/vitorpamplona/quartz/nip01Core/relay/server/SessionSink$Companion$of$1
@@ -9256,7 +9236,6 @@ com/nosfabrica/vespa/eventstore/ingest/Rejections
 @lambda-proxy com/nosfabrica/vespa/eventstore/engine/metrics/CostLedger apply (Lkotlin/jvm/functions/Function1;)Ljava/util/function/Function; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/eventstore/engine/metrics/CostLedger outcome$lambda$1 (Lkotlin/jvm/functions/Function1;Ljava/lang/Object;)Ljava/util/concurrent/ConcurrentHashMap; (Ljava/lang/Object;)Ljava/util/concurrent/ConcurrentHashMap;
 @lambda-proxy com/nosfabrica/vespa/eventstore/engine/metrics/CostLedger invoke ()Lkotlin/jvm/functions/Function1; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/eventstore/engine/metrics/CostLedger outcome$lambda$2 (Ljava/lang/String;)Ljava/util/concurrent/atomic/LongAdder; (Ljava/lang/String;)Ljava/util/concurrent/atomic/LongAdder;
 @lambda-proxy com/nosfabrica/vespa/eventstore/engine/metrics/CostLedger apply (Lkotlin/jvm/functions/Function1;)Ljava/util/function/Function; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/eventstore/engine/metrics/CostLedger outcome$lambda$3 (Lkotlin/jvm/functions/Function1;Ljava/lang/Object;)Ljava/util/concurrent/atomic/LongAdder; (Ljava/lang/Object;)Ljava/util/concurrent/atomic/LongAdder;
-com/nosfabrica/vespa/relay/ingest/IngestPipeline$noteRejection$2
 @lambda-proxy com/nosfabrica/vespa/relay/ingest/IngestPipeline apply (Lkotlin/jvm/functions/Function2;)Ljava/util/function/BiFunction; (Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/ingest/IngestPipeline noteRejection$lambda$1 (Lkotlin/jvm/functions/Function2;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Long; (Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Long;
 kotlinx/coroutines/flow/internal/NullSurrogateKt
 com/vitorpamplona/quartz/nip09Deletions/DeletionRequestEvent$Companion
@@ -10361,7 +10340,6 @@ ai/vespa/feed/client/OperationStats
 @cp com/nosfabrica/vespa/eventstore/NostrSemanticsStore$batchInsertUnder$3 2 5 14 18 21 61 65 69 71 75 77 81 83 85 87 91 94 96 100 102 106 109 111 113 117 119 122 124 126 128 130 132 134 136 138 140 144 146 150 154 156 158 162 183 188 190 194 196 199
 @cp com/vitorpamplona/quartz/nip09Deletions/DeletionRequestEvent$Companion 2 4 8 232
 @cp kotlinx/coroutines/flow/internal/NullSurrogateKt 2 8 14 17 21 25
-@cp com/nosfabrica/vespa/relay/ingest/IngestPipeline$noteRejection$2 2 5 11 15 22 30 36 40 42 47 50
 @cp com/nosfabrica/vespa/eventstore/ingest/Rejections 2 4 8 18 25 29 31 35 39 41 43 47 59 62 76 80
 @cp com/vitorpamplona/quartz/nip01Core/store/IEventStore$InsertOutcome$Accepted 2 4 9 27 30
 @cp com/nosfabrica/vespa/eventstore/engine/client/DocEnvelope$$serializer 2 5 7 11 20 24 30 38 56 59 61 65 67 71 73 77 79 83 89 92 95 102 104 108 111 118 120 122 124 129 135
@@ -10581,7 +10559,6 @@ ai/vespa/feed/client/OperationStats
 @cp com/vitorpamplona/quartz/nip01Core/relay/server/SessionSink$Companion$of$1 2 4 6 13 16 23 27 29 33 35 39 49
 @cp com/vitorpamplona/quartz/nip01Core/relay/server/SessionSink$Companion 2 4 8 18 22 24 27 29 32 35
 @cp com/vitorpamplona/quartz/nip01Core/relay/server/SessionSink 2 23 27 30
-@cp com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1$2 2 5 14 17 49 51 53 57 61 63 67 69 73 75 79 81 83 85 87 91 93 97 100 102 104 106 110 112 115 119 121 125 142 148 150 155
 @cp com/nosfabrica/vespa/relay/server/OutboundQueue$drain$1 2 4 37 40 51 55 58 60 63
 @cp com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1$writer$1$1 2 5 14 17 44 46 48 52 56 58 62 64 68 70 74 76 78 81 83 87 89 93 109 115 117 122
 @cp com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1$watchdog$1 2 5 14 18 22 25 52 54 56 60 64 66 70 72 76 78 82 86 88 92 120
@@ -11260,10 +11237,7 @@ ai/vespa/feed/client/OperationStats
 @cp com/nosfabrica/vespa/relay/web/StatusSiteKt$statsDocument$1 2 5 14 17
 @cp com/nosfabrica/vespa/relay/server/HttpServerKt$corpusStats$1$2 5 13
 @cp com/nosfabrica/vespa/relay/server/HttpServerKt$corpusStats$1$1 2 5 14 17
-@cp com/nosfabrica/vespa/relay/server/HttpServerKt$serveRelay$4$4$5$1 2 5 14 17
-@cp com/nosfabrica/vespa/relay/server/HttpServerKt$serveRelay$4$4$4$1 2 5 14 18 21 51 53 55 59 63 65 69 71 75 79 83 87 89 92 94 97 100 104 112 114 118 122 124 126 129 131 133 137 139 142 158 164 166 171
 @cp io/ktor/server/routing/PathSegmentParameterRouteSelector 2 4 20 24 27 29 31 33 47 51 53 55 59
-@cp com/nosfabrica/vespa/relay/server/HttpServerKt$serveRelay$4$4$3$1 2 5 14 17 51
 @cp com/nosfabrica/vespa/relay/web/WebAssetsKt$favicon$2 2 5 14 17 54
 @cp io/ktor/server/routing/PathSegmentTailcardRouteSelector 2 4 30 34 38 40 42 44 48
 @cp io/ktor/server/routing/PathSegmentConstantRouteSelector 2 4 9 11 23 27 30 32 42 46 48 52 56 60 63 67 71
@@ -11279,7 +11253,6 @@ ai/vespa/feed/client/OperationStats
 @cp io/ktor/http/CodecsKt 2 31 37 41 60 112 115 128 132 136 138 140 144 152 158 260 275 280 284 376 378 381 383 385 399 437 440 442 444 448 450 453 455 459 460 464 466 470 474 478 481 485 487 491 494 498
 @cp com/nosfabrica/vespa/relay/web/WebAssetsKt$webModules$1 5 13 51
 @cp com/nosfabrica/vespa/relay/web/WebAssetsKt 11 15 19 23 25 27 31 42 45 76
-@cp com/nosfabrica/vespa/relay/server/HttpServerKt$serveRelay$4$4$1 2 5 14 18 22 25 59 61 63 67 71 73 77 81 83 87 89 93 97 101 105 109 113 115 117 121 123 127 129 131 134 136 138 142 176 180 198 204 206 211
 @cp io/ktor/server/websocket/RoutingKt__RoutingKt$webSocketRaw$2$1$1$1 2 5 7 14 18 22 25 50 52 54 58 62 64 68 72 74 76 79 81 83 86 88 92 94 98 114 120 122 127
 @cp io/ktor/server/routing/HttpHeaderRouteSelector 2 4 12 14 20 29 33 37 39 41 52 56 58 62 64 68 70 72 76 78 82 84 88 90 94 98 100 102 104 108 111 115 119 122
 @cp io/ktor/server/routing/TrailingSlashRouteSelector 2 4 9 11 22 29 33 35 37 41 44 48 52 54 58 61 63 67 75 77 81 116 118
@@ -11338,7 +11311,6 @@ ai/vespa/feed/client/OperationStats
 @cp kotlin/reflect/jvm/internal/ConvertFromMetadataKt$$Lambda$0 1 3 4 5 6 7 8 9
 @cp io/ktor/server/websocket/WebSockets$Plugin 2 5 10 12 15 18 20 25 34 39 46 50 53 55 59 63 66 69 73 77 81 85 88 90 94 96 100 110 118 120 124 128 131 135 138 140 144 157 161 165 169 173 175 179 184 187
 @cp io/ktor/server/websocket/WebSockets 2 4 12 48 50 52 54 56 58 60 62 64 68 70 97 119 122 126 129 136 157 160 162 166 170 174 176 179 181 184 188 190 193 195 197 201 204 208
-@cp com/nosfabrica/vespa/relay/server/HttpServerKt$serveRelay$4$2$1 2 5 14 17 40 42 44 48 52 54 58 62 64 66 70 74 78 80 84 86 89 122 124 131 133 135
 @cp io/ktor/server/plugins/cors/CORSKt$buildPlugin$1 2 5 14 17 20 24 27 31 34 38 41 45 48 51 54 57 60 98 100 102 104 106 110 114 116 120 124 126 130 132 136 138 142 144 148 157 189 193 197 201 244 389 391 397
 @cp io/ktor/server/plugins/cors/CORSUtilsKt 2 22 26 135 356 488 490 530
 @cp io/ktor/util/TextKt 2 15 19 21 25 27 28 30 34 38 55 59 77 113 117 120 124
@@ -12311,7 +12283,6 @@ ai/vespa/feed/client/OperationStats
 @cp io/ktor/http/ContentType 2 4 16 48 50 52 59 63 65 73 77 81 84 88 91 94 97 112 138 142 176 178 183 193 213 225 229 233 238 240 241 245 264
 @cp io/ktor/http/HeaderValueWithParameters 2 4 10 24 28 32 34 36 41 60 62 88 165 167
 @cp com/nosfabrica/vespa/relay/server/HttpServerKt 2 13 17 33 39 45 47 51 53 57 61 65 67 69 73 84 93 96 106 108 112 114 116 119 121 123 127 129 133 180 184 212 245 251 255 265 268 270 274 278 281 283 287 299 300 304 307 311 314 352 355 389 392 394 397 401 405 435 441 445 449 453 457 459 463 467 470
-@cp com/nosfabrica/vespa/relay/RelayMainKt$serve$4 2 5 14 17
 @cp com/nosfabrica/vespa/relay/server/TrustDocument$reader$1 2 5 14 18 21
 @cp com/nosfabrica/vespa/relay/server/TrustDocument 2 4 8 18 22 26 29 31 220 224 454 456 459
 @cp com/nosfabrica/vespa/relay/RelayMainKt$resourceText$1 4 8
@@ -12337,7 +12308,6 @@ ai/vespa/feed/client/OperationStats
 @cp com/nosfabrica/vespa/relay/maintenance/ExpirationSweeper$sweepOnce$1 2 4 30 33 44 48 51 53 56
 @cp com/nosfabrica/vespa/relay/maintenance/ExpirationSweeper$start$1 2 5 14 17 47 49 51 55 59 61 65 67 71 73 75 79 83 85 89 111
 @cp com/nosfabrica/vespa/relay/maintenance/ExpirationSweeper 2 4 13 17 22 25 29 31 35 39 45 49 51 55 57 59 63 65 69 72 74 76 80 86 88 92 94 98 100 104 106 110 112 116 118 122 125 127 130 132 136 139 147 199
-@cp com/nosfabrica/vespa/relay/RelayMainKt$main$1$1 2 5 14 17
 @cp com/nosfabrica/vespa/relay/server/MirrorDeleteHandler 2 4 14 18 25 28 31 34 48 57 59 65 69 73 77 79 82 84 88 90 94
 @cp kotlinx/coroutines/JobSupport$Finishing 2 4 13 17 21 25 47 49 53 59 69 71 74 79 88 92 94 98 101 109 111 140 142 146 148 150 159 165 191 195 198 204 208
 @cp com/nosfabrica/vespa/relay/server/ObserverBackend 2 4 15 19 26 29 33 37 40 44 47 82 153
@@ -12598,7 +12568,6 @@ ai/vespa/feed/client/OperationStats
 @cp kotlinx/coroutines/EventLoopImplBase$DelayedRunnableTask 2 4 10 14
 @cp kotlinx/coroutines/TimeoutCoroutine 2 5 13 17 20 24 31 33 37 39 43 45 47 51 55 57 59 63 65 69
 @cp kotlinx/coroutines/TimeoutKt$withTimeoutOrNull$1 2 5 33 44 48 51 53 56
-@cp com/nosfabrica/vespa/relay/maintenance/MirrorReport$Stream 2 4 13 17 22 25 27 31 35 53
 @cp kotlinx/coroutines/TimeoutCancellationException 2 5 14 18
 @cp kotlinx/coroutines/TimeoutKt 2 11 19 22 26 28 32 34 38 49 51 54 58 60 64 67 70 74 76 80 82 85 88 91 94 97 101 117 120 124 126 130 133 135 136 138 142 144 148 150 152 156 163 187 188 194 197 203 209 213 215 219 221 225 229 233 237 240 243
 @cp com/nosfabrica/vespa/relay/maintenance/StatsVespa$group$root$1 2 5 14 18 22 26 29 53 57 61 63 67 69 73 75 79 95 97 102 104 108 110 116 118
@@ -12625,23 +12594,18 @@ ai/vespa/feed/client/OperationStats
 @cp kotlinx/coroutines/channels/ReceiveCatching 2 5 14 18 25 27
 @cp com/nosfabrica/vespa/relay/maintenance/StatsYql$Scope 2 4 13 17 20 23 27 30 35 39 41 128
 @cp com/nosfabrica/vespa/relay/maintenance/StatsYql 2 4 8 17 21 25 27 31 33 37 41 43 46 50 56 62 64 68 81 89 96 101 105 109 115 117 121 123 127 131 133 137 139 142 144 145 150 152 156 160 165 179 185 189 191 195 199 201 205 207 211 216 225 234 236 240 244 246 260 269 271 275 285 289 291 292 294 296 297 300 302 304 305 309 313 314 317 319 323 325 326 328 331 334 338 339 340 344 348 351 354 356 360 362 365 400 402 406 408 411 415 424 428 432 442 446 450 453 467 470 471 474 477 483 486 490 496 497 529 532 534 537 545 549 553 557 568 570 585
-@cp com/nosfabrica/vespa/relay/maintenance/MirrorReport 2 4 8 16 20 24 26 28 30 31 33 37 39 43 47 51 53 56 60 63 65 68 69 73 75 82 86 89 91 92 96 98 102 104 108 110 114 116 120 142 151 155 160 163 223 227 231 240 246 250 252 254 258 266 268 272 276 284 288 290 294 297 299 302 306 310 313 316 325 328 331 335 339 341 344 352 359 361 365
 @cp com/nosfabrica/vespa/eventstore/trust/TrustKeyingMigration$Migration 2 4 9 13 16 20
 @cp com/nosfabrica/vespa/relay/maintenance/StatsRollup$attempt$1 2 5 39 42 53 57 60 62 66
 @cp com/nosfabrica/vespa/relay/maintenance/StatsRollup$kindsSection$2$counts$1 2 5 14 17 41 45 49 51 55 57 61 67 69 71 75 91 96 98 101 103 106
-@cp com/nosfabrica/vespa/relay/maintenance/StatsRollup$syncSection$section$1$mirrors$1 2 5 14 17 39 43 47 49 53 55 59 61 65 69 73 87 89 94 96 99 101 104
 @cp com/nosfabrica/vespa/relay/maintenance/StatsRollup$Attempts 2 4 8 10 11 15 18 32 39
 @cp com/nosfabrica/vespa/relay/maintenance/RelayProfilePublisher$3 2 5 14 17 46 48 50 54 58 60 64 66 70 72 76 78 80 82 84 88 90 94 97 99 103 105 108 112 155
 @cp com/nosfabrica/vespa/relay/maintenance/StatsRollup$section$1 2 4 38 41 52 56 59 61 65
 @cp com/nosfabrica/vespa/relay/maintenance/RelayProfilePublisher$2 5 11 18
 @cp com/nosfabrica/vespa/relay/maintenance/RelayProfilePublisher$1 2 5 11 18 24 28 30 32 37 39 43 47 49
-@cp com/nosfabrica/vespa/relay/maintenance/StatsRollup$syncSection$section$1 2 5 14 18 21 49 51 53 57 61 63 67 71 74 76 78 80 83 85 89 91 93 96 98 102 106 108 111 137 143 145 149 151 156
 @cp com/nosfabrica/vespa/eventstore/engine/doc/ServiceKey 2 4 11 34 38 40 45 47 51 57 62 68 72
 @cp com/nosfabrica/vespa/relay/maintenance/StatsRollup$kindsSection$2 2 5 14 17 53 55 57 61 65 67 71 75 77 79 81 83 87 89 91 94 98 102 104 107 109 113 117 120 122 125 127 129 135 137 141 143 147 152 164 172 176 200 205 207 211 213 219 221 223 224 226 228 231 233 237 241 243 247 250 252 255 257 260 262 266 268 271 276 280 285 287 289 292 294 297 300 306 308 312 332
-@cp com/nosfabrica/vespa/relay/maintenance/StatsRollup$syncSection$1 2 4 31 34
 @cp com/nosfabrica/vespa/relay/maintenance/RelayProfile 2 4 12 16 25 28 31 34 37 39 43 47 61 70 72 78 80 86 90 94 98 100 103 105 109 112 115 117 121 123 125 129 132 134 137 141 143 146 149 173 174 175 176 177 181 183 185 192 209 213 216 219 224 227 230 245 250 251 253 254 258 259 262 264 268 272 287 307 308 309 310 312 317 319 324 326 330 334 336 339 342 344 346 350 352 356 358 359 365 412 413 414 415 417 421 425 427 430 433 437 449 451 453 456 458 462 464 467 473 477 483 488 492
 @cp com/nosfabrica/vespa/relay/Profile$publisher$1 2 5 11 18 27 30 32 34
-@cp com/nosfabrica/vespa/relay/maintenance/StatsRollup$WhenMappings 2 10 14 18 22 25 29
 @cp com/nosfabrica/vespa/relay/maintenance/RelayProfilePublisher 2 4 12 16 29 32 35 39 42 45 48 50 52 56 60 62 65 67 69 73 83 87 89 91 94 96 98 100 104 108 111 113 118 134 136 139 141 144 158 161 163 167 169 173 175 178 181 231 232 233 234 238 240 242 244 247 250 253 256 258 262 264 266 270 315 317 321 383
 @cp com/nosfabrica/vespa/relay/maintenance/StatsRollup$compute$1 2 4 59 62 73 77 80 82 85
 @cp com/nosfabrica/vespa/eventstore/engine/doc/ReputationDoc$Companion 2 4 8 17 21 23 27 31 33 35 39 41 45 49 53 57 59 63 66 68 72 74 78 80 84 88 90 93 95 97 101 105 107 111 113 117 119 123 127 129 131 135 139 152 155 174 180
@@ -12663,7 +12627,6 @@ ai/vespa/feed/client/OperationStats
 @cp com/nosfabrica/vespa/relay/maintenance/StatsRollupKt$launchStatsRollup$1 2 5 14 18 22 26 29 62 64 66 68 72 76 78 82 84 88 90 94 96 99 101 103 105 109 111 114 122 124 128 130 132 136 140 142 145 148 150 152 155 157 165 169 172 174 177 179 185 189 191 195 197 201 209 224 228 230 233 237 268 270 274 311
 @cp com/nosfabrica/vespa/relay/maintenance/StatsRollupKt 2 11 15 23 27 29 31 35 47 51 53 57 64
 @cp kotlinx/serialization/json/internal/BufferedJsonLexer 2 4 11 15 22 25 28 32 34 37 41 45 51 55 69 72 76 78 82 86 96 98 102 106 108 112 115 122 123 128 132 149 153 172 198 202 218 225 228 233 244
-@cp com/nosfabrica/vespa/relay/maintenance/StatsTier 2 5 11 15 19 36 38 42 56 60 63 72 76 78 83 102 104 108 112
 @cp com/nosfabrica/vespa/eventstore/engine/query/VespaQuery 2 4 12 16 25 28 31 33 37 40 42 49 72
 @cp com/nosfabrica/vespa/relay/maintenance/StatsVespa$1 2 5 13 20 30 32 43 45 47 49 51
 @cp com/nosfabrica/vespa/eventstore/engine/text/IndexableChars 2 4 8 30 34 36 40 84 86 87 123 125 209 212 217

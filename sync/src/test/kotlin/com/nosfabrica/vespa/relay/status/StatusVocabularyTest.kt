@@ -37,6 +37,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** The glossary checked against the members the two reports actually emit, in both directions. */
@@ -221,7 +222,7 @@ class StatusVocabularyTest {
 
     /**
      * One snapshot per processor shape the mirror publishes, built as the type rather than as
-     * JSON: every structural member below comes from `Processors.published`, so one renamed
+     * JSON: every structural member below comes from `Processors.Snapshot.document`, so one renamed
      * there stops appearing here. The COUNT NAMES are still a list — they are spelled by the
      * jobs that raise them ([FitnessPass], [VisitPool], the ingest loop), and listing them is
      * the same judgement the abort names already carry: a name that moves on one side is noticed.
@@ -489,6 +490,15 @@ class StatusVocabularyTest {
         }
         walk(document())
         return published
+    }
+
+    /** The bytes the mirror's page reads, member order included; its definitions are the glossary's own business. */
+    @Test
+    fun `the mirror's document is the golden one, byte for byte`() {
+        val golden = javaClass.getResource("/golden/mirror.json")!!.readText().trimEnd()
+        // Stamped off the wall clock by the bands and the negentropy drops.
+        val served = JsonObject(document() - "terms").toString().replace(Regex(""""(fullAt|lastAt)":\d+""")) { "\"${it.groupValues[1]}\":0" }
+        assertEquals(golden, served)
     }
 
     @Test
