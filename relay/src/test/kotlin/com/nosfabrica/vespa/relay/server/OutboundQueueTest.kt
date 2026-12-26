@@ -123,7 +123,7 @@ class OutboundQueueTest {
      */
     @Test
     fun `past the process budget a connection over its own budget is a slow consumer`() {
-        val budget = OutboundBudget(limitChars = 150)
+        val budget = ProcessBudget(limit = 150)
         val first = OutboundQueue(maxFrames = 1_000, maxChars = 100, budget = budget)
         val second = OutboundQueue(maxFrames = 1_000, maxChars = 100, budget = budget)
 
@@ -136,10 +136,10 @@ class OutboundQueueTest {
         assertFalse(second.slowConsumer(), "one under its own budget is not cut for the process")
 
         first.close()
-        assertEquals(60, budget.queued(), "what the closed connection held left the budget")
+        assertEquals(60, budget.held(), "what the closed connection held left the budget")
         assertFalse(budget.exhausted())
         second.close()
-        assertEquals(0, budget.queued())
+        assertEquals(0, budget.held())
     }
 
     @Test

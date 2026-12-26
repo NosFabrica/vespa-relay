@@ -21,6 +21,7 @@
 package com.nosfabrica.vespa.relay.server
 
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
+import com.nosfabrica.vespa.relay.server.config.messageBytes
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.Message
 import com.vitorpamplona.quartz.nip01Core.relay.server.FanoutExecutor
 import com.vitorpamplona.quartz.nip01Core.relay.server.SessionSink
@@ -62,27 +63,39 @@ internal fun outboundFrameCap(limits: RelayLimits?): Int {
 internal const val MAX_OUTGOING_FRAMES = 1 shl 20
 
 /**
- * Characters queued to EVERY connection of the process, against one budget. No one page the relay agreed to
- * serve is cut for its size ([outboundFrameCap]), but many slow readers each holding a large page would
- * together exhaust the heap: while the process holds more than [limitChars] queued, a connection holding more
- * than [MAX_OUTGOING_CHARS] of it is a slow consumer ([QueuedChars.overBudget]).
+ * What every connection of the process holds together, against one [limit]; what a connection does while it is
+ * [exhausted] is its holder's rule: [PROCESS_OUTBOUND] and [QueuedChars.overBudget] outbound, [NativeInbound.budget] inbound.
  */
-internal class OutboundBudget(
-    val limitChars: Long,
+internal class ProcessBudget(
+    val limit: Long,
 ) {
-    private val queued = AtomicLong()
+    private val held = AtomicLong()
 
-    fun add(chars: Long) {
-        queued.addAndGet(chars)
+    fun add(amount: Long) {
+        held.addAndGet(amount)
     }
 
-    fun queued(): Long = queued.get()
+    fun held(): Long = held.get()
 
-    fun exhausted(): Boolean = queued.get() > limitChars
+    /** Whether [more] on top of what is held passes the limit. */
+    fun exhausted(more: Long = 0): Boolean = held.get() + more > limit
 }
 
-/** The process's [OutboundBudget]: an eighth of the heap in characters, a quarter of it in bytes at worst (UTF-16). */
-internal val PROCESS_OUTBOUND = OutboundBudget(Runtime.getRuntime().maxMemory() / 8)
+/**
+ * Characters queued to every connection: an eighth of the heap, a quarter of it in bytes at worst (UTF-16). No one page
+ * the relay agreed to serve is cut for its size ([outboundFrameCap]), but many slow readers each holding a large page
+ * would exhaust the heap: past this, a connection holding more than [MAX_OUTGOING_CHARS] of it is a slow consumer.
+ */
+internal val PROCESS_OUTBOUND = ProcessBudget(Runtime.getRuntime().maxMemory() / 8)
+
+/**
+ * The bytes the native transport's connections may together hold of what clients sent: an eighth of the heap, and room
+ * for two messages of the engine's length, so a small heap still takes one.
+ */
+internal fun defaultInboundBudget(limits: RelayLimits): Long = maxOf(Runtime.getRuntime().maxMemory() / 8, 2 * messageBytes(limits))
+
+/** What one connection may hold of its input however short the process's budget is: every ordinary message fits. */
+internal const val INBOUND_SHARE_BYTES = 65_536
 
 /**
  * One connection's queued characters, counted into [budget] as well. Locked, not atomic, so that [release] at
@@ -90,16 +103,18 @@ internal val PROCESS_OUTBOUND = OutboundBudget(Runtime.getRuntime().maxMemory() 
  * count against every connection for the life of the process.
  */
 internal class QueuedChars(
-    private val budget: OutboundBudget,
+    private val budget: ProcessBudget,
 ) {
     private var held = 0L
     private var released = false
 
+    /** What the connection holds after [chars] more, or fewer. */
     @Synchronized
-    fun add(chars: Long) {
-        if (released) return
+    fun add(chars: Long): Long {
+        if (released) return 0
         held += chars
         budget.add(chars)
+        return held
     }
 
     @Synchronized
@@ -363,14 +378,14 @@ private class KtorInbox {
 /**
  * One connection's outbound frames. Past [maxFrames] (see [outboundFrameCap]), or past [maxChars] while the writer has waited
  * on one frame for [stallMs], the client is a slow consumer: characters alone never close one still reading, unless the
- * process as a whole is over its [OutboundBudget].
+ * process as a whole is over its [ProcessBudget].
  */
 internal class OutboundQueue(
     maxFrames: Int = MAX_OUTGOING_BUFFER,
     private val maxChars: Long = MAX_OUTGOING_CHARS,
     private val stallMs: Long = WRITER_STALL_MS,
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
-    budget: OutboundBudget = PROCESS_OUTBOUND,
+    budget: ProcessBudget = PROCESS_OUTBOUND,
 ) {
     private val frames = Channel<String>(maxFrames)
     private val queuedChars = QueuedChars(budget)
@@ -393,7 +408,7 @@ internal class OutboundQueue(
         return true
     }
 
-    /** [stalled], or holding more than its character budget while the process is over its own ([OutboundBudget]). */
+    /** [stalled], or holding more than its character budget while the process is over its own ([ProcessBudget]). */
     fun slowConsumer(): Boolean = !closed && (stalled() || queuedChars.overBudget(maxChars))
 
     /** True when the queue holds more than its character budget and the writer has made no progress for the stall window. */

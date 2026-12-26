@@ -67,7 +67,6 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 
 /** Ktor's HTTP/1.1 handlers, in the order its channel initializer adds them; an upgraded socket keeps none. */
 private val KTOR_HTTP1_HANDLERS = listOf("readTimeout", "continue", "timeout", "http1")
@@ -106,13 +105,16 @@ internal fun ChannelPipeline.installNativeWebSocket(
 
 /**
  * How the native transport reads: [frames] bounds a message, [maxMessageLength] is the engine's, which a
- * streamed message is padded past so quartz refuses it, and [openMessageDeadlineMs] bounds a held one.
+ * streamed message is padded past so quartz refuses it, and [openMessageDeadlineMs] bounds a held one. [budget]
+ * counts the bytes of every message being read and the characters of every command waiting: while it is exhausted a
+ * connection's reads pause past [INBOUND_SHARE_BYTES] of commands, and a message growing past that share ends its connection.
  */
 internal class NativeInbound(
     val frames: InboundLimits,
     val maxMessageLength: Int?,
     val openMessageDeadlineMs: Long,
-    val keepalive: Keepalive = Keepalive(),
+    val keepalive: Keepalive,
+    val budget: ProcessBudget,
 ) {
     /** Spaces past the engine's length, built once: a streamed message's head plus these is one string to build. */
     val padding: String by lazy { " ".repeat((maxMessageLength ?: 0) + 1) }
@@ -144,7 +146,7 @@ private class NativeWebSocketUpgrade(
         // Every check the handshake makes is behind us before the pipeline changes or a session connects.
         val pipeline = ctx.pipeline()
         for (name in KTOR_HTTP1_HANDLERS) if (pipeline.get(name) != null) pipeline.remove(name)
-        val decoder = InboundFrameDecoder(inbound.frames, if (deflate != null) EventLoopSessions.of(ctx.channel().eventLoop()).deflate.inflaters else null)
+        val decoder = InboundFrameDecoder(inbound.frames, if (deflate != null) EventLoopSessions.of(ctx.channel().eventLoop()).deflate.inflaters else null, inbound.budget)
         pipeline.replace(this, "nostrSocket", NativeWebSocketSession(relay, handshaker, decoder, inbound, deflate))
         val headers = DefaultHttpHeaders()
         deflate?.let { headers.set(HttpHeaderNames.SEC_WEBSOCKET_EXTENSIONS, it.response) }
@@ -486,7 +488,7 @@ private class NativeWebSocketSession(
     /** Commands read and not yet run: a String, or an [OversizedMessage]. */
     private val inbox = Channel<Any>(Channel.UNLIMITED)
     private val inboxDepth = AtomicInteger()
-    private val inboxChars = AtomicLong()
+    private val inboxChars = QueuedChars(inbound.budget)
 
     /** OKs this connection is owed: an EVENT or AUTH read and not yet answered, which a store may answer late. */
     private val oksOwed = AtomicInteger()
@@ -534,16 +536,19 @@ private class NativeWebSocketSession(
                 try {
                     for (item in inbox) {
                         val length = charsOf(item)
-                        val chars = inboxChars.addAndGet(-length.toLong())
-                        val crossedChars = chars <= RESUME_READS_AT_CHARS && chars + length > RESUME_READS_AT_CHARS
-                        if (inboxDepth.decrementAndGet() == RESUME_READS_AT || crossedChars) channel.eventLoop().execute(resumeReads)
+                        val chars = inboxChars.add(-length.toLong())
+
+                        fun crossed(mark: Long) = chars <= mark && chars + length > mark
+                        if (inboxDepth.decrementAndGet() == RESUME_READS_AT || crossed(RESUME_READS_AT_CHARS) || crossed(INBOUND_SHARE_BYTES.toLong())) channel.eventLoop().execute(resumeReads)
                         session.receive(if (item is OversizedMessage) refusable(item) else item as String)
                     }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     // As on the Ktor path, where the throw leaves serve(): a connection that cannot answer its commands ends.
                     fail(e)
+                    // An Error is also the process's to hear of (watchForFatals).
+                    if (e is Error) throw e
                 }
             }
         // Closed only once the reader is done, as serve() does: a close from the loop could land between a REQ starting
@@ -593,17 +598,20 @@ private class NativeWebSocketSession(
         lastHeard = System.nanoTime()
         val length = charsOf(item)
         val owesOk = owesOk(if (item is OversizedMessage) item.head else item as String)
-        val chars = inboxChars.addAndGet(length.toLong())
+        val chars = inboxChars.add(length.toLong())
         val depth = inboxDepth.incrementAndGet()
         if (owesOk) oksOwed.incrementAndGet()
         if (inbox.trySend(item).isFailure) {
-            inboxChars.addAndGet(-length.toLong())
+            inboxChars.add(-length.toLong())
             inboxDepth.decrementAndGet()
             if (owesOk) oksOwed.decrementAndGet()
-        } else if (depth >= PAUSE_READS_AT || chars >= PAUSE_READS_AT_CHARS) {
+        } else if (depth >= PAUSE_READS_AT || chars >= PAUSE_READS_AT_CHARS || overShare(chars)) {
             pauseReads()
         }
     }
+
+    /** Whether [chars] of waiting commands are more than this connection may hold while the process is short. */
+    private fun overShare(chars: Long): Boolean = chars > INBOUND_SHARE_BYTES && inbound.budget.exhausted()
 
     /** Since when this connection's reads have been paused for its own backlog, or [IDLE]; the loop's own. */
     private var pausedSince = IDLE
@@ -648,7 +656,7 @@ private class NativeWebSocketSession(
     /** On the event loop, where reads are also paused, so the two never cross: reads resume once the backlog is short. */
     private val resumeReads =
         Runnable {
-            if (!closing && inboxDepth.get() <= RESUME_READS_AT && inboxChars.get() <= RESUME_READS_AT_CHARS) resumeReadsNow()
+            if (!closing && inboxDepth.get() <= RESUME_READS_AT && inboxChars.held() <= RESUME_READS_AT_CHARS && !overShare(inboxChars.held())) resumeReadsNow()
         }
 
     /** Ends this connection after an unexpected failure in its own work. */
@@ -862,6 +870,13 @@ private class NativeWebSocketSession(
                 )
             }
 
+            cause is CorruptedWebSocketFrameException && cause.closeStatus() == WebSocketCloseStatus.TRY_AGAIN_LATER -> {
+                endInput(
+                    NoticeMessage("rate-limited: this relay is holding as much unread input as it can; send the message again shortly").toJson(),
+                    CloseWebSocketFrame(WebSocketCloseStatus.TRY_AGAIN_LATER, "inbound buffers full"),
+                )
+            }
+
             // A client that breaks the protocol is owed nothing more.
             cause is CorruptedWebSocketFrameException -> {
                 stopInput()
@@ -926,6 +941,7 @@ private class NativeWebSocketSession(
         loop.leave(this)
         outbox.clear()
         queuedChars.release()
+        inboxChars.release()
         releasePendingLive()
         endingClose?.release()
         endingClose = null

@@ -164,7 +164,7 @@ over a parked `queryRaw` when, and only when, the backend implements it, so an
 `ObserverBackend` still implementing plain `SessionBackend` would have kept one
 parked coroutine per open REQ. It implements it now and wraps both things it
 hands back: the subscription (the replay runs under the connection's lens
-context, the search lane and the pressure sample, exactly as `queryRaw` does)
+context, the search lane and the pressure sample)
 and the listener (live events wait until the replay has read the `LiveGate`,
 then go through it). An event accepted between registration and replay is held,
 never sent ungated, and the cold-author checks run in a scope the
@@ -352,8 +352,8 @@ peaked at 7.2 MB of buffers (the cumulation, doubled past 4 MiB, plus its copy)
 before the decoded string, and a fragmented message held just under the cap
 with a ping every 30 s stayed pinned for good. So `InboundFrameDecoder`
 replaces Netty's decoder and aggregator: it makes the same checks with the same
-close codes, copies a frame's payload as it arrives into a buffer of its exact
-size, and once a message passes the engine's length in bytes (past which quartz
+close codes, copies a frame's payload as it arrives into a buffer that grows with what has
+arrived, and once a message passes the engine's length in bytes (past which quartz
 would refuse it whatever its characters) it stops holding it and scans it a
 byte at a time for the top-level event id, as quartz's `eventIdOfFrame` reads
 it, keeping only the first 64 KiB. Quartz then gets that head padded past its
@@ -377,6 +377,25 @@ shipped `MAX_MESSAGE_LENGTH=15728640` (45 MiB of bytes), where Netty's path
 held the frame two or three times over (the cumulation, past 4 MiB grown to
 double, and its copy) before the same string: an operator who raises
 `MAX_MESSAGE_LENGTH` buys that per connection.
+
+**What every connection holds of its input is one budget, and a header buys
+nothing.** The decoder reserved a frame's declared length when its header came,
+so a few bytes held up to the engine's length: at 45 MiB a message, 22 sockets
+sending only a header exhausted a 1 GB heap. A held message now at most doubles
+as its bytes arrive. That leaves sockets that do send their bytes, each within
+its own limits, so `ProcessBudget` counts every native connection's open
+message (fragments and inflated bytes alike) and its waiting commands, against
+an eighth of the heap or two messages of the engine's length, whichever is
+more. It is the inbound twin of the outbound budget, and like it is derived
+rather than set: an operator who needs more gives the process more heap. Over
+it, a connection may still hold 64 KiB, so ordinary traffic goes on; past that,
+one with commands waiting is paused, which loses nothing, and one whose message
+must grow gets a `rate-limited:` NOTICE and a 1013 once what it sent before is
+answered. Pausing a half-read message instead would hold its bytes while
+waiting for others to give up theirs, and could leave every holder waiting. The
+cost is that senders filling the budget with unfinished messages turn away
+other clients' large ones until the two-minute deadline ends theirs. Ktor's
+websocket, off by default, is not counted. `InboundBudgetTest` drives it.
 
 **`MAX_FRAME_BYTES` is a bound on reading, not on memory.** On the native
 transport it ends a message that passes it (16 MiB by default, past every real
@@ -882,7 +901,9 @@ each publish it lets through and the clients' lane claims the mark. The mark is 
 instance, not its id: `RelaySession.handleEvent` submits the very event its policy stack screened. Keyed
 by id, two connections publishing one event at once crossed: the first claimed the second's slots (and
 waited behind its flood) and the second went through unbounded. A policy that rebuilt the command's
-event would leave every mark unclaimed and the bound open, which `PublishSlotsTest` would show. A mark
+event would leave every mark unclaimed and the bound open, which `PublishSlotsTest` would show. The mirror
+lane's tag is keyed the same way: by id, a client publishing what the sync was forwarding could take the
+sync's tag, sending the client's copy down the mirror lane and the sync's down the clients'. A mark
 nothing claims (the mirror lane took its event) stays behind, and quartz's policies hear no disconnect, so
 every 1,024 marks those older than 60 s are swept, counted as strays. The mirror lane's publishes are
 left unmarked, since the sync's `RelayWriter` window bounds them already. 128 is twice the 64 relay-bench

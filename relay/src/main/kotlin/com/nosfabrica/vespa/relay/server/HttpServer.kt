@@ -99,6 +99,8 @@ fun serveRelay(
     // How long the native transport holds a message that has not finished arriving.
     openMessageDeadlineMs: Long = OPEN_MESSAGE_DEADLINE_MS,
     keepalive: Keepalive = Keepalive(),
+    // What the native transport's connections together may hold of what clients sent, in bytes; see [defaultInboundBudget].
+    inboundBudgetBytes: Long = defaultInboundBudget(limits),
     supportedNips: List<Int> = BASE_SUPPORTED_NIPS,
     admin: Nip86Admin? = null,
     landingPage: String? = null,
@@ -155,7 +157,7 @@ fun serveRelay(
     val engine: NettyApplicationEngine.Configuration.() -> Unit = {
         connector { this.port = port }
         if (nativeWebSocket) {
-            val inbound = NativeInbound(InboundLimits(maxFrameBytes.toLong(), limits.maxMessageLength?.let { it * 3L }), limits.maxMessageLength, openMessageDeadlineMs, keepalive)
+            val inbound = NativeInbound(InboundLimits(maxFrameBytes.toLong(), limits.maxMessageLength?.let { it * 3L }), limits.maxMessageLength, openMessageDeadlineMs, keepalive, ProcessBudget(inboundBudgetBytes))
             channelPipelineConfig = { installNativeWebSocket(relay, inbound, onionLocation, websocketCompression) }
         }
     }

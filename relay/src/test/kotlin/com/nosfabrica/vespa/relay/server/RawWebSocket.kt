@@ -252,6 +252,7 @@ internal fun <T> withRawRelay(
     receiveBufferBytes: Int? = null,
     extensions: String? = null,
     ktorFanout: KtorFanout = KtorFanout.perCore(),
+    inboundBudgetBytes: Long = defaultInboundBudget(limits),
     block: (RawWebSocket) -> T,
 ): T {
     val relay = NostrRelayServer(NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl), relayUrl, limits = limits, ingest = ingest)
@@ -266,6 +267,7 @@ internal fun <T> withRawRelay(
             keepalive = keepalive,
             nativeWebSocket = native,
             ktorFanout = ktorFanout,
+            inboundBudgetBytes = inboundBudgetBytes,
             wait = false,
         )
     return try {

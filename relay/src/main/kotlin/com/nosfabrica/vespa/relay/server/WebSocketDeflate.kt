@@ -50,7 +50,7 @@ private val SYNC_FLUSH_TAIL = byteArrayOf(0, 0, -1, -1)
 
 /**
  * What a client's permessage-deflate offer was agreed as (RFC 7692); [response] is the `Sec-WebSocket-Extensions`
- * answer. It always imposes client_no_context_takeover, so one inflater per event loop reads every socket on it.
+ * answer. It always imposes client_no_context_takeover, so a socket needs an inflater ([InflaterPool]) only while a compressed message is open.
  */
 internal class DeflateTerms(
     val serverNoContextTakeover: Boolean,
