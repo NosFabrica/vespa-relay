@@ -25,6 +25,7 @@ import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.server.Nip11Info
 import com.nosfabrica.vespa.relay.server.NostrRelayServer
 import com.nosfabrica.vespa.relay.server.serveRelay
+import com.nosfabrica.vespa.relay.server.stopNow
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -114,7 +115,7 @@ class McpOnRelayPortTest {
                 }
             block("http://127.0.0.1:$port")
         } finally {
-            server.stop(0, 0)
+            server.stopNow()
         }
     }
 

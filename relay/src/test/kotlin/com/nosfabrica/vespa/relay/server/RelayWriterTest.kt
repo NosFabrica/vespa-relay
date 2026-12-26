@@ -122,7 +122,7 @@ class RelayWriterTest {
     fun stop() {
         writer.close()
         scope.cancel()
-        server.stop(0, 0)
+        server.stopNow()
         relay.close()
     }
 
@@ -173,7 +173,7 @@ class RelayWriterTest {
             assertEquals(setOf(good.id), runBlocking { laneStore.query<Event>(Filter(kinds = listOf(1))).map { it.id }.toSet() })
         } finally {
             toLane.close()
-            laneServer.stop(0, 0)
+            laneServer.stopNow()
             verifying.close()
             lane.close()
             laneScope.cancel()
@@ -249,7 +249,7 @@ class RelayWriterTest {
             runBlocking { quick.batchInsert(listOf(note(1))) }
             assertTrue(quick.signedIn())
             down.set(true)
-            server.stop(0, 0)
+            server.stopNow()
             // Until a redial has met the missing name, which is what sends Quartz's next one five minutes out.
             val gone = System.nanoTime()
             while (unresolved.get() == 0 && System.nanoTime() - gone < 20_000_000_000L) Thread.sleep(50)
@@ -264,7 +264,7 @@ class RelayWriterTest {
                 runBlocking { quick.batchInsert(listOf(note(2))) }
                 assertTrue(note(2).id in mirrored, "and the next batch goes through the mirror lane")
             } finally {
-                again.stop(0, 0)
+                again.stopNow()
             }
         } finally {
             quick.close()
@@ -323,7 +323,7 @@ class RelayWriterTest {
             return body(toSlow)
         } finally {
             toSlow.close()
-            slowServer.stop(0, 0)
+            slowServer.stopNow()
             slowRelay.close()
         }
     }

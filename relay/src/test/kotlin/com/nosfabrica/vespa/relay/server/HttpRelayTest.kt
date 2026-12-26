@@ -132,7 +132,7 @@ class HttpRelayTest {
                 }
             block("http://127.0.0.1:$port")
         } finally {
-            server.stop(0, 0)
+            server.stopNow()
         }
     }
 

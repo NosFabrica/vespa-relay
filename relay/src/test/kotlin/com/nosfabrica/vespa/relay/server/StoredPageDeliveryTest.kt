@@ -88,7 +88,7 @@ class StoredPageDeliveryTest {
                 countUntilEose(DataInputStream(socket.getInputStream().buffered()))
             }
         } finally {
-            server.stop(0, 0)
+            server.stopNow()
             relay.close()
         }
     }
