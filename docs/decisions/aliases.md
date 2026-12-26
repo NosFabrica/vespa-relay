@@ -1,9 +1,9 @@
 # Alias fold decisions
 
 The history behind `peers/.../fold/RelayAliases.kt` and `monitor/.../AliasProbe.kt`,
-`AliasFolding.kt` and `AliasMonitor.kt`, moved out of the source so the code
-reads on its own. One paragraph per decision; `git log -L` on the function
-finds the commit.
+`AliasFolding.kt` (with `HostFold.kt`, `HostDials.kt` and `FoldWriter.kt`) and
+`AliasMonitor.kt`, moved out of the source so the code reads on its own. One
+paragraph per decision; `git log -L` on the function finds the commit.
 
 **The fold exists because relay lists mint urls without limit.** Measured on
 this store, 7,333 discovered urls stood for 1,147 distinct `host:port`

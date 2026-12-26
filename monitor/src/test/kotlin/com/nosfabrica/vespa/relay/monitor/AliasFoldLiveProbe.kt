@@ -114,7 +114,7 @@ class AliasFoldLiveProbe {
                 val wanted = aliases.toProbe(group)
                 var leader = wanted.first()
                 var lead: AliasProbe.Leader? = null
-                for (candidate in wanted.take(AliasFolding.YARDSTICK_ATTEMPTS)) {
+                for (candidate in wanted.take(HostFold.YARDSTICK_ATTEMPTS)) {
                     leader = candidate
                     lead = runBlocking { withTimeoutOrNull(PER_GROUP_MS) { probe.leaderPrint(candidate, anchor).leader } }
                     if (lead != null) break

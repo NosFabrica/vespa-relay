@@ -149,7 +149,8 @@ monitor/…/relay/
   MonitorMain.kt              entrypoint (MONITOR_*, monitor.conf); its own PeerClient and RelayWriter
 monitor/…/relay/monitor/
   MonitorEngine, AliasMonitor, CandidateSet, MonitorStatus   the plane, its clock and fast lane, the candidate set, its /stats.json
-  AliasFolding, AliasProbe, ShapeLadder                      which urls are one server: the probe, the shapes every pass asks through it, and the fold that measures it
+  AliasProbe, ShapeLadder                                    the probe every pass asks through, and the shapes it asks
+  AliasFolding, HostFold, HostDials, FoldWriter, FoldCooldowns, UndecidedHosts   which urls are one server: the pass, one host's decision, its dials, its writes, the hosts left undecided
   ConsistencyPass, RelayConsistency, FitnessPass, RelayCompliance   the stability gate, and the grade the roster selects on
   FitnessDial, FitnessBatch, FitnessWrites, DeferralBackoff, FitnessReport, FitnessRetirement   the fitness pass's dial, guards, writes, backoff, log lines, boot retirement
   ReachabilityProbe, Silence, RelayDocument   what a quiet socket said (quartz's Unreachability: what may be published), NIP-11
