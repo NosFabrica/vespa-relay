@@ -13,7 +13,8 @@ const MAX_ROWS = 50;
 export class ObserverPicker {
   /** The observer picked, hex, or null for the reader's own lens. */
   viewingAs = null;
-  known = null;     // [{pubkey, name, nip05}] once a load finished whole
+  known = null;     // [{pubkey, name, nip05}] once every kind 10040 was read
+  named = false;    // every name was read too; opening the list asks again until then
   loading = null;   // the load under way, shared by every focus that waits on it
   failed = false;   // the last load did not finish; opening the list again retries
   open = false;
@@ -45,6 +46,7 @@ export class ObserverPicker {
     list.addEventListener("click", (e) => {
       const row = e.target.closest('[role="option"]');
       if (row) this.pick(this.rows[Number(row.dataset.i)]);
+      else if (this.failed) this.show();
     });
     reset.addEventListener("click", () => this.pick(null));
   }
@@ -95,28 +97,30 @@ export class ObserverPicker {
   }
 
   show() {
+    const opening = !this.open;
     this.open = true;
     this.active = null;
-    if (!this.known) this.load().then(() => { if (this.open) this.render(); });
+    if (!this.known || (opening && !this.named)) this.load().then(() => { if (this.open) this.render(); });
     this.render();
   }
 
   /**
-   * Every observer and their names. Kept only when each read reached its end: a slow relay's
-   * partial answer would otherwise be the whole list until a reload.
+   * Every observer and their names. Nothing is kept of a list of observers cut short: it would
+   * otherwise be the whole list until a reload. A name not read costs only itself.
    */
   load() {
     this.loading ??= (async () => {
       this.failed = false;
       const conn = await this.connect();
       const lists = await conn.req({ kinds: [10040], limit: 2000 });
+      if (lists.complete !== true) throw new Error("the relay did not finish answering");
       const keys = [...new Set(lists.map((e) => e.pubkey))];
       // The chunks are one question, so they go out together.
       const chunks = [];
       for (let i = 0; i < keys.length; i += 200) chunks.push(keys.slice(i, i + 200));
       const answers = await Promise.all(chunks.map((c) => conn.req({ kinds: [0], authors: c, limit: c.length })));
       seedProfiles(answers.flat());
-      if ([lists, ...answers].some((a) => a.complete !== true)) throw new Error("the relay did not finish answering");
+      this.named = answers.every((a) => a.complete === true);
       this.known = keys.map((pubkey) => {
         const p = profiles.get(pubkey);
         return { pubkey, name: displayName(p), nip05: (p?.nip05 || "").trim() };
@@ -130,9 +134,12 @@ export class ObserverPicker {
 
   render() {
     const q = this.input.value.trim().toLowerCase();
+    const on = this.active == null ? null : this.rows[this.active]?.pubkey;
     this.rows = (this.known || []).filter((o) =>
       !q || o.name.toLowerCase().includes(q) || o.nip05.toLowerCase().includes(q) ||
       npub(o.pubkey).startsWith(q) || o.pubkey.startsWith(q)).slice(0, MAX_ROWS);
+    // A list redrawn with the names that were missing is sorted anew; the highlight stays on its row.
+    if (on) { const at = this.rows.findIndex((o) => o.pubkey === on); this.active = at < 0 ? null : at; }
     const note = this.known ? "no observer matches"
       : this.failed ? "the relay did not answer in time — click to retry"
       : "loading observers…";

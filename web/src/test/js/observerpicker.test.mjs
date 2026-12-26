@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 globalThis.location = { protocol: "https:", host: "relay.test" };
 globalThis.window = { addEventListener: () => {} };
 const { ObserverPicker } = await import(new URL("../../main/resources/web/observerpicker.js", import.meta.url));
+const { profiles } = await import(new URL("../../main/resources/web/shared/profiles.js", import.meta.url));
 const { popupRow } = await import(new URL("../../main/resources/web/cards.js", import.meta.url));
 
 class El {
@@ -46,20 +47,39 @@ function rig(req) {
 const settle = () => new Promise((r) => setTimeout(r, 5));
 const whole = (f) => answer(f.kinds[0] === 10040 ? lists : faces);
 
-// A read that did not finish is retried, whichever of the two it was; a finished one is kept.
-for (const cut of [10040, 0]) {
-  const t = rig((f, n) => (n === 1 && f.kinds[0] === cut ? answer([], false) : whole(f)));
+// A list of observers cut short is retried, from the field or from the note that says to; a finished one is kept.
+for (const press of [(t) => t.input.fire("click"), (t) => t.list.fire("click", { target: { closest: () => null } })]) {
+  const t = rig((f, n) => (n === 1 && f.kinds[0] === 10040 ? answer([], false) : whole(f)));
   t.input.fire("focus");
   await settle();
   assert.match(t.list.innerHTML, /did not answer in time/, "a partial answer is not \"no observer matches\"");
-  t.input.fire("click");
-  assert.match(t.list.innerHTML, /loading/, "a press on the focused field retries");
+  press(t);
+  assert.match(t.list.innerHTML, /loading/, "a press retries");
   await settle();
   assert.deepEqual(t.list.rows.map((r) => r.textContent), ["alice", "bob &lt;b&gt;"]);
   t.picker.close();
   t.input.fire("focus");
   await settle();
   assert.equal(t.asks, 2, "a list that loaded whole is not asked for again");
+}
+
+// A name read cut short hides nobody: the observer is listed by key, and the next opening asks again.
+{
+  const t = rig((f, n) => (n === 1 && f.kinds[0] === 0 ? answer(faces.slice(0, 1), false) : whole(f)));
+  profiles.clear();
+  t.input.fire("focus");
+  await settle();
+  assert.equal(t.list.rows.length, 2);
+  assert.equal(t.list.rows[0].textContent, "alice");
+  assert.match(t.list.rows[1].textContent, /^npub1/);
+  t.input.fire("input");
+  await settle();
+  assert.equal(t.asks, 1, "typing does not ask again");
+  t.picker.close();
+  t.input.fire("focus");
+  await settle();
+  assert.deepEqual(t.list.rows.map((r) => r.textContent), ["alice", "bob &lt;b&gt;"]);
+  assert.equal(t.asks, 2);
 }
 
 // The keyboard alone picks, and says where it is as it goes.

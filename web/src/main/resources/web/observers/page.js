@@ -277,8 +277,8 @@ async function run() {
     const t = String(raw).trim();
     if (!t || /\s/.test(t)) return null;
     // A foreign scheme is refused before the fallback below: `wss://` +
-    // `http://localhost:7778` parses, with host "http".
-    if (/^[a-z][a-z0-9+.-]*:/i.test(t) && !/^wss?:\/\//i.test(t)) return null;
+    // `http://localhost:7778` parses, with host "http". A host's own port is not a scheme.
+    if (/^[a-z][a-z0-9+.-]*:(?!\d{1,5}(?:[/?#]|$))/i.test(t) && !/^wss?:\/\//i.test(t)) return null;
     let u;
     try { u = new URL(/^wss?:\/\//i.test(t) ? t : "wss://" + t); } catch { return null; }
     if (u.protocol !== "ws:" && u.protocol !== "wss:") return null;

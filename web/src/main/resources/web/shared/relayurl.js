@@ -14,6 +14,9 @@ export function hostnameOf(url) {
   return host.toLowerCase();
 }
 
+/** `scheme:` in front of an address, except a host's own port: `relay.example:7777` names no scheme. */
+const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:(?!\d{1,5}(?:[/?#]|$))/i;
+
 // A relay url as somebody wrote it, reduced to the relay it means, or null for one this page
 // could not dial: a non-ws scheme, a loopback or private host, or `ws://` from an https
 // page. web/observers/page.js keeps its own copy; the two must agree.
@@ -23,7 +26,7 @@ export function normalizeRelay(raw) {
   if (!t || /\s/.test(t)) return null;
   // A foreign scheme is refused before the fallback: `wss://` prepended to `https://x.com`
   // parses with host "https" and passes every later check.
-  if (/^[a-z][a-z0-9+.-]*:/i.test(t) && !/^wss?:\/\//i.test(t)) return null;
+  if (HAS_SCHEME.test(t) && !/^wss?:\/\//i.test(t)) return null;
   let u;
   try { u = new URL(/^wss?:\/\//i.test(t) ? t : "wss://" + t); } catch (e) { return null; }
   if (u.protocol !== "ws:" && u.protocol !== "wss:") return null;
@@ -44,7 +47,7 @@ export function whyNotDialable(raw) {
   if (/^https?:\/\//i.test(t)) {
     return `That is a web address. Try wss://${t.replace(/^https?:\/\//i, "").replace(/\/+$/, "")}`;
   }
-  if (/^[a-z][a-z0-9+.-]*:/i.test(t) && !/^wss?:\/\//i.test(t)) {
+  if (HAS_SCHEME.test(t) && !/^wss?:\/\//i.test(t)) {
     return "A relay address starts with wss://";
   }
   let u = null;
