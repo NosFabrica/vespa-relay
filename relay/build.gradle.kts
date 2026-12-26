@@ -7,17 +7,19 @@ dependencies {
     // implementation, not api: this module is a process, nothing compiles against it.
     implementation(project(":common"))
     implementation(project(":web"))
-    // The ingest pipeline: the relay's publishes take the path the mirror's downloads take.
-    implementation(project(":peers"))
+    // The relay's publishes take the path the mirror's downloads take. Never :peers: this process dials nobody.
+    implementation(project(":ingest"))
     implementation(libs.quartz)
     implementation(libs.vespa.eventstore.store)
     implementation(libs.kotlinx.coroutines)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.ktor.server.core)
-    implementation(libs.ktor.server.websockets)
     implementation(libs.ktor.server.cors)
     implementation(libs.ktor.server.compression)
     implementation(libs.ktor.server.netty)
+    // The sync's writer and ban-ledger poller, run against this relay's own server.
+    testImplementation(project(":peers"))
+    testImplementation(testFixtures(project(":ingest")))
     testImplementation(libs.kotlinx.serialization.json)
     testImplementation(libs.ktor.server.test.host)
     // McpMetadataTest: server.json against the MCP Registry's schema, the server card against the extension's.
@@ -77,6 +79,9 @@ tasks.test {
         .file(rootProject.file("web/src/test/js/fixtures/query-parity.json"))
         .withPropertyName("searchLanguageFixture")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
+tasks.probe {
     // ProbeSwitchesAreForwardedTest checks this list; it runs under `:common:archTest`.
     forwardProbeSwitches(
         "deepRerankBench",
@@ -98,8 +103,6 @@ tasks.test {
         "mcpLiveUrl",
         "mcpLiveVespa",
         "mcpLiveWord",
-        "prodScaleDir",
-        "prodScaleProbe",
         "searchExpansionBench",
     )
 }

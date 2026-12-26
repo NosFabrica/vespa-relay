@@ -1,18 +1,20 @@
 # Relay MCP decisions
 
-The history behind `relay/.../mcp/` (RelayMcp, McpEras, McpRoutes, EventsTools,
-ToolOutputs, EventsGet, PeopleFind, AgentQuery, Prefixes, TimeBounds, SearchBox, SessionReads, EventRows,
-AuthorNames, Excerpts, EventGroupings, ToolArgs) and
-`RELAY_READ_ONLY` (`server/ReadOnlyPolicy.kt`, `config/ReadOnlySettings.kt`),
-moved out of the source so the code reads on its own. One paragraph per
-decision; `git log -L` on the function finds the commit.
+The history behind `relay/.../mcp/` (RelayMcp, McpProtocol, CallSlots,
+TrustGap, McpEras, McpRoutes, ExportRoute, ExportLink, EventsSearch,
+EventsCount, EventsTools, AnswerFit, ToolOutputs, EventsGet, PeopleFind,
+AgentQuery, Prefixes, TimeBounds, SearchBox, SessionReads, EventRows,
+AuthorNames, Excerpts, EventGroupings, ToolArgs) and `RELAY_READ_ONLY`
+(`server/ReadOnlyPolicy.kt`, `config/ReadOnlySettings.kt`), moved out of the
+source so the code reads on its own. One paragraph per decision; `git log -L`
+on the function finds the commit.
 
 **Renamed the Relay MCP (2026-12-04).** The server was the Events MCP until
 then; the operator renamed it the Relay MCP, as brainstorm-k8s and the
 Brainstorm MCP already called it. `EventsMcp` became `RelayMcp`, `EventsMcpTest`
 `RelayMcpTest`, `serverInfo.name` `brainstorm-events` `brainstorm-relay`, and its
 title `Brainstorm Relay (read-only search)`. The tools keep their names
-(`events_search`, `events_count`, built in `EventsTools`), and so do the `MCP_*`
+(`events_search`, `events_count`, built in `EventsSearch` and `EventsCount`), and so do the `MCP_*`
 settings. The paragraphs below were written before the rename and keep the names
 they used.
 
@@ -428,7 +430,12 @@ with the codes and statuses of the
 a missing or different `MCP-Protocol-Version`, `Mcp-Method` or `Mcp-Name` (decoded
 from its `=?base64?…?=` form first) is a `400` with `HeaderMismatch` (`-32020`), a
 missing `_meta` version or client capabilities a `400` with `-32602`, and a
-method the era lacks (`ping`, `initialize`) a `404` with `-32601`. A 2025 request
+method the era lacks (`ping`, `initialize`) a `404` with `-32601`. In either era a
+call to a tool this server does not have is the protocol error the tools page
+names, `-32602`, not a tool result: a client that knew the list never sends one.
+An `id` is a string or a number; any other is refused with a null one, since the
+reply repeats it and an array nested a few thousand deep parsed but overflowed
+the stack when printed. A 2025 request
 is not asked for headers its version never defined, but one it sends must match
 too, since a proxy may route on it. A version the server does not speak is a
 `400` with `UnsupportedProtocolVersion` (`-32022`) listing every version it does,
@@ -603,3 +610,28 @@ kind 0s after its events: 50 to 150 ms on search.brainstorm.world for 31 to 118
 authors, on searches of 400 to 600 ms, and an agent asks about the same people again.
 A changed or deleted name can show for that long; a read cut short keeps nothing about
 who it did not find.
+
+**A read of part of the index is its own end, `ReadEnd.Partial`.** The websocket tells
+a reader by NOTICE and then EOSE, and the MCP passed that on as a note beside
+`complete: true`; an export, which has no notes, dropped it and ended as a whole one.
+As an end of its own, every "was this whole" test is right without asking: `complete`
+is false, `missing` says "may still be here" rather than "does not hold", a name not
+found is not kept, and an export ends with the truncation line, its reason `partial`.
+The export still reads every page, since what it gets is right. An empty partial read
+is an error, not an answer of nothing. `people_find` asks the store directly, so it
+installs `PartialServed` itself, and never says nobody matches over part of the index.
+
+**A row is bounded field by field.** A compact row quoted an event's hashtags and its
+address whole, so one event with a 100 KB `t` or `d` tag at the head of an answer used
+its whole budget and the answer showed no rows at all. Hashtags are cut; an address
+past 500 characters is left out, since a cut one names another event. In `full`, an
+event over half the budget goes as its compact row, said so, and the rows after it
+still show.
+
+**A people search and a grouping count as reads.** Neither goes through a session, so
+`ServingPressure` never saw them and the mirror kept filling the engine's queue while
+an agent waited on it, though an ORE search over the same store function was counted.
+
+**A slot won as its caller is cancelled goes back.** `acquire` could return and the
+cancel land before the caller heard, which leaked the permit for good. `acquireWithin`
+(server/TimedPermit.kt) is the one timed acquire.

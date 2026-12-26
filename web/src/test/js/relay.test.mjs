@@ -287,4 +287,24 @@ assert.strictEqual(t.calls, 1);
   }
 }
 
+// A socket that opens after the page gave up on it would stay open behind its replacement.
+{
+  const savedWS = globalThis.WebSocket, savedTimer = globalThis.setTimeout;
+  const made = [];
+  globalThis.WebSocket = class {
+    static OPEN = 1;
+    constructor() { this.readyState = 0; this.closed = false; made.push(this); }
+    close() { this.closed = true; }
+  };
+  globalThis.setTimeout = (fn, ms) => savedTimer(fn, Math.min(ms, 5));
+  try {
+    const r = new Relay("ws://unused/");
+    await assert.rejects(r.connect(), /connect timeout/);
+    assert.strictEqual(made[0].closed, true, "a socket given up on is closed, not left to open later");
+  } finally {
+    globalThis.WebSocket = savedWS;
+    globalThis.setTimeout = savedTimer;
+  }
+}
+
 console.log("auth-required resend + publish + complete flag + multi-filter REQ + challenge delivery + COUNT non-answers: all assertions passed");

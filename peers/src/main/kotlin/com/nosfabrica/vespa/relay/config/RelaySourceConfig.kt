@@ -102,12 +102,7 @@ data class RelaySource(
      * waits out the stream's period.
      */
     val refreshSeconds: Long? = null,
-) {
-    companion object {
-        /** Two of the monitor's default sweeps plus slack, so one missed sweep does not empty a relay list. */
-        const val DEFAULT_MAX_AGE_SECONDS = 14 * 60 * 60L
-    }
-}
+)
 
 /**
  * Where a relay url sits in a tag; every relay list in the protocol is some tag with a url at

@@ -23,6 +23,7 @@ package com.nosfabrica.vespa.relay.monitor
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -37,6 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The stability gate excludes a relay only on a positive measurement: not silence, not a thin window. */
@@ -57,31 +59,31 @@ class RelayConsistencyTest {
     @Test
     fun `two identical answers are consistent`() {
         val c = RelayConsistency()
-        assertEquals(RelayConsistency.Verdict.CONSISTENT, c.decide(ids(0, 500), ids(0, 500)))
+        assertEquals(RelayConsistency.Verdict.CONSISTENT, c.judge(ids(0, 500), ids(0, 500))?.verdict)
     }
 
     @Test
     fun `a truncated but agreeing answer is still the same answer`() {
         // Containment, not equality: a prefix served at the relay's own default_limit is the same answer.
         val c = RelayConsistency()
-        assertEquals(RelayConsistency.Verdict.CONSISTENT, c.decide(ids(0, 100), ids(0, 500)))
+        assertEquals(RelayConsistency.Verdict.CONSISTENT, c.judge(ids(0, 100), ids(0, 500))?.verdict)
     }
 
     @Test
     fun `the measured shuffler is refused and the measured steady relays are not`() {
         // Live readings as verdicts; the margin keeps ordinary replication lag from reading as misbehaviour.
         val c = RelayConsistency()
-        assertEquals(RelayConsistency.Verdict.CONSISTENT, c.decide(ids(0, 500), ids(0, 500)))
-        assertEquals(RelayConsistency.Verdict.CONSISTENT, c.decide(ids(0, 500), ids(18, 500)))
-        assertEquals(RelayConsistency.Verdict.INCONSISTENT, c.decide(ids(0, 179), ids(51, 203)))
-        assertEquals(RelayConsistency.Verdict.INCONSISTENT, c.decide(ids(0, 500), ids(173, 500)))
+        assertEquals(RelayConsistency.Verdict.CONSISTENT, c.judge(ids(0, 500), ids(0, 500))?.verdict)
+        assertEquals(RelayConsistency.Verdict.CONSISTENT, c.judge(ids(0, 500), ids(18, 500))?.verdict)
+        assertEquals(RelayConsistency.Verdict.INCONSISTENT, c.judge(ids(0, 179), ids(51, 203))?.verdict)
+        assertEquals(RelayConsistency.Verdict.INCONSISTENT, c.judge(ids(0, 500), ids(173, 500))?.verdict)
     }
 
     @Test
     fun `a thin window decides nothing rather than deciding against the relay`() {
         val c = RelayConsistency()
-        assertEquals(RelayConsistency.Verdict.UNMEASURABLE, c.decide(ids(0, 19), ids(500, 19)))
-        assertEquals(RelayConsistency.Verdict.UNMEASURABLE, c.decide(emptySet(), emptySet()))
+        assertNull(c.judge(ids(0, 19), ids(500, 19)))
+        assertNull(c.judge(emptySet(), emptySet()))
     }
 
     @Test
@@ -89,7 +91,7 @@ class RelayConsistencyTest {
         val c = RelayConsistency()
         val decided = c.judge(ids(0, 500), ids(0, 499))
         assertEquals(RelayConsistency.Verdict.CONSISTENT, decided?.verdict)
-        assertEquals(500 to 499, decided?.let { it.first.size to it.second.size })
+        assertEquals(500 to 499, decided?.let { it.first to it.second })
         assertEquals(null, c.judge(null, ids(0, 500)))
         assertEquals(null, c.judge(ids(0, 19), ids(0, 19)))
     }
@@ -98,9 +100,9 @@ class RelayConsistencyTest {
     fun `silence decides nothing`() {
         // A relay that could not be asked proves nothing about how it answers.
         val c = RelayConsistency()
-        assertEquals(RelayConsistency.Verdict.UNMEASURABLE, c.decide(null, ids(0, 500)))
-        assertEquals(RelayConsistency.Verdict.UNMEASURABLE, c.decide(ids(0, 500), null))
-        assertEquals(RelayConsistency.Verdict.UNMEASURABLE, c.decide(null, null))
+        assertNull(c.judge(null, ids(0, 500)))
+        assertNull(c.judge(ids(0, 500), null))
+        assertNull(c.judge(null, null))
     }
 
     @Test
@@ -166,11 +168,11 @@ class RelayConsistencyTest {
                     RelayDiscoveryEvent.build(shuffler, "", nowSeconds()) {
                         add(
                             arrayOf(
-                                RelayVerdictRecord.SELF_CONSISTENT_TAG,
-                                RelayVerdictRecord.CONSISTENT_NO,
+                                VerdictCodec.SELF_CONSISTENT_TAG,
+                                VerdictCodec.CONSISTENT_NO,
                                 "203 + 179 events at a 7d anchor, 128 shared -> 0.715",
                                 (nowSeconds() - month - 1).toString(),
-                                RelayVerdictRecord.CONSISTENCY_EPOCH,
+                                VerdictCodec.CONSISTENCY_EPOCH,
                             ),
                         )
                     },
@@ -376,12 +378,12 @@ class RelayConsistencyTest {
                     RelayDiscoveryEvent.build(steady, "", nowSeconds()) {
                         add(
                             arrayOf(
-                                RelayVerdictRecord.SELF_CONSISTENT_TAG,
-                                RelayVerdictRecord.CONSISTENT_YES,
+                                VerdictCodec.SELF_CONSISTENT_TAG,
+                                VerdictCodec.CONSISTENT_YES,
                                 "500 + 500 events at a 7d anchor, 500 shared -> 1.000",
                                 (nowSeconds() - month - 1).toString(),
                                 // Current rules, so age is the only thing left that can make this stale.
-                                RelayVerdictRecord.CONSISTENCY_EPOCH,
+                                VerdictCodec.CONSISTENCY_EPOCH,
                             ),
                         )
                     },
@@ -405,8 +407,8 @@ class RelayConsistencyTest {
                     RelayDiscoveryEvent.build(shuffler, "", nowSeconds()) {
                         add(
                             arrayOf(
-                                RelayVerdictRecord.SELF_CONSISTENT_TAG,
-                                RelayVerdictRecord.CONSISTENT_NO,
+                                VerdictCodec.SELF_CONSISTENT_TAG,
+                                VerdictCodec.CONSISTENT_NO,
                                 "old-style, no timestamp",
                             ),
                         )

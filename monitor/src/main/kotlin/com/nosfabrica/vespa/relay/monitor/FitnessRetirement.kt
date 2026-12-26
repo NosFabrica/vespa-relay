@@ -23,8 +23,9 @@ package com.nosfabrica.vespa.relay.monitor
 import com.nosfabrica.vespa.relay.peers.RelayDiscovery
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
-import com.nosfabrica.vespa.relay.progress.StoreCalls
+import com.nosfabrica.vespa.relay.store.StoreCalls
 import com.nosfabrica.vespa.relay.util.OurRelay
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
@@ -41,7 +42,7 @@ import java.util.concurrent.ConcurrentHashMap
 object FitnessRetirement {
     /** What [retireStale] took back, counting the retirements that landed. */
     data class Retired(
-        /** Grades signed under an older [RelayVerdictRecord.FITNESS_EPOCH]. */
+        /** Grades signed under an older [VerdictCodec.FITNESS_EPOCH]. */
         val staleEpochs: Int,
         /** Grades still written on `s`, the software tag. */
         val legacyGrades: Int,
@@ -51,7 +52,7 @@ object FitnessRetirement {
 
     /**
      * Take back, in one walk of our records at boot, every grade signed under an older
-     * [RelayVerdictRecord.FITNESS_EPOCH] and every grade still on `s`, where `["s", "dead"]` reads as
+     * [VerdictCodec.FITNESS_EPOCH] and every grade still on `s`, where `["s", "dead"]` reads as
      * a relay running software called `dead`. Each url is retired once. Runs before any pass.
      */
     suspend fun retireStale(
@@ -86,8 +87,8 @@ object FitnessRetirement {
             val held = event as? RelayDiscoveryEvent ?: return@scan
             val url = held.relay() ?: return@scan
             // Our grades on `l` under older rules, and the old grades on `s`.
-            if (carries(held, RelayVerdictRecord.LABEL_TAG, grades) && isStaleGrade(held)) stale += url
-            if (carries(held, RelayVerdictRecord.LEGACY_STATUS_TAG, legacyWords)) legacy += url
+            if (carries(held, VerdictCodec.LABEL_TAG, grades) && isStaleGrade(held)) stale += url
+            if (carries(held, VerdictCodec.LEGACY_STATUS_TAG, legacyWords)) legacy += url
             if (url in ourselves && ourGrade(held) != null) self += url
         }
         val retired = retire(record, (stale + legacy + self).toList(), walked, progress)
@@ -123,7 +124,7 @@ object FitnessRetirement {
     /** Our grade on [event], under rules older than this build's; somebody else's label is never one. */
     private fun isStaleGrade(event: RelayDiscoveryEvent): Boolean {
         val grade = ourGrade(event) ?: return false
-        return grade.getOrNull(RelayVerdictRecord.LABEL_EPOCH_INDEX) != RelayVerdictRecord.FITNESS_EPOCH
+        return grade.getOrNull(VerdictCodec.LABEL_EPOCH_INDEX) != VerdictCodec.FITNESS_EPOCH
     }
 
     /**
@@ -159,7 +160,7 @@ object FitnessRetirement {
     private const val RETIRE_CONCURRENCY = 16
 
     /** This monitor's grade on a record. */
-    private fun ourGrade(event: RelayDiscoveryEvent): Array<String>? = event.tags.firstOrNull(RelayVerdictRecord::isFitnessLabel)
+    private fun ourGrade(event: RelayDiscoveryEvent): Array<String>? = event.tags.firstOrNull(VerdictCodec::isFitnessLabel)
 
     /** What the old build could have written on `s`. May only grow; must not follow a later rename. */
     val LEGACY_GRADES = Verdict.entries.map { it.value } + "syncable"

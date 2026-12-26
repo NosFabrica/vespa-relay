@@ -52,7 +52,10 @@ internal object EventRows {
     /** The longest author name a row carries. */
     const val NAME_CHARS = 60
 
+    /** The longest address a row carries; every field of a compact row is capped, so one event cannot take the answer. */
+    const val ADDRESS_CHARS = 500
     private const val HASHTAGS_SHOWN = 10
+    private const val HASHTAG_CHARS = 100
     private const val TITLE_CHARS = 200
 
     /**
@@ -74,7 +77,8 @@ internal object EventRows {
             names[event.pubKey]?.let { put("author_name", it) }
             put("created_at", iso(event.createdAt))
             put("excerpt", excerpt(event, words))
-            addressOf(event)?.let { put("address", it) }
+            // Left out rather than cut: a cut address names another event. The pointer is how such an event is asked for.
+            addressOf(event)?.takeIf { it.length <= ADDRESS_CHARS }?.let { put("address", it) }
             tag(event, "d")?.let { put("d", it.take(TITLE_CHARS)) }
             (tag(event, "title") ?: tag(event, "name"))?.let { put("title", cut(it, TITLE_CHARS)) }
             val hashtags =
@@ -82,7 +86,7 @@ internal object EventRows {
                     .filter { it.size > 1 && it[0] == "t" }
                     .map { it[1] }
                     .distinct()
-            if (hashtags.isNotEmpty()) putJsonArray("hashtags") { hashtags.take(HASHTAGS_SHOWN).forEach { add(JsonPrimitive(it)) } }
+            if (hashtags.isNotEmpty()) putJsonArray("hashtags") { hashtags.take(HASHTAGS_SHOWN).forEach { add(JsonPrimitive(cut(it, HASHTAG_CHARS))) } }
             val refs = listOf("p", "e", "a").associateWith { letter -> event.tags.count { it.size > 1 && it[0] == letter } }.filterValues { it > 0 }
             if (refs.isNotEmpty()) putJsonObject("refs") { refs.forEach { (k, v) -> put(k, v) } }
             if (full) put("event", Json.parseToJsonElement(json))

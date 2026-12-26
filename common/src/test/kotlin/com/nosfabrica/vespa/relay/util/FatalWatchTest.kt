@@ -20,8 +20,11 @@
  */
 package com.nosfabrica.vespa.relay.util
 
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 
 class FatalWatchTest {
@@ -37,5 +40,24 @@ class FatalWatchTest {
         } finally {
             Thread.setDefaultUncaughtExceptionHandler(before)
         }
+    }
+
+    @Test
+    fun `an uncaught exception is printed whole, once, when no handler was there before`() {
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        val stderr = System.err
+        val printed = ByteArrayOutputStream()
+        try {
+            Thread.setDefaultUncaughtExceptionHandler(null)
+            watchForFatals("test")
+            System.setErr(PrintStream(printed, true))
+            Thread({ throw IllegalStateException("staged", RuntimeException("why")) }, "staged-thread").apply { start() }.join()
+        } finally {
+            System.setErr(stderr)
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
+        val text = printed.toString()
+        assertEquals(1, text.split("Exception in thread \"staged-thread\"").size - 1, text)
+        assertContains(text, "Caused by: java.lang.RuntimeException: why")
     }
 }

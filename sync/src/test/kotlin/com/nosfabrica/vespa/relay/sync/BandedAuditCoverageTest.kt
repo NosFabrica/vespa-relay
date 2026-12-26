@@ -104,7 +104,7 @@ class BandedAuditCoverageTest {
         assertEquals(since, band.minCreatedAt, "claimed from the window's floor, not from where the reconcile ended")
         assertFalse(bands.legs(middle, url, filter).any { (it.since ?: Long.MIN_VALUE) < cut.min }, "and nothing below the cut is owed")
         assertNull(bands.band(stream.name, url, filter), "nothing is filed under the bare name")
-        assertNotNull(bands.verifiedAt(stream.name, url, filter, tiles[1].first.id), "the clock stays where the schedule reads it")
+        assertNotNull(bands.asks.verifiedAt(stream.name, url, filter, tiles[1].first.id), "the clock stays where the schedule reads it")
     }
 
     @Test
@@ -120,7 +120,7 @@ class BandedAuditCoverageTest {
         bands.audited(1, later)
 
         assertEquals(fullAt, bands.band(middle, url, filter)!!.fullAt, "the re-walk stays due")
-        assertNotNull(bands.verifiedAt(stream.name, url, filter, tiles[1].first.id), "the audit's own clock still moves")
+        assertNotNull(bands.asks.verifiedAt(stream.name, url, filter, tiles[1].first.id), "the audit's own clock still moves")
     }
 
     @Test

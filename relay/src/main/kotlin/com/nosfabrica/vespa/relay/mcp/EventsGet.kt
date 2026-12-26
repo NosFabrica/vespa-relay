@@ -28,7 +28,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 
 /** Events one call reads: with an address each they are still within the relay's filters per REQ. */
 private const val MAX_IDS = 20
@@ -101,8 +100,8 @@ private val COORDINATE = Regex("(\\d{1,5}):([0-9a-fA-F]{64}):(.*)", RegexOption.
 private fun target(typed: String): Target {
     val s = typed.trim().let { if (it.startsWith("nostr:", ignoreCase = true)) it.substring("nostr:".length) else it }
     if (Hex.isHexKey(s.lowercase()) && s.length == 64) return Target.Id(typed, s.lowercase())
-    (SearchBox.npubHex(s) ?: SearchBox.nprofileHex(s))?.let { return Target.Address(typed, 0, it, "") }
-    val pointed = SearchBox.pointer(s)
+    (Nip19.npubHex(s) ?: Nip19.nprofileHex(s))?.let { return Target.Address(typed, 0, it, "") }
+    val pointed = Nip19.pointer(s)
     if (pointed?.first == "e") return Target.Id(typed, pointed.second)
     val address = COORDINATE.matchEntire(pointed?.second ?: s)
     val kind = address?.groupValues?.get(1)?.toInt()
@@ -189,13 +188,14 @@ private suspend fun RelayMcp.get(
     val replies = lens?.let { repliesTo(targets, found, wantReplies, it, ctx, notices) }
     val shown = found.map { it.event } + replies?.events.orEmpty()
     val own = found.filter { it.event.kind == 0 }.mapNotNull { f -> EventRows.nameOf(f.event)?.let { f.event.pubKey to it } }.toMap()
-    val names = if (end == ReadEnd.Deadline) own else authorNames(shown.map { it.pubKey }, own, shown.map { Seen(it) }, ctx.left())
+    val names = if (end == ReadEnd.Deadline) own else authors.namesFor(shown.map { it.pubKey }, own, shown.map { Seen(it) }, ctx.left())
     val missing = targets.filter { it.key !in held }.map { it.typed }
     val notes =
         buildList {
-            for (e in listOfNotNull(end, replies?.end)) {
+            for (e in listOfNotNull(end, replies?.end).distinct()) {
                 when (e) {
                     ReadEnd.Answered -> Unit
+                    ReadEnd.Partial -> add(PARTIAL_READ)
                     is ReadEnd.Closed -> add("The relay ended a read early (${e.reason}); this is what it sent before.")
                     ReadEnd.TooLarge -> add("The events passed ${readBytes / (1024 * 1024)} MB and the read stopped there; ask for fewer ids.")
                     ReadEnd.Deadline, ReadEnd.Cut -> add("A read was cut short; this is what it sent before. Ask again for the rest.")
@@ -211,7 +211,7 @@ private suspend fun RelayMcp.get(
                     },
                 )
             }
-            if (replies != null && replies.events.isEmpty() && replies.end == ReadEnd.Answered) trustGapNote(replies.lens, ctx.left())?.let { add(it) }
+            if (replies != null && replies.events.isEmpty() && replies.end == ReadEnd.Answered) trustGap.note(replies.lens, ctx.left())?.let { add(it) }
             if (replies?.more == true) add("There may be more replies: raise replies (at most $MAX_REPLIES), or events_search to:<its nevent or naddr>.")
         }
     val took = ctx.took().inWholeMilliseconds
@@ -228,11 +228,17 @@ private suspend fun RelayMcp.get(
                     put("replies_ranked_through", replies.lens.describe())
                 }
                 val said = notes + cuts
-                if (said.isNotEmpty()) putJsonArray("notes") { said.forEach { add(JsonPrimitive(it)) } }
-                put("asked", JsonArray(filters + replies?.asked.orEmpty()))
+                putNotes(said)
+                put("asked", JsonArray(filters + replies?.asked.orEmpty().map(::shownAsk)))
             }
         },
     )
+}
+
+/** [ask] as the answer quotes it: a `d` tag an event chose can be any length, so its address is cut. */
+private fun shownAsk(ask: JsonObject): JsonObject {
+    val at = ask["#a"] as? JsonArray ?: return ask
+    return JsonObject(ask + ("#a" to texts(at.map { EventRows.cut((it as JsonPrimitive).content, EventRows.ADDRESS_CHARS) })))
 }
 
 /** Whose web of trust chooses the replies; refused when nothing names one. */
@@ -317,7 +323,7 @@ private fun fitted(
     val replyRows =
         replies.orEmpty().map { r ->
             val row = EventRows.row(r, "", names, full = false)
-            JsonObject(row + ("reply_to" to JsonPrimitive(repliedTo(r, asked).orEmpty())))
+            JsonObject(row + ("reply_to" to JsonPrimitive(EventRows.cut(repliedTo(r, asked).orEmpty(), EventRows.ADDRESS_CHARS))))
         }
     var bare = found.map { f -> JsonObject(EventRows.row(f.event, "", names, full = false) - "excerpt" + ("content_chars" to JsonPrimitive(f.event.content.length))) }
     val frame = render(emptyList(), emptyList(), emptyList()).toString().length + CUT_SLACK

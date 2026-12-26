@@ -23,13 +23,10 @@ package com.nosfabrica.vespa.relay.sync
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
-import kotlinx.serialization.json.put
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -205,104 +202,20 @@ class SweepStateTest {
         )
     }
 
-    // ---- a file written before the format nested ---------------------------
-
-    /** The pre-stream flat key: relay, a pipe, then the shape. */
-    private fun writeFlat(
-        f: File,
-        key: String,
-        downTo: Long,
-        upTo: Long,
-    ) = f.writeText(
-        Json.encodeToString(
-            JsonObject.serializer(),
-            buildJsonObject {
-                put(
-                    "sweeps",
-                    buildJsonObject {
-                        put(
-                            key,
-                            buildJsonObject {
-                                put("downTo", downTo)
-                                put("upTo", upTo)
-                                put("at", System.currentTimeMillis() / 1000)
-                            },
-                        )
-                    },
-                )
-            },
-        ),
-    )
-
     @Test
-    fun `a pre-stream cursor is claimed by the stream that asks, and only that one`() {
+    fun `a cursor filed under no stream is dropped and costs its neighbours nothing`() {
         val f = tempFile()
-        writeFlat(f, "${relay.url}|${notes.toJson()}", 1_500, 2_000)
+        val key = SweepState.keyFor(mirror, relay, notes)
+        SweepState(f).also {
+            it.advance(key, 1_500, 2_000)
+            it.flush()
+        }
+        val flat = """"${other.url}|{}":{"downTo":1,"upTo":2,"at":3},"""
+        f.writeText(f.readText().replace("\"sweeps\":{", "\"sweeps\":{$flat"))
 
         val reopened = SweepState(f)
-        assertEquals(1_500, reopened.reconciled(SweepState.keyFor(mirror, relay, notes))?.downTo)
-        assertNull(
-            reopened.reconciled(SweepState.keyFor("archive", relay, notes)),
-            "a second stream must not inherit a claim about a walk it never made",
-        )
-
-        // Claimed means moved: from here on it is written under the stream.
-        reopened.flush()
-        val sweeps = Json.parseToJsonElement(f.readText()).jsonObject["sweeps"]!!.jsonObject
-        assertNull(sweeps["${relay.url}|${notes.toJson()}"], "the flat key must not survive the claim")
-        assertEquals(
-            1_500L,
-            sweeps[mirror]!!
-                .jsonObject[notes.toJson()]!!
-                .jsonObject[relay.url]!!
-                .jsonObject["downTo"]!!
-                .jsonPrimitive.long,
-        )
-    }
-
-    @Test
-    fun `a stale pre-stream cursor is dropped, not filed under whoever asked`() {
-        val f = tempFile()
-        writeFlat(f, "${relay.url}|${notes.toJson()}", 1_500, 2_000)
-
-        val state = SweepState(f, staleAfterSeconds = -1)
-        assertNull(state.reconciled(SweepState.keyFor(mirror, relay, notes)), "an aged claim must be re-compared")
-        state.flush()
-
-        val sweeps = Json.parseToJsonElement(f.readText()).jsonObject["sweeps"]!!.jsonObject
-        assertEquals(0, sweeps.size, "neither flat nor filed under a stream — it is worth nothing to anyone")
-    }
-
-    @Test
-    fun `claiming widens what a sweep has already recorded, never replaces it`() {
-        // `advance` claims too, so the window just finished may already be in the map at adoption.
-        val f = tempFile()
-        writeFlat(f, "${relay.url}|${notes.toJson()}", 1_500, 2_000)
-
-        val reopened = SweepState(f)
-        reopened.advance(SweepState.keyFor(mirror, relay, notes), 900, 1_499)
-        val mark = assertNotNull(reopened.reconciled(SweepState.keyFor(mirror, relay, notes)))
-        assertEquals(900, mark.downTo, "the window just finished")
-        assertEquals(2_000, mark.upTo, "and the ground the pre-stream cursor already held")
-    }
-
-    @Test
-    fun `an unclaimed pre-stream cursor is written back, not dropped`() {
-        // The flusher runs long before a slow stream reaches this relay.
-        val f = tempFile()
-        val key = "${other.url}|${notes.toJson()}"
-        writeFlat(f, key, 1_500, 2_000)
-
-        val state = SweepState(f)
-        // A different pair, so nothing claims the one on disk.
-        state.advance(SweepState.keyFor(mirror, relay, notes), 3_000, 4_000)
-        state.flush()
-
-        val sweeps = Json.parseToJsonElement(f.readText()).jsonObject["sweeps"]!!.jsonObject
-        assertEquals(1_500L, sweeps[key]!!.jsonObject["downTo"]!!.jsonPrimitive.long, "still there, still flat")
-        assertNotNull(sweeps[mirror], "beside the stream that has claimed its own")
-        // And still claimable after that round trip.
-        assertEquals(1_500, SweepState(f).reconciled(SweepState.keyFor("archive", other, notes))?.downTo)
+        assertEquals(1_500, reopened.reconciled(key)?.downTo)
+        assertEquals(1, reopened.size())
     }
 
     @Test

@@ -8,11 +8,10 @@
 // 30302 is shared with Fieldbook's team memberships the same way.
 
 import { esc, clip, titleOf, HEX64 } from "../shared/format.js";
-import { shortNote, shortAddr } from "../shared/nip19.js";
 import {
   register, registerRow, registerBadge, registerNamedPeople, shell, titleHtml, bodyHtml, chipRow,
-  faceStrip, extLink, addrHref, eventHref, tagOf, tagsOf, oneLine, plural, jsonContent, notOursCard,
-  uniquePubkeys,
+  faceStrip, extLink, tagOf, tagsOf, oneLine, plural, jsonContent, notOursCard, uniquePubkeys,
+  addrLink, noteLink,
 } from "./base.js";
 
 // ---- telling 30301 apart ----------------------------------------------------
@@ -114,7 +113,7 @@ function verificationCard(ev, opts) {
   return shell(ev, opts, inner, [
     ["files", files ? esc(plural(files, "file")) : null],
     ["issues", extLink(tagOf(ev, "issue-tracker-url"))],
-    ["based on", basedOn ? `<a class="mono" href="${eventHref(basedOn[1], { relay: basedOn[2] })}">${esc(shortNote(basedOn[1]))}</a>` : null],
+    ["based on", basedOn ? noteLink(basedOn[1], { relay: basedOn[2] }) : null],
   ]);
 }
 
@@ -126,8 +125,7 @@ const boardOf = (ev) => tagsOf(ev, "a").map((t) => t[1]).find((v) => /^30301:[0-
 /** "on <board d>", linked. */
 function boardLine(ev) {
   const board = boardOf(ev);
-  const href = board && addrHref(board);
-  return href ? `<div class="result-body muted">on <a href="${href}">${esc(clip(shortAddr(board), 60))}</a></div>` : "";
+  return board ? `<div class="result-body muted">on ${addrLink(board)}</div>` : "";
 }
 
 /** What a tracker card mirrors (it has a `k`): the event, or the addressable, it follows. */
@@ -137,8 +135,8 @@ function trackedLine(ev) {
   const e = tagsOf(ev, "e").find((t) => HEX64.test(t[1] || ""));
   const a = tagsOf(ev, "a").map((t) => t[1]).find((v) => /^\d+:[0-9a-f]{64}:/.test(v || "") && !v.startsWith("30301:"));
   const link = e
-    ? `<a class="mono" href="${eventHref(e[1], { relay: e[2] })}">${esc(shortNote(e[1]))}</a>`
-    : a && addrHref(a) ? `<a href="${addrHref(a)}">${esc(clip(shortAddr(a), 60))}</a>` : "";
+    ? noteLink(e[1], { relay: e[2] })
+    : a ? addrLink(a) : "";
   return `<div class="result-body muted">tracks a kind ${esc(k)} event${link ? ` ${link}` : ""}</div>`;
 }
 

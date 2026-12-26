@@ -25,6 +25,7 @@ import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.fold.RelayAliases
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -107,7 +108,7 @@ class FastLaneTest {
             FitnessPass(
                 record = RelayVerdictRecord(store, signer),
                 probe = AliasProbe(fetch = fetch, target = 40, page = 40, fallbackPage = 40),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen.over(EmptyNostrClient()),
                 progress = processors.of("fitness"),
             )
         return Lane(
@@ -224,6 +225,7 @@ class FastLaneTest {
                 )
 
             // A lane whose ticks failed through a long read outage still asks only past the sweep.
+            monitor.runPass()
             monitor.runFastLane(0)
             monitor.runFastLane(6_000L)
 
@@ -238,6 +240,6 @@ class FastLaneTest {
             .query<Event>(
                 Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey), tags = mapOf("d" to listOf(url.url))),
             ).flatMap { it.tags.toList() }
-            .firstOrNull { it.size >= 3 && it[0] == "l" && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE }
+            .firstOrNull { it.size >= 3 && it[0] == "l" && it[2] == VerdictCodec.FITNESS_NAMESPACE }
             ?.get(1)
 }

@@ -23,6 +23,7 @@ package com.nosfabrica.vespa.relay.monitor
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -75,8 +76,8 @@ class RetirementWalkDeadlineTest {
                             30166,
                             arrayOf(
                                 arrayOf("d", url.url),
-                                arrayOf("l", "prime", RelayVerdictRecord.FITNESS_NAMESPACE, "older rules", nowSeconds().toString(), "0"),
-                                arrayOf("L", RelayVerdictRecord.FITNESS_NAMESPACE),
+                                arrayOf("l", "prime", VerdictCodec.FITNESS_NAMESPACE, "older rules", nowSeconds().toString(), "0"),
+                                arrayOf("L", VerdictCodec.FITNESS_NAMESPACE),
                             ),
                             "",
                         ),

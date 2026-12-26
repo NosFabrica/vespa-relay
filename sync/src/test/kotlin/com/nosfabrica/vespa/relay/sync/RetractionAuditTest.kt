@@ -27,16 +27,20 @@ import com.nosfabrica.vespa.relay.blocked.BlockedLedger
 import com.nosfabrica.vespa.relay.config.DeleteMissing
 import com.nosfabrica.vespa.relay.config.SyncDirection
 import com.nosfabrica.vespa.relay.config.SyncStream
-import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
-import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
+import com.nosfabrica.vespa.relay.ingest.pipelineOver
+import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropyIdDiff
+import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.SyncCoverage
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip01Core.store.IdAndTime
+import com.vitorpamplona.quartz.nip01Core.tags.dTag.dTag
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -91,7 +95,7 @@ class RetractionAuditTest {
     }
 
     private val period = stream.negentropySyncThePastSeconds!!
-    private val spacing = SyncBands.attemptSpacingSeconds(period)
+    private val spacing = AskLedger.attemptSpacingSeconds(period)
 
     /** One audit of [ask] against [reads], recorded into [bands]; returns the owned ask the clock is kept on. */
     private fun audit(
@@ -106,7 +110,7 @@ class RetractionAuditTest {
                     reads = reads,
                     store = store,
                     bands = bands,
-                    ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1), null, null, scope, null, null),
+                    ingest = pipelineOver(store, IngestTuning(concurrency = 1, batch = 1), scope),
                     refusedIds = RefusedIds.disabled(),
                 )
             val before = reads.asked
@@ -120,7 +124,7 @@ class RetractionAuditTest {
 
     private fun verifiedAfter(reads: Relay): Long? {
         val bands = SyncBands(null)
-        return bands.verifiedAt(stream.name, relay, audit(reads, bands))
+        return bands.asks.verifiedAt(stream.name, relay, audit(reads, bands))
     }
 
     @Test
@@ -129,12 +133,12 @@ class RetractionAuditTest {
         val short = Relay(answersInFull = false)
         val owned = audit(short, bands)
         val t = nowSeconds()
-        assertFalse(bands.claimAudit(stream.name, relay, owned, period, now = t + spacing + 60), "one short audit already waits past the plain spacing")
+        assertFalse(bands.asks.claimAudit(stream.name, relay, owned, period, now = t + spacing + 60), "one short audit already waits past the plain spacing")
 
         repeat(4) { audit(short, bands) }
         val after = nowSeconds()
-        assertFalse(bands.claimAudit(stream.name, relay, owned, period, now = t + period - 120), "five in a row wait longer still")
-        assertTrue(bands.claimAudit(stream.name, relay, owned, period, now = after + period + 60), "but never longer than the audit's own period")
+        assertFalse(bands.asks.claimAudit(stream.name, relay, owned, period, now = t + period - 120), "five in a row wait longer still")
+        assertTrue(bands.asks.claimAudit(stream.name, relay, owned, period, now = after + period + 60), "but never longer than the audit's own period")
     }
 
     @Test
@@ -143,8 +147,8 @@ class RetractionAuditTest {
         try {
             val owned = SyncBands(f).use { audit(Relay(answersInFull = false), it) }
             val rebooted = SyncBands(f)
-            assertFalse(rebooted.claimAudit(stream.name, relay, owned, period, now = nowSeconds() + 60), "the backoff is on disk, not only in memory")
-            assertNull(rebooted.verifiedAt(stream.name, relay, owned), "and it claims no coverage the download never earned")
+            assertFalse(rebooted.asks.claimAudit(stream.name, relay, owned, period, now = nowSeconds() + 60), "the backoff is on disk, not only in memory")
+            assertNull(rebooted.asks.verifiedAt(stream.name, relay, owned), "and it claims no coverage the download never earned")
         } finally {
             f.delete()
         }
@@ -155,7 +159,7 @@ class RetractionAuditTest {
         val bands = SyncBands(null)
         val owned = audit(Relay(answersInFull = false), bands)
         audit(Relay(answersInFull = true), bands)
-        assertEquals(1, bands.noteIncompleteAudit(stream.name, relay, owned), "the next short audit is the first in a row again")
+        assertEquals(1, bands.asks.noteIncompleteAudit(stream.name, relay, owned), "the next short audit is the first in a row again")
     }
 
     @Test
@@ -193,7 +197,7 @@ class RetractionAuditTest {
                     reads = reads,
                     store = store,
                     bands = SyncBands(null),
-                    ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1), null, null, scope, null, null),
+                    ingest = pipelineOver(store, IngestTuning(concurrency = 1, batch = 1), scope),
                     refusedIds = RefusedIds.disabled(),
                 )
             val enforcing = stream.copy(deleteMissing = DeleteMissing.ON)
@@ -209,6 +213,112 @@ class RetractionAuditTest {
         val recovered = Event("b".repeat(64), author, nowSeconds(), 30382, emptyArray(), "", "d".repeat(128))
         assertEquals(0L, deletedBy(Retracting(recovered)), "a store that has not taken what we recovered is not one to delete from")
         assertEquals(1L, deletedBy(Retracting(recovered = null)), "the premise: with every verdict in, the same audit deletes")
+    }
+
+    /** The provider whose scores the store holds, and what each guarded audit is asked to judge. */
+    private val provider = NostrSignerSync(KeyPair())
+    private val scoresAsk = Filter(kinds = listOf(30382), authors = listOf(provider.pubKey))
+
+    /** What one audit left: the subjects of the scores still stored, and the clock and band it recorded. */
+    private class Left(
+        val subjects: Set<String>,
+        val withheld: Long,
+        val verifiedAt: Long?,
+        val band: SyncCoverage.Band?,
+        val dueWithinTheHour: Boolean,
+    )
+
+    /** Audits a store of [SCORES] scores against a relay that serves the first [served] of them. */
+    private fun scoresLeftBy(
+        served: Int,
+        enforce: DeleteMissing = DeleteMissing.ON,
+        ask: Filter = scoresAsk,
+        sharedAuthors: Set<String> = emptySet(),
+        windows: Int = 1,
+    ): Left {
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            return runBlocking {
+                val store = NostrSemanticsStore(InMemoryEventIndex())
+                val scores = List(SCORES) { provider.sign<Event>(1_700_000_000L + it, 30382, arrayOf(arrayOf("d", "subject$it")), "") }
+                scores.forEach { store.insert(it) }
+                val reads =
+                    object : RetractionReads {
+                        override suspend fun reconcileIds(
+                            url: NormalizedRelayUrl,
+                            filter: Filter,
+                            local: List<IdAndTime>,
+                        ) = NegentropyIdDiff(needIds = emptyList(), haveIds = scores.drop(served).map { it.id }, windows = windows)
+
+                        override suspend fun fetchIds(
+                            url: NormalizedRelayUrl,
+                            ids: List<String>,
+                            onEvent: suspend (Event) -> Unit,
+                        ) = error("the relay owes nothing")
+                    }
+                val bands = SyncBands(null)
+                val audit =
+                    RetractionAudit(
+                        reads = reads,
+                        store = store,
+                        bands = bands,
+                        ingest = pipelineOver(store, IngestTuning(concurrency = 1, batch = 1), scope),
+                        refusedIds = RefusedIds.disabled(),
+                    )
+                audit.reconcileAndDelete(stream.copy(deleteMissing = enforce), relay, ask, sharedAuthors)
+                Left(
+                    subjects = store.query<Event>(Filter(kinds = listOf(30382))).mapTo(HashSet()) { it.dTag() },
+                    withheld = audit.withheld.get(),
+                    verifiedAt = bands.asks.verifiedAt(stream.name, relay, ask),
+                    band = bands.band(stream.name, relay, ask),
+                    dueWithinTheHour = bands.asks.claimAudit(stream.name, relay, ask, period, now = nowSeconds() + 3_600),
+                )
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private val everySubject = (0 until SCORES).mapTo(HashSet()) { "subject$it" }
+
+    @Test
+    fun `an enforcing audit deletes exactly what the relay stopped serving`() {
+        val left = scoresLeftBy(served = 7)
+        assertEquals((0 until 7).mapTo(HashSet()) { "subject$it" }, left.subjects)
+        assertNotNull(left.verifiedAt, "and the comparison it acted on is on the clock")
+    }
+
+    @Test
+    fun `an ask that binds no author deletes nothing`() {
+        assertEquals(everySubject, scoresLeftBy(served = 7, ask = Filter(kinds = listOf(30382))).subjects)
+        assertEquals(everySubject, scoresLeftBy(served = 7, ask = Filter(kinds = listOf(30382), authors = emptyList())).subjects)
+    }
+
+    @Test
+    fun `an author found at more than one relay loses nothing to one of them`() {
+        assertEquals(everySubject, scoresLeftBy(served = 7, sharedAuthors = setOf(provider.pubKey)).subjects)
+    }
+
+    @Test
+    fun `a reconcile that compared no window deletes nothing`() {
+        val left = scoresLeftBy(served = 7, windows = 0)
+        assertEquals(everySubject, left.subjects)
+        assertNull(left.verifiedAt)
+    }
+
+    @Test
+    fun `a dry run deletes nothing`() {
+        assertEquals(everySubject, scoresLeftBy(served = 7, enforce = DeleteMissing.DRY_RUN).subjects)
+    }
+
+    @Test
+    fun `an answer too small to believe deletes nothing and verifies nothing`() {
+        val left = scoresLeftBy(served = 0)
+        assertEquals(everySubject, left.subjects)
+        assertEquals(1L, left.withheld)
+        assertNull(left.verifiedAt, "an answer not acted on is not a verified history")
+        assertNull(left.band, "nor coverage the catch-up may skip")
+        assertFalse(left.dueWithinTheHour, "and the next audit waits rather than following at once")
     }
 
     @Test
@@ -230,7 +340,7 @@ class RetractionAuditTest {
                     reads = reads,
                     store = store,
                     bands = SyncBands(null),
-                    ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1), null, null, scope, null, null),
+                    ingest = pipelineOver(store, IngestTuning(concurrency = 1, batch = 1), scope),
                     refusedIds = RefusedIds.disabled(),
                     blockedIds = ledger,
                 )
@@ -243,5 +353,10 @@ class RetractionAuditTest {
             scope.cancel()
             root.deleteRecursively()
         }
+    }
+
+    private companion object {
+        /** At least [ShrinkGuard.FLOOR], so a tenth of it means something. */
+        const val SCORES = 10
     }
 }

@@ -66,7 +66,7 @@ const unanswered = (v) => v && typeof v === "object" && "unanswered" in v;
  * carries `include:spam`. An answer is kept while its refresh fails, with the failure beside it.
  */
 export class LiveCounts {
-  constructor(relay, { now = () => Math.floor(Date.now() / 1000), concurrency = 4, onChange = () => {}, countDeadlineMs = COUNT_DEADLINE_MS } = {}) {
+  constructor(relay, { now = () => Math.floor(Date.now() / 1000), concurrency = 4, onChange = (_key) => {}, countDeadlineMs = COUNT_DEADLINE_MS } = {}) {
     this.relay = relay;
     this.countDeadlineMs = countDeadlineMs;
     this.now = now;
@@ -81,6 +81,8 @@ export class LiveCounts {
     this.connError = null;
     this.connRetryAt = 0;
     this.timer = null;
+    /** The panel elements drawn off these counts; the page sets it. */
+    this.cards = null;
   }
 
   get(key) {

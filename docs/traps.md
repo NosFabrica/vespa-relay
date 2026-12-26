@@ -371,7 +371,7 @@ Moved from AGENTS.md on 2026-09-04, unchanged. This is the long form of the AGEN
   answer of 75ms — and **zero** of those 91 were ever refused. Size an idle
   window by the slowest SINGLE answer, not by the queue.
 - **…but an idle window bounds ONE ask, and a visit is a sequence of them.** A
-  stream with author-bound asks (`VisitPool.asksOf` — one per provider) asks a
+  stream with author-bound asks (`RosterBuilder.asksOf` — one per provider) asks a
   relay once per author, in sequence, and nothing bounded the sequence — so a
   relay answering every ask with a full `NEG_IDLE_MS` window costs
   `asks × 30s` of a worker, a socket and a claim, and the url is skipped by
@@ -398,7 +398,7 @@ Moved from AGENTS.md on 2026-09-04, unchanged. This is the long form of the AGEN
   ingest frame for it: a suspended coroutine is invisible there. Read
   `progress.store.calls` or the `store call SLOW` lines, which named it from
   the first five minutes. Bound it where you call it: the drop-probes are cut
-  at `IngestPipeline.PROBE_TIMEOUT_MS`, a walk's wait for verdicts at
+  at `DropProbes.PROBE_TIMEOUT_MS`, a walk's wait for verdicts at
   `LEG_QUIET_GIVE_UP_MS`. The store cuts a body that stalls for 120 s from
   NosFabrica/vespa-eventstore c0a5fae on, pinned since fec452107fe8; a
   query that keeps streaming, however slowly, is still bounded by nothing but
@@ -470,13 +470,6 @@ Moved from AGENTS.md on 2026-09-04, unchanged. This is the long form of the AGEN
   holding (`InboundFrameDecoder`). **A
   limit enforced by closing the transport costs everything multiplexed on it;
   refuse inside the protocol wherever the protocol can say no.**
-- **Ktor's websocket session hears a pong only behind the frames ahead of
-  it.** `DefaultWebSocketSession` hands pongs to its pinger from the same loop
-  that hands data frames to the route, so once the route's queue is bounded
-  and full, a client's pong waits on the command running; a backlog longer than
-  the ping timeout closed healthy publishers 1011 "Ping timeout". The Ktor route
-  is raw (`webSocketRaw`): it reads every frame as it comes and keeps its own
-  keepalive, counting a connection whose reads it paused as heard from.
 - **A limit on a compressed message is a limit on what it inflates to.**
   permessage-deflate lets a kilobyte on the wire become megabytes, so every
   bound `InboundFrameDecoder` applies (held, scanned, refused) counts inflated

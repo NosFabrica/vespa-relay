@@ -23,20 +23,21 @@ package com.nosfabrica.vespa.relay
 import com.nosfabrica.vespa.eventstore.EngineTuning
 import com.nosfabrica.vespa.eventstore.VespaEventStore
 import com.nosfabrica.vespa.relay.config.MonitorConfig
+import com.nosfabrica.vespa.relay.config.MonitorConfigLoader
 import com.nosfabrica.vespa.relay.config.RelayDiscoveryConfig
-import com.nosfabrica.vespa.relay.config.RouterConfigLoader
 import com.nosfabrica.vespa.relay.identity.RelayIdentity
-import com.nosfabrica.vespa.relay.ingest.RelayWriter
-import com.nosfabrica.vespa.relay.ingest.refuseAnotherRelayKey
-import com.nosfabrica.vespa.relay.ingest.relayDialFromEnv
 import com.nosfabrica.vespa.relay.monitor.MonitorEngine
 import com.nosfabrica.vespa.relay.peers.PeerClient
 import com.nosfabrica.vespa.relay.peers.RelaySockets
+import com.nosfabrica.vespa.relay.peers.RelayWriter
 import com.nosfabrica.vespa.relay.peers.TorSettings
+import com.nosfabrica.vespa.relay.peers.refuseAnotherRelayKey
+import com.nosfabrica.vespa.relay.peers.relayDialFromEnv
 import com.nosfabrica.vespa.relay.progress.Processors
-import com.nosfabrica.vespa.relay.progress.StoreCalls
+import com.nosfabrica.vespa.relay.progress.StatusVocabulary
 import com.nosfabrica.vespa.relay.pulse.StoreMetricsLog
 import com.nosfabrica.vespa.relay.store.ReadOnlyStore
+import com.nosfabrica.vespa.relay.store.StoreCalls
 import com.nosfabrica.vespa.relay.store.awaitWholeCorpus
 import com.nosfabrica.vespa.relay.store.gateAlarmMillis
 import com.nosfabrica.vespa.relay.store.logStoreGate
@@ -97,8 +98,9 @@ fun main() {
     loadTimeZoneRules()
     BootClock.main("monitor")
     exitOnBootFailure()
+    StatusVocabulary.load()
     val env = System.getenv()
-    RouterConfigLoader.refuseSyncEnv(env)
+    MonitorConfigLoader.refuseSyncEnv(env)
     exitIfUnconfigured(env)
     val boot = readSettings(env)
     BootClock.mark("monitor: settings read")
@@ -118,14 +120,14 @@ fun main() {
     val store = ReadOnlyStore.open(env, boot.vespaUrl, boot.relayUrl, configUrl, boot.storeTuning, process = "monitor")
     logStoreGate("monitor", store, gateAlarmMillis(env), CoroutineScope(Dispatchers.IO + SupervisorJob()))
 
-    val storeCalls = StoreCalls(logPrefix = LOG)
+    val storeCalls = StoreCalls(LOG)
     // From here on a pass runs on pool threads; one killed by an OutOfMemoryError must say so.
     val fatals = AtomicLong().also { watchForFatals("monitor", it) }
     keyChecked.await()
     val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + storeCalls)
     // Its own scope: the writer outlives the engine's, which is cancelled first at shutdown.
     val writer = RelayWriter(boot.dial, boot.relayUrl, boot.identity, CoroutineScope(Dispatchers.IO + SupervisorJob()), process = "monitor")
-    val peers = PeerClient(scope, boot.identity, boot.torSettings, boot.wireLogMode, boot.config.connectionTimeoutSec, MessageDecoder.Default, logPrefix = LOG)
+    val peers = PeerClient(scope, boot.identity, boot.torSettings, boot.wireLogMode, boot.config.connectionTimeoutSec, MessageDecoder.Default, logPrefix = LOG, configured = boot.config.privateRelays)
     val engine =
         MonitorEngine(
             store = store,
@@ -204,7 +206,7 @@ private fun readSettings(env: Map<String, String>): MonitorSettings {
 
     applyQuartzLogLevel(env)
     val storeTuning = EngineTuning.fromEnv(env)
-    val config = RouterConfigLoader.monitorFromEnv(env)
+    val config = MonitorConfigLoader.fromEnv(env)
     val torSettings = TorSettings.fromEnv(env)
     // Parsed before the schema wait, so a bad value refuses the boot at once.
     providerRefreshSeconds(env)

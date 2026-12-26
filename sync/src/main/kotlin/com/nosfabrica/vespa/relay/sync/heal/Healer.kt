@@ -20,10 +20,10 @@
  */
 package com.nosfabrica.vespa.relay.sync.heal
 
-import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
-import com.nosfabrica.vespa.relay.progress.StoreCalls
-import com.nosfabrica.vespa.relay.progress.storeCall
+import com.nosfabrica.vespa.relay.store.StoreCalls
+import com.nosfabrica.vespa.relay.store.storeCall
+import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.client.INostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.PublishResult
@@ -31,6 +31,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.publishAndCol
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
+import com.vitorpamplona.quartz.nip01Core.tags.dTag.dTag
 import com.vitorpamplona.quartz.nip62RequestToVanish.RequestToVanishEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -58,8 +59,11 @@ data class HealSettings(
     val maxSilentInARow: Int = DEFAULT_MAX_SILENT_IN_A_ROW,
     /** Wall-clock a pass may spend before it leaves the rest queued. */
     val passBudgetMs: Long = DEFAULT_PASS_BUDGET_MS,
+    /** Passes that may try one repair without a verdict on it before it is dropped, to be found again on the next stale offer. */
+    val maxTries: Int = DEFAULT_MAX_TRIES,
 ) {
     companion object {
+        const val DEFAULT_MAX_TRIES = 5
         const val DEFAULT_MAX_SILENT_IN_A_ROW = 3
         const val DEFAULT_PASS_BUDGET_MS = 2L * 60 * 1000
     }
@@ -92,7 +96,8 @@ class Healer(
     /**
      * Pushes what is queued for [url], at the end of that relay's visit while its connection
      * is live. Usually the previous visit's discoveries: this visit's refusals land in the
-     * queue after the drain has run, and the queue coalesces, so nothing is lost.
+     * queue after the drain has run, and the queue coalesces, so nothing is lost. However the
+     * pass ends, a repair it did not settle goes back on the queue.
      */
     suspend fun drain(url: NormalizedRelayUrl) {
         if (caps.isClosed(url)) {
@@ -100,8 +105,6 @@ class Healer(
             queue.discard(url)
             return
         }
-        // Take only what this pass will attempt: an entry out of the queue and never pushed
-        // is re-queued only on another refusal, which stops once the id is suppressed.
         val work = queue.drain(url, settings.maxPerPass)
         if (work.isEmpty()) return
 
@@ -116,6 +119,12 @@ class Healer(
         // Why the pass stopped before its work ran out; the rest goes back on the queue.
         var cut: String? = null
 
+        /** Queues entry [at] for a later pass, unless enough passes have tried it. */
+        fun tryAgain(at: Int) {
+            val (key, stale) = entries[at]
+            if (stale.tries + 1 < settings.maxTries) queue.giveBack(url, key, stale.copy(tries = stale.tries + 1)) else queue.dropped.incrementAndGet()
+        }
+
         while (next < entries.size) {
             if (caps.isClosed(url)) break
             if (System.currentTimeMillis() - startedMs >= settings.passBudgetMs) {
@@ -124,9 +133,10 @@ class Healer(
             }
             val at = next++
             val (key, stale) = entries[at]
-            servingPressure?.backoffMs()?.takeIf { it > 0 }?.let { delay(it) }
 
             try {
+                servingPressure?.backoffMs()?.takeIf { it > 0 }?.let { delay(it) }
+
                 // Not consent: the author asked to leave this relay and it kept serving them.
                 // The repair for that pair is the vanish request itself.
                 if (key.mode == HealMode.CONTENT && vanishedFrom(key.pubkey, url, vanishCache)) {
@@ -135,7 +145,7 @@ class Healer(
                 }
 
                 val event = resolve(key, url) ?: continue
-                attempted++
+                if (attempted++ > 0 && settings.pacePerPushMs > 0) delay(settings.pacePerPushMs)
                 val result = push(event, url, settings.okTimeoutSeconds)
                 pushed.incrementAndGet()
 
@@ -170,6 +180,13 @@ class Healer(
                             next = at
                             break
                         }
+                        tryAgain(at)
+                    }
+
+                    PushVerdict.THROTTLED -> {
+                        cut = "the relay is rate-limiting us"
+                        next = at
+                        break
                     }
 
                     PushVerdict.AUTH -> {
@@ -178,21 +195,27 @@ class Healer(
                         break
                     }
 
-                    PushVerdict.RETRY, PushVerdict.IGNORE -> {
-                        // Neither ends the push loop.
+                    PushVerdict.RETRY -> {
+                        tryAgain(at)
+                    }
+
+                    PushVerdict.IGNORE -> {
+                        // Neither ends the push loop nor asks for another try.
                     }
                 }
-                if (settings.pacePerPushMs > 0) delay(settings.pacePerPushMs)
             } catch (e: CancellationException) {
+                // The entry in hand may have been delivered; pushing it twice is harmless.
+                for (i in at until entries.size) queue.giveBack(url, entries[i].key, entries[i].value)
                 throw e
             } catch (e: Exception) {
+                tryAgain(at)
                 System.err.println("router: heal ${url.url} failed on ${key.mode} ${key.pubkey.take(8)}: ${e.message}")
             }
         }
 
         // A closed relay's queue is discarded on its next drain, so only a cut pass gives work back.
         if (cut != null && !caps.isClosed(url)) {
-            for (i in next until entries.size) queue.offer(url, entries[i].key, entries[i].value)
+            for (i in next until entries.size) queue.giveBack(url, entries[i].key, entries[i].value)
         }
         if (attempted > 0 || cut != null) {
             System.err.println(
@@ -212,13 +235,14 @@ class Healer(
     ): Event? =
         when (key.mode) {
             HealMode.CONTENT -> {
+                // The index holds no empty `d`, so that address is told apart on what comes back.
                 read(
                     Filter(
                         kinds = listOf(key.kind),
                         authors = listOf(key.pubkey),
                         tags = key.dTag?.takeIf { it.isNotEmpty() }?.let { mapOf("d" to listOf(it)) },
                     ),
-                ).maxByOrNull { it.createdAt }
+                ).filter { key.dTag == null || it.dTag() == key.dTag }.maxByOrNull { it.createdAt }
             }
 
             HealMode.DELETION -> {

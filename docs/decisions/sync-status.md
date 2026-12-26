@@ -119,11 +119,8 @@ an hour of samples would not contain one of its passes.
 **The band file nests stream → filter → relay.** The flat `"<relay> <filter>"`
 format wrote one byte-identical filter into 4,000 keys, so the coverage parse
 happened 4,000 times; nested, it happens once per distinct filter by
-construction. The flat keys survive only as a migration shim: `SyncBands`
-prunes them on load after 2,623 folded aliases nothing dialled were charted as
-three unnamed groups frozen at `reconciled=0`, while `SweepState` still claims a
-flat cursor lazily, so dropping those would chart a mid-sweep relay as
-un-walked.
+construction. Flat keys are dropped on load: 2,623 folded aliases nothing
+dialled were charted as three unnamed groups frozen at `reconciled=0`.
 
 **A row's every-kind window has three states, and only one may be absent.**
 `everyKindMin`/`everyKindMax` are left out when they equal the envelope, so

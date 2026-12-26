@@ -27,6 +27,21 @@ import com.nosfabrica.vespa.relay.peers.TorTransport
 import com.nosfabrica.vespa.relay.peers.Verdict
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 
+/** The share of a batch's dials that may come back with nothing before the whole pass is refused. */
+internal const val GUARD_SHARE = 0.25
+
+/** The batch size below which the guard does not apply. */
+internal const val GUARD_FLOOR = 50
+
+/**
+ * The share of a batch's direct wss dials whose TLS failure our own handshake may confirm before
+ * those `dead`s are withheld; real certificate faults are a small minority of relays.
+ */
+internal const val TLS_GUARD_SHARE = 0.25
+
+/** The share of a batch's dials the pre-probe may prove gone before that proof is doubted. */
+internal const val DEAD_GUARD_SHARE = 0.75
+
 /** Why a url was set aside with no verdict. */
 internal enum class Deferral(
     val why: String,
@@ -44,7 +59,8 @@ internal enum class Deferral(
     TLS_UNCHECKED("the dial failed TLS and no direct handshake could check it", serverAnswered = false),
     RATE_LIMITED("the relay rate limited us", serverAnswered = true, backsOff = true),
     UNRECOGNISED("the dial gave up in words we do not recognise", serverAnswered = false, blind = true, backsOff = true),
-    PARTLY_REFUSED("it refused some shapes and went quiet on the rest", serverAnswered = true, backsOff = true),
+    PARTLY_SILENT("it answered or refused some shapes and went quiet on the rest", serverAnswered = true, backsOff = true),
+    PUT_OFF("it turned some shape down for a passing reason", serverAnswered = true, backsOff = true),
 }
 
 /** One url's outcome, carrying the measured facts that ride the same record edit. */
@@ -198,15 +214,14 @@ internal class FitnessBatch(
 internal fun freeRefusals(
     held: RelayVerdictRecord.Verdicts,
     candidates: List<NormalizedRelayUrl>,
-    foldedAway: (RelayVerdictRecord.Verdicts, List<NormalizedRelayUrl>) -> Map<NormalizedRelayUrl, NormalizedRelayUrl>,
-    inconsistent: (RelayVerdictRecord.Verdicts, List<NormalizedRelayUrl>) -> Set<NormalizedRelayUrl>,
+    /** The fold's standing answer over [candidates]: url -> the one it folded onto. */
+    folded: Map<NormalizedRelayUrl, NormalizedRelayUrl>,
 ): Map<NormalizedRelayUrl, FitnessOutcome> {
     val outcomes = LinkedHashMap<NormalizedRelayUrl, FitnessOutcome>()
-    val folded = foldedAway(held, candidates)
     for ((alias, canonical) in folded) {
         outcomes[alias] = FitnessOutcome(Verdict.ALIAS, "folds onto ${canonical.url}", tested = false)
     }
-    for (url in inconsistent(held, candidates.filter { it !in folded })) {
+    for (url in candidates.filterTo(HashSet()) { it !in folded && it in held.inconsistent }) {
         outcomes[url] = FitnessOutcome(Verdict.INCONSISTENT, "failed the reproducibility bar; see the consistency tag", tested = false)
     }
     return outcomes
@@ -225,10 +240,10 @@ internal fun refusesToPublish(
     val blindHosts = batch.blindHosts()
     val wentOut = toDial.size - batch.deferred.values.count { !it.serverAnswered } + blindHosts
     val blind = batch.unmeasured.size + batch.abandoned.size + blindHosts
-    if (wentOut < FitnessPass.GUARD_FLOOR || blind <= wentOut * FitnessPass.GUARD_SHARE) return false
+    if (wentOut < GUARD_FLOOR || blind <= wentOut * GUARD_SHARE) return false
     System.err.println(
         "monitor: fitness [$label] — REFUSING TO PUBLISH: $blind of $wentOut dial(s) came back with no " +
-            "answer at all (${(100.0 * blind / wentOut).toInt()}%, over the ${(100 * FitnessPass.GUARD_SHARE).toInt()}% " +
+            "answer at all (${(100.0 * blind / wentOut).toInt()}%, over the ${(100 * GUARD_SHARE).toInt()}% " +
             "guard). A network does not go dark in one pass — this monitor could not dial. " +
             "${batch.earned.size} verdict(s) dropped unwritten; every url is measured again next pass.",
     )
@@ -244,10 +259,10 @@ internal fun withheldTlsDead(
 ): Set<NormalizedRelayUrl> {
     val tlsDead = toDial.filterTo(LinkedHashSet()) { outcomes[it]?.tls == true }
     val tlsDialled = toDial.count { it.url.startsWith("wss://", ignoreCase = true) && tor?.routes(it) != true && outcomes[it]?.preProbe != true }
-    if (tlsDead.size <= tlsDialled * FitnessPass.TLS_GUARD_SHARE) return emptySet()
+    if (tlsDead.size <= tlsDialled * TLS_GUARD_SHARE) return emptySet()
     System.err.println(
         "monitor: fitness [$label] — WITHHOLDING ${tlsDead.size} TLS `dead` verdict(s): our own direct handshake " +
-            "failed too on ${tlsDead.size} of $tlsDialled wss dial(s), over the ${(100 * FitnessPass.TLS_GUARD_SHARE).toInt()}% guard. " +
+            "failed too on ${tlsDead.size} of $tlsDialled wss dial(s), over the ${(100 * TLS_GUARD_SHARE).toInt()}% guard. " +
             "That many certificates do not fail at once — this is more likely our truststore or clock. " +
             "They are measured again next pass.",
     )
@@ -279,7 +294,7 @@ internal fun withheldUnspoken(
 
 /**
  * Does a batch look like our own network went dark: no dial reached a server, or the pre-probe
- * failed more than [FitnessPass.DEAD_GUARD_SHARE] of it, or, below [FitnessPass.GUARD_FLOOR], more urls than reached one.
+ * failed more than [DEAD_GUARD_SHARE] of it, or, below [GUARD_FLOOR], more urls than reached one.
  */
 internal fun looksDark(
     dialled: Int,
@@ -287,7 +302,7 @@ internal fun looksDark(
     reached: Int,
 ): Boolean =
     reached == 0 ||
-        if (dialled >= FitnessPass.GUARD_FLOOR) provedGone > dialled * FitnessPass.DEAD_GUARD_SHARE else provedGone > reached
+        if (dialled >= GUARD_FLOOR) provedGone > dialled * DEAD_GUARD_SHARE else provedGone > reached
 
 /**
  * Held urls on the socket a stand-in's pre-probe or handshake proof is about inherit it, since

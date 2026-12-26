@@ -1,0 +1,16 @@
+{
+  "name": "vespa-relay-web",
+  "private": true,
+  "type": "module",
+  "description": "Checks for the browser code only. The pages have no build step and no runtime dependency, and src/test/js runs without this file installed.",
+  "scripts": {
+    "lint": "eslint --max-warnings 0 .",
+    "types": "tsc -p ."
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0",
+    "globals": "17.15.1",
+    "typescript": "6.0.3"
+  }
+}

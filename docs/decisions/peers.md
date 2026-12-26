@@ -1,7 +1,7 @@
 # Peers decisions
 
 The history behind `peers/.../` (`PeerClient`, `RelaySockets`, `Sockets`,
-`DialGate`, `TorTransport`, `RelayUrlCache`, `RelayDiscovery`,
+`monitor/.../DialGate.kt`, `TorTransport`, `RelayUrlCache`, `RelayDiscovery`,
 `RelayVerdictRecord`, `RelayFacts`, `Verdict`), moved out of the source so
 the code reads on its own. One paragraph per decision; `git log -L` on the
 function finds the commit.
@@ -39,7 +39,28 @@ at a time failed none and took the same 25 seconds. quartz reads any
 reset of every socket 366 of 1,024 relays stayed down for that long. quartz's
 `SurgeDns` (what Amethyst's relay pool and CLI use) caches answers for a day
 and serves stale while it refreshes, so a reconnect storm resolves nothing;
-`BoundedDns` under it keeps the cold start from being the burst.
+its `BoundedDns` under it keeps the cold start from being the burst.
+
+**A relay out of an event reaches public addresses only.** Relay urls come from
+strangers' events, and a name can resolve to `10.0.0.1`, a neighbouring container
+or the cloud's metadata service. `PeerClient` refuses such an answer at connect
+time (quartz's `publicAddressesOnly`), whole when any address of the name is
+private, and refuses literal hosts, which OkHttp never looks up. Checking the
+url earlier would not do: the name can change its answer in between.
+
+- *The operator's urls are exempt, by url and not by host:* a stream's `urls` and
+  the `peers` entries (`RouterConfig.namedUrls`). A discovered relay that lives
+  on the LAN, on split-horizon DNS or on an overlay mesh needs a `peers` entry,
+  and the same url in `monitor.conf`'s `privateRelays`: the monitor reads no
+  `sync.conf`, and signs publicly what it measures, so it is told separately.
+  `SYNC_INGEST_URL` and `SYNC_PRESSURE_URL` have clients of their own.
+- *No redirect is followed,* since one names an address nothing checked. A browser's
+  websocket follows none either, so a relay that only answers `ws://` with a
+  redirect to `wss://` is unreachable at the first url for its users too.
+- *Through Tor nothing is resolved here,* so the exit decides what it can reach.
+- *The monitor makes no claim about a refused name.* Its pre-probe reads the
+  refusal as unexplained: signing "unreachable" would say of the relay what is
+  true of our policy.
 
 **The ping is 30 seconds, not 120.** The ping is the only thing that notices
 a path that went quiet without closing; at 120s a blackholed relay took p50
@@ -287,7 +308,7 @@ relay type. A tag left out is honest; a guessed one is a signed claim.
 `RelayDiscovery.undialable` read the `dead` label by hand and aged it only by
 the record's `created_at`, which every writer bumps, so a grade under older
 rules or measured long ago held a url out for as long as anything kept
-re-signing its record. It now asks `RelayVerdictRecord.currentFitnessLabel`,
+re-signing its record. It now asks `VerdictCodec.currentFitnessLabel`,
 the test `load` applies: `FITNESS_EPOCH` and the label's own measured-at stamp.
 
 **A failed verdict edit is said, and its read is booked.** `edit` returned
@@ -320,3 +341,18 @@ the same drops (198 on 102 relays against 180 on 97). Opening the sockets is
 another matter: the sandbox admitted ~55 connections a second, so there the
 fleet still took ~28s to open either way.
 
+**One reading of a relay's refusal (`Refusal`).** Four places read a CLOSED or an
+`OK` false by prefix lists of their own, and they disagreed on which refusals pass:
+the monitor graded and folded on a throttle, while the sync's list matched a bare
+`rate`, so "moderated" and "operated" read as load and that policy was never standing.
+`Refusal` sorts the words into transient, auth, policy or unknown. For an ask a load
+word outranks the prefix (`blocked: already 50 subscriptions`), and a refused kind is
+policy even under `error:`. A write is read by its prefix alone, since the words may
+be about the event: `invalid: too many tags` retried forever would hold its band back.
+A NOTICE's `ERROR:` says nothing, because strfry opens every notice with it.
+`OkClassifier` keeps its own table over the same quartz prefixes: it has to tell
+`blocked:`, which closes a relay, from `invalid:`, which is our event's fault.
+
+**Two thirds of a relay-list read is needed, one third is not.** The store's recall returns whole events, and discovery uses
+everything but `content`, `sig` and `owner`: about 200 bytes of a 700-byte list. Dropping them takes a document summary of its
+own in the store's schema, deployed without a reindex. Worth doing when the store is next touched, not worth a pin.

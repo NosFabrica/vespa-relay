@@ -1,9 +1,9 @@
 # Alias fold decisions
 
 The history behind `peers/.../fold/RelayAliases.kt` and `monitor/.../AliasProbe.kt`,
-`AliasFolding.kt` and `AliasMonitor.kt`, moved out of the source so the code
-reads on its own. One paragraph per decision; `git log -L` on the function
-finds the commit.
+`AliasFolding.kt` (with `HostFold.kt`, `HostDials.kt` and `FoldWriter.kt`) and
+`AliasMonitor.kt`, moved out of the source so the code reads on its own. One
+paragraph per decision; `git log -L` on the function finds the commit.
 
 **The fold exists because relay lists mint urls without limit.** Measured on
 this store, 7,333 discovered urls stood for 1,147 distinct `host:port`
@@ -24,7 +24,7 @@ missed by three minutes. One `ALL_STREAMS` row rather than one per stream,
 because grouping within a stream never folded a host whose urls were split
 across two.
 
-**Passes never overlap, sweep or fast lane.** `RelayVerdictRecord.edit` is a
+**Passes never overlap, sweep or fast lane.** `RecordEdits.edit` is a
 read-modify-write with no compare-and-set on one addressable record per url,
 so two passes writing one url at once silently drop a tag. The fast lane runs
 the stability gate before fitness (it used to be fitness alone): a relay was
@@ -51,7 +51,7 @@ fold decisions, 500 agreed with 1,000 on 108, and all four disagreements were
 1.4s and 562 KB against 3.4s and 1,464 KB; 200 measured the same 520 KB
 because the page is asked whole either way.
 
-**The ask ladder is bare, then kind 1, then kind 39000.** 46 of 229 hosts in a
+**The ask ladder is bare, then kinds, then kind 39000.** 46 of 229 hosts in a
 full-corpus sweep refused a bare filter with `CLOSED blocked: can't handle
 empty filters`, taking 892 urls out of the fold, and every one retried
 answered a kinds filter. khatru's groups mode refuses any unscoped query
@@ -446,7 +446,7 @@ The next rung is a fresh dial on the same clock. `Window.dialTimedOut` is our
 dial failing on a `Silence.TIMEOUT` word before any answer, at the connect, the
 TLS handshake or the upgrade, and `AliasProbe.endsLadder` is the one rule:
 `leaderPrint` returns unspoken, fitness grades `silent` off that rung (the
-grade the second earned), and the stability gate skips its kinds pair. No url
+grade the second earned), and the stability gate skips its other pairs. No url
 in the profiled sample served after a timeout on an earlier rung; the `c…e`
 urls there are CLOSED-then-served. That sample has no `.onion` urls, and a Tor
 circuit is rebuilt on every attempt, so a Tor-routed url keeps its second rung
@@ -535,3 +535,44 @@ too, since every edit's `currentRecord` read off the walk, so an edit now reads
 its record by `#d` when the walk fails, and a sweep tries its walk twice at most
 before every read goes to the store as outside a sweep. `StandingReadTest` runs
 the fold inside a sweep whose walk the store refuses.
+
+**A refusal that will pass is not an answer the shared-name fold may rest on.** The
+rule already set auth refusals aside, but `rate-limited:` or `error:` on every path
+still counted as "every url answered and none served", and signed `same-as` across
+what may be distinct relays. `Attempt.putOff` leaves such a url unmeasured, and
+`FOLD_EPOCH` went to 4 so folds signed under the old rule stop being read.
+
+**One ladder for the three passes (`ShapeLadder`).** The yardstick search, the
+fitness dial and the stability gate each walked the shapes in a loop of their own.
+The gate's had two shapes and stopped at an auth refusal, so a relay that fitness
+graded `prime` through kinds 0, 10002 or 39000 was never asked whether it repeats
+itself there. The stopping rule is now written once, in `climb`; a pass says what
+counts as served, which for the gate is a pair it can judge. `CONSISTENCY_EPOCH`
+stands: a pair is judged as before, so every signed verdict still means what it said,
+and a url that had none is measured by the next sweep.
+
+**How little the fold gets wrong.** Fingerprinted end to end over 513 hosts that wore more than one url, 6,730 urls: 4,551
+folds, containment median 1.000, tenth percentile 0.987, first 0.855, minimum 0.500. Paths that look like real endpoints
+(`/relay`, `/outbox`, `/inbox`, `/v1`) folded at 0.997 or above, while `haven.girino.org/inbox` scored 0.003 and all 20 paths
+of `nostr.ac` were kept. Between 20 and 40 urls sat between 0.5 and 0.8, multiplexers and sharded backends, so the bar at half
+is load-bearing. `GROUP BY hostname` over the same file promised 6.6x fewer dials; the fold delivered 4.0x, because some
+hosts never answer and some paths are different relays.
+
+**Near-misses for a further rung, so they are not hunted again.** What about 260 urls said when they refused one bare ask:
+`can't handle empty filters` is the big one, and kind 1 already answers it. `top.testrelay.top` refuses a bare filter by an
+EOSE with no events, so an "empty relay" bucket hides relays the next rung reads. `nwclay.paywithflash.com` names the
+wallet kinds it wants and, asked with them, demands authors or `#p`: it has no unscoped window at all. Pocket's
+anti-scraper refuses a limit above 100, which the fallback page already recovers.
+
+**Whom the shared-name fold fires on.** It was built for `nwc.primal.net`, 100 urls of which none serves anything: of a
+wallet relay's four kinds only 13194 is storable, so there was no stream behind them to lose. Among 45 multi-url hosts it
+fired on three, and one, `filter.nostr.wine`, is a per-user endpoint where the claim is wrong. A wrong fold there costs
+nothing while the relay serves us nothing, and the record says it rests on the name and on no measurement. Size the rule
+only with an authenticated sweep: `support.flotilla.social` reads as empty to an anonymous one and folds by measurement
+to ours.
+
+**The shared-id minimum has never fired on a real host.** Every path measured on a group host served either the identical
+list or nothing. It guards against a multi-tenant host and stays because folding one away is the fold's worst failure.
+
+**A census run warm measures our own rate limit.** Probing the same hosts all session turned a relay that had served 500
+events silent, and another from 21 s and nothing to 1.1 s and a window. Re-run cold before believing a silent column.

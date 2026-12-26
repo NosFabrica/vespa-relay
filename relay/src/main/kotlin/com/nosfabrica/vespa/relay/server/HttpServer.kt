@@ -25,7 +25,6 @@ import com.nosfabrica.vespa.relay.mcp.relayMcp
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.server.config.defaultMaxFrameBytes
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
-import com.nosfabrica.vespa.relay.server.config.messageBytes
 import com.nosfabrica.vespa.relay.web.IconedPage
 import com.nosfabrica.vespa.relay.web.StatsSnapshot
 import com.nosfabrica.vespa.relay.web.favicon
@@ -39,7 +38,6 @@ import com.vitorpamplona.quartz.nip11RelayInfo.Nip11RelayInformation
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.ServerReady
 import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.application.install
@@ -56,12 +54,13 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
-import io.ktor.server.websocket.WebSockets
-import io.ktor.websocket.ChannelOverflow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 
 /**
  * The NIP-11 relay identity served on `GET /` (Accept: application/nostr+json).
@@ -81,8 +80,39 @@ data class Nip11Info(
     val termsOfService: String? = null,
 )
 
+/** How the relay's websocket is served and how much of a client's input it takes. */
+class WebSocketOptions(
+    /** permessage-deflate (RFC 7692) for a client that offers it. */
+    val compression: Boolean = true,
+    /** The largest message read (MAX_FRAME_BYTES), null for [defaultMaxFrameBytes]; past the engine's length, under this, one is refused by id. */
+    val maxFrameBytes: Int? = null,
+    /** How long a message is held that has not finished arriving. */
+    val openMessageDeadlineMs: Long = OPEN_MESSAGE_DEADLINE_MS,
+    val keepalive: Keepalive = Keepalive(),
+    /** What every connection together may hold of what clients sent, in bytes; null for [defaultInboundBudget]. */
+    val inboundBudgetBytes: Long? = null,
+)
+
+/** The markup of each page the relay serves; one left null is not served. */
+class RelayPages(
+    val landing: String? = null,
+    val observerStats: String? = null,
+    val stats: String? = null,
+    val trust: String? = null,
+)
+
+/** The JSON documents the relay answers about itself. */
+class RelayReports(
+    /** Null, or never yet published, makes GET /stats.json a 503. */
+    val stats: StatsSnapshot? = null,
+    val trust: (suspend () -> JsonObject)? = null,
+    val trustExplain: (suspend (String) -> JsonObject)? = null,
+    /** When set, GET /pressure serves the mean read latency the sync process throttles on. */
+    val pressure: ServingPressure? = null,
+)
+
 /**
- * The whole relay on [port]: the websocket and NIP-11 on `/`, the pages, `/pressure`, and when set the
+ * The whole relay on [port]: the websocket and NIP-11 on `/`, the [pages] and [reports], and when set the
  * ORE-05 backend [openRanking], the Events [mcp], the HTTP commands [httpRelay] and the NIP-86 rpc [admin] on `POST /`.
  * With [wait] (the default) this blocks until the server stops.
  */
@@ -91,42 +121,23 @@ fun serveRelay(
     port: Int,
     nip11: Nip11Info,
     limits: RelayLimits = defaultRelayLimits(),
-    // The largest websocket message read (MAX_FRAME_BYTES); past the engine's length, under this, one is refused by id.
-    maxFrameBytes: Int = defaultMaxFrameBytes(limits),
-    // How long the native transport holds a message that has not finished arriving.
-    openMessageDeadlineMs: Long = OPEN_MESSAGE_DEADLINE_MS,
-    keepalive: Keepalive = Keepalive(),
+    socket: WebSocketOptions = WebSocketOptions(),
     supportedNips: List<Int> = BASE_SUPPORTED_NIPS,
+    pages: RelayPages = RelayPages(),
+    reports: RelayReports = RelayReports(),
     admin: Nip86Admin? = null,
-    landingPage: String? = null,
-    observerStatsPage: String? = null,
-    statsPage: String? = null,
-    trustPage: String? = null,
-    trustJson: (suspend () -> kotlinx.serialization.json.JsonObject)? = null,
-    trustExplain: (suspend (String) -> kotlinx.serialization.json.JsonObject)? = null,
     // When set, POST /search/pubkeys: the ORE-05 backend Brainstorm's server proxies to.
     openRanking: OpenRanking? = null,
     // When set, the Relay MCP on /mcp: tools that read through this relay's own sessions.
     mcp: RelayMcp? = null,
-    // Null, or never yet published, makes GET /stats.json a 503.
-    statsJson: StatsSnapshot? = null,
-    // When set, GET /pressure serves the mean read latency the sync process throttles on.
-    pressure: ServingPressure? = null,
+    // When set, a POST to the relay's URL answers one command frame without a socket (NIP-FE).
+    httpRelay: HttpRelay? = null,
     // Asked per response: the hidden service can come up after this server did.
     onionLocation: () -> String? = { null },
     // Fires when a NIP-86 RPC rewrites the served document, not for the initial one.
     onInfoChanged: (Nip11RelayInformation) -> Unit = {},
     // The icon this relay serves itself, compared against the doc's icon to tell "no override".
     selfIconUrl: String? = null,
-    // When set, a POST to the relay's URL answers one command frame without a socket (NIP-FE).
-    httpRelay: HttpRelay? = null,
-    // Serves the websocket on Netty directly instead of through Ktor (NativeWebSocket.kt): the default,
-    // as it ships, so a test that does not ask for a path runs the one operators run.
-    nativeWebSocket: Boolean = true,
-    // permessage-deflate (RFC 7692) on the native websocket, for a client that offers it.
-    websocketCompression: Boolean = true,
-    // The threads Ktor's connections take their live events on; closed with the server.
-    ktorFanout: KtorFanout = KtorFanout.perCore(),
     // Once the port is bound and connections are accepted (Ktor's ServerReady), not when this is called.
     onReady: () -> Unit = {},
     wait: Boolean = true,
@@ -134,29 +145,30 @@ fun serveRelay(
     val effectiveNips = if (admin != null) supportedNips + 86 else supportedNips
 
     // Re-themed when a NIP-86 rpc changes the icon.
-    val landing = landingPage?.let { IconedPage(it, iconOverride(nip11.icon, selfIconUrl)) }
-    val observerStats = observerStatsPage?.let { IconedPage(it, iconOverride(nip11.icon, selfIconUrl)) }
-    val stats = statsPage?.let { IconedPage(it, iconOverride(nip11.icon, selfIconUrl)) }
-    val trust = trustPage?.let { IconedPage(it, iconOverride(nip11.icon, selfIconUrl)) }
-    val pages = listOfNotNull(landing, observerStats, stats)
+    val themed = mutableListOf<IconedPage>()
+
+    fun iconed(markup: String?): IconedPage? = markup?.let { IconedPage(it, iconOverride(nip11.icon, selfIconUrl)).also(themed::add) }
+    val landing = iconed(pages.landing)
+    val observerStats = iconed(pages.observerStats)
+    val stats = iconed(pages.stats)
+    val trust = iconed(pages.trust)
 
     // After the pages, so the change hook can repaint the markup that links the icon.
     val info =
         MutableRelayInfo(buildRelayInfo(nip11, limits, effectiveNips)) { doc ->
-            pages.forEach { it.icon(iconOverride(doc.icon, selfIconUrl)) }
+            themed.forEach { it.icon(iconOverride(doc.icon, selfIconUrl)) }
             onInfoChanged(doc)
         }
 
     val engine: NettyApplicationEngine.Configuration.() -> Unit = {
         connector { this.port = port }
-        if (nativeWebSocket) {
-            val inbound = NativeInbound(InboundLimits(maxFrameBytes.toLong(), limits.maxMessageLength?.let { it * 3L }), limits.maxMessageLength, openMessageDeadlineMs, keepalive)
-            channelPipelineConfig = { installNativeWebSocket(relay, inbound, onionLocation, websocketCompression) }
-        }
+        val frames = InboundLimits((socket.maxFrameBytes ?: defaultMaxFrameBytes(limits)).toLong(), limits.maxMessageLength?.let { it * 3L })
+        val budget = ProcessBudget(socket.inboundBudgetBytes ?: defaultInboundBudget(limits))
+        val inbound = NativeInbound(frames, limits.maxMessageLength, socket.openMessageDeadlineMs, socket.keepalive, budget)
+        channelPipelineConfig = { installNativeWebSocket(relay, inbound, onionLocation, socket.compression) }
     }
     return embeddedServer(Netty, configure = engine) {
         monitor.subscribe(ServerReady) { onReady() }
-        monitor.subscribe(ApplicationStopped) { ktorFanout.close() }
         installPageDefaults()
 
         // A response hook, not a route: clients record Onion-Location off any response,
@@ -170,17 +182,7 @@ fun serveRelay(
             },
         )
 
-        install(WebSockets) {
-            // The route keeps the connection alive itself (nostrRelay): Ktor's pinger hears pongs only behind commands.
-            pingPeriodMillis = 0
-            // Ktor's reader allocates a frame's declared length from its header and cannot stream a message, so
-            // past the engine's length it refuses (1009) instead of answering by id, as the native transport does.
-            maxFrameSize = messageBytes(limits)
-            // Ktor's default reads frames ahead without bound; this holds a socket's reads behind the route's.
-            channels { incoming = bounded(KTOR_FRAMES_AHEAD, ChannelOverflow.SUSPEND) }
-        }
         routing {
-            nostrRelay(relay, keepalive, ktorFanout)
             get("/") {
                 val accept = call.request.headers["Accept"] ?: ""
                 if (accept.contains("application/nostr+json")) {
@@ -205,24 +207,14 @@ fun serveRelay(
             }
             // Public, like the stats pages. `samples` is capped at the gate it answers,
             // so polling it cannot yield the relay's queries per second.
-            pressure?.let { p ->
-                get("/pressure") {
-                    val samples = p.sampleCount().coerceAtMost(ServingPressure.MIN_SAMPLES.toLong())
-                    call.respondText(
-                        """{"meanMs":${p.meanMs()},"samples":$samples,""" +
-                            """"liveGate":{"failed":${relay.liveGateFailed},"shed":${relay.liveGateShed}},""" +
-                            """"racedAccepts":${relay.racedAccepts},""" +
-                            relay.publishGate.let { g -> """"publishes":{"held":${g.held},"waited":${g.waited}},""" } +
-                            relay.replayGate.let { r -> """"replays":{"running":${r.running},"waiting":${r.waiting},"waited":${r.waited},"refused":${r.refused}}}""" },
-                        ContentType.Application.Json,
-                    )
-                }
+            reports.pressure?.let { p ->
+                get("/pressure") { call.respondText(pressureDocument(p, relay).toString(), ContentType.Application.Json) }
             }
             observerStats?.let { page ->
                 get("/observer_stats.html") { call.respondPage(page.page) }
             }
-            corpusStats(stats, statsJson)
-            trustHealth(trust, trustJson, trustExplain?.let(::ExplainGate))
+            corpusStats(stats, reports.stats)
+            trustHealth(trust, reports.trust, reports.trustExplain?.let(::ExplainGate))
             openRanking?.let { openRanking(it) }
             mcp?.let { relayMcp(it) }
             relayPosts(commands = httpRelay?.let { httpRelayAnswer(relay, it) }, rpc = admin?.let { nip86Answer(it, info) })
@@ -230,13 +222,30 @@ fun serveRelay(
     }.start(wait = wait)
 }
 
-/**
- * Frames Ktor may queue in each of its two raw incoming channels. With the frame its reader is collecting (a
- * buffer of the largest declared length, kept for the connection), the one its forwarding coroutine holds and
- * the message the route is joining, a Ktor connection holds about five messages of up to the engine's length
- * in bytes, on top of its inbox.
- */
-private const val KTOR_FRAMES_AHEAD = 1
+/** `GET /pressure`: the mean read latency the sync throttles on, and the serving gates' counters. */
+private fun pressureDocument(
+    pressure: ServingPressure,
+    relay: NostrRelayServer,
+): JsonObject =
+    buildJsonObject {
+        put("meanMs", pressure.meanMs())
+        put("samples", pressure.sampleCount().coerceAtMost(ServingPressure.MIN_SAMPLES.toLong()))
+        putJsonObject("liveGate") {
+            put("failed", relay.liveGateFailed)
+            put("shed", relay.liveGateShed)
+        }
+        put("racedAccepts", relay.racedAccepts)
+        putJsonObject("publishes") {
+            put("held", relay.publishGate.held)
+            put("waited", relay.publishGate.waited)
+        }
+        putJsonObject("replays") {
+            put("running", relay.replayGate.running)
+            put("waiting", relay.replayGate.waiting)
+            put("waited", relay.replayGate.waited)
+            put("refused", relay.replayGate.refused)
+        }
+    }
 
 /** Spelled as the Tor Project spells it; readers compare case-insensitively. */
 private const val ONION_LOCATION = "Onion-Location"

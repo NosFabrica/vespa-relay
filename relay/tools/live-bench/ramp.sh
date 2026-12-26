@@ -5,8 +5,8 @@
 # last step that passed. The first WARMUP steps (1) are reported but not scored: they carry the JIT's warm-up, and
 # read worse than the step after them. Every live-feeds.mjs setting applies (RATE, PER_SOCKET, AUTHORS, FOLLOWS, OPEN_RATE...).
 #
-#   STEPS=10000,20000,40000 RATE=1 PER_SOCKET=4 ramp.sh NATIVE_WEBSOCKET=true
-#   AUTHORS=1000 FOLLOWS=20 RATE=10 PER_SOCKET=25 STEPS=25000,50000,100000 ramp.sh NATIVE_WEBSOCKET=true
+#   STEPS=10000,20000,40000 RATE=1 PER_SOCKET=4 ramp.sh
+#   AUTHORS=1000 FOLLOWS=20 RATE=10 PER_SOCKET=25 STEPS=25000,50000,100000 ramp.sh
 source "$(dirname "$0")/lib.sh"
 P99_MS=${P99_MS:-500}
 MIN_GOT=${MIN_GOT:-99.9}

@@ -20,7 +20,9 @@
  */
 package com.nosfabrica.vespa.relay.sync
 
+import com.nosfabrica.vespa.relay.config.DeleteMissing
 import com.nosfabrica.vespa.relay.config.RelayDiscoveryConfig
+import com.nosfabrica.vespa.relay.config.RelayExcludes
 import com.nosfabrica.vespa.relay.config.RelaySource
 import com.nosfabrica.vespa.relay.config.SyncStream
 import com.nosfabrica.vespa.relay.peers.DiscoveredRelay
@@ -28,6 +30,7 @@ import com.nosfabrica.vespa.relay.peers.RelayDiscovery
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.TorTransport
 import com.nosfabrica.vespa.relay.util.OurRelay
+import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
@@ -70,11 +73,17 @@ internal class RosterBuilder(
      * one load. Null reads through [foldedAway] and [verdicts] call by call.
      */
     private val reads: (() -> VerdictReads)? = null,
-    /** Other urls that reach this relay (`RELAY_ALIASES`), dropped like the store's own: never mirrored into itself. */
+    /** Other urls that reach this relay (`RELAY_ALIASES`), never asked, like the store's own: it is not mirrored into itself. */
     aliases: Set<NormalizedRelayUrl> = emptySet(),
+    /** The streams whose own `urls` named this relay before it was taken out of them. */
+    private val pinnedHere: Set<String> = emptySet(),
+    private val clock: () -> Long = ::nowSeconds,
 ) : RosterSource {
     /** This relay under every name it answers at, matched by host; no stream dials any of them. */
     private val ourselves = OurRelay(setOfNotNull(store.relay) + aliases)
+
+    /** The one name this relay is counted under as an author's sibling, so two of its names are not two relays. */
+    private val here = ourselves.urls.firstOrNull()
 
     /** What one rebuild reads the verdicts through. */
     interface VerdictReads {
@@ -140,7 +149,10 @@ internal class RosterBuilder(
     internal class Roster(
         /** url → stream → that unit's asks. */
         val asks: Map<NormalizedRelayUrl, Map<String, UnitAsks>>,
-        /** Per stream: authors found at more than one relay. The retraction audit never judges their asks. */
+        /**
+         * Per retracting stream: authors its sources and urls name at more than one relay, gated out or not.
+         * The retraction audit never judges their asks.
+         */
         val sharedAuthors: Map<String, Set<String>>,
         /** url → whether the monitor measured it answering a NEG-OPEN; absent where unmeasured. */
         val speaksNegentropy: Map<NormalizedRelayUrl, Boolean> = emptyMap(),
@@ -175,13 +187,16 @@ internal class RosterBuilder(
 
     private val scans = ConcurrentHashMap<String, ScannedList>()
 
+    /** The relays named for each author of a retracting stream, and when each last was. In memory: a restart starts it over. */
+    private val namedAt = HashMap<String, MutableMap<String, MutableMap<NormalizedRelayUrl, Long>>>()
+
     override suspend fun rebuild(): Roster {
         val reads = newReads()
         // Every url any stream's fold or this roster asks about, read once; the fold's survivors outside it are read as they come.
         val named = LinkedHashSet<NormalizedRelayUrl>()
         for (stream in streams) {
             named += stream.urls
-            stream.discovery?.let { discovery -> cached(stream.name, "source", discovery.sources, discovery).mapTo(named) { it.url } }
+            stream.discovery?.let { discovery -> cached(stream.name, "source", discovery.sources, discovery).mapNotNullTo(named) { r -> r.url.takeIf { it !in ourselves } } }
         }
         // This relay's own names too: the fold below needs them present to fold anything onto us.
         if (streams.any { it.discovery != null }) named += ourselves.urls
@@ -199,26 +214,21 @@ internal class RosterBuilder(
                 asksByUrl.getOrPut(url) { HashMap() }.getOrPut(ask.stream.name) { mutableListOf() } += ask
             }
         }
+        val nowSec = clock()
+        val shared = HashMap<String, Set<String>>()
         for (stream in streams) {
             // Declared urls skip discovery, the gate and the fold.
             for (url in stream.urls) {
                 for (filter in asksOf(stream.filter, DiscoveredRelay(url))) want(url, Ask(stream, filter))
             }
+            val everywhere = stream.discovery?.let { discovered(stream, it, reads) }.orEmpty()
+            if (stream.deleteMissing != DeleteMissing.OFF) shared[stream.name] = sharedAuthors(stream, everywhere, nowSec)
             val discovery = stream.discovery ?: continue
-            for (relay in permitted(stream, discovery, reads)) {
+            // Never this relay, which is counted above and asked nothing.
+            for (relay in permitted(stream, discovery, everywhere.filter { it.url !in ourselves })) {
                 for (filter in asksOf(stream.filter, relay)) want(relay.url, Ask(stream, filter))
             }
         }
-        // Shared authors are read off every ask in the built roster, not only the scan branch.
-        val byAuthor = HashMap<String, HashMap<String, MutableSet<NormalizedRelayUrl>>>()
-        for ((url, byStream) in asksByUrl) {
-            for (ask in byStream.values.flatten()) {
-                ask.filter.authors?.forEach { author ->
-                    byAuthor.getOrPut(ask.stream.name) { HashMap() }.getOrPut(author) { mutableSetOf() } += url
-                }
-            }
-        }
-        val shared = byAuthor.mapValues { (_, authors) -> authors.filterValues { it.size > 1 }.keys }
         val standing =
             try {
                 reads.verdicts(asksByUrl.keys.toList())
@@ -245,13 +255,37 @@ internal class RosterBuilder(
         )
     }
 
-    /** One stream's diallable relays: everything its sources found, intersected with what its `gatedBy` vouches for. */
+    /**
+     * The authors [stream]'s urls and [found], its discovery before the gate, name at more than one relay. This relay
+     * counts as one: what was published here directly is not another's to retract. A relay the gate holds out may
+     * still serve what a sibling dropped, and one a source stops naming counts for [NAMED_FOR_SECONDS] more, since a
+     * short store read looks the same as a list that was edited.
+     */
+    private fun sharedAuthors(
+        stream: SyncStream,
+        found: List<DiscoveredRelay>,
+        nowSec: Long,
+    ): Set<String> {
+        val byAuthor = namedAt.getOrPut(stream.name) { HashMap() }
+        val declared = stream.urls + listOfNotNull(here.takeIf { stream.name in pinnedHere })
+        for (relay in declared.map { DiscoveredRelay(it) } + found) {
+            for (author in relay.bindings["authors"] ?: stream.filter.authors.orEmpty()) {
+                byAuthor.getOrPut(author) { HashMap() }[relay.url] = nowSec
+            }
+        }
+        byAuthor.values.removeIf { urls ->
+            urls.values.removeIf { nowSec - it >= NAMED_FOR_SECONDS }
+            urls.isEmpty()
+        }
+        return byAuthor.filterValues { it.size > 1 }.keys.toSet()
+    }
+
+    /** One stream's diallable relays: what its sources [found], intersected with what its `gatedBy` vouches for. */
     private suspend fun permitted(
         stream: SyncStream,
         discovery: RelayDiscoveryConfig,
-        reads: VerdictReads,
+        found: List<DiscoveredRelay>,
     ): List<DiscoveredRelay> {
-        val found = discovered(stream, discovery, reads)
         if (discovery.gatedBy.isEmpty()) return found
         // Cached on the same per-source clock the sources use.
         val vouched = cached(stream.name, "gate", discovery.gatedBy, discovery).mapTo(HashSet()) { it.url }
@@ -269,6 +303,7 @@ internal class RosterBuilder(
     /**
      * A stream's discovery, cached per source for that source's own `refreshSeconds`, with the fold
      * applied: a folded url's bindings move onto the url standing in for it, which the gate then judges.
+     * This relay is in the answer, under [here] alone, for [sharedAuthors] to count; the caller never asks it.
      */
     private suspend fun discovered(
         stream: SyncStream,
@@ -277,20 +312,21 @@ internal class RosterBuilder(
     ): List<DiscoveredRelay> {
         val perSource = cached(stream.name, "source", discovery.sources, discovery)
         // Over the whole discovered universe: `dropFolded` diffs against last time, and a missing url un-hides.
-        val all = perSource
-        // This relay's own names ride along although the sources' reads already dropped them: the fold
-        // re-keys a url only onto a survivor among its candidates, and without them nothing folds onto us.
+        val (ours, all) = perSource.partition { it.url in ourselves }
+        // This relay's own names ride along: the fold re-keys a url only onto a survivor among its
+        // candidates, and without them nothing folds onto us.
         val named = all.map { it.url }.distinct()
         val fold = if (named.isEmpty()) emptyMap() else reads.foldedAway(named + ourselves.urls.filterNot { it in named }).filterKeys { it !in ourselves }
         // A url measured as the same server as this relay IS this relay, under a name the roster does not
-        // know: dropped whole, never kept under its own name, or it would mirror us into ourselves.
+        // know: counted as us, never kept under its own name, or it would mirror us into ourselves.
         val isUs = fold.filterValues { it in ourselves }.keys
         // Never onto a url this stream forbids: the survivor may come from the monitor's set, not ours.
         val folded = fold.filterValues { it !in discovery.exclude && it !in ourselves }
         bands.dropFolded(stream.name, folded.keys + isUs, keep = keepBands)
         // Entry by entry, never merged: two sources naming one url are two sets of asks, and stay so.
-        return all.mapNotNull { relay ->
-            if (relay.url in isUs) null else folded[relay.url]?.let { DiscoveredRelay(it, relay.bindings) } ?: relay
+        return (all + ours).map { relay ->
+            val under = if (relay.url in isUs || relay.url in ourselves) here else folded[relay.url]
+            under?.let { DiscoveredRelay(it, relay.bindings) } ?: relay
         }
     }
 
@@ -301,21 +337,21 @@ internal class RosterBuilder(
         sources: List<RelaySource>,
         discovery: RelayDiscoveryConfig,
     ): List<DiscoveredRelay> {
-        val nowMs = System.currentTimeMillis()
+        val nowMs = clock() * 1000
         return sources.flatMapIndexed { index, source ->
             val key = "$streamName#$what$index"
             scans[key]?.takeIf { it.expiresAtMs > nowMs }?.relays ?: run {
                 val relays = urlsFound(listOf(source), discovery)
                 val ttl = source.refreshSeconds ?: discovery.refreshSeconds
                 // An empty result is held only briefly: the next ingested event ends "no lists yet".
-                val holdMs = if (relays.isEmpty()) VisitPool.EMPTY_ROSTER_RETRY_MS else ttl * 1000L
+                val holdMs = if (relays.all { it.url in ourselves }) RosterFeed.EMPTY_RETRY_MS else ttl * 1000L
                 scans[key] = ScannedList(nowMs + holdMs, relays)
                 relays
             }
         }
     }
 
-    /** Every relay [sources] name, unioned, with the stream's excludes and this relay itself dropped. */
+    /** Every relay [sources] name, unioned, with the stream's excludes dropped. This relay is kept even when excluded, to be counted. */
     private suspend fun urlsFound(
         sources: List<RelaySource>,
         discovery: RelayDiscoveryConfig,
@@ -323,12 +359,14 @@ internal class RosterBuilder(
         RelayDiscovery
             .discover(
                 store,
-                discovery.copy(sources = sources, gatedBy = emptyList()),
-                skip = ourselves.urls,
+                discovery.copy(sources = sources, gatedBy = emptyList(), exclude = RelayExcludes.NONE),
                 allowOnion = tor != null,
-            ).filterNot { it.url in ourselves }
+            ).filter { it.url in ourselves || it.url !in discovery.exclude }
 
     companion object {
+        /** How long a relay no source names any more still counts as an author's sibling: two of the shipped daily audits. */
+        internal const val NAMED_FOR_SECONDS = 2 * 86_400L
+
         /**
          * The ask filters one discovered relay contributes: one per bound author, so a new
          * provider naming the relay is a new band beside the old ones rather than an

@@ -45,6 +45,7 @@ val archTest =
                 rootProject.file("settings.gradle.kts"),
                 rootProject.file(".env.example"),
                 rootProject.file("docker-compose.yml"),
+                rootProject.file("docs/configuration.md"),
                 rootProject.fileTree(rootProject.projectDir) {
                     include("*/build.gradle.kts")
                     include("*/src/**")

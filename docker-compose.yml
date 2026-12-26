@@ -17,10 +17,57 @@
 # boot if a stream config is still aimed at it, so a stale .env fails loud
 # instead of silently not mirroring.
 
+# The store's own tuning (`EngineTuning.fromEnv`), the same for all three processes: each opens a
+# store. Empty is the store's default; the ranges are in docs/configuration.md.
+x-store-tuning: &store-tuning
+  VESPA_FEED_CONNECTIONS: ${VESPA_FEED_CONNECTIONS:-}
+  VESPA_FEED_STREAMS: ${VESPA_FEED_STREAMS:-}
+  VESPA_FEED_INFLIGHT_FACTOR: ${VESPA_FEED_INFLIGHT_FACTOR:-}
+  VESPA_VISIT_SLICES: ${VESPA_VISIT_SLICES:-}
+  VESPA_VISIT_CONCURRENCY: ${VESPA_VISIT_CONCURRENCY:-}
+  VESPA_VISIT_STREAM: ${VESPA_VISIT_STREAM:-}
+  VESPA_QUERY_PLANNER: ${VESPA_QUERY_PLANNER:-}
+  VESPA_RECENCY_STRATEGY: ${VESPA_RECENCY_STRATEGY:-}
+  VESPA_RECENCY_MEMORY: ${VESPA_RECENCY_MEMORY:-}
+  VESPA_ID_FIRST: ${VESPA_ID_FIRST:-}
+  VESPA_ID_FIRST_MAX_DIRECT_HITS: ${VESPA_ID_FIRST_MAX_DIRECT_HITS:-}
+  VESPA_SELECT_QUERIES: ${VESPA_SELECT_QUERIES:-}
+  VESPA_LEAN_CHAIN: ${VESPA_LEAN_CHAIN:-}
+  VESPA_STREAM_READS: ${VESPA_STREAM_READS:-}
+  VESPA_BODY_EDGE: ${VESPA_BODY_EDGE:-}
+  VESPA_ADDRESS_KEYED: ${VESPA_ADDRESS_KEYED:-}
+  VESPA_UNBOUNDED_HITS: ${VESPA_UNBOUNDED_HITS:-}
+  VESPA_QUERY_FANOUT: ${VESPA_QUERY_FANOUT:-}
+  VESPA_PUT_FANOUT: ${VESPA_PUT_FANOUT:-}
+  VESPA_MATCH_PHASE_MAX_HITS: ${VESPA_MATCH_PHASE_MAX_HITS:-}
+  VESPA_DEDUP_CHUNK: ${VESPA_DEDUP_CHUNK:-}
+  VESPA_TRUST_WALK_PAGE: ${VESPA_TRUST_WALK_PAGE:-}
+  VESPA_TRUST_GATE_SLICE: ${VESPA_TRUST_GATE_SLICE:-}
+  VESPA_EXPIRY_SWEEP_PAGE: ${VESPA_EXPIRY_SWEEP_PAGE:-}
+  VESPA_RECOVERY_SETTLE_SECS: ${VESPA_RECOVERY_SETTLE_SECS:-}
+  GUARD_OWNERS_DISABLE: ${GUARD_OWNERS_DISABLE:-}
+  # Read by whichever process deploys the schema, never by Vespa: unset keeps the container from
+  # logging one line per fed document, `default` turns Vespa's own access log on (.env.example).
+  VESPA_ACCESS_LOG: ${VESPA_ACCESS_LOG:-}
+  # PROTOTYPE author shards: the deployed package and every store must agree, so all three get them.
+  VESPA_AUTHOR_SHARDS: ${VESPA_AUTHOR_SHARDS:-}
+  VESPA_AUTHOR_BUCKETS: ${VESPA_AUTHOR_BUCKETS:-}
+  # The topical intent (docs/upgrading.md): `false` ranks every search as before it and skips its probe.
+  VESPA_INTENT_PROBE: ${VESPA_INTENT_PROBE:-}
+  # The feed transport: none here, where Vespa is a container on this host; gzip across a WAN.
+  VESPA_FEED_COMPRESSION: ${VESPA_FEED_COMPRESSION:-none}
+  # Documents per request through the store's batch handler; 0 writes one at a time.
+  VESPA_FEED_BATCH: ${VESPA_FEED_BATCH:-100}
+
+# The JVMs run unprivileged (uid 10001) on ports above 1024.
+x-unprivileged: &unprivileged
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
 services:
   vespa:
     # Pinned: a pull must never swap the engine under a deployed schema (docs/migrations.md).
-    image: vespaengine/vespa:8.763.13
+    image: vespaengine/vespa:8.763.13@sha256:a7694f0ddbece111ef9de25b5fbaf6ca7cc2540dcc40ec089a338fb13d295b50
     container_name: vespa
     hostname: vespa
     # A LIMIT, not a reservation. Without one every container sees the whole
@@ -88,12 +135,38 @@ services:
       # a Docker Engine older than 25, which takes the whole stack down.
     restart: unless-stopped
 
+  # Makes the state directory below writable by the JVMs' uid before any of them starts: Docker
+  # creates a missing bind mount owned by root. Runs once per `up` and exits. It takes over what
+  # root owns and only adds the group to a directory somebody else owns.
+  state-init:
+    build: .
+    image: vespa-relay
+    container_name: vespa-state-init
+    user: root
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    entrypoint:
+      - /bin/sh
+      - -euc
+      - |
+        d=/var/lib/vespa-relay
+        find "$$d" -xdev -user root -exec chown -h 10001:10001 {} +
+        writable() { setpriv --reuid=10001 --regid=10001 --clear-groups test -w "$$d"; }
+        writable || { chgrp 10001 "$$d" && chmod g+rwx "$$d"; }
+        writable || { echo "state-init: uid 10001 cannot write $$d; see docs/operations.md" >&2; exit 1; }
+    volumes:
+      - ${PARSE_AUDIT_LOCAL_DIR:-./.audit}:/var/lib/vespa-relay
+    restart: "no"
+
   relay:
     build: .
     # Named so the sync service reuses the one image instead of building the
     # same context twice.
     image: vespa-relay
     container_name: vespa-relay
+    <<: *unprivileged
     # Serving only, since the mirror moved to the sync service: this heap
     # carries client REQs, the background trust reconcile, and the optional
     # FTS reindex — not the negentropy id snapshots, which were what needed
@@ -114,7 +187,10 @@ services:
     depends_on:
       vespa:
         condition: service_healthy
+      state-init:
+        condition: service_completed_successfully
     environment:
+      <<: *store-tuning
       # Heap is MaxRAMPercentage of mem_limit above — the percentage reads the
       # cgroup, and without a limit it reads the HOST, sizing the heap against
       # memory the engine has already claimed. Per-process override first: the
@@ -178,7 +254,6 @@ services:
       REJECT_FUTURE_SECONDS: ${REJECT_FUTURE_SECONDS:-}
       EXPIRATION_SWEEP_SECONDS: ${EXPIRATION_SWEEP_SECONDS:-}
       LOG_CONNECTIONS: ${LOG_CONNECTIONS:-}
-      NATIVE_WEBSOCKET: ${NATIVE_WEBSOCKET:-}
       WEBSOCKET_COMPRESSION: ${WEBSOCKET_COMPRESSION:-}
       # NIP-FE: a client frame POSTed to the relay's URL.
       HTTP_RELAY: ${HTTP_RELAY:-}
@@ -300,21 +375,6 @@ services:
       # needs to be. Unset, the page skips the question. The relay reads
       # nothing the sync writes; this address is all it knows of it.
       SYNC_PUBLIC_URL: ${SYNC_PUBLIC_URL:-}
-      # How many engine queries the store's bulk stages keep in flight. The
-      # store's default is 4, measured on heavy bulk-stage queries; too high
-      # 504s the summary stage ("Summary data is incomplete").
-      VESPA_QUERY_FANOUT: ${VESPA_QUERY_FANOUT:-}
-      # Read by whichever process deploys the schema, never by Vespa: unset keeps
-      # the container from logging one line per fed document, `default` turns
-      # Vespa's own access log back on (.env.example).
-      VESPA_ACCESS_LOG: ${VESPA_ACCESS_LOG:-}
-      # PROTOTYPE author shards (docs/configuration.md): the deployed package and
-      # every store must agree, so the same two lines are in the sync below.
-      VESPA_AUTHOR_SHARDS: ${VESPA_AUTHOR_SHARDS:-}
-      VESPA_AUTHOR_BUCKETS: ${VESPA_AUTHOR_BUCKETS:-}
-      # The topical intent (docs/upgrading.md): `false` ranks every search as
-      # before it and skips its probe. The relay's alone: only it serves ranked pages.
-      VESPA_INTENT_PROBE: ${VESPA_INTENT_PROBE:-}
       # Write limits on every published event, the mirror's included: a
       # refusal is final, so at the defaults a follow list over 2,000 follows
       # is never stored (.env.example). Empty keeps quartz's defaults.
@@ -354,13 +414,7 @@ services:
       RELAY_INGEST_LINGER_MS: ${RELAY_INGEST_LINGER_MS:-}
       RELAY_INGEST_VERIFY_THREADS: ${RELAY_INGEST_VERIFY_THREADS:-}
       RELAY_MIRROR_INGEST_VERIFY_THREADS: ${RELAY_MIRROR_INGEST_VERIFY_THREADS:-}
-      # The store's feed transport: none, the store's default, here where Vespa
-      # is a container on this host; gzip when VESPA_URL is across a WAN.
-      VESPA_FEED_COMPRESSION: ${VESPA_FEED_COMPRESSION:-none}
-      # Documents per request through the store's batch handler: 28-31% less Vespa CPU per
-      # event than one per request (docs/configuration.md). 0 writes one at a time.
-      VESPA_FEED_BATCH: ${VESPA_FEED_BATCH:-100}
-      # Quartz's own log floor (it defaults to DEBUG, which makes malformed
+      # Quartz's own log floor; its own default is DEBUG, one line per malformed event.
       QUARTZ_LOG_LEVEL: ${QUARTZ_LOG_LEVEL:-}
       # Seconds between this process's `store-metrics` log lines; 0 logs none. Set on all three.
       STORE_METRICS_LOG_SECONDS: ${STORE_METRICS_LOG_SECONDS:-}
@@ -370,6 +424,21 @@ services:
       # signs in as it. nsec1… only. Unset ⇒ anonymous, and the sync service
       # refuses to start. See .env.example.
       RELAY_NSEC: ${RELAY_NSEC:-}
+    healthcheck:
+      # The NIP-11 document off the relay's own port: up is serving. A first boot deploys the schema
+      # before it listens, which the start period covers. The image has no curl.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/7777
+          && printf 'GET / HTTP/1.0\r\nHost: localhost\r\nAccept: application/nostr+json\r\n\r\n' >&3
+          && head -n 1 <&3 | grep -q ' 200 '
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 600s
     ports:
       - "${RELAY_PORT:-7777}:7777"
       # LOOPBACK ONLY, like Vespa's ports above and unlike the status pages
@@ -401,6 +470,7 @@ services:
     image: vespa-relay
     entrypoint: ["/app/sync/bin/vespa-sync"]
     container_name: vespa-sync
+    <<: *unprivileged
     profiles: ["sync"]
     # The negentropy reconciliation holds one local id snapshot per stream IN
     # MEMORY — the single biggest allocation either JVM makes, and the reason
@@ -429,8 +499,9 @@ services:
     depends_on:
       vespa:
         condition: service_healthy
-      # Started (not healthy — the relay has no healthcheck): lets the relay's
-      # boot deploy usually land first and the /pressure feed come up close to
+      state-init:
+        condition: service_completed_successfully
+      # Started, not healthy: lets the relay's boot deploy usually land first and the /pressure feed come up close to
       # ingest. Ordering is best-effort either way; SyncMain retries a lost
       # deploy race and the pressure poller announces a feed that never
       # connects, so this is comfort, not correctness.
@@ -444,6 +515,7 @@ services:
       tor:
         condition: service_started
     environment:
+      <<: *store-tuning
       # Heap is MaxRAMPercentage of mem_limit above; see the relay's note.
       # Per-process override first — this is the JVM the reconcile heap
       # sizing story belongs to.
@@ -501,7 +573,7 @@ services:
       # with RELAY_NSEC, so the relay is the index's only writer
       # (docs/configuration.md).
       SYNC_INGEST_URL: ${SYNC_INGEST_URL:-ws://relay:7777}
-      # Mean read latency (ms) above which ingest starts yielding.
+      # Mean read latency (ms) above which the repairs start yielding.
       SERVING_PRESSURE_THRESHOLD_MS: ${SERVING_PRESSURE_THRESHOLD_MS:-}
       # How often (seconds) up/both streams re-reconcile to push new local events.
       SYNC_UP_INTERVAL_SECONDS: ${SYNC_UP_INTERVAL_SECONDS:-300}
@@ -513,10 +585,6 @@ services:
       # the store's own events instead of the config (see the `outbox` and
       # `assertions` streams in sync.conf.example). Per-stream keys override these.
       SYNC_DYNAMIC_REFRESH_SECONDS: ${SYNC_DYNAMIC_REFRESH_SECONDS:-21600}
-      # For `sync = "auto"` streams: how many events both we and the relay must
-      # hold on the stream's filter before a negentropy reconcile is worth its id
-      # exchange, and how long the relay gets to answer the NIP-45 COUNT that
-      # measures it. Streams that declare `sync` in sync.conf ignore both.
       # Run only these streams (comma-separated), so one part of the sync can be
       # tuned without the rest competing for the same sockets, heap and ingest
       # queue. Empty (the default) runs every stream the config defines. The
@@ -530,11 +598,6 @@ services:
       # discarded. "sent" adds every command we send; "full" adds every message
       # received, which is a line per event and is for a specific investigation.
       SYNC_WIRE_LOG: ${SYNC_WIRE_LOG:-}
-      # Name one stream to get a line per relay from it: how many authors it was
-      # paired with, how many asks that became, how many legs the cursor left,
-      # and what came back. A dynamic fan-out is 16k relays wide, so this is a
-      # diagnostic run, not a setting to leave on.
-      SYNC_DIAGNOSE: ${SYNC_DIAGNOSE:-}
       # Where the per-(relay, filter) synced created_at band is kept, so a relay
       # without NIP-77 resumes instead of re-reading its corpus every restart —
       # and so a `restart sync` after a config edit costs a diff, not a corpus.
@@ -598,16 +661,6 @@ services:
       BLOCKED_IDS_DIR: ${BLOCKED_IDS_DIR:-/var/lib/vespa-relay/blocked}
       # Set only for a relay on another host; that directory is then a copy.
       SYNC_BLOCKED_IDS_URL: ${SYNC_BLOCKED_IDS_URL:-}
-      # How many engine queries the store's bulk stages keep in flight — the
-      # dedup preload on this side is an id-only lookup and far lighter than
-      # the relay's summaries, so this is worth sweeping on a deployment whose
-      # ingest is dedup-bound.
-      VESPA_QUERY_FANOUT: ${VESPA_QUERY_FANOUT:-}
-      VESPA_ACCESS_LOG: ${VESPA_ACCESS_LOG:-}
-      # The same as the relay's: a store whose author-shard count differs from
-      # the deployment's refuses its first visit rather than miss documents.
-      VESPA_AUTHOR_SHARDS: ${VESPA_AUTHOR_SHARDS:-}
-      VESPA_AUTHOR_BUCKETS: ${VESPA_AUTHOR_BUCKETS:-}
       QUARTZ_LOG_LEVEL: ${QUARTZ_LOG_LEVEL:-}
       STORE_METRICS_LOG_SECONDS: ${STORE_METRICS_LOG_SECONDS:-}
       # Same key as the relay, and required: every write goes to the relay
@@ -668,6 +721,7 @@ services:
     image: vespa-relay
     entrypoint: ["/app/monitor/bin/vespa-monitor"]
     container_name: vespa-monitor
+    <<: *unprivileged
     profiles: ["sync"]
     # Not measured on its own yet. A full fold and fitness sweep over a
     # 20k-url corpus needed a 6g test heap (MonitorReplayProbe), and it ran
@@ -680,11 +734,14 @@ services:
     depends_on:
       vespa:
         condition: service_healthy
+      state-init:
+        condition: service_completed_successfully
       relay:
         condition: service_started
       tor:
         condition: service_started
     environment:
+      <<: *store-tuning
       JAVA_TOOL_OPTIONS: ${MONITOR_JAVA_TOOL_OPTIONS:-${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=70}}
       VESPA_URL: http://vespa:8080
       VESPA_FEED_URLS: ${VESPA_FEED_URLS:-}
@@ -734,7 +791,7 @@ services:
     restart: on-failure
 
   # The Tor transport for .onion upstreams. Its own container, not a daemon
-  # inside the sync image: that image carries BOTH processes, so installing Tor
+  # inside the sync image: that image carries all three processes, so installing Tor
   # in it would put it in the serving relay too, and `restart sync` — a
   # sync.conf edit, meant to be cheap — would drop every circuit and
   # re-bootstrap. Here, the router reconnects and Tor never notices.
@@ -746,6 +803,7 @@ services:
     build: ./tor
     image: vespa-relay-tor
     container_name: vespa-tor
+    <<: *unprivileged
     profiles: ["sync"]
     # A client-only Tor is small — this is a ceiling against a runaway, not a
     # reservation. Count it with the other three when checking the machine's
@@ -800,7 +858,7 @@ services:
       # are one file on the shared volume.
       ONION_HOSTNAME_FILE: ${RELAY_ONION_HOSTNAME_FILE-/var/lib/onion/hostname}
     depends_on:
-      # Started, not healthy (the relay has no healthcheck): the entrypoint has
+      # Started, not healthy: the entrypoint has
       # to resolve `relay` on this network before Tor can be configured, and it
       # waits for the name either way.
       relay:

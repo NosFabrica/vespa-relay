@@ -53,6 +53,8 @@ class AliasMonitor(
     private val intervalMs: Long = DEFAULT_INTERVAL_MS,
     private val startupDelayMs: Long = DEFAULT_STARTUP_DELAY_MS,
     private val emptyRetryMs: Long = DEFAULT_EMPTY_RETRY_MS,
+    /** The wait after a sweep one of whose passes failed, doubled for each in a row and never past [intervalMs]. */
+    private val failedRetryMs: Long = DEFAULT_FAILED_RETRY_MS,
     /** Where the candidate set comes from; null measures nothing. */
     private val source: CandidateSource? = null,
     /** How often the fast lane looks for newly named urls. Null, or an empty [fastLanePasses], turns it off. */
@@ -62,6 +64,7 @@ class AliasMonitor(
     private val retryEveryMs: Long? = DEFAULT_RETRY_MS,
     /** Brackets each sweep, so its reads of our own records come off one walk; the lane and the retry read the store. */
     private val sweepRecords: SweepRecords = SweepRecords.NONE,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     /** Starts and ends what one sweep reads our own records from. */
     interface SweepRecords {
@@ -114,6 +117,17 @@ class AliasMonitor(
         val listsReadFromSec: Long? get() = null
     }
 
+    /** How a sweep ended, which is what the next one's time turns on. */
+    enum class Sweep {
+        /** Nothing to measure: no source, a cold store, or a derivation that failed. */
+        EMPTY,
+
+        /** A pass threw or could not read its standing verdicts, so some urls went unmeasured. */
+        FAILED,
+
+        COMPLETED,
+    }
+
     /** What the scheduler runs when its clock comes due. */
     private enum class Job { SWEEP, FAST_LANE, RETRY }
 
@@ -121,9 +135,12 @@ class AliasMonitor(
     @Volatile
     private var dueAtMs: Long? = null
 
+    /** When the last completed sweep began reading the relay lists; a failed one graded nothing the lane may skip. */
+    private var gradedFromSec: Long? = null
+
     /** Start the scheduler. Calling it twice launches two, which would overlap. */
     fun start(): AliasMonitor {
-        val firstSweepAt = System.currentTimeMillis() + startupDelayMs
+        val firstSweepAt = nowMs() + startupDelayMs
         // Registered before the first sleep, so silence never reads as "not configured".
         dueAtMs = firstSweepAt
         source?.progress?.let { p ->
@@ -145,13 +162,14 @@ class AliasMonitor(
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun schedule(firstSweepAt: Long) {
         var sweepAt = firstSweepAt
+        var failedInARow = 0
         val laneEveryMs = fastLaneEveryMs?.takeIf { fastLanePasses.isNotEmpty() && source != null }
         var laneAt = laneEveryMs?.let { firstSweepAt + it }
         // From the boot, not from zero: everything older is the sweep's.
         var lastLookSec = firstSweepAt / 1000
         // Off the sweep's clock: a store that recovers minutes after a batch failed should not wait hours.
         val retryMs = retryEveryMs
-        var retryAt = retryMs?.let { System.currentTimeMillis() + it }
+        var retryAt = retryMs?.let { nowMs() + it }
         while (true) {
             // Biased to the first clause, so a sweep due beside a lane tick runs first.
             val job =
@@ -164,28 +182,42 @@ class AliasMonitor(
                 Job.SWEEP -> {
                     // Unset while it runs, so a running sweep does not read as a late one.
                     dueAtMs = null
-                    val hadWork = guarded("sweep") { runPass() } == true
-                    sweepAt = System.currentTimeMillis() + if (hadWork) intervalMs else emptyRetryMs
+                    val ended = guarded("sweep") { runPass() } ?: Sweep.EMPTY
+                    failedInARow = if (ended == Sweep.FAILED) failedInARow + 1 else 0
+                    sweepAt =
+                        nowMs() +
+                        when (ended) {
+                            Sweep.EMPTY -> emptyRetryMs
+                            Sweep.FAILED -> failedWaitMs(failedInARow)
+                            Sweep.COMPLETED -> intervalMs
+                        }
                     dueAtMs = sweepAt
                 }
 
                 Job.FAST_LANE -> {
                     // Taken before the read: a list created during it is in the next window, whether or not this one saw it.
-                    val lookingAt = System.currentTimeMillis() / 1000
+                    val lookingAt = nowMs() / 1000
                     // Advanced only past a tick whose read and every pass completed, so a failed one's window is looked at again.
                     if (guarded("fast lane") { runFastLane(lastLookSec) } == true) lastLookSec = lookingAt
-                    laneAt = laneEveryMs?.let { System.currentTimeMillis() + it }
+                    laneAt = laneEveryMs?.let { nowMs() + it }
                 }
 
                 Job.RETRY -> {
                     guarded("pending write retry") { flushPending() }
-                    retryAt = retryMs?.let { System.currentTimeMillis() + it }
+                    retryAt = retryMs?.let { nowMs() + it }
                 }
             }
         }
     }
 
-    private fun untilMs(atMs: Long): Long = atMs - System.currentTimeMillis()
+    private fun untilMs(atMs: Long): Long = atMs - nowMs()
+
+    /** Doubling, because each retry dials every url the passes before the failed one still owe a verdict. */
+    private fun failedWaitMs(inARow: Int): Long {
+        var wait = failedRetryMs
+        repeat(inARow - 1) { if (wait < intervalMs) wait *= 2 }
+        return minOf(wait, intervalMs)
+    }
 
     /**
      * Runs [work], logging anything it throws but a [StandingUnread], which its pass already said; null when it threw.
@@ -216,21 +248,24 @@ class AliasMonitor(
     /** One lane tick: the urls named since [sinceSec], through every [fastLanePasses] entry in order. True when every pass completed. */
     suspend fun runFastLane(sinceSec: Long): Boolean {
         val src = source ?: return true
-        // Never behind the last sweep's read: what it saw is graded, and a read outage must not grow the window without bound.
-        val fresh = src.candidatesSince(maxOf(sinceSec, src.listsReadFromSec ?: sinceSec))
+        // Never behind the last completed sweep's read: what it saw is graded, and a read outage must not grow the window without bound.
+        val fresh = src.candidatesSince(maxOf(sinceSec, gradedFromSec ?: sinceSec))
         if (fresh.isEmpty()) return true
         System.err.println("monitor: fast lane — ${fresh.size} url(s) named since the last look")
         return runEach(fastLanePasses, RunKind.FAST_LANE, fresh)
     }
 
-    /** One sweep: derive the candidate set, then run every pass over it in order. True when there was any. */
-    suspend fun runPass(): Boolean {
+    /** One sweep: derive the candidate set, then run every pass over it in order. */
+    suspend fun runPass(): Sweep {
         sweepRecords.begin()
         try {
             // Derived now, so no stream's discovery clock decides what this pass sees.
             val urls = source?.let { derive(it) }.orEmpty()
-            runEach(passes, RunKind.SWEEP, urls)
-            return urls.isNotEmpty()
+            val completed = runEach(passes, RunKind.SWEEP, urls)
+            if (urls.isEmpty()) return Sweep.EMPTY
+            if (!completed) return Sweep.FAILED
+            gradedFromSec = source?.listsReadFromSec
+            return Sweep.COMPLETED
         } finally {
             sweepRecords.end()
         }
@@ -284,6 +319,9 @@ class AliasMonitor(
 
         /** The retry when a cold store has nothing to derive from yet. */
         const val DEFAULT_EMPTY_RETRY_MS = 60L * 1000
+
+        /** The first retry of a sweep that failed; it dials, so it waits longer than an empty one's. */
+        const val DEFAULT_FAILED_RETRY_MS = 5L * 60 * 1000
 
         /** How often unwritten verdicts are replayed: short against a sweep, long against a write's own deadline. */
         const val DEFAULT_RETRY_MS = 5L * 60 * 1000

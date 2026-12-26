@@ -45,8 +45,8 @@ class FitnessBatchUnfiledTest {
     @Test
     fun `a batch whose dials mostly ended unfiled refuses to publish the verdicts the rest earned`() {
         // A stray cancellation ending most of the url coroutines, which nothing cut and nothing filed.
-        val slots = (0 until FitnessPass.GUARD_FLOOR * 2).map { slot(it) }
-        for (s in slots.take(FitnessPass.GUARD_FLOOR)) s.result = DialResult.Graded(FitnessOutcome(Verdict.DEAD, "connection refused"))
+        val slots = (0 until GUARD_FLOOR * 2).map { slot(it) }
+        for (s in slots.take(GUARD_FLOOR)) s.result = DialResult.Graded(FitnessOutcome(Verdict.DEAD, "connection refused"))
         val batch = FitnessBatch(emptyMap(), slots, backingOff = emptySet())
 
         assertTrue(refusesToPublish("all streams", slots.map { it.url }, batch), "half the dials ended on our side and the rest were published as fact")

@@ -39,11 +39,13 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
+import java.net.SocketTimeoutException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -179,6 +181,19 @@ class RelayDocumentTest {
                     val reading = RelayDocument({ OkHttpClient() }).read(RelayUrlNormalizer.normalize("ws://127.0.0.1:${server.localPort}"))
 
                     assertNull(reading.doc, "another host's document was read as this url's")
+                }
+            }
+        }
+
+    @Test
+    fun `a redirect to another host is not requested at all`(): Unit =
+        runBlocking {
+            ServerSocket(0).use { inside ->
+                redirecting("http://localhost:${inside.localPort}/internal").use { server ->
+                    RelayDocument({ OkHttpClient() }).read(RelayUrlNormalizer.normalize("ws://127.0.0.1:${server.localPort}"))
+
+                    inside.soTimeout = 500
+                    assertFailsWith<SocketTimeoutException>("a stranger's redirect chose an address for us to connect to") { inside.accept().close() }
                 }
             }
         }

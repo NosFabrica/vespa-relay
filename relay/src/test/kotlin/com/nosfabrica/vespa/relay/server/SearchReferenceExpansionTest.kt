@@ -918,21 +918,6 @@ class SearchReferenceExpansionTest {
         }
 
     @Test
-    fun `a row the store hands back twice still goes out once`() =
-        runBlocking {
-            val out = Collections.synchronizedList(mutableListOf<String>())
-            val session = server.connect { out.add(it) }
-            try {
-                seed(session, out)
-            } finally {
-                session.close()
-            }
-
-            // The expansion's own refusal to emit a row twice over a doubling store is stated in
-            // vespa-eventstore's `SearchExpansionTest`; no wrapper is left here to state it from.
-        }
-
-    @Test
     fun `a lens token is not a search, and costs no lookups at all`() =
         runBlocking {
             val out = Collections.synchronizedList(mutableListOf<String>())
@@ -1054,18 +1039,6 @@ class SearchReferenceExpansionTest {
         val twice = ids.groupBy { it }.filterValues { it.size > 1 }.keys
         assertEquals(emptySet(), twice, "sent twice on \"$subId\": $twice")
         return ids
-    }
-
-    private fun awaitMessage(
-        out: List<String>,
-        match: (String) -> Boolean,
-    ): String {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            synchronized(out) { out.firstOrNull(match) }?.let { return it }
-            Thread.sleep(20)
-        }
-        fail("timed out waiting for a matching relay message; got: $out")
     }
 
     private companion object {

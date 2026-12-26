@@ -21,10 +21,10 @@
 import { esc, clip, titleOf, summaryOf, HEX64 } from "../shared/format.js";
 import {
   register, registerRow, registerNamedPeople, shell, titleHtml, bodyHtml, chipRow, relayRows,
-  personLink, extLink, jsonContent, tagOf, tagsOf, oneLine, plural, noteHref, coverThumb, safeUrl,
-  firstPerson, addrHref,
+  personLink, extLink, jsonContent, tagOf, tagsOf, oneLine, plural, coverThumb, safeUrl, firstPerson,
+  addrHref, monoText, noteLink,
 } from "./base.js";
-import { shortNote, shortAddr } from "../shared/nip19.js";
+import { shortAddr } from "../shared/nip19.js";
 import { codeBlock } from "./code.js";
 
 /** A field off a stranger's JSON as one line of text, or "". */
@@ -158,7 +158,7 @@ function jobCard(ev, opts) {
   const verb = esc(step.replace(/ a job$/, ""));
   const line = ev.kind === 43001
     ? (who ? `asks ${personLink(who)} for a job` : esc(step))
-    : `${verb} ${request ? `job <a class="mono" href="${noteHref(request)}">${esc(shortNote(request))}</a>` : "a job"}` +
+    : `${verb} ${request ? `job ${noteLink(request)}` : "a job"}` +
       `${who ? ` for ${personLink(who)}` : ""}`;
   const inner =
     `<div class="result-body">${line}</div>` +
@@ -237,7 +237,7 @@ function nappletCard(ev, opts) {
     ["snapshot of", of ? `<a class="mono" href="${addrHref(of)}">${esc(clip(shortAddr(of), 60))}</a>` : null],
     ["source", extLink(tagOf(ev, "source"))],
     // The aggregate hash over every path: what "the same napplet" means between two manifests.
-    ["hash", tagOf(ev, "x") ? `<span class="mono">${esc(clip(tagOf(ev, "x"), 20))}</span>` : null],
+    ["hash", monoText(tagOf(ev, "x"), 20)],
   ]);
 }
 

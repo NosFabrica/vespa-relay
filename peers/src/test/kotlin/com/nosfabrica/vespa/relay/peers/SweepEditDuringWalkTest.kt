@@ -113,7 +113,7 @@ class SweepEditDuringWalkTest {
                     .maxBy { it.createdAt }
                     .tags
                     .map { it[0] }
-            assertTrue(RelayVerdictRecord.SELF_CONSISTENT_TAG in tags, "the fitness edit rewrote the walk's older record, dropping the consistency verdict: $tags")
-            assertTrue(RelayVerdictRecord.SAME_AS_TAG in tags && "l" in tags, "the record lost a pass's tags: $tags")
+            assertTrue(VerdictCodec.SELF_CONSISTENT_TAG in tags, "the fitness edit rewrote the walk's older record, dropping the consistency verdict: $tags")
+            assertTrue(VerdictCodec.SAME_AS_TAG in tags && "l" in tags, "the record lost a pass's tags: $tags")
         }
 }

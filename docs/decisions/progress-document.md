@@ -1,6 +1,6 @@
 # Progress document decisions
 
-The history behind `peers/.../progress/InFlight.kt`, `Processors.kt`,
+The history behind `sync/.../status/InFlight.kt`, `peers/.../progress/Processors.kt`,
 `StoreCalls.kt` and `StatusVocabulary.kt`, moved out of the source so the
 code reads on its own. One paragraph per decision; `git log -L` on the
 member finds the commit.
@@ -139,9 +139,36 @@ swapped by compare-and-set.
 document.** It was one object holding every definition in a single flat
 namespace, so a member both planes publish under different meanings carried
 both in one string (`stage`: "On a probe pass: … In `ingest stages`: …"). The
-prose now lives in `SharedTerms`, `MirrorTerms` and `MonitorTerms`; each
+prose now lives in `peers`' `resources/glossary/`, one JSON file per plane and
+one for what both publish; each
 document asks `termsFor(document, plane)`, and a name defined in both planes
 reads its own plane's words. The flat `TERMS` remains the union, with a
 per-plane pair read as both, so `StatusVocabularyTest`'s two-way pinning is
 unchanged, and a plane's lookup falls back to it, so a term filed under the
 other plane is never hidden from a document that publishes it.
+
+**The glossary is a resource, and all three files sit in `:peers`.** It is
+prose, so it is read once from JSON rather than compiled. The mirror's file
+would belong to `:sync` and the monitor's to `:monitor` by who publishes them,
+but the vocabulary's two-way check reads the union, and neither process may
+depend on the other. A missing or malformed file, or a name defined twice, stops
+the boot (`StatusVocabulary.load`) instead of the first document.
+
+**A status row serialises itself.** Every row type (`Processors`' and
+`StreamPhases`' rows, `InFlight`, `SyncProgress.Health`, `StoreCalls`') has one
+`document()` beside its fields, so a member is added in one place, and
+`golden/mirror.json` and `golden/monitor.json` pin the bytes, member order
+included. A processor's `counts` stay name and value: the pool's thirty-odd come
+from its own counters, the abort reasons and the fitness verdicts from enums, and
+a class per processor would list each name twice more, for names the glossary's
+two-way check already holds.
+
+**A cap is for a list the network can grow.** The survivors a fold names, the hosts under a reason and the store's rejection
+strings are bounded because strangers decide their length. A list our own source or config bounds (processors, a stream's
+rows, held urls) is published whole: a cap there only chose which rows an operator was not shown, and one dropped a
+processor the page had been taught to draw. A second cap on a list the writer already cut was short twice, each time a
+reason was added.
+
+**Returned, settled and evidence are three words.** "Done" had covered a leg that came back, whatever it achieved; an ask
+with nothing outstanding below its span; and the span in which every kind of the filter produced an event. A band is none of
+the store's holdings either: it says where a stream has asked.

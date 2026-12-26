@@ -24,7 +24,8 @@ import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
-import com.nosfabrica.vespa.relay.ingest.RelayWriter
+import com.nosfabrica.vespa.relay.ingest.note
+import com.nosfabrica.vespa.relay.peers.RelayWriter
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
@@ -122,17 +123,15 @@ class RelayWriterTest {
     fun stop() {
         writer.close()
         scope.cancel()
-        server.stop(0, 0)
+        server.stopNow()
         relay.close()
     }
-
-    private fun note(n: Int): Event = someone.sign(1_700_000_000L + n, 1, emptyArray(), "note $n")
 
     private fun stored(): Set<String> = runBlocking { store.query<Event>(Filter(kinds = listOf(1))).map { it.id }.toSet() }
 
     @Test
     fun `a batch lands on the mirror lane, and a resend comes back as the store's duplicate`() {
-        val notes = (1..5).map(::note)
+        val notes = (1..5).map(someone::note)
         val first = runBlocking { writer.batchInsert(notes) }
         assertEquals(List(5) { IEventStore.InsertOutcome.Accepted }, first)
         assertTrue(writer.signedIn(), "signed in for the relay's own address, though dialled on another")
@@ -149,7 +148,7 @@ class RelayWriterTest {
         // The lane as RelayMain builds it, a verifying pipeline, rather than this class's recorder.
         val laneStore = NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl)
         val laneScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-        val lane = IngestPipeline(laneStore, IngestTuning(concurrency = 1, batch = 100), audit = null, servingPressure = null, scope = laneScope).also(IngestPipeline::start)
+        val lane = IngestPipeline(laneStore, IngestTuning(concurrency = 1, batch = 100), audit = null, servingPressure = null, scope = laneScope, logPrefix = "relay").also(IngestPipeline::start)
         val verifying = NostrRelayServer(laneStore, relayUrl, mirrorLane = MirrorLane(relayKey.pubKey, lane))
         val laneServer = serveRelay(relay = verifying, port = 0, nip11 = Nip11Info(), wait = false)
         val lanePort =
@@ -161,8 +160,8 @@ class RelayWriterTest {
             }
         val toLane = RelayWriter(RelayUrlNormalizer.normalize("ws://127.0.0.1:$lanePort"), relayUrl, relayKey, scope)
         try {
-            val good = note(1)
-            val signed = note(2)
+            val good = someone.note(1)
+            val signed = someone.note(2)
             // Same id, junk signature: what the sync now forwards without a check of its own.
             val forged = Event(signed.id, signed.pubKey, signed.createdAt, signed.kind, signed.tags, signed.content, "f".repeat(128))
             val outcomes = runBlocking { toLane.batchInsert(listOf(good, forged)) }
@@ -173,7 +172,7 @@ class RelayWriterTest {
             assertEquals(setOf(good.id), runBlocking { laneStore.query<Event>(Filter(kinds = listOf(1))).map { it.id }.toSet() })
         } finally {
             toLane.close()
-            laneServer.stop(0, 0)
+            laneServer.stopNow()
             verifying.close()
             lane.close()
             laneScope.cancel()
@@ -186,8 +185,8 @@ class RelayWriterTest {
         val outcome = runBlocking { writer.batchInsert(listOf(reaction)) }.single()
         assertTrue(outcome is IEventStore.InsertOutcome.Rejected && outcome.reason.startsWith("blocked:"), "denied kind: $outcome")
         assertFailsWith<IllegalStateException> { runBlocking { writer.insert(reaction) } }
-        runBlocking { writer.insert(note(9)) }
-        assertTrue(note(9).id in stored())
+        runBlocking { writer.insert(someone.note(9)) }
+        assertTrue(someone.note(9).id in stored())
     }
 
     @Test
@@ -201,19 +200,19 @@ class RelayWriterTest {
 
     @Test
     fun `the socket outlives the quiet between two batches, so the next one needs no new sign-in`() {
-        runBlocking { writer.batchInsert(listOf(note(1))) }
+        runBlocking { writer.batchInsert(listOf(someone.note(1))) }
         assertTrue(writer.signedIn())
         // Well past Quartz's 300ms pool sample, which drops a relay nothing holds; a redial would
         // reset the NIP-42 state with the socket.
         Thread.sleep(1_500)
         assertTrue(writer.signedIn(), "still the same signed-in socket")
-        runBlocking { writer.batchInsert(listOf(note(2))) }
+        runBlocking { writer.batchInsert(listOf(someone.note(2))) }
         assertEquals(0L, writer.unsignedBatches.get())
     }
 
     @Test
     fun `a delete goes as a signed request and the relay purges exactly its ids`() {
-        val notes = (1..3).map(::note)
+        val notes = (1..3).map(someone::note)
         runBlocking { writer.batchInsert(notes) }
         runBlocking { writer.delete(Filter(kinds = listOf(1), ids = listOf(notes[0].id, notes[2].id))) }
         assertEquals(setOf(notes[1].id), stored())
@@ -223,7 +222,7 @@ class RelayWriterTest {
     fun `a relay without the delete hook fails the delete instead of answering it done`() {
         // It takes the request for an ordinary ephemeral event and answers OK true, deleting nothing.
         deleteHook = null
-        val notes = (1..2).map(::note)
+        val notes = (1..2).map(someone::note)
         runBlocking { writer.batchInsert(notes) }
         val failure = assertFailsWith<IllegalStateException> { runBlocking { writer.delete(Filter(ids = listOf(notes[0].id))) } }
         assertTrue("deleted nothing" in failure.message.orEmpty(), failure.message)
@@ -246,10 +245,10 @@ class RelayWriterTest {
             }
         val quick = RelayWriter(RelayUrlNormalizer.normalize("ws://relay.test:$port"), relayUrl, relayKey, scope, redialMs = 200, dns = dns)
         try {
-            runBlocking { quick.batchInsert(listOf(note(1))) }
+            runBlocking { quick.batchInsert(listOf(someone.note(1))) }
             assertTrue(quick.signedIn())
             down.set(true)
-            server.stop(0, 0)
+            server.stopNow()
             // Until a redial has met the missing name, which is what sends Quartz's next one five minutes out.
             val gone = System.nanoTime()
             while (unresolved.get() == 0 && System.nanoTime() - gone < 20_000_000_000L) Thread.sleep(50)
@@ -261,10 +260,10 @@ class RelayWriterTest {
                 val back = System.nanoTime()
                 while (!quick.signedIn() && System.nanoTime() - back < 3_000_000_000L) Thread.sleep(50)
                 assertTrue(quick.signedIn(), "signed in again within 3 s of the relay listening, not five minutes")
-                runBlocking { quick.batchInsert(listOf(note(2))) }
-                assertTrue(note(2).id in mirrored, "and the next batch goes through the mirror lane")
+                runBlocking { quick.batchInsert(listOf(someone.note(2))) }
+                assertTrue(someone.note(2).id in mirrored, "and the next batch goes through the mirror lane")
             } finally {
-                again.stop(0, 0)
+                again.stopNow()
             }
         } finally {
             quick.close()
@@ -276,7 +275,7 @@ class RelayWriterTest {
         val closed = ServerSocket(0).use { it.localPort }
         val dead = RelayWriter(RelayUrlNormalizer.normalize("ws://127.0.0.1:$closed"), relayUrl, relayKey, scope, authWaitMs = 100, idleTimeoutMs = 1_000)
         try {
-            val outcomes = runBlocking { dead.batchInsert(listOf(note(1), note(2))) }
+            val outcomes = runBlocking { dead.batchInsert(listOf(someone.note(1), someone.note(2))) }
             assertTrue(outcomes.all { it is IEventStore.InsertOutcome.Failed }, "a down relay is a failure, which withholds the band: $outcomes")
             assertEquals(0L, dead.unsignedBatches.get(), "nothing went out on the publishers' lane: nothing went out at all")
         } finally {
@@ -319,11 +318,11 @@ class RelayWriterTest {
             }
         val toSlow = RelayWriter(RelayUrlNormalizer.normalize("ws://127.0.0.1:$slowPort"), relayUrl, relayKey, scope, concurrentBatches = concurrentBatches)
         try {
-            runBlocking { toSlow.batchInsert(listOf(note(0))) }
+            runBlocking { toSlow.batchInsert(listOf(someone.note(0))) }
             return body(toSlow)
         } finally {
             toSlow.close()
-            slowServer.stop(0, 0)
+            slowServer.stopNow()
             slowRelay.close()
         }
     }
@@ -332,10 +331,10 @@ class RelayWriterTest {
     fun `copies of one event in concurrent batches all hear the relay's verdict however slowly it answers`() {
         // The same event from several upstreams lands in both ingest workers' batches before the relay answers.
         withSlowRelay(perEventMs = 500, concurrentBatches = 6) { toSlow ->
-            val shared = note(1)
+            val shared = someone.note(1)
             val outcomes =
                 runBlocking {
-                    (1..6).map { n -> async(Dispatchers.IO) { toSlow.batchInsert(listOf(shared, note(10 + n))) } }.awaitAll().flatten()
+                    (1..6).map { n -> async(Dispatchers.IO) { toSlow.batchInsert(listOf(shared, someone.note(10 + n))) } }.awaitAll().flatten()
                 }
             assertTrue(outcomes.none { it is IEventStore.InsertOutcome.Failed }, "no copy is lost to the outbox: $outcomes")
             assertEquals(7, outcomes.count { it == IEventStore.InsertOutcome.Accepted }, "the event once, and each batch's own: $outcomes")
@@ -363,18 +362,18 @@ class RelayWriterTest {
         while (writer.statedMessageLimit() == null && System.nanoTime() < deadline) Thread.sleep(50)
         val limit = assertNotNull(writer.statedMessageLimit(), "the relay's NIP-11 limit was read")
         val huge = someone.sign<Event>(1_700_000_000L, 1, Array(100) { arrayOf("t", "x".repeat(10_000) + it) }, "huge")
-        val outcomes = runBlocking { writer.batchInsert(listOf(note(1), huge, note(2))) }
+        val outcomes = runBlocking { writer.batchInsert(listOf(someone.note(1), huge, someone.note(2))) }
         assertEquals(
             listOf(IEventStore.InsertOutcome.Accepted, IEventStore.InsertOutcome.Rejected("invalid: message too large (max $limit)"), IEventStore.InsertOutcome.Accepted),
             outcomes,
         )
-        assertEquals(setOf(note(1).id, note(2).id), stored())
+        assertEquals(setOf(someone.note(1).id, someone.note(2).id), stored())
     }
 
     @Test
     fun `a genuine copy is not refused for a forged one sent ahead of it`() {
         withSlowRelay(perEventMs = 500, concurrentBatches = 2) { toSlow ->
-            val genuine = note(1)
+            val genuine = someone.note(1)
             val forged = Event(genuine.id, genuine.pubKey, genuine.createdAt, genuine.kind, genuine.tags, genuine.content, "f".repeat(128))
             val (forgedOutcome, genuineOutcome) =
                 runBlocking {
@@ -393,10 +392,10 @@ class RelayWriterTest {
         val deadline = System.nanoTime() + 10_000_000_000L
         while (writer.statedMessageLimit() == null && System.nanoTime() < deadline) Thread.sleep(50)
         val limit = assertNotNull(writer.statedMessageLimit())
-        val genuine = note(1)
+        val genuine = someone.note(1)
         // The id is checked against the content; the signature is left to the relay, so its length is anyone's.
         val padded = Event(genuine.id, genuine.pubKey, genuine.createdAt, genuine.kind, genuine.tags, genuine.content, "f".repeat(3 * limit + 100))
-        val outcomes = runBlocking { writer.batchInsert(listOf(padded, note(2))) }
+        val outcomes = runBlocking { writer.batchInsert(listOf(padded, someone.note(2))) }
         assertEquals(listOf(IEventStore.InsertOutcome.Rejected("invalid: message too large (max $limit)"), IEventStore.InsertOutcome.Accepted), outcomes)
     }
 }

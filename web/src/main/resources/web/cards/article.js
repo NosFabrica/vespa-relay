@@ -4,12 +4,11 @@
 // format.js's mdExcerpt.
 
 import { esc, clip, titleOf, summaryOf, imageOf, mdExcerpt, HEX64 } from "../shared/format.js";
-import { shortAddr, shortNote } from "../shared/nip19.js";
+import { shortAddr } from "../shared/nip19.js";
 import {
   register, registerRow, registerNamedPeople, shell, titleHtml, bodyHtml, refRows, chipRow,
-  coverBanner, coverThumb,
-  hashtagHref, personLink, extLink, noteHref, addrHref, tagOf, tagsOf, tagsWhere, topicsOf, oneLine,
-  clipIf, fmtTs, fmtBytes, plural,
+  coverBanner, coverThumb, hashtagHref, personLink, extLink, noteHref, tagOf, tagsOf, tagsWhere,
+  topicsOf, oneLine, clipIf, fmtTs, fmtBytes, plural, addrLink, noteLink,
 } from "./base.js";
 
 /**
@@ -221,7 +220,6 @@ function versionsOf(ev) {
 /** Who is being asked to merge: the first `p`, which is the target article's author. */
 const askedOf = (ev) => (tagsOf(ev, "p").map((t) => t[1]).find((pk) => HEX64.test(pk || "")) || null);
 
-const noteLink = (id) => `<a class="mono" href="${noteHref(id)}">${esc(shortNote(id))}</a>`;
 
 /**
  * 818 — a request to merge a forked wiki article back into the original (NIP-54, Appendix 1).
@@ -231,10 +229,7 @@ const noteLink = (id) => `<a class="mono" href="${noteHref(id)}">${esc(shortNote
 function mergeRequestCard(ev, opts) {
   const { source, base } = versionsOf(ev);
   const target = tagOf(ev, "a");
-  const href = target ? addrHref(target) : null;
-  const into = target
-    ? (href ? `<a href="${href}">${esc(clip(shortAddr(target), 60))}</a>` : `<span class="mono">${esc(clip(shortAddr(target), 60))}</span>`)
-    : "an article";
+  const into = target ? addrLink(target) : "an article";
   const asked = askedOf(ev);
   const inner =
     `<div class="result-body">asks ${asked ? personLink(asked) : "its author"} to merge into ${into}</div>` +

@@ -23,6 +23,7 @@ package com.nosfabrica.vespa.relay.server.config
 import com.nosfabrica.vespa.relay.identity.PubKeys
 import com.nosfabrica.vespa.relay.server.Nip11Info
 import com.nosfabrica.vespa.relay.server.selfIconUrl
+import com.nosfabrica.vespa.relay.util.setting
 import com.nosfabrica.vespa.relay.util.strictFlag
 import com.nosfabrica.vespa.relay.util.strictInt
 import com.nosfabrica.vespa.relay.util.strictLong
@@ -46,11 +47,11 @@ class RelayEndpoint(
 /** `RELAY_URL` (required) and `RELAY_HTTP_URL`, each read once, so NIP-98 and the icon cannot disagree. */
 fun relayEndpointFromEnv(env: Map<String, String>): RelayEndpoint {
     val raw =
-        env.text("RELAY_URL")
+        env.setting("RELAY_URL")
             ?: error("RELAY_URL is required — this relay's own ws url (NIP-42 identity / NIP-62 vanish scope).")
     val ws = RelayUrlNormalizer.normalizeOrNull(raw) ?: error("RELAY_URL '$raw' is not a valid relay url.")
     // The operator's spelling, not the normalized one: a NIP-98 `u` is compared as text.
-    return RelayEndpoint(ws, env.text("RELAY_HTTP_URL") ?: raw.httpFromWs())
+    return RelayEndpoint(ws, env.setting("RELAY_HTTP_URL") ?: raw.httpFromWs())
 }
 
 /** The http/https origin of a ws/wss url, for NIP-98's `u` tag. */
@@ -68,17 +69,17 @@ fun nip11FromEnv(
     ownIconUrl: String?,
 ): Nip11Info =
     Nip11Info(
-        name = env.text("RELAY_NAME") ?: "vespa-relay",
-        description = env.text("RELAY_DESCRIPTION"),
-        icon = env.text("RELAY_ICON") ?: ownIconUrl,
-        banner = env.text("RELAY_BANNER"),
+        name = env.setting("RELAY_NAME") ?: "vespa-relay",
+        description = env.setting("RELAY_DESCRIPTION"),
+        icon = env.setting("RELAY_ICON") ?: ownIconUrl,
+        banner = env.setting("RELAY_BANNER"),
         contactPubkey = PubKeys.decodeOrNull(env["RELAY_CONTACT_PUBKEY"], "RELAY_CONTACT_PUBKEY"),
         selfPubkey = selfPubkey,
-        contact = env.text("RELAY_CONTACT"),
-        version = env.text("RELAY_VERSION"),
-        postingPolicy = env.text("RELAY_POSTING_POLICY"),
-        privacyPolicy = env.text("RELAY_PRIVACY_POLICY"),
-        termsOfService = env.text("RELAY_TERMS_OF_SERVICE"),
+        contact = env.setting("RELAY_CONTACT"),
+        version = env.setting("RELAY_VERSION"),
+        postingPolicy = env.setting("RELAY_POSTING_POLICY"),
+        privacyPolicy = env.setting("RELAY_PRIVACY_POLICY"),
+        termsOfService = env.setting("RELAY_TERMS_OF_SERVICE"),
     )
 
 /** The rollup's cadence, in seconds; 0 turns it off. */
@@ -97,12 +98,17 @@ fun statsIntervalsFromEnv(env: Map<String, String>): StatsIntervals =
  * so it can ask the sync how far it has got with the reader's own posts. Null when unset; anything
  * but an http(s) url stops the boot, since the page would ask it from every reader's browser.
  */
-fun syncPublicUrlFromEnv(env: Map<String, String>): String? {
-    val raw = env.text("SYNC_PUBLIC_URL") ?: return null
+fun syncPublicUrlFromEnv(env: Map<String, String>): String? = env.httpUrl("SYNC_PUBLIC_URL", "the address a reader's browser asks the sync at, e.g. https://sync.example.com")
+
+/** [key] as an `http(s)` url with a host and no query or fragment, trailing slash dropped; anything else stops the boot, saying it wants [what]. */
+internal fun Map<String, String>.httpUrl(
+    key: String,
+    what: String,
+): String? {
+    val raw = setting(key) ?: return null
     val uri = runCatching { URI(raw) }.getOrNull()
     check(uri != null && (uri.scheme == "https" || uri.scheme == "http") && !uri.host.isNullOrEmpty() && uri.query == null && uri.fragment == null) {
-        "SYNC_PUBLIC_URL=$raw is not an http(s) url with a host and no query; it is the address a reader's browser asks the sync at, " +
-            "e.g. https://sync.example.com"
+        "$key=$raw is not an http(s) url with a host and no query: it is $what"
     }
     return raw.trimEnd('/')
 }
@@ -119,8 +125,8 @@ class RelayFiles(
 
 fun relayFilesFromEnv(env: Map<String, String>): RelayFiles =
     RelayFiles(
-        ftsCursor = File(env.text("FTS_CURSOR_FILE") ?: "/var/lib/vespa-relay/fts-cursor.txt"),
-        banState = env.text("RELAY_STATE_FILE"),
+        ftsCursor = File(env.setting("FTS_CURSOR_FILE") ?: "/var/lib/vespa-relay/fts-cursor.txt"),
+        banState = env.setting("RELAY_STATE_FILE"),
     )
 
 /** The switches that start background work at boot. */
@@ -145,7 +151,7 @@ fun maintenanceSwitchesFromEnv(env: Map<String, String>): MaintenanceSwitches =
  * so it stops the boot. The rest of the sync family starts nothing here and is only [syncSettingsIgnored].
  */
 fun refuseSyncConfig(env: Map<String, String>) {
-    val key = listOf("SYNC_CONFIG", "SYNC_CONFIG_FILE", "MONITOR_CONFIG", "MONITOR_CONFIG_FILE").firstOrNull { env.text(it) != null } ?: return
+    val key = listOf("SYNC_CONFIG", "SYNC_CONFIG_FILE", "MONITOR_CONFIG", "MONITOR_CONFIG_FILE").firstOrNull { env.setting(it) != null } ?: return
     error(
         "$key is set, but the relay no longer runs the sync engine or the monitor — they moved to their own " +
             "process (the vespa-sync binary / the `sync` service in docker-compose.yml, enabled with " +
@@ -162,7 +168,7 @@ fun syncSettingsIgnored(env: Map<String, String>): List<String> =
             (key.startsWith("SYNC_") || key.startsWith("PARSE_AUDIT_")) &&
                 key != "SYNC_PUBLIC_URL" &&
                 key !in REMOVED_MANIFEST_SETTINGS &&
-                env.text(key) != null
+                env.setting(key) != null
         }.sorted()
 
 /**
@@ -175,7 +181,4 @@ val REMOVED_MANIFEST_SETTINGS = listOf("SYNC_MANIFEST_FILE", "STATS_COUNTERS_INT
 const val REMOVED_STATS_FILE = "STATS_FILE"
 
 /** Set, non-blank names under [prefix], for the "these do nothing" notes. */
-fun Map<String, String>.setUnder(prefix: String): List<String> = keys.filter { it.startsWith(prefix) && text(it) != null }.sorted()
-
-/** [key]'s value trimmed, or null when unset or blank: compose delivers `""` for an unset `${X:-}`. */
-private fun Map<String, String>.text(key: String): String? = this[key]?.trim()?.takeIf { it.isNotEmpty() }
+fun Map<String, String>.setUnder(prefix: String): List<String> = keys.filter { it.startsWith(prefix) && setting(it) != null }.sorted()

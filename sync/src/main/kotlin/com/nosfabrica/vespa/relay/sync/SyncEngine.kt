@@ -26,21 +26,22 @@ import com.nosfabrica.vespa.relay.blocked.BlockedLedger
 import com.nosfabrica.vespa.relay.config.IncludeSpam
 import com.nosfabrica.vespa.relay.config.RouterConfig
 import com.nosfabrica.vespa.relay.fold.StoredFold
-import com.nosfabrica.vespa.relay.ingest.AddressVersion
+import com.nosfabrica.vespa.relay.ingest.DropProbes
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
+import com.nosfabrica.vespa.relay.ingest.IngestRates
 import com.nosfabrica.vespa.relay.ingest.ParseAudit
-import com.nosfabrica.vespa.relay.ingest.RelayWriter
 import com.nosfabrica.vespa.relay.ingest.StoreWriter
-import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
+import com.nosfabrica.vespa.relay.ingest.reading
 import com.nosfabrica.vespa.relay.peers.PeerClient
 import com.nosfabrica.vespa.relay.peers.RelaySockets
+import com.nosfabrica.vespa.relay.peers.RelayWriter
 import com.nosfabrica.vespa.relay.peers.TorSettings
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.progress.Processors
-import com.nosfabrica.vespa.relay.progress.StoreCalls
 import com.nosfabrica.vespa.relay.status.RelayStatusReport
 import com.nosfabrica.vespa.relay.status.StreamPhases
 import com.nosfabrica.vespa.relay.status.SyncProgress
+import com.nosfabrica.vespa.relay.store.StoreCalls
 import com.nosfabrica.vespa.relay.sync.ClientRelayComplaints
 import com.nosfabrica.vespa.relay.sync.ClientRelayPages
 import com.nosfabrica.vespa.relay.sync.ClientRelayReads
@@ -51,6 +52,7 @@ import com.nosfabrica.vespa.relay.sync.NegPageTuning
 import com.nosfabrica.vespa.relay.sync.NegentropyPager
 import com.nosfabrica.vespa.relay.sync.PROGRESS_INTERVAL_MS
 import com.nosfabrica.vespa.relay.sync.PoolLimits
+import com.nosfabrica.vespa.relay.sync.RelayAsks
 import com.nosfabrica.vespa.relay.sync.RetractionAudit
 import com.nosfabrica.vespa.relay.sync.RosterBuilder
 import com.nosfabrica.vespa.relay.sync.StoreWindowIndex
@@ -62,6 +64,7 @@ import com.nosfabrica.vespa.relay.sync.WaivedReads
 import com.nosfabrica.vespa.relay.sync.heal.HealQueue
 import com.nosfabrica.vespa.relay.sync.heal.Healer
 import com.nosfabrica.vespa.relay.sync.heal.WriteCapability
+import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.nosfabrica.vespa.relay.sync.refused.RouterRefusalSink
 import com.nosfabrica.vespa.relay.util.OurRelay
 import com.nosfabrica.vespa.relay.util.repeatEvery
@@ -107,13 +110,11 @@ class SyncEngine(
     servingPressure: ServingPressure? = null,
     /** The proxy .onion upstreams are dialled through; null drops .onion urls at discovery. */
     torSettings: TorSettings? = null,
-    /** Which of these ids the store already holds, so a duplicate is dropped before it is verified. */
-    knownIds: (suspend (List<String>) -> Set<String>)? = null,
-    /** The newest stored version of each (kind, author) address, so a stale replaceable is dropped before it is verified. */
-    newestVersions: (suspend (Int, List<String>) -> Map<String, AddressVersion>)? = null,
+    /** What the store already holds, so a duplicate or a stale replaceable is dropped before it is verified. */
+    dropProbes: DropProbes = DropProbes.None,
     private val progress: SyncProgress = SyncProgress(),
     /** Installed on this engine's scope, so every store call made from a coroutine of ours books itself. */
-    private val storeCalls: StoreCalls = StoreCalls(),
+    private val storeCalls: StoreCalls = StoreCalls("router"),
     /**
      * Where the mirror's writes go: ingest's batches and the retraction audit's deletes. [store]
      * stays the read side in either mode. Closed with the engine.
@@ -126,8 +127,10 @@ class SyncEngine(
     /** Suspends while the store holds writes; ingest takes no batch until it returns. */
     awaitWritable: suspend () -> Unit = {},
 ) : AutoCloseable {
+    private val ourselves = OurRelay(setOfNotNull(store.relay) + relayAliases)
+
     /** [configured] with this relay, under every name it answers at, taken out of each stream's `urls`. */
-    private val config: RouterConfig = withoutOurselves(configured, OurRelay(setOfNotNull(store.relay) + relayAliases))
+    private val config: RouterConfig = withoutOurselves(configured, ourselves)
 
     /** The scope every subsystem runs on. [storeCalls] rides it as a context element. */
     private val scope = CoroutineScope(Dispatchers.IO + parentContext + storeCalls)
@@ -143,7 +146,7 @@ class SyncEngine(
         ).also { announceWaiverOverrides(config) }
 
     /** The websocket client, socket budget, Tor and NIP-42, answered only where [waivers] lets it. */
-    private val peers = PeerClient(scope, signer, torSettings, wireLogMode, config.connectionTimeoutSec, MessageDecoder.Default, authGate = waivers)
+    private val peers = PeerClient(scope, signer, torSettings, wireLogMode, config.connectionTimeoutSec, MessageDecoder.Default, authGate = waivers, configured = config.namedUrls())
     private val client = peers.client
     private val tor = peers.tor
 
@@ -177,7 +180,7 @@ class SyncEngine(
     private val blockedDrops = blockedIds?.let(::BlockedDrops)
     private val refusals =
         RouterRefusalSink(refusedIds, healQueue, refusedIds.enabled, healingPossible, forwarded = writer is RelayWriter, blocked = { blockedDrops?.drops(it) == true })
-    private val ingest = IngestPipeline(store, config.ingestTuning(), audit, servingPressure = null, scope, knownIds, newestVersions, refusals, writer = writer, bootName = "sync: ingest", awaitWritable = awaitWritable)
+    private val ingest = IngestPipeline(store, config.ingestTuning(), audit, servingPressure = null, scope, "router", dropProbes, refusals, writer = writer, bootName = "sync: ingest", awaitWritable = awaitWritable)
     private val healer = Healer(client, store, healQueue, writeCaps, refusedIds, servingPressure)
 
     /** What the upstreams say when they refuse. Attached to the client this engine owns, so released in [close]. */
@@ -229,9 +232,7 @@ class SyncEngine(
     /** The rotating pool, inert when no stream rides it. */
     private val visitPool =
         VisitPool(
-            reads = reads,
-            complaints = complaints,
-            pages = pages,
+            asks = RelayAsks(reads, complaints, pages, widths, waivers),
             bands = bands,
             ingest = ingest,
             pager = pager,
@@ -260,14 +261,13 @@ class SyncEngine(
                     // Drift is counted against the signers followed; following nobody owes no verdict.
                     watching = verdictSigners.isNotEmpty(),
                     aliases = relayAliases,
+                    pinnedHere = streamsNaming(configured, ourselves),
                 ),
             streams = visitStreams,
             progress = processors.of(VISITS_PROCESSOR),
             phases = phases,
             workers = VisitPool.workersFor(visitStreams),
             limits = PoolLimits.of(visitStreams),
-            widths = widths,
-            waivers = waivers,
         )
 
     private val upPush = UpstreamPush(client, store, config.upIntervalSec, streamGate, scope, waivers)
@@ -277,42 +277,39 @@ class SyncEngine(
     fun start(): SyncEngine {
         val mirrors = visitStreams.isNotEmpty() || upUpstreams.isNotEmpty()
         if (!mirrors) System.err.println("router: no upstreams configured; nothing to mirror")
+        startPlumbing()
+        startStreams()
+        startReports()
+        if (mirrors) System.err.println(streamsLine(config))
+        return this
+    }
 
+    /** What every stream runs on: ingest, the counters, the health line and the client's sockets. */
+    private fun startPlumbing() {
         ingest.start()
         registerProcessors()
         peers.announceTor()
         watchForFatals("router", fatals)
         scope.launch { healthLoop() }
         peers.connect()
+    }
 
+    private fun startStreams() {
         // Registered before anything is launched, so silence never reads as unconfigured.
         visitStreams.forEach { phases.register(it.name) }
         upUpstreams.groupBy { it.streamName }.values.forEach { urls -> scope.launch { upPush.loop(urls) } }
         visitPool.start()
         System.err.println(verdictsLine())
+    }
 
+    /** The progress document and the log's clocked lines. */
+    private fun startReports() {
         // Its own loop: the phase report below is skipped for a push-only router.
         publishProgressLoop()
         if (visitStreams.isNotEmpty()) {
             scope.launch { repeatEvery(PROGRESS_INTERVAL_MS, "phase report") { phases.report().forEach { System.err.println(it) } } }
         }
         scope.launch { statsLoop() }
-
-        if (!mirrors) return this
-        System.err.println(
-            "router: ${visitStreams.size} down stream(s) on the pool (${downUpstreams.size} declared relay(s))" +
-                " + ${upUpstreams.size} up relay(s)" +
-                (if (upUpstreams.isNotEmpty()) "; up every ${config.upIntervalSec}s" else "") +
-                (
-                    if (discoveryStreams.isNotEmpty()) {
-                        "; ${discoveryStreams.size} dynamic stream(s): " +
-                            discoveryStreams.joinToString { "${it.name} (${it.discovery?.sources?.size} source(s))" }
-                    } else {
-                        ""
-                    }
-                ),
-        )
-        return this
     }
 
     /** Whose verdicts the roster follows, said once at boot so `verdictsFrom = []` never reads as a broken fold. */
@@ -423,26 +420,14 @@ class SyncEngine(
     /** One reading of every counter the health line and the document share. */
     private fun readHealth(rates: IngestRates): HealthReading {
         val rt = Runtime.getRuntime()
-        val (rate, arriving) = rates.next(ingest.accepted.get() + ingest.rejected.get(), ingest.submitted.get(), System.currentTimeMillis())
-        val depth = ingest.queued.get()
         return HealthReading(
             heapUsedMb = (rt.totalMemory() - rt.freeMemory()) / 1_048_576,
             heapMaxMb = rt.maxMemory() / 1_048_576,
-            queueDepth = depth,
-            queueCapacity = ingest.capacity,
-            bottleneck = bottleneckOf(ingest.wedged(), depth, ingest.capacity, rate),
-            arrivingPerSec = arriving,
-            eventsPerSec = rate,
+            ingest = ingest.reading(rates, storeCalls),
             connected = client.connectedRelaysFlow().value.size,
             fatals = fatals.get(),
             retracted = retraction.deleted.get(),
             pressure = pressure?.describe(),
-            ingestWorkers = ingest.workerCount,
-            ingestWorkersRunning = ingest.workersRunning(),
-            lostToStore = ingest.lostToStore.get(),
-            inBatch = ingest.inBatch(),
-            oldestBatchSec = ingest.oldestBatchMs() / 1000,
-            oldestStoreCall = storeCalls.describeOldest(),
         )
     }
 
@@ -450,9 +435,9 @@ class SyncEngine(
     private fun healthDocument(r: HealthReading): SyncProgress.Health {
         val load = peers.socketLoad()
         return SyncProgress.Health(
-            bottleneck = r.bottleneck,
-            eventsPerSec = r.eventsPerSec,
-            arrivingPerSec = r.arrivingPerSec,
+            bottleneck = r.ingest.bottleneck,
+            eventsPerSec = r.ingest.eventsPerSec,
+            arrivingPerSec = r.ingest.arrivingPerSec,
             heapUsedMb = r.heapUsedMb,
             heapMaxMb = r.heapMaxMb,
             sockets = r.connected,
@@ -553,7 +538,7 @@ class SyncEngine(
             config: RouterConfig,
             ourselves: OurRelay,
         ): RouterConfig {
-            if (config.streams.none { s -> s.urls.any { it in ourselves } }) return config
+            if (streamsNaming(config, ourselves).isEmpty()) return config
             val streams =
                 config.streams.map { stream ->
                     val (self, kept) = stream.urls.partition { it in ourselves }
@@ -566,6 +551,29 @@ class SyncEngine(
                     stream.copy(urls = kept)
                 }
             return config.copy(streams = streams)
+        }
+
+        /** The streams of [config] with this relay in their own `urls`. */
+        internal fun streamsNaming(
+            config: RouterConfig,
+            ourselves: OurRelay,
+        ): Set<String> = config.streams.filter { s -> s.urls.any { it in ourselves } }.mapTo(HashSet()) { it.name }
+
+        /** What this router mirrors, said once at boot. */
+        internal fun streamsLine(config: RouterConfig): String {
+            val up = config.upUpstreams()
+            val discovering = config.discoveryStreams()
+            return "router: ${config.streams.count { VisitPool.ridesThePool(it) }} down stream(s) on the pool (${config.downUpstreams().size} declared relay(s))" +
+                " + ${up.size} up relay(s)" +
+                (if (up.isNotEmpty()) "; up every ${config.upIntervalSec}s" else "") +
+                (
+                    if (discovering.isNotEmpty()) {
+                        "; ${discovering.size} dynamic stream(s): " +
+                            discovering.joinToString { "${it.name} (${it.discovery?.sources?.size} source(s))" }
+                    } else {
+                        ""
+                    }
+                )
         }
 
         /** Said once at boot per relay `peers` forces, so an override is never a silent difference from a sibling relay. */

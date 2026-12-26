@@ -27,13 +27,14 @@ import com.nosfabrica.vespa.relay.util.fmtCount
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.utils.Hex
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -67,7 +68,7 @@ class BanSweeper(
     fun start(): BanSweeper {
         scope.launch {
             while (isActive) {
-                reconcile()
+                val _ = attempt("could not read the ban list or the ledger, so no ban or unban is acted on") { reconcile() }
                 delay(pollMs)
             }
         }
@@ -145,9 +146,10 @@ class BanSweeper(
                             }
                         }
                     }
-                } catch (e: CancellationException) {
-                    throw e
                 } catch (e: Exception) {
+                    // An unban or shutdown rethrows here. A stray CancellationException is a failed pass: a sweep it
+                    // ended would stay in [sweeps] as done, its events never erased.
+                    currentCoroutineContext().ensureActive()
                     System.err.println("ban sweep: ${author.take(12)}… stopped (${e::class.simpleName}: ${e.message}); trying again in ${settleMs / 1000}s")
                     null
                 }

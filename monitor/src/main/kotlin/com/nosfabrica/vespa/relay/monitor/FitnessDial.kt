@@ -21,58 +21,41 @@
 package com.nosfabrica.vespa.relay.monitor
 
 import com.nosfabrica.vespa.relay.fold.RelayAliases
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.COMPLIANCE_BUDGET_DIVISOR
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.NIP77_WINDOW_SECONDS
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.NONCOMPLIANT_EVIDENCE
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.STAGE_COMPLIANCE
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.STAGE_HELD
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.STAGE_LADDER
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.STAGE_NIP77
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.STAGE_REACHABILITY
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.STAGE_TLS_CHECK
-import com.nosfabrica.vespa.relay.peers.Fact
 import com.nosfabrica.vespa.relay.peers.Sockets
 import com.nosfabrica.vespa.relay.peers.TorTransport
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.claimed
 import com.nosfabrica.vespa.relay.progress.Processors
-import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropySyncException
-import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+/** How a dial leaves this box: the proxy some urls take, and the two direct checks made around the dials that do not. */
+internal class DialRoute(
+    /** The proxy, where there is one; the `n` tag must name what carried the measurement. */
+    val tor: TorTransport? = null,
+    /** The pre-probe: whether this process can reach a url at all, and whose side a refusal is on. */
+    val reach: suspend (NormalizedRelayUrl) -> Reach = { Reach.REACHABLE },
+    /** A direct handshake to a url whose dial failed TLS, on the pre-probe's route; the default checks nothing. */
+    val tlsCheck: suspend (NormalizedRelayUrl) -> TlsAnswer = { TlsAnswer.UNCHECKED },
+)
+
 /** One url's dial for the fitness pass: the pre-probe, the ask ladder, the second page and the NEG-OPEN, filed on its [DialSlot]. */
 internal class FitnessDial(
     private val probe: AliasProbe,
-    private val compliance: RelayCompliance,
+    private val grades: FitnessGrades,
     private val progress: Processors.Handle,
     private val document: RelayDocument?,
-    private val tor: TorTransport?,
-    private val tlsCheck: suspend (NormalizedRelayUrl) -> TlsAnswer,
-    private val reconcile: suspend (NormalizedRelayUrl, Filter) -> Unit,
-    private val nip77DeadlineMs: Long,
-    private val reach: suspend (NormalizedRelayUrl) -> Reach,
+    private val route: DialRoute,
+    private val negOpen: NegOpen,
     private val sockets: Sockets,
 ) {
-    /** The NEG-OPEN's answer, boxed so `withTimeoutOrNull` can tell null from the clock firing. */
-    private class Reconciled(
-        val fact: Fact?,
-    )
-
-    /** What the second page came back with, boxed for [Reconciled]'s reason. */
+    /** What the second page came back with, boxed so `withTimeoutOrNull` can tell null from the clock firing. */
     private class Paged(
         val window: AliasProbe.Compliance?,
     )
-
-    /** The `compliant` fact for one reading, or null where the bars do not support one. */
-    private fun factOf(reading: AliasProbe.Compliance): Fact? =
-        when (compliance.decide(reading)) {
-            RelayCompliance.Verdict.UNMEASURABLE -> null
-            RelayCompliance.Verdict.NONCOMPLIANT -> Fact(false, compliance.evidence(reading))
-            RelayCompliance.Verdict.COMPLIANT -> Fact(true, compliance.evidence(reading))
-        }
 
     /** The pre-probe, before any dial permit: true when the url is dialled, else its result is filed on [slot]. */
     suspend fun preProbe(
@@ -82,7 +65,7 @@ internal class FitnessDial(
         progress.holding(url.url, STAGE_REACHABILITY)
         val reached =
             try {
-                reach(url)
+                route.reach(url)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -102,7 +85,7 @@ internal class FitnessDial(
 
             // Our proxy not answering says nothing about the relay behind it, nor about our clearnet dials.
             Reach.TRANSPORT_DOWN -> {
-                slot.result = if (tor?.routes(url) == true) DialResult.Deferred(Deferral.TOR_DOWN) else DialResult.Unmeasured("our own transport is not answering")
+                slot.result = if (route.tor?.routes(url) == true) DialResult.Deferred(Deferral.TOR_DOWN) else DialResult.Unmeasured("our own transport is not answering")
             }
 
             Reach.UNEXPLAINED -> {
@@ -139,19 +122,17 @@ internal class FitnessDial(
         slot: DialSlot,
     ) {
         progress.holding(url.url, STAGE_HELD)
-        sockets.claim(url)
         try {
-            val window = probe.window(url, anchor, null).also { slot.downloaded += it.compliance.seen }
+            val window = sockets.claimed(url) { probe.window(url, anchor, null) }
+            slot.downloaded += window.compliance.seen
             val reason = window.reason
             if (window.ids == null && Silence.of(reason) == Silence.UPGRADE) {
-                upgradeRefused(reason) {}?.takeIf { it.verdict == Verdict.DEAD }?.let { slot.result = DialResult.Graded(it) }
+                (grades.upgradeRefused(reason) as? DialResult.Graded)?.takeIf { it.outcome.verdict == Verdict.DEAD }?.let { slot.result = it }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             // Our instrument failing on a url that writes nothing either way: it simply goes on waiting.
-        } finally {
-            sockets.release(url)
         }
     }
 
@@ -161,9 +142,8 @@ internal class FitnessDial(
         anchor: Long,
         slot: DialSlot,
     ) {
-        sockets.claim(url)
         try {
-            val outcome = dialVerdict(url, anchor, slot)
+            val outcome = sockets.claimed(url) { dialVerdict(url, anchor, slot) }
             if (outcome != null) {
                 slot.result = DialResult.Graded(outcome)
             } else if (slot.result == null) {
@@ -176,279 +156,55 @@ internal class FitnessDial(
             if (slot.result !is DialResult.Graded && slot.result !is DialResult.Deferred) {
                 slot.result = DialResult.Unmeasured("the dial threw ${e.javaClass.simpleName} before the relay said anything")
             }
-        } finally {
-            sockets.release(url)
         }
     }
-
-    /**
-     * A refused websocket upgrade, graded by the status the server answered with: a server error
-     * or a CDN's is a moment, not a claim; an auth or payment wall is a live relay that will not
-     * serve us; anything else is no relay at that address.
-     */
-    private fun upgradeRefused(
-        raw: String?,
-        defer: (Deferral) -> Unit,
-    ): FitnessOutcome? {
-        val status = Silence.upgradeStatus(raw)
-        // Built on the reason: `FitnessPass.answeringServers` recognises a refusal by it.
-        val said = status?.let { "${Silence.UPGRADE.reason} with HTTP $it" } ?: Silence.UPGRADE.reason
-        return when (status) {
-            in 500..599 -> {
-                defer(Deferral.SERVER_ERROR)
-                null
-            }
-
-            401, 402, 403 -> {
-                FitnessOutcome(Verdict.RESTRICTED, said)
-            }
-
-            else -> {
-                FitnessOutcome(Verdict.DEAD, said)
-            }
-        }
-    }
-
-    /**
-     * A dial's TLS failure, believed only when our own direct handshake fails on the server too:
-     * anything between us and the relay can fail a dial's handshake, and that is not the relay's.
-     */
-    private suspend fun tlsFailed(
-        url: NormalizedRelayUrl,
-        defer: (Deferral) -> Unit,
-    ): FitnessOutcome? {
-        progress.holding(url.url, STAGE_TLS_CHECK)
-        val answer =
-            try {
-                tlsCheck(url)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                TlsAnswer.UNCHECKED
-            }
-        return when (answer) {
-            TlsAnswer.REJECTED -> {
-                FitnessOutcome(Verdict.DEAD, Silence.TLS.reason, tls = true)
-            }
-
-            TlsAnswer.ACCEPTED -> {
-                defer(Deferral.OUR_TLS)
-                null
-            }
-
-            TlsAnswer.UNCHECKED -> {
-                defer(Deferral.TLS_UNCHECKED)
-                null
-            }
-        }
-    }
-
-    /** One rung of the ladder that answered, and the shape it asked. */
-    private class Answered(
-        val window: AliasProbe.Window,
-        val shape: List<Int>?,
-    )
-
-    /** What the ask ladder heard, rung by rung. */
-    private class Ladder(
-        /** The first shape that served events. */
-        val served: Answered?,
-        /** The first shape answered with an empty EOSE. */
-        val empty: Answered?,
-        /** Every shape the relay heard and CLOSED, with its words: a refusal is not an empty answer. */
-        val refusals: List<String>,
-        val authRefused: Boolean,
-        /** The last transport word a silent rung left. */
-        val lastReason: String?,
-    ) {
-        /** The rung the grade reads. */
-        val chosen: Answered? get() = served ?: empty
-    }
-
-    /** Page two below where page one ended. */
-    private class SecondPage(
-        val floor: Long,
-        val window: AliasProbe.Compliance,
-    )
 
     /**
      * The dial itself: the ask ladder for "answers", the anchored events for "honours `until`",
-     * one NEG-OPEN for "reconciles". Each rung's transport reason is kept so the verdict can say why.
+     * one NEG-OPEN for "reconciles". Null leaves what it filed on [slot], or nothing, to stand.
      */
     private suspend fun dialVerdict(
         url: NormalizedRelayUrl,
         anchor: Long,
         slot: DialSlot,
     ): FitnessOutcome? {
-        // Handed over the moment the ladder has earned it, so the per-url deadline cannot cost it.
-        val settled: (FitnessOutcome) -> Unit = { slot.result = DialResult.Graded(it) }
-        val ladder = walkLadder(url, anchor, slot)
-        gradeRefusals(ladder)?.let { return it }
-        val answered = ladder.chosen ?: return gradeSilence(url, ladder, slot)
-        val walked = answered.window.compliance
-        val readMs = answered.window.firstPageMs
-        unpageableOnPageOne(walked, readMs)?.let { return it }
-        val evidence = evidenceOf(answered)
+        val ladder = ShapeLadder.climb(probe, url) { shape -> listOf(probe.window(url, anchor, shape).also { slot.downloaded += it.compliance.seen }) }
+        val answered =
+            grades.answered(ladder) ?: return when (val earned = grades.unserved(ladder) { handshake(url) }) {
+                is DialResult.Graded -> earned.outcome
+                else -> null.also { if (earned != null) slot.result = earned }
+            }
+        val onPageOne = grades.onFirstPage(answered)
+        if (onPageOne.verdict == Verdict.UNPAGEABLE) return onPageOne
 
         // Handed over before any further dial, so the per-url deadline cannot leave the url with no
         // verdict, and already graded on page one so a cut cannot publish a grade page one refutes.
-        settled(firstPageGrade(walked, evidence, readMs))
+        slot.result = DialResult.Graded(onPageOne)
 
         val second = secondPage(url, answered, slot)
-        if (second != null && second.window.seen > 0 && second.window.offWindow == second.window.seen) {
-            // The fault the mirror aborts on: the walk cannot advance.
-            return FitnessOutcome(
-                Verdict.UNPAGEABLE,
-                "honoured the anchor and then ignored the cursor: page two came back entirely above it",
-                pageable = Fact(false, "page one walked to ${second.floor}; page two asked below it and answered ${second.window.seen} events, all above it"),
-                rttReadMs = readMs,
-                compliant = factOf(walked + second.window),
-            )
-        }
-        val pageable = second?.let(::pageableOf)
-
-        val checked = walked + (second?.window ?: AliasProbe.Compliance())
-        if (compliance.decide(checked) == RelayCompliance.Verdict.NONCOMPLIANT) {
-            return FitnessOutcome(
-                Verdict.NONCOMPLIANT,
-                NONCOMPLIANT_EVIDENCE,
-                pageable = pageable,
-                rttReadMs = readMs,
-                compliant = factOf(checked),
-            )
-        }
-        val compliantFact = factOf(checked)
+        val outcome = grades.onBothPages(answered, second)
+        if (outcome.verdict != Verdict.PRIME) return outcome
 
         // Re-handed with the facts earned so far, in case the NEG-OPEN outlives the url's clock.
-        settled(FitnessOutcome(Verdict.PRIME, evidence, pageable = pageable, compliant = compliantFact, rttReadMs = readMs))
+        slot.result = DialResult.Graded(outcome)
 
-        return FitnessOutcome(
-            Verdict.PRIME,
-            evidence,
-            pageable = pageable,
-            nip77 = nip77Fact(url, anchor, answered.shape, slot),
-            compliant = compliantFact,
-            rttReadMs = readMs,
-        )
+        progress.holding(url.url, STAGE_NIP77)
+        val nip77 = negOpen.ask(url, anchor, answered.shape)
+        if (nip77.cut) slot.negOpenCut = true
+        return grades.onBothPages(answered, second, nip77.fact)
     }
 
-    /** Every shape in [AliasProbe.SHAPES] in turn, until one serves events or the ladder says the url is not there. */
-    private suspend fun walkLadder(
-        url: NormalizedRelayUrl,
-        anchor: Long,
-        slot: DialSlot,
-    ): Ladder {
-        var lastReason: String? = null
-        var served: Answered? = null
-        var empty: Answered? = null
-        val refusals = ArrayList<String>()
-        var silent = 0
-        // A relay may refuse one shape for our key and serve another openly.
-        var authRefused = false
-        for (rung in AliasProbe.SHAPES) {
-            val window = probe.window(url, anchor, rung).also { slot.downloaded += it.compliance.seen }
-            if (window.authRefused && window.ids.isNullOrEmpty()) {
-                authRefused = true
-                refusals += AUTH_REQUIRED + " " + (window.refusal ?: "rejected our key")
-                continue
-            }
-            val ids = window.ids
-            if (ids == null) {
-                lastReason = window.reason ?: lastReason
-                // A relay that refused our key may go quiet on the connection, and each further shape
-                // would wait out the whole idle window.
-                if (authRefused) break
-                silent++
-                // Two silent rungs in a row is a url that is not there.
-                if (rung == AliasProbe.FALLBACK_KINDS && silent == 2) break
-                if (rung == AliasProbe.SHAPES.first() && probe.endsLadder(url, window)) break
-                continue
-            }
-            if (ids.isNotEmpty()) {
-                served = Answered(window, rung)
-                break
-            }
-            // An indexer refuses a bare filter and serves kind 0; a group host serves 39000 alone.
-            val refusal = window.refusal
-            if (refusal != null) {
-                refusals += refusal
-            } else if (empty == null) {
-                empty = Answered(window, rung)
-            }
-        }
-        return Ladder(served, empty, refusals, authRefused, lastReason)
-    }
-
-    /** The grade refusals alone earn: our key refused with nothing served, or every shape heard and turned down. */
-    private fun gradeRefusals(ladder: Ladder): FitnessOutcome? {
-        // Refused our key on a shape and served nothing anywhere: what it holds is behind the key.
-        if (ladder.served == null && ladder.authRefused) {
-            return FitnessOutcome(Verdict.AUTH_REFUSED, "asked for NIP-42 and rejected our key", authRequired = true)
-        }
-        // It heard every shape and turned each down: nothing we can generally send gets an answer. A
-        // shape that went silent instead leaves it unproven, and the silence path decides.
-        if (ladder.chosen != null || ladder.refusals.size != AliasProbe.SHAPES.size) return null
-        val words = ladder.refusals.first().take(REFUSAL_QUOTE)
-        return if (ladder.refusals.all { it.startsWith(AUTH_REQUIRED, ignoreCase = true) }) {
-            // After our AUTH: a members-only relay that does not count us as one.
-            FitnessOutcome(Verdict.AUTH_REFUSED, "refused every shape it was asked as auth-required: $words", authRequired = true)
-        } else {
-            FitnessOutcome(Verdict.RESTRICTED, "refused every shape it was asked (${AliasProbe.SHAPES.joinToString { AliasProbe.shapeOf(it) }}): $words")
+    /** Our own direct handshake to [url], checking a dial's TLS failure. */
+    private suspend fun handshake(url: NormalizedRelayUrl): TlsAnswer {
+        progress.holding(url.url, STAGE_TLS_CHECK)
+        return try {
+            route.tlsCheck(url)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            TlsAnswer.UNCHECKED
         }
     }
-
-    /** The url answered no shape: a deferral where some shape was refused, else what the last transport word says. */
-    private suspend fun gradeSilence(
-        url: NormalizedRelayUrl,
-        ladder: Ladder,
-        slot: DialSlot,
-    ): FitnessOutcome? {
-        // A relay that CLOSED one shape spoke, so it is not silent, and the quiet shapes keep it unproven.
-        if (ladder.refusals.isNotEmpty()) {
-            slot.result = DialResult.Deferred(Deferral.PARTLY_REFUSED)
-            return null
-        }
-        val retryAfterMs = Silence.retryAfterSeconds(ladder.lastReason)?.let { it * 1000 }
-        return silenced(url, ladder.lastReason, unmeasured = { slot.result = DialResult.Unmeasured(it) }) { slot.result = DialResult.Deferred(it, retryAfterMs) }
-    }
-
-    /** All-or-nothing: a relay that puts only some events above the cursor still advances it. */
-    private fun unpageableOnPageOne(
-        walked: AliasProbe.Compliance,
-        readMs: Long?,
-    ): FitnessOutcome? {
-        if (walked.offWindow == 0 || walked.offWindow != walked.seen) return null
-        return FitnessOutcome(
-            Verdict.UNPAGEABLE,
-            "every event answered above the `until` it was asked for",
-            pageable = Fact(false, "${walked.offWindow} of ${walked.seen} events came back above the anchor — the cursor was ignored"),
-            rttReadMs = readMs,
-            // Asked of the judge, not asserted: one event above the anchor is below the compliance floors.
-            compliant = factOf(walked),
-        )
-    }
-
-    /** What a `prime` says the url answered. */
-    private fun evidenceOf(answered: Answered): String {
-        val seen = answered.window.compliance.seen
-        return if (seen == 0) {
-            "answered every shape it was asked empty, or refused it, at a settled anchor"
-        } else {
-            "answered $seen events at a settled anchor" + (answered.shape?.let { ", through ${AliasProbe.shapeOf(it)}" }.orEmpty())
-        }
-    }
-
-    /** The grade page one supports on its own. */
-    private fun firstPageGrade(
-        walked: AliasProbe.Compliance,
-        evidence: String,
-        readMs: Long?,
-    ): FitnessOutcome =
-        if (compliance.decide(walked) == RelayCompliance.Verdict.NONCOMPLIANT) {
-            FitnessOutcome(Verdict.NONCOMPLIANT, NONCOMPLIANT_EVIDENCE, rttReadMs = readMs, compliant = factOf(walked))
-        } else {
-            FitnessOutcome(Verdict.PRIME, evidence, rttReadMs = readMs, compliant = factOf(walked))
-        }
 
     /**
      * The second page, through the rung that answered and under its own clock; a cut claims nothing.
@@ -456,12 +212,16 @@ internal class FitnessDial(
      */
     private suspend fun secondPage(
         url: NormalizedRelayUrl,
-        answered: Answered,
+        answered: Rung,
         slot: DialSlot,
-    ): SecondPage? {
+    ): FitnessGrades.SecondPage? {
         val shape = answered.shape
         // A group host's metadata is its whole list of groups, whatever the cursor: there is no page two.
-        val floor = answered.window.oldestAt.takeIf { shape != RelayAliases.GROUP_METADATA_KINDS }
+        val floor =
+            answered.windows
+                .single()
+                .oldestAt
+                .takeIf { shape != RelayAliases.GROUP_METADATA_KINDS }
         val asked =
             if (floor == null) {
                 null
@@ -471,107 +231,32 @@ internal class FitnessDial(
                     Paged(probe.pageBelow(url, floor - 1, shape)?.also { slot.downloaded += it.seen })
                 }
             }
-        // Boxed for [Reconciled]'s reason: only the clock firing belongs in the count.
+        // Boxed, so only the clock firing is counted.
         if (floor != null && asked == null) slot.secondPageCut = true
         val second = asked?.window
         // An empty first page proves the relay answers, not that it can be walked; no claim is published.
         if (second == null) slot.pageUnproven = true
-        return second?.let { SecondPage(checkNotNull(floor), it) }
+        return second?.let { FitnessGrades.SecondPage(checkNotNull(floor), it) }
     }
 
-    /** The `pageable` fact a second page that did not ignore the cursor earns. */
-    private fun pageableOf(second: SecondPage): Fact =
-        if (second.window.seen == 0) {
-            // A drain is the strongest answer: a relay ignoring the cursor would have served its newest again.
-            Fact(true, "page two below ${second.floor} drained — the walk terminates")
-        } else {
-            Fact(
-                true,
-                "walked two pages, cursor advanced past ${second.floor} " +
-                    "(${second.window.seen - second.window.offWindow} of ${second.window.seen} event(s) below it)",
-            )
-        }
+    companion object {
+        /** The share of a url's budget the second page may spend, scaling with the transport. */
+        const val COMPLIANCE_BUDGET_DIVISOR = 4
 
-    /**
-     * One NEG-OPEN against a sliver of the window: a normal return is NIP-77 spoken, the
-     * dedicated exception is it declined, and anything else writes nothing.
-     */
-    private suspend fun nip77Fact(
-        url: NormalizedRelayUrl,
-        anchor: Long,
-        shape: List<Int>?,
-        slot: DialSlot,
-    ): Fact? {
-        val sliver = Filter(kinds = shape, since = anchor - NIP77_WINDOW_SECONDS, until = anchor)
-        progress.holding(url.url, STAGE_NIP77)
-        val reconciled =
-            withTimeoutOrNull(nip77DeadlineMs) {
-                Reconciled(
-                    try {
-                        reconcile(url, sliver)
-                        Fact(true, "answered a NEG-OPEN over a ${NIP77_WINDOW_SECONDS / 3600}h window")
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: NegentropySyncException) {
-                        Fact(false, "declined the NEG-OPEN: ${e.reason}")
-                    } catch (_: Exception) {
-                        // No fact: the failure was ours or the moment's, not the relay's.
-                        null
-                    },
-                )
-            }
-        if (reconciled == null) slot.negOpenCut = true
-        return reconciled?.fact
-    }
+        /** A held leg's `stage`, in the pass's own words. */
+        const val STAGE_REACHABILITY = "pre-probe"
 
-    /**
-     * The grade for a url no shape heard from, read off the last transport word. Only a word that is
-     * evidence earns `silent`; a rate limit, or words [Silence] does not know, earn nothing.
-     */
-    private suspend fun silenced(
-        url: NormalizedRelayUrl,
-        lastReason: String?,
-        unmeasured: (String) -> Unit,
-        defer: (Deferral) -> Unit,
-    ): FitnessOutcome? =
-        when (val cause = Silence.of(lastReason)) {
-            Silence.TLS -> {
-                tlsFailed(url, defer)
-            }
+        const val STAGE_LADDER = "ask ladder"
 
-            Silence.UPGRADE -> {
-                upgradeRefused(lastReason, defer)
-            }
+        /** The one ask a url waiting on the fold gets. */
+        const val STAGE_HELD = "held for the fold"
 
-            // The pre-probe resolved this name moments ago, so a dial that could not is our resolver.
-            Silence.NAME -> {
-                unmeasured("the dial could not resolve a name the pre-probe had resolved")
-                null
-            }
+        const val STAGE_NIP77 = "neg-open"
 
-            // A server answered and asked us to come back later, which says nothing about the relay.
-            Silence.RATE_LIMITED -> {
-                defer(Deferral.RATE_LIMITED)
-                null
-            }
+        /** Our own handshake, checking a dial's TLS failure. */
+        const val STAGE_TLS_CHECK = "tls check"
 
-            Silence.UNKNOWN -> {
-                // No words at all is our own socket layer as often as the relay, and is left unmeasured.
-                if (lastReason != null) defer(Deferral.UNRECOGNISED)
-                null
-            }
-
-            // A refusal or route word is text, not proof: the typed pre-probe owns `dead`, and it let this url through.
-            Silence.REFUSED, Silence.NO_ROUTE, Silence.TIMEOUT -> {
-                FitnessOutcome(Verdict.SILENT, cause.reason)
-            }
-        }
-
-    private companion object {
-        /** NIP-42's machine-readable prefix on a CLOSED. */
-        const val AUTH_REQUIRED = "auth-required:"
-
-        /** How much of a relay's own refusal a verdict quotes. */
-        const val REFUSAL_QUOTE = 120
+        /** The one ask below the ladder's window, a REQ and not a rung of it. */
+        const val STAGE_COMPLIANCE = "second page"
     }
 }

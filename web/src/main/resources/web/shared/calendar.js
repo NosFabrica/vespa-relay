@@ -32,7 +32,7 @@ export const monthLabel = (d) => MONTH_FMT.format(d);
 export function weekStart() {
   try {
     // weekInfo counts 1..7 from Monday; JS dates count 0..6 from Sunday.
-    const first = new Intl.Locale(navigator.language).weekInfo?.firstDay;
+    const first = /** @type {any} */ (new Intl.Locale(navigator.language)).weekInfo?.firstDay;
     if (first) return first % 7;
   } catch (e) { /* no weekInfo here, so ISO */ }
   return 1;

@@ -20,10 +20,12 @@
  */
 package com.nosfabrica.vespa.relay.util
 
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 /** `RELAY_ALIASES`: the other names this relay answers at, read the same by the relay, the sync and the monitor. */
 class RelayAliasesEnvTest {
@@ -60,7 +62,12 @@ class RelayAliasesEnvTest {
 
     @Test
     fun `a bracketed ipv6 host is one host, not cut at its first colon`() {
-        assertEquals("[::1]", OurRelay.hostOf("ws://[::1]:7777/"))
-        assertEquals("relay.example", OurRelay.hostOf("wss://Relay.Example:443/x"))
+        assertEquals("[::1]", relayHostOf("ws://[::1]:7777/"))
+        assertEquals("relay.example", relayHostOf("wss://Relay.Example:443/x"))
+    }
+
+    @Test
+    fun `a query straight after the host is no part of it`() {
+        assertTrue(NormalizedRelayUrl("wss://search.example?reject=3") in OurRelay(setOf(RelayUrlNormalizer.normalize("wss://search.example"))))
     }
 }

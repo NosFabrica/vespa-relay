@@ -44,3 +44,16 @@ interface Sockets {
             }
     }
 }
+
+/** Runs [dial] holding a share of [url]'s socket. */
+inline fun <T> Sockets.claimed(
+    url: NormalizedRelayUrl,
+    dial: () -> T,
+): T {
+    claim(url)
+    try {
+        return dial()
+    } finally {
+        release(url)
+    }
+}
