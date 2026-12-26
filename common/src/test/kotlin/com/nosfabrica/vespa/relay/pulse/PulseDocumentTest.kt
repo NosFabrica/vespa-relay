@@ -20,12 +20,16 @@
  */
 package com.nosfabrica.vespa.relay.pulse
 
+import com.nosfabrica.vespa.eventstore.StoreGateState
+import com.nosfabrica.vespa.eventstore.StoreHold
 import com.nosfabrica.vespa.eventstore.StoreTelemetry
+import com.nosfabrica.vespa.eventstore.engine.client.EngineGate
 import com.nosfabrica.vespa.eventstore.engine.client.EngineResources
 import com.nosfabrica.vespa.eventstore.engine.metrics.Activity
 import com.nosfabrica.vespa.eventstore.engine.metrics.CostLedger
 import com.nosfabrica.vespa.eventstore.engine.metrics.IngestStats
 import com.nosfabrica.vespa.eventstore.engine.metrics.PortCall
+import com.nosfabrica.vespa.relay.store.gateDocument
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -356,10 +360,11 @@ class PulseDocumentTest {
         val stages = mapOf("dedup" to IngestStats.Stage(totalNanos = 41_000_000, calls = 12, maxNanos = 20_000_000))
         val blocked = mapOf("ingest" to mapOf("dedup" to 3L))
         val headroom = EngineResources.Usage(nodes = listOf(EngineResources.NodeUsage(host = "vespa-0", memory = 0.5, disk = 0.4, feedBlocked = false)), atMillis = 1_060_000L)
+        val gate = StoreGateState(83, 5, corpus = null, reads = null, writes = StoreHold(EngineGate.Reason.NODES_MISSING, "5 of 6 nodes", 1_000_000L))
         val telemetry =
             StoreTelemetry::class.java.declaredConstructors
                 .single()
-                .newInstance(1_060_000L, metrics, stages, held, blocked, emptyList<Any>(), "feed ok", "", headroom) as StoreTelemetry
+                .newInstance(1_060_000L, metrics, stages, held, blocked, emptyList<Any>(), "feed ok", "", headroom, gate) as StoreTelemetry
         val fromSnapshot = PulseDocument.of(telemetry, "Eventstore pulse", "a test", 1_000_000L)
         val fromParts =
             PulseDocument.of(
@@ -371,6 +376,7 @@ class PulseDocumentTest {
                 clientDerived = false,
                 nowMillis = 1_060_000L,
                 headroom = headroom,
+                gate = gateDocument(gate, Long.MAX_VALUE, forOperator = true),
                 held = held,
                 stages = stages,
                 blocked = blocked,

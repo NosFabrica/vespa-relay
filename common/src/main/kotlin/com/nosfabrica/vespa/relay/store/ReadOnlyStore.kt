@@ -73,6 +73,7 @@ object ReadOnlyStore {
                 slowQueryThresholdMillis = slowQueryThresholdMillis,
                 readOnly = true,
                 tuning = tuning,
+                gate = storeGateFromEnv(env, background = true),
             )
         BootClock.mark("$process: store open (read-only)")
         return store

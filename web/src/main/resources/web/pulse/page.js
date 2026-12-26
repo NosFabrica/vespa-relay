@@ -3,6 +3,7 @@
 // `script-src 'self'` with no `unsafe-inline`. The session cookie is HttpOnly, so
 // nothing here holds a credential.
 
+import { gateNotes } from "../shared/storegate.js";
 import { ago, cardHead, el, fitTiles, fmt, fmtDur, isoOf, short } from "../shared/page.js";
 import {
   POLL_MS, activityRowsOf, admissionOf, dominantOf, engineRowsOf, gaugesOf,
@@ -258,6 +259,7 @@ function headroomPanel(doc) {
     "What the engine has left",
     "Proton\u2019s memory and disk against the limits that block feed, per content node. The worst node is the one that decides whether the cluster can still take writes.",
   );
+  for (const n of gateNotes(doc.storeGate)) c.appendChild(el("p", "alarm", n.text));
   if (!h || !Array.isArray(h.nodes) || !h.nodes.length) {
     c.appendChild(el("p", "why", "The engine has not answered a resource probe yet."));
     return c;

@@ -118,6 +118,7 @@ fun Route.statsDocument(
                     put("error", snapshot.offBecause ?: "no statistics computed yet")
                     // Off is not "wait": the page says nothing is coming.
                     if (snapshot.offBecause != null) put("off", true)
+                    snapshot.gate()?.let { put("storeGate", it) }
                 }
             call.respondText(body.toString(), ContentType.Application.Json, HttpStatusCode.ServiceUnavailable)
         } else {

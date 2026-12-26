@@ -21,6 +21,7 @@
 package com.nosfabrica.vespa.relay.maintenance
 
 import com.nosfabrica.vespa.eventstore.LensedEventStore
+import com.nosfabrica.vespa.eventstore.isStoreRefusingWrites
 import com.nosfabrica.vespa.relay.util.fmtDuration
 import com.nosfabrica.vespa.relay.util.writeDurably
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
@@ -42,6 +43,8 @@ fun launchFtsReindex(
     store: LensedEventStore,
     cursorFile: String,
     kinds: List<Int>? = null,
+    /** Waited on before each page: a store holding writes takes none. */
+    ready: suspend () -> Unit = {},
 ) {
     scope.launch {
         val startedMs = System.currentTimeMillis()
@@ -75,7 +78,7 @@ fun launchFtsReindex(
                 val page =
                     readFtsPage(cursor, fromSavedFile, read = { at ->
                         if (kinds == null) store.reindexFullTextSearch(at) else store.reindexFullTextSearch(kinds, at)
-                    })
+                    }, ready = ready)
                 fromSavedFile = false
                 val progress = page.progress
                 cursor = progress.cursor
@@ -126,7 +129,8 @@ internal class FtsPage(
 )
 
 /**
- * One page of the walk from [cursor], retried [FTS_PAGE_RETRIES] times before giving up.
+ * One page of the walk from [cursor], retried [FTS_PAGE_RETRIES] times before giving up. A store that
+ * takes no writes just now has not failed the page: it is asked again until it does.
  *
  * A cursor read back from the cursor file ([fromSavedFile]) that the store REFUSES starts the walk
  * over instead: an [IllegalArgumentException] on that first page means the cursor is not one this
@@ -142,12 +146,15 @@ internal suspend fun readFtsPage(
     read: suspend (String?) -> FtsReindexProgress,
     log: (String) -> Unit = System.err::println,
     pause: suspend (Long) -> Unit = { delay(it) },
+    ready: suspend () -> Unit = {},
 ): FtsPage {
     var at = cursor
     var restarted = false
     var attempt = 0
+    var held = false
     while (true) {
         try {
+            ready()
             return FtsPage(read(at), restarted)
         } catch (e: CancellationException) {
             // A shutdown mid-page is not a failed page.
@@ -159,6 +166,12 @@ internal suspend fun readFtsPage(
                 restarted = true
                 continue
             }
+            if (e.isStoreRefusingWrites()) {
+                if (!held) log("fts: the store takes no writes (${e.message?.take(80)}) — the reindex waits here until it does")
+                held = true
+                pause(FTS_HELD_PAUSE_MS)
+                continue
+            }
             if (++attempt > FTS_PAGE_RETRIES) throw e
             log("fts: page failed (${e.message?.take(80)}) — retry $attempt/$FTS_PAGE_RETRIES in ${attempt * 5}s")
             pause(attempt * 5_000L)
@@ -167,6 +180,7 @@ internal suspend fun readFtsPage(
 }
 
 private const val FTS_PAGE_RETRIES = 5
+private const val FTS_HELD_PAUSE_MS = 30_000L
 private const val FTS_PROGRESS_EVERY_MS = 60_000L
 
 /**
