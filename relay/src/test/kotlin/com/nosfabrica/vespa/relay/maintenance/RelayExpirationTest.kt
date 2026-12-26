@@ -62,7 +62,7 @@ class RelayExpirationTest {
     ) = signer.sign<Event>(now, 1, expires?.let { arrayOf(arrayOf("expiration", "$it")) } ?: emptyArray(), content)
 
     @Test
-    fun `sweepOnce prunes what has expired and nothing else`() =
+    fun `sweepOnce prunes what has expired and nothing else`(): Unit =
         runBlocking {
             // The store refuses an event already expired, so its clock moves instead.
             val expiring = note("goes", expires = now + 60)
