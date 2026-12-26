@@ -106,6 +106,7 @@ class HttpRelayTest {
         commands: Boolean = true,
         admin: Nip86Admin? = null,
         bodyTimeoutMs: Long = HttpRelay.DEFAULT_BODY_TIMEOUT_MS,
+        page: String? = null,
         block: (base: String) -> Unit,
     ) {
         val server =
@@ -115,6 +116,10 @@ class HttpRelayTest {
                 nip11 = Nip11Info(),
                 httpRelay = if (commands) HttpRelay(gate, deadlineMs, origins = { listOf(origin, onion) }, bodyTimeoutMs = bodyTimeoutMs) else null,
                 admin = admin,
+                landingPage = page,
+                observerStatsPage = page,
+                statsPage = page,
+                trustPage = page,
                 wait = false,
             )
         try {
@@ -428,6 +433,21 @@ class HttpRelayTest {
                 release.complete(Unit)
             }
             assertEquals(200, banned.get(5, java.util.concurrent.TimeUnit.SECONDS).status)
+        }
+    }
+
+    @Test
+    fun `changerelayicon re-themes every page`() {
+        val page = "<head>\n<link rel=\"icon\" href=\"./web/favicon.svg\" />\n</head>\n"
+        serving(admin = admin(), page = page) { base ->
+            val rpc = """{"method":"changerelayicon","params":["https://cdn.example/logo.png"]}"""
+            val changed = post(base, rpc, authorization = token(rpc), contentType = "application/nostr+json+rpc")
+            assertEquals(200, changed.status, changed.body)
+            for (path in listOf("/", "/observer_stats.html", "/stats.html", "/trust.html")) {
+                val served = client.send(HttpRequest.newBuilder(URI(base + path)).build(), HttpResponse.BodyHandlers.ofString())
+                assertEquals(200, served.statusCode(), path)
+                assertContains(served.body(), "https://cdn.example/logo.png", message = path)
+            }
         }
     }
 

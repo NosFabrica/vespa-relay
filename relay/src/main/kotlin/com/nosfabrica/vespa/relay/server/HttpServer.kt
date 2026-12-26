@@ -61,7 +61,10 @@ import io.ktor.websocket.ChannelOverflow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 
 /**
  * The NIP-11 relay identity served on `GET /` (Accept: application/nostr+json).
@@ -134,11 +137,13 @@ fun serveRelay(
     val effectiveNips = if (admin != null) supportedNips + 86 else supportedNips
 
     // Re-themed when a NIP-86 rpc changes the icon.
-    val landing = landingPage?.let { IconedPage(it, iconOverride(nip11.icon, selfIconUrl)) }
-    val observerStats = observerStatsPage?.let { IconedPage(it, iconOverride(nip11.icon, selfIconUrl)) }
-    val stats = statsPage?.let { IconedPage(it, iconOverride(nip11.icon, selfIconUrl)) }
-    val trust = trustPage?.let { IconedPage(it, iconOverride(nip11.icon, selfIconUrl)) }
-    val pages = listOfNotNull(landing, observerStats, stats)
+    val pages = mutableListOf<IconedPage>()
+
+    fun iconed(markup: String?): IconedPage? = markup?.let { IconedPage(it, iconOverride(nip11.icon, selfIconUrl)).also(pages::add) }
+    val landing = iconed(landingPage)
+    val observerStats = iconed(observerStatsPage)
+    val stats = iconed(statsPage)
+    val trust = iconed(trustPage)
 
     // After the pages, so the change hook can repaint the markup that links the icon.
     val info =
@@ -206,17 +211,7 @@ fun serveRelay(
             // Public, like the stats pages. `samples` is capped at the gate it answers,
             // so polling it cannot yield the relay's queries per second.
             pressure?.let { p ->
-                get("/pressure") {
-                    val samples = p.sampleCount().coerceAtMost(ServingPressure.MIN_SAMPLES.toLong())
-                    call.respondText(
-                        """{"meanMs":${p.meanMs()},"samples":$samples,""" +
-                            """"liveGate":{"failed":${relay.liveGateFailed},"shed":${relay.liveGateShed}},""" +
-                            """"racedAccepts":${relay.racedAccepts},""" +
-                            relay.publishGate.let { g -> """"publishes":{"held":${g.held},"waited":${g.waited}},""" } +
-                            relay.replayGate.let { r -> """"replays":{"running":${r.running},"waiting":${r.waiting},"waited":${r.waited},"refused":${r.refused}}}""" },
-                        ContentType.Application.Json,
-                    )
-                }
+                get("/pressure") { call.respondText(pressureDocument(p, relay).toString(), ContentType.Application.Json) }
             }
             observerStats?.let { page ->
                 get("/observer_stats.html") { call.respondPage(page.page) }
@@ -229,6 +224,31 @@ fun serveRelay(
         }
     }.start(wait = wait)
 }
+
+/** `GET /pressure`: the mean read latency the sync throttles on, and the serving gates' counters. */
+private fun pressureDocument(
+    pressure: ServingPressure,
+    relay: NostrRelayServer,
+): JsonObject =
+    buildJsonObject {
+        put("meanMs", pressure.meanMs())
+        put("samples", pressure.sampleCount().coerceAtMost(ServingPressure.MIN_SAMPLES.toLong()))
+        putJsonObject("liveGate") {
+            put("failed", relay.liveGateFailed)
+            put("shed", relay.liveGateShed)
+        }
+        put("racedAccepts", relay.racedAccepts)
+        putJsonObject("publishes") {
+            put("held", relay.publishGate.held)
+            put("waited", relay.publishGate.waited)
+        }
+        putJsonObject("replays") {
+            put("running", relay.replayGate.running)
+            put("waiting", relay.replayGate.waiting)
+            put("waited", relay.replayGate.waited)
+            put("refused", relay.replayGate.refused)
+        }
+    }
 
 /**
  * Frames Ktor may queue in each of its two raw incoming channels. With the frame its reader is collecting (a
