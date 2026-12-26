@@ -24,6 +24,7 @@ import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.progress.StatusPlane
 import com.nosfabrica.vespa.relay.progress.StatusVocabulary
 import com.nosfabrica.vespa.relay.store.StoreCalls
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -52,7 +53,7 @@ class MonitorStatus(
         val rows = processors.snapshot()
         val progress =
             buildJsonObject {
-                putJsonArray("processors") { rows.forEach { add(Processors.published(it)) } }
+                put("processors", JsonArray(rows.map { it.document() }))
                 storeCalls?.let { put("store", it.snapshot().document()) }
             }
         // Absent, not empty, when no pass has registered a row: a card of zeroes reads as a failing monitor.

@@ -222,7 +222,7 @@ class StatusVocabularyTest {
 
     /**
      * One snapshot per processor shape the mirror publishes, built as the type rather than as
-     * JSON: every structural member below comes from `Processors.published`, so one renamed
+     * JSON: every structural member below comes from `Processors.Snapshot.document`, so one renamed
      * there stops appearing here. The COUNT NAMES are still a list — they are spelled by the
      * jobs that raise them ([FitnessPass], [VisitPool], the ingest loop), and listing them is
      * the same judgement the abort names already carry: a name that moves on one side is noticed.
