@@ -405,8 +405,9 @@ class IngestPipeline(
             if (pause == resendMs) System.err.println("router: the relay's storage takes no writes; ${refused.size} event(s) are kept and sent again until it does")
             delay(pause)
             pause = (pause * 2).coerceAtMost(maxOf(RESEND_MAX_MS, resendMs))
+            // A hold is not a wedge, however long it lasts.
+            busySince.set(worker, 0)
             wait()
-            // A hold is not a wedge.
             busySince.set(worker, System.currentTimeMillis())
             val again = send(refused.map { events[it] })
             if (again.size != refused.size) return merged
