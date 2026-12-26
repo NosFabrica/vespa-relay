@@ -66,7 +66,8 @@ internal class ShrinkGuard {
         mayBeLensed: Boolean,
     ): Boolean = settle(key, peerHeld, suspect = shrank(key, peerHeld) || (mayBeLensed && mine > 0 && peerHeld * SHARE < mine))
 
-    private fun shrank(
+    /** Whether [peerHeld] is under a tenth of what the peer held at the last answer acted on. */
+    fun shrank(
         key: Key,
         peerHeld: Int,
     ): Boolean = held[key]?.let { it >= FLOOR && peerHeld * SHARE < it } == true

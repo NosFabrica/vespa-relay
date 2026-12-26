@@ -55,6 +55,9 @@ class RelayAddresses(
     @Volatile
     private var seenStamp: Long = -1L
 
+    /** The mtime of the file last reported unreadable, so it is said once; under the lock of [adopt]. */
+    private var unreadableStamp: Long = -1L
+
     /**
      * When the file may be looked at again. Seeded from the clock so the first look is due, and
      * compared as a difference because `nanoTime` has no origin and wraps.
@@ -95,16 +98,20 @@ class RelayAddresses(
         stamp: Long,
     ) {
         if (stamp == seenStamp) return
-        seenStamp = stamp
         // Gone, or never there. Keep the address held: a mount blinking does not end a hidden service.
-        if (stamp == 0L) return
-
-        val raw =
-            runCatching { Files.readString(file) }
-                .getOrNull()
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?: return
+        if (stamp == 0L) {
+            seenStamp = stamp
+            return
+        }
+        val text =
+            runCatching { Files.readString(file) }.getOrElse { e ->
+                // Not marked seen, as granting access leaves the mtime alone: tried again at every look.
+                if (unreadableStamp != stamp) announce("onion: $file cannot be read (${e.javaClass.simpleName}) — no address is taken from it until it can")
+                unreadableStamp = stamp
+                return
+            }
+        seenStamp = stamp
+        val raw = text.trim().ifEmpty { return }
 
         val url = RelayUrlNormalizer.normalizeOrNull(raw)
         if (url == null) {

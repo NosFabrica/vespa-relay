@@ -165,9 +165,12 @@ class PeerClient(
                 )
                 // The ping surfaces half-open connections as a failed pong, which routes into quartz's reconnect.
                 .pingInterval(Duration.ofSeconds(PING_SECONDS))
-                .connectTimeout(Duration.ofSeconds(connectionTimeoutSec))
+                .connectTimeout(connectWindow(connectionTimeoutSec))
                 // A SOCKS proxy is handed the name unresolved, so the Tor client inheriting this still resolves inside Tor.
                 .dns(dns)
+
+        /** [seconds] as OkHttp takes it: a timeout past what its millisecond counter holds is refused at the first build. */
+        fun connectWindow(seconds: Long): Duration = Duration.ofSeconds(seconds.coerceAtMost(Int.MAX_VALUE / 1000L))
 
         /** Cached past the JVM's 30s so a reconnect storm resolves nothing, and bounded for the cold start. */
         fun relayDns(maxConcurrentLookups: Int = MAX_CONCURRENT_LOOKUPS): Dns = SurgeDns(BoundedDns(Dns.SYSTEM, maxConcurrentLookups))

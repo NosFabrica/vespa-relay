@@ -107,6 +107,19 @@ class RelayOnionAuthTest {
     }
 
     @Test
+    fun `an auth naming a url too long for a relay is refused without reading it`() {
+        // It resolves to this relay's own url, so only the length can refuse it.
+        val padded = clearnet.url + "../".repeat(20_000)
+        val server = relayServing { emptySet() }
+        try {
+            val ok = okFor(server) { signer.sign(TimeUtils.now(), RelayAuthEvent.KIND, arrayOf(arrayOf("relay", padded), ChallengeTag.assemble(it)), "") }
+            assertTrue(ok.contains(",false"), ok.takeLast(200))
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
     fun `the clearnet address still authenticates while a second one is served`() {
         val server = relayServing { setOf(onion) }
         try {

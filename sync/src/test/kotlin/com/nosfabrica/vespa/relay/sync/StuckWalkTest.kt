@@ -28,6 +28,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.relay.sockets.WebSocket
 import com.vitorpamplona.quartz.nip01Core.relay.sockets.WebSocketListener
 import com.vitorpamplona.quartz.nip01Core.relay.sockets.WebsocketBuilder
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -134,5 +135,27 @@ class StuckWalkTest {
             val walked = client.fetchAllPagesOrGiveUp(url, asked, idleTimeoutMs = 5_000, quietMs = 1_000) {}
             assertEquals(PagedFetchResult.End.IDLE, walked.end)
             assertEquals(1, walked.downloaded)
+        }
+
+    @Test
+    fun `a closed hook waits for the call in flight and runs no other`() =
+        runBlocking {
+            val hook = ClosableHook()
+            val started = CompletableDeferred<Unit>()
+            var ran = 0
+            val inFlight =
+                launch(Dispatchers.Default) {
+                    hook.run {
+                        started.complete(Unit)
+                        delay(200)
+                        ran++
+                    }
+                }
+            started.await()
+            hook.close()
+            assertEquals(1, ran, "closed before the call in flight was over")
+            hook.run { ran++ }
+            assertEquals(1, ran)
+            inFlight.join()
         }
 }

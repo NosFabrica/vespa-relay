@@ -115,6 +115,21 @@ class FitnessGuardTest {
     }
 
     @Test
+    fun `a Tor proxy that hangs signs nothing onto the hidden services behind it`() {
+        // Its port answers, so every onion is dialled, and every one times out inside it.
+        val tor = TorTransport(TorSettings(socksHost = "127.0.0.1", socksPort = 1, routeAll = false, connectTimeoutSec = 5, maxSockets = 4), OkHttpClient())
+        val onions = (0 until 5).map { RelayUrlNormalizer.normalize("ws://vespa${it}examplehiddenserviceaddressthatisnotrealabcdefghijklmn.onion") }
+        val clearnet = urls("clear", 10)
+        val hung = grades(onions + clearnet, tor = tor) { if (tor.routes(it)) "timeout" else null }
+        assertTrue(onions.all { hung[it] == null }, "our proxy hanging was signed onto a hidden service")
+        assertTrue(clearnet.all { hung[it] == Verdict.PRIME.value })
+
+        // One onion answering is Tor working, and the silence of the rest is theirs.
+        val working = grades(onions + clearnet, tor = tor) { if (it in onions.drop(1)) "timeout" else null }
+        assertTrue(onions.drop(1).all { working[it] == Verdict.SILENT.value })
+    }
+
+    @Test
     fun `a clearnet transport failing still counts against our dialling`() {
         // Our resolver or route failing across the batch is the case the guard exists for.
         val down = urls("down", 40)

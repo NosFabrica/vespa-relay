@@ -37,6 +37,7 @@ import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** While the store holds writes, ingest leaves its queue where it is and loses none of it. Fails without the wait. */
 class IngestHeldTest {
@@ -124,6 +125,40 @@ class IngestHeldTest {
             assertEquals(listOf(4, 3, 2), sent)
             assertEquals(4, answers.count { it is IEventStore.InsertOutcome.Accepted })
             assertEquals(0, pipeline.lostToStore.get())
+            scope.cancel()
+            pipeline.close()
+        }
+
+    @Test
+    fun `a batch the relay refused is not a wedge while the hold that follows lasts`() =
+        runBlocking {
+            val store = NostrSemanticsStore(InMemoryEventIndex())
+            val local = StoreWriter.local(store)
+            val writable = MutableStateFlow(true)
+            var refused = false
+            val relay =
+                object : StoreWriter by local {
+                    // The relay sees the hold first; this side's own gate closes a moment later.
+                    override suspend fun batchInsert(events: List<Event>): List<IEventStore.InsertOutcome> {
+                        if (refused) return local.batchInsert(events)
+                        refused = true
+                        writable.value = false
+                        return events.map { IngestPipeline.STORE_REFUSING_WRITES }
+                    }
+                }
+            val scope = CoroutineScope(Job())
+            val pipeline =
+                IngestPipeline(store, IngestTuning(concurrency = 1, batch = 10), audit = null, servingPressure = null, scope = scope, wedgeAfterMs = 50, writer = relay, awaitWritable = { writable.first { it } }, resendMs = 5)
+            pipeline.start()
+            pipeline.submit(note(1), skipVerify = true)
+            withTimeout(10_000) { while (writable.value) delay(5) }
+            delay(300)
+            assertFalse(pipeline.wedged(), "a hold is not a wedge")
+            assertEquals(0, pipeline.oldestBatchMs())
+            assertTrue(pipeline.hasBacklog(), "what is held is still to be written")
+
+            writable.value = true
+            withTimeout(10_000) { while (pipeline.accepted.get() < 1) delay(5) }
             scope.cancel()
             pipeline.close()
         }

@@ -409,6 +409,9 @@ published, and outside the blind share, which is taken over the dials that went
 out (a 5xx went out and was answered, so it stays in the denominator). A 5xx
 also counts as a server reached for the dark-network guard. `unmeasured` keeps
 the dials that got no answer at all, our clearnet transport failing included.
+The dark-network guard judges the Tor dials apart from the clearnet ones: a proxy
+that hangs with its port open times out every onion, and the clearnet relays that
+answered beside them are no proof that Tor worked.
 
 **An unexplained lookup counts as blind once per host.** Setting it aside
 outside the blind share took the batch guard's alarm away exactly where it is

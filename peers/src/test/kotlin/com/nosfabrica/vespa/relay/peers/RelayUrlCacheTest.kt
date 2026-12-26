@@ -68,6 +68,14 @@ class RelayUrlCacheTest {
     }
 
     @Test
+    fun `a url no relay has is refused and not held`() {
+        val cache = RelayUrlCache()
+        assertNull(cache.normalize("wss://relay.example/" + "../".repeat(1_000), allowOnion = true))
+        assertNull(cache.normalize("not a relay ".repeat(1_000), allowOnion = true))
+        assertEquals(0, cache.size())
+    }
+
+    @Test
     fun `the same spelling answers the same thing every time`() {
         val cache = RelayUrlCache()
         val first = cache.normalize("wss://relay.example:443", allowOnion = false)

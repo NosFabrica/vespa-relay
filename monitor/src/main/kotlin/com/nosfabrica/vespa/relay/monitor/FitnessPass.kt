@@ -165,7 +165,7 @@ class FitnessPass(
             }
             val stale = if (sweep) backoff.staleWhileDeferring(held, batch.deferring()) else emptySet()
             val trusted = batch.earned - withheldTlsDead(label, toDial, batch.earned, tor)
-            val spoken = trusted - withheldUnspoken(label, toDial, trusted, batch)
+            val spoken = trusted - withheldUnspoken(label, toDial, trusted, batch, tor)
             // After the guards, so a held url inherits only the proof that survived them.
             val outcomes = spoken + inheritedSocketProof(heldBack, spoken)
             // A held path graded here no longer waits; every other one still does.

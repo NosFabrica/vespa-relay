@@ -21,6 +21,8 @@
 package com.nosfabrica.vespa.relay.sync
 
 import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
+import com.nosfabrica.vespa.relay.peers.TorTransport
+import com.nosfabrica.vespa.relay.peers.probeIdleMs
 import com.nosfabrica.vespa.relay.progress.StoreCalls
 import com.nosfabrica.vespa.relay.progress.storeCall
 import com.nosfabrica.vespa.relay.util.fmtCount
@@ -170,6 +172,10 @@ internal class ClientWindowSync(
     private val waivers: LensWaivers = LensWaivers.none(),
     /** How a window is paged; quartz's own pager unless a test stands in for the relay. */
     private val reads: RelayReads = WaivedReads(ClientRelayReads(client), waivers),
+    /** Adds the circuit's connect budget to [idleTimeoutMs] over Tor; [reads] adds its own. */
+    private val tor: TorTransport? = null,
+    /** How long a by-id answer may bring nothing it was asked for before the window is given up. */
+    private val quietMs: Long = LEG_QUIET_GIVE_UP_MS,
 ) : WindowSync {
     /**
      * The predicate quartz consults for every id the reconcile names. Null when suppression is
@@ -195,11 +201,11 @@ internal class ClientWindowSync(
         val wire = waivers.onWire(url, window)
         val gate = wantIdFor(window)
         if (!fetchesOwnIds(url, wire)) {
-            return client.boundedNegentropy(url, wire) {
+            return client.boundedNegentropy(url, wire, quietMs = quietMs) {
                 client.negentropySync(
                     relay = url,
                     filter = wire,
-                    idleTimeoutMs = idleTimeoutMs,
+                    idleTimeoutMs = probeIdleMs(url, tor, idleTimeoutMs),
                     localIndex = local,
                     targetWindow = targetWindow,
                     onUnreconcilableWindow = onUnreconcilable,
@@ -211,11 +217,11 @@ internal class ClientWindowSync(
         }
         val named = Collections.synchronizedList(ArrayList<String>())
         val result =
-            client.boundedNegentropy(url, wire) {
+            client.boundedNegentropy(url, wire, quietMs = quietMs) {
                 client.negentropySync(
                     relay = url,
                     filter = wire,
-                    idleTimeoutMs = idleTimeoutMs,
+                    idleTimeoutMs = probeIdleMs(url, tor, idleTimeoutMs),
                     localIndex = local,
                     targetWindow = targetWindow,
                     onUnreconcilableWindow = onUnreconcilable,
@@ -227,7 +233,7 @@ internal class ClientWindowSync(
                     onEvent = onEvent,
                 )
             }
-        val fetched = fetchWaived(url, window, wire, named.toList(), onEvent)
+        val fetched = client.boundedNegentropy(url, wire, quietMs = quietMs) { fetchWaived(url, window, wire, named.toList(), onEvent) }
         return NegentropySyncResult(result.needCount, result.haveCount, result.downloaded + fetched, result.windows, result.peerCap, result.skipped - named.size)
     }
 
@@ -267,7 +273,7 @@ internal class ClientWindowSync(
             repeat(BY_ID_FETCHES) {
                 launch {
                     for (batch in batches) {
-                        for (event in client.fetchByIds(url, batch, idleTimeoutMs, byId, pace)) {
+                        for (event in client.fetchByIds(url, batch, probeIdleMs(url, tor, idleTimeoutMs), byId, pace)) {
                             delivering.withLock { onEvent(event) }
                             fetched.incrementAndGet()
                         }

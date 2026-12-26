@@ -21,6 +21,8 @@
 package com.nosfabrica.vespa.relay.sync
 
 import com.nosfabrica.vespa.relay.config.SyncUpstream
+import com.nosfabrica.vespa.relay.peers.TorTransport
+import com.nosfabrica.vespa.relay.peers.probeIdleMs
 import com.nosfabrica.vespa.relay.progress.StoreCalls
 import com.nosfabrica.vespa.relay.progress.storeCall
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -55,6 +57,8 @@ internal class UpstreamPush(
      * against ours with it, and only its gated subset without, which would push the rest every pass.
      */
     private val waivers: LensWaivers = LensWaivers.none(),
+    private val tor: TorTransport? = null,
+    private val torSlots: TorSlots = TorSlots(),
     /**
      * How many of the filter's events the upstream holds, by a reconcile against our snapshot, before
      * anything is pushed; null when it could not be reconciled. Asked only when the pass before left no
@@ -63,7 +67,7 @@ internal class UpstreamPush(
     private val peerHeld: suspend (SyncUpstream, List<IdAndTime>) -> Int? = { up, local ->
         try {
             val wire = waivers.onWire(up.url, up.filter)
-            client.boundedNegentropy(up.url, wire) { client.negentropyReconcileIds(up.url, wire, local, idleTimeoutMs = NEG_IDLE_MS) }.let { local.size - it.haveIds.size + it.needIds.size }
+            client.boundedNegentropy(up.url, wire) { client.negentropyReconcileIds(up.url, wire, local, idleTimeoutMs = probeIdleMs(up.url, tor, NEG_IDLE_MS)) }.let { local.size - it.haveIds.size + it.needIds.size }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -74,7 +78,7 @@ internal class UpstreamPush(
     /** One url's push against the pass's snapshot; quartz's group unless a test stands in. */
     private val pushGroup: suspend (SyncUpstream, List<IdAndTime>) -> NegentropyStoreSync.GroupResult = { up, local ->
         val wire = waivers.onWire(up.url, up.filter)
-        client.boundedNegentropy(up.url, wire) { NegentropyStoreSync(client, BookedReads(store), upOnly(intervalSec)).syncGroup(up.url, wire, local) }
+        client.boundedNegentropy(up.url, wire) { NegentropyStoreSync(client, BookedReads(store), upOnly(intervalSec, probeIdleMs(up.url, tor, NEG_IDLE_MS))).syncGroup(up.url, wire, local) }
     },
 ) {
     /** Holds back a push to an upstream whose set shrank too far to believe. */
@@ -125,6 +129,11 @@ internal class UpstreamPush(
         val outcomes = LinkedHashMap<SyncUpstream, NegentropyStoreSync.GroupResult>()
         for (up in urls) {
             if (!scope.isActive) break
+            val slot = torSlots.awaitVisit(up.url, NEG_IDLE_MS)
+            if (slot == null) {
+                System.err.println("router: up ${up.url.url} waits for the next pass: the Tor proxy is down or its sockets are all in use")
+                continue
+            }
             try {
                 val key = ShrinkGuard.Key(up.streamName, up.url, up.filter)
                 if (!mayPush(up, key, local)) continue
@@ -138,7 +147,9 @@ internal class UpstreamPush(
                     continue
                 }
                 // The group's reconcile sized the upstream already; the next pass reads it off this.
-                heldAfter[key] = Held(local.size - result.have + result.need + result.uploaded, stance)
+                // What a collapsed set took is not counted back in: a lens takes everything and still shows nothing.
+                val shown = local.size - result.have + result.need
+                heldAfter[key] = Held(if (shrink.shrank(key, shown)) shown else shown + result.uploaded, stance)
                 outcomes[up] = result
                 val left = if (result.uploadsLeft > 0) ", ${result.uploadsLeft} left for the next pass" else ""
                 System.err.println("router: up ${up.url.url} pushed ${result.uploaded} event(s) upstream (${result.have} it lacked$left)")
@@ -147,6 +158,8 @@ internal class UpstreamPush(
             } catch (e: Exception) {
                 // One url failing still leaves the stream's other urls their turn.
                 System.err.println("router: up ${up.url.url} failed: ${e.message}")
+            } finally {
+                slot.release()
             }
         }
         return outcomes
@@ -193,7 +206,10 @@ internal class UpstreamPush(
          * Up only, over the pass's own snapshot. No deletion settle: its `applyDown` writes a relay's
          * kind 5 into a store this process opens read-only. The budget counts from the reconcile's start.
          */
-        fun upOnly(intervalSec: Long): NegentropyStoreSync.Config =
+        fun upOnly(
+            intervalSec: Long,
+            idleMs: Long = NEG_IDLE_MS,
+        ): NegentropyStoreSync.Config =
             NegentropyStoreSync.Config(
                 down = false,
                 up = true,
@@ -201,7 +217,7 @@ internal class UpstreamPush(
                 pageFallback = false,
                 idChunk = ID_FETCH_CHUNK,
                 reconcileConcurrency = 1,
-                idleTimeoutMs = NEG_IDLE_MS,
+                idleTimeoutMs = idleMs,
                 uploadWindow = PUSH_WINDOW,
                 uploadDeadlineMs = intervalSec * 1000,
             )
