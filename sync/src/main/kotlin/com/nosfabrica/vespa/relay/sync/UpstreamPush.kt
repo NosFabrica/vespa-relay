@@ -147,7 +147,9 @@ internal class UpstreamPush(
                     continue
                 }
                 // The group's reconcile sized the upstream already; the next pass reads it off this.
-                heldAfter[key] = Held(local.size - result.have + result.need + result.uploaded, stance)
+                // What a collapsed set took is not counted back in: a lens takes everything and still shows nothing.
+                val shown = local.size - result.have + result.need
+                heldAfter[key] = Held(if (shrink.shrank(key, shown)) shown else shown + result.uploaded, stance)
                 outcomes[up] = result
                 val left = if (result.uploadsLeft > 0) ", ${result.uploadsLeft} left for the next pass" else ""
                 System.err.println("router: up ${up.url.url} pushed ${result.uploaded} event(s) upstream (${result.have} it lacked$left)")

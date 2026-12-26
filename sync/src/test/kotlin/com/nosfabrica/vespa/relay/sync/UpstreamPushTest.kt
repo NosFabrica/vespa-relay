@@ -304,6 +304,45 @@ class UpstreamPushTest {
             }
         }
 
+    /** A lens answers empty and takes every event with an `OK`, so what it took must not count as what it shows. */
+    @Test
+    fun `a collapsed upstream that takes everything is pushed into once`(): Unit =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            try {
+                val sized = AtomicInteger()
+                val groups = AtomicInteger()
+                var collapsed = false
+                val push =
+                    UpstreamPush(
+                        client = NostrClient(BasicOkHttpWebSocket.Builder { okhttp3.OkHttpClient() }, scope),
+                        store = holdingNotes(200),
+                        intervalSec = 60,
+                        streamGate = Semaphore(1),
+                        scope = scope,
+                        peerHeld = { _, _ ->
+                            sized.incrementAndGet()
+                            if (collapsed) 0 else 200
+                        },
+                        pushGroup = { target, _ ->
+                            groups.incrementAndGet()
+                            pushed(target, uploaded = if (collapsed) 200 else 0)
+                        },
+                    )
+                push.pass(listOf(up))
+                collapsed = true
+                repeat(4) { push.pass(listOf(up)) }
+                assertEquals(2, groups.get(), "only the pass that first saw the collapse pushed into it")
+                assertEquals(3L, push.withheld.get())
+
+                collapsed = false
+                push.pass(listOf(up))
+                assertEquals(3, groups.get(), "a believable answer again resumes the push")
+            } finally {
+                scope.cancel()
+            }
+        }
+
     /** An answer stands for the next pass only while the gate reads the upstream as it did. */
     @Test
     fun `an upstream the gate reads differently since is sized again`(): Unit =
