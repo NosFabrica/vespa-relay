@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.sync
 
 import com.nosfabrica.vespa.relay.config.SyncStream
 import com.nosfabrica.vespa.relay.config.SyncTier
+import com.vitorpamplona.quartz.nip01Core.core.OptimizedJsonMapper
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.PagedFetchResult
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.SyncCoverage
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
@@ -29,6 +30,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -634,15 +636,7 @@ class SyncBands(
         root.forEach { (streamOrFlatKey, v) ->
             val o = v.jsonObject
             if (streamOrFlatKey == BAND_CLOCKS) {
-                o.forEach { (stream, byBand) ->
-                    byBand.jsonObject.forEach { (band, byFilter) ->
-                        byFilter.jsonObject.forEach { (filter, byRelay) ->
-                            byRelay.jsonObject.forEach { (relay, ts) ->
-                                ts.jsonPrimitive.longOrNull?.let { verified[VerifiedKey(stream, filter, relay, band)] = it }
-                            }
-                        }
-                    }
-                }
+                readByKey(o) { key, ts -> ts.jsonPrimitive.longOrNull?.let { verified[key] = it } }
                 return@forEach
             }
             if (streamOrFlatKey == UNOWNED_SINCE) {
@@ -765,6 +759,34 @@ class SyncBands(
     /** Every band this router holds, in the one shape the file holds and the status page reads. */
     internal fun snapshot(): JsonObject = state.current()
 
+    /** The part of [snapshot] holding [held], looked up band by band: a request must not build the whole document. */
+    internal fun snapshotOf(held: Collection<Held>): JsonObject =
+        buildJsonObject {
+            held.groupBy { it.key }.forEach { (stream, ofStream) ->
+                val coverage = coverageByStream[stream] ?: return@forEach
+                val skip = folded[stream].orEmpty()
+                put(
+                    stream,
+                    buildJsonObject {
+                        ofStream.groupBy { it.filter }.forEach { (filter, ofFilter) ->
+                            // The same canonical JSON the band is keyed by, so the parsed filter finds it.
+                            val asked = OptimizedJsonMapper.fromJsonTo<Filter>(filter)
+                            put(
+                                filter,
+                                buildJsonObject {
+                                    for ((_, _, relay) in ofFilter) {
+                                        if (relay in skip) continue
+                                        val band = coverage.band(NormalizedRelayUrl(relay), asked) ?: continue
+                                        put(relay, bandOf(band, verified[VerifiedKey(stream, filter, relay)]))
+                                    }
+                                },
+                            )
+                        }
+                    },
+                )
+            }
+        }
+
     private fun build(): JsonObject =
         buildJsonObject {
             coverageByStream.forEach { (stream, coverage) ->
@@ -804,32 +826,7 @@ class SyncBands(
      * The banded audits' clocks, in a section of their own: a band's coverage is the stream's
      * whole filter, so no per-band object exists to carry a `verifiedAt` across a restart.
      */
-    private fun JsonObjectBuilder.putBandClocks() {
-        val banded = verified.entries.filter { it.key.band.isNotEmpty() }
-        if (banded.isEmpty()) return
-        put(
-            BAND_CLOCKS,
-            buildJsonObject {
-                banded.groupBy { it.key.stream }.forEach { (stream, ofStream) ->
-                    put(
-                        stream,
-                        buildJsonObject {
-                            ofStream.groupBy { it.key.band }.forEach { (band, ofBand) ->
-                                put(
-                                    band,
-                                    buildJsonObject {
-                                        ofBand.groupBy { it.key.filter }.forEach { (filter, ofFilter) ->
-                                            put(filter, buildJsonObject { ofFilter.forEach { put(it.key.relay, it.value) } })
-                                        }
-                                    },
-                                )
-                            }
-                        },
-                    )
-                }
-            },
-        )
-    }
+    private fun JsonObjectBuilder.putBandClocks() = putByKey(BAND_CLOCKS, verified.filterKeys { it.band.isNotEmpty() }) { JsonPrimitive(it) }
 
     /** One impossible band, as it is written. */
     private fun cannotOf(c: CannotReconcile): JsonObject =
@@ -893,7 +890,7 @@ class SyncBands(
     private fun <T> JsonObjectBuilder.putByKey(
         section: String,
         entries: Map<VerifiedKey, T>,
-        write: (T) -> JsonObject,
+        write: (T) -> JsonElement,
     ) {
         if (entries.isEmpty()) return
         put(

@@ -248,4 +248,52 @@ class AuthorCoverageTest {
         coverage.answer(alice, emptyMap())
         assertEquals(2, asked, "an expired answer is computed again")
     }
+
+    /** The route is public and the band document is the whole mirror's: an answer must not be what builds it. */
+    @Test
+    fun `an answer reads the author's bands without building the whole band document`() {
+        val bands = SyncBands(null)
+        val filter = Filter(kinds = listOf(1), authors = listOf(alice), tags = mapOf("t" to listOf("a", "b")), limit = 5)
+        val elsewhere = RelayUrlNormalizer.normalize("wss://elsewhere.example")
+        val folded = RelayUrlNormalizer.normalize("wss://folded.example")
+        for (relay in listOf(url, elsewhere, folded)) {
+            bands.record("notes", relay, filter, null, null, paged = false, reconciledThrough = now())
+        }
+        bands.dropFolded("notes", listOf(folded))
+
+        fun unit(relay: String) =
+            RelayStatusReport.PrimeUnit(
+                relay = relay,
+                stream = "notes",
+                coverageKeys = listOf("notes"),
+                askKeys = setOf(filter.toJson()),
+                visiting = false,
+                live = false,
+                kindCap = 3,
+                watched = false,
+            )
+        val coverage = AuthorCoverage(bands, { _, _, _ -> listOf(unit(url.url), unit(folded.url)) }, here = OurRelay.NONE)
+
+        val status = rows(coverage.answer(alice, emptyMap())).associate { it["relay"]!!.jsonPrimitive.content to it["syncStatus"]!!.jsonPrimitive.content }
+        assertEquals(mapOf(url.url to RelayStatusReport.COMPLETE, folded.url to RelayStatusReport.NOT_STARTED), status)
+        assertNull(builtDocument(bands), "the answer built the whole document")
+
+        val whole = bands.snapshot()["notes"]!!.jsonObject[filter.toJson()]!!.jsonObject
+        assertEquals(setOf(url.url, elsewhere.url), whole.keys)
+        val part = bands.snapshotOf(listOf(SyncBands.Held("notes", filter.toJson(), url.url)))
+        assertEquals(whole[url.url], part["notes"]!!.jsonObject[filter.toJson()]!!.jsonObject[url.url], "and what it read is what the document says")
+    }
+
+    /** The document [bands] last built, or null before its first. */
+    private fun builtDocument(bands: SyncBands): Any? {
+        val state =
+            SyncBands::class.java
+                .getDeclaredField("state")
+                .apply { isAccessible = true }
+                .get(bands)
+        return state.javaClass
+            .getDeclaredField("built")
+            .apply { isAccessible = true }
+            .get(state)
+    }
 }

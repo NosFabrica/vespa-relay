@@ -40,11 +40,13 @@ import java.util.concurrent.ConcurrentHashMap
  * stream that asks a relay for them, and each such pair's walk, as the status page's relay table words
  * them. The page under the search box asks it (at `/coverage/{pubkey}`, see `pubkeyDocument`), so it is
  * public, and it carries only what the author's own relay list and this mirror's config already make
- * public. An answer costs the author's own units and the relays named, so it needs no rate limit of its
- * own; answers are still cached briefly, since the page asks again on every visit.
+ * public. An answer reads the author's own units, the relays named and those units' bands alone, never the
+ * whole band document, so it has no rate limit of its own; answers are cached briefly, since the page asks
+ * again on every visit.
  */
 class AuthorCoverage internal constructor(
-    private val bands: () -> JsonObject?,
+    /** The band document holding only what the given units owe. */
+    private val bands: (List<RelayStatusReport.PrimeUnit>) -> JsonObject?,
     /** The units reading an author's events of the given kinds: bound to them, or bound to nobody on the given relays. */
     private val units: (String, Set<NormalizedRelayUrl>, Set<Int>) -> List<RelayStatusReport.PrimeUnit>,
     /**
@@ -60,7 +62,7 @@ class AuthorCoverage internal constructor(
         bands: SyncBands,
         units: (String, Set<NormalizedRelayUrl>, Set<Int>) -> List<RelayStatusReport.PrimeUnit>,
         here: OurRelay,
-    ) : this({ bands.snapshot() }, units, here)
+    ) : this({ units -> bands.snapshotOf(units.flatMap(::owedBands)) }, units, here)
 
     private class Cached(
         val atSec: Long,
@@ -115,7 +117,7 @@ class AuthorCoverage internal constructor(
         now: Long,
     ): JsonObject {
         val units = units(pubkey, relays.toSet(), kinds)
-        val report = if (units.isEmpty()) null else RelayStatusReport.build(bands(), units, now)
+        val report = if (units.isEmpty()) null else RelayStatusReport.build(bands(units), units, now)
         val mirrored = (report?.get("rows") as? JsonArray).orEmpty().map { it.jsonObject }
         // Their own copy of this relay is the store itself, not a pair any walk could finish: a walk's row for
         // it would only say "behind" about events that are already here.
@@ -151,6 +153,9 @@ class AuthorCoverage internal constructor(
     private fun publicRow(row: JsonObject): JsonObject = JsonObject(row.filterKeys { it in PUBLIC_MEMBERS })
 
     companion object {
+        /** Every band [unit]'s row is folded from. */
+        private fun owedBands(unit: RelayStatusReport.PrimeUnit): List<SyncBands.Held> = (unit.coverageKeys + listOfNotNull(unit.auditKey)).flatMap { key -> unit.askKeys.map { SyncBands.Held(key, it, unit.relay) } }
+
         /** How long one answer is served again; the status page itself refreshes on a similar clock. */
         const val CACHE_SECONDS = 30L
 
