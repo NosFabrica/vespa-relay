@@ -26,11 +26,13 @@ import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.server.config.defaultMaxFrameBytes
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
 import com.nosfabrica.vespa.relay.server.config.messageBytes
+import com.nosfabrica.vespa.relay.web.HttpPatience
 import com.nosfabrica.vespa.relay.web.IconedPage
 import com.nosfabrica.vespa.relay.web.StatsSnapshot
 import com.nosfabrica.vespa.relay.web.favicon
 import com.nosfabrica.vespa.relay.web.iconOverride
 import com.nosfabrica.vespa.relay.web.installPageDefaults
+import com.nosfabrica.vespa.relay.web.listenOn
 import com.nosfabrica.vespa.relay.web.respondPage
 import com.nosfabrica.vespa.relay.web.statsDocument
 import com.nosfabrica.vespa.relay.web.webModules
@@ -45,7 +47,6 @@ import io.ktor.server.application.ServerReady
 import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.application.install
 import io.ktor.server.engine.EmbeddedServer
-import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
@@ -59,8 +60,6 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
 import io.ktor.websocket.ChannelOverflow
-import io.netty.buffer.PooledByteBufAllocator
-import io.netty.channel.ChannelOption
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -99,6 +98,8 @@ fun serveRelay(
     // How long the native transport holds a message that has not finished arriving.
     openMessageDeadlineMs: Long = OPEN_MESSAGE_DEADLINE_MS,
     keepalive: Keepalive = Keepalive(),
+    // How long an HTTP connection may stand still; no websocket is held to it.
+    patience: HttpPatience = HttpPatience(),
     supportedNips: List<Int> = BASE_SUPPORTED_NIPS,
     admin: Nip86Admin? = null,
     landingPage: String? = null,
@@ -151,17 +152,8 @@ fun serveRelay(
         }
 
     val engine: NettyApplicationEngine.Configuration.() -> Unit = {
-        connector { this.port = port }
-        // Not Ktor's 32 answers in the making per connection: clients that pipeline and never read filled the heap with them.
-        // Two is the least: at one, Ktor never reads a body that arrives after its headers.
-        runningLimit = 2
-        // Not Netty's default allocator, which keeps what a burst took in chunks no other size can use:
-        // readers who stall until direct memory runs out left every later page empty for good.
-        configureBootstrap = { childOption(ChannelOption.ALLOCATOR, PooledByteBufAllocator.DEFAULT) }
-        if (nativeWebSocket) {
-            val inbound = NativeInbound(InboundLimits(maxFrameBytes.toLong(), limits.maxMessageLength?.let { it * 3L }), limits.maxMessageLength, openMessageDeadlineMs, keepalive)
-            channelPipelineConfig = { installNativeWebSocket(relay, inbound, onionLocation, websocketCompression) }
-        }
+        val inbound = NativeInbound(InboundLimits(maxFrameBytes.toLong(), limits.maxMessageLength?.let { it * 3L }), limits.maxMessageLength, openMessageDeadlineMs, keepalive)
+        listenOn(port, patience) { if (nativeWebSocket) installNativeWebSocket(relay, inbound, onionLocation, websocketCompression) }
     }
     return embeddedServer(Netty, configure = engine) {
         monitor.subscribe(ServerReady) { onReady() }
