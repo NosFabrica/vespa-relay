@@ -451,8 +451,9 @@ are three different limits and one of them states no number at all, so a
 constant is either above somebody's limit or below everybody's. A refusal naming
 a number BELOW our ask is adopted; anything else halves, including a relay that
 quotes our own 139 back at us — which is the trap, since adopting it would learn
-nothing and re-send the identical REQ forever. Every path narrows strictly or
-declines to narrow at all, which is what makes the loop terminate;
+nothing and re-send the identical REQ forever. A leg is walked again only when
+the cap now held is narrower than what it just asked, whoever learned it, which
+is what makes the loop terminate;
 `MAX_NARROWINGS` bounds what ONE visit pays, and the cap outlives the visit so a
 relay that names no limit converges across a handful of them. Splitting on KINDS
 and nothing else is what keeps it free of consequences downstream: the band is

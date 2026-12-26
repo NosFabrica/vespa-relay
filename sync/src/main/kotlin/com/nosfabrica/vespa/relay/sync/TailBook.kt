@@ -24,7 +24,6 @@ import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.refused.IngestOrigin
 import com.nosfabrica.vespa.relay.peers.Sockets
 import com.nosfabrica.vespa.relay.sync.VisitPool.VisitKey
-import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import kotlinx.coroutines.CancellationException
@@ -150,18 +149,20 @@ internal class TailBook(
     }
 
     /**
-     * Opens this unit's live tail, `since` [VisitPool.TAIL_OVERLAP_SECONDS] behind now so the seam
-     * with the catch-up cannot drop an event. A sitting tail whose asks or kind cap changed is
-     * re-opened. Without [mayEvict] it takes only a spare permit: a unit just evicted would evict back.
+     * Opens this unit's live tail from [VisitPool.TAIL_OVERLAP_SECONDS] before [walkedFrom], the
+     * second its visit began, so what was published while a long visit walked arrives here. A
+     * sitting tail whose asks or kind cap changed is re-opened. Without [mayEvict] it takes only a
+     * spare permit: a unit just evicted would evict back.
      */
     suspend fun open(
         key: VisitKey,
         mayEvict: Boolean,
+        walkedFrom: Long,
     ) {
         val url = key.url
         val unit = roster().asks[url]?.get(key.stream) ?: return
         if (unit.asks.isEmpty()) return
-        val since = nowSeconds() - VisitPool.TAIL_OVERLAP_SECONDS
+        val since = walkedFrom - VisitPool.TAIL_OVERLAP_SECONDS
         // An ask bounded in the past matches nothing live, and an unreadable one is refused; a tail of only those holds a permit for nothing.
         val live = unit.asks.filter { ask -> ask.filter.until.let { it == null || it >= since } && !unreadable(key, ask) }
         if (live.isEmpty()) {

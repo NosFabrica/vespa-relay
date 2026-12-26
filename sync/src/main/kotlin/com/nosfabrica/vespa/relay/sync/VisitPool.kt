@@ -28,6 +28,7 @@ import com.nosfabrica.vespa.relay.config.SyncTier
 import com.nosfabrica.vespa.relay.ingest.IngestAcks
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.refused.IngestOrigin
+import com.nosfabrica.vespa.relay.peers.PeerClient
 import com.nosfabrica.vespa.relay.peers.Sockets
 import com.nosfabrica.vespa.relay.progress.InFlight
 import com.nosfabrica.vespa.relay.progress.Processors
@@ -43,7 +44,9 @@ import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
@@ -265,7 +268,7 @@ internal class VisitPool(
     }
 
     /** Rebuilds the roster on the tightest `refreshSeconds` any source asks for, floored at a minute. */
-    private suspend fun rosterLoop() {
+    internal suspend fun rosterLoop() {
         val cadence =
             streams
                 .flatMap { s -> s.discovery?.let { d -> (d.sources + d.gatedBy).map { it.refreshSeconds ?: d.refreshSeconds } }.orEmpty() }
@@ -275,9 +278,9 @@ internal class VisitPool(
         while (scope.isActive) {
             try {
                 rebuildRoster()
-            } catch (e: CancellationException) {
-                throw e
             } catch (e: Exception) {
+                // Shutdown rethrows here; a stray CancellationException while still active is one failed rebuild.
+                currentCoroutineContext().ensureActive()
                 System.err.println("router: visit roster rebuild failed: ${e.javaClass.simpleName}: ${e.message?.take(80)}")
             }
             // An empty roster usually means the monitor has not published yet; retry sooner.
@@ -285,7 +288,7 @@ internal class VisitPool(
         }
     }
 
-    private suspend fun rebuildRoster() {
+    internal suspend fun rebuildRoster() {
         val built = rosterBuilder.rebuild()
         val next = built.asks
         val previous = currentRoster.asks
@@ -314,9 +317,8 @@ internal class VisitPool(
             pager.retain(next.keys.mapTo(HashSet()) { it.url })
             waivers.retain(next.keys)
             retraction?.retain { stream, url -> wantedBy(built, VisitKey(url, stream)) }
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             System.err.println("router: could not prune state off the roster: ${e.javaClass.simpleName}: ${e.message?.take(80)}")
         }
     }
@@ -368,7 +370,7 @@ internal class VisitPool(
      * One stream's turn on one relay: catch-up, the audit where due, the heal drain, then its
      * tail. Other streams may visit the same relay at the same time over the same socket.
      */
-    private suspend fun visit(key: VisitKey) {
+    internal suspend fun visit(key: VisitKey) {
         val url = key.url
         // One roster generation for the whole visit.
         val snapshot = currentRoster
@@ -421,8 +423,9 @@ internal class VisitPool(
                 val refusal = catchUp(ask, url, ongoingVisit)
                 // A refusal ends this stream's visit; the monitor's next sweep decides re-admission.
                 if (refusal != null) {
-                    resumeAt[key] = at + 1
-                    val said = saidAbout(refusal, url)?.let(RelayComplaints::kept)
+                    // A stall of ours is not the relay's answer to this ask, so the next visit starts at it.
+                    resumeAt[key] = if (refusal.reason.ours) at else at + 1
+                    val said = refusal.said?.let(RelayComplaints::kept)
                     aborts
                         .record(
                             key.stream,
@@ -448,7 +451,7 @@ internal class VisitPool(
             aborts.cleared(key.stream, url)
             ongoingVisit.stage = FINISHING
             healer.drain(url)
-            tails.open(key, mayEvict)
+            tails.open(key, mayEvict, walkedFrom = ongoingVisit.startedMs / 1000)
         } finally {
             ongoing.remove(key)
             sockets.release(url)
@@ -492,7 +495,7 @@ internal class VisitPool(
     }
 
     /** One refused walk: the ending, the chunk the relay actually saw, and when it was asked. */
-    class Refusal(
+    data class Refusal(
         val end: PagedFetchResult.End,
         val filter: Filter,
         val askedAtMs: Long,
@@ -502,7 +505,7 @@ internal class VisitPool(
         val ours: Boolean = false,
         /** The walk was read, and the store had not answered all of its events within the quiet give-up. */
         val unstored: Boolean = false,
-        /** The relay's own sentence, whole, when the walk's result carried one. */
+        /** The relay's own sentence, whole: off the walk's result, else what [saidAbout] heard. */
         val said: String? = null,
     ) {
         val reason: VisitAborts.Reason
@@ -574,7 +577,7 @@ internal class VisitPool(
                     val askedWaived = waivers.waives(url)
                     val refusal = walkLeg(ask, url, key, flooredLeg, floor, ongoingVisit) ?: break
                     // A refusal of ours has no width or waiver to learn.
-                    val said = if (refusal.reason.ours) null else saidAbout(refusal, url)
+                    val said = saidAbout(refusal, url)
                     if (narrowings < MAX_NARROWINGS && widths.learn(url, said, refusal.filter.kinds?.size ?: 0)) {
                         narrowings++
                         System.err.println(
@@ -590,7 +593,7 @@ internal class VisitPool(
                         waiverFlips++
                         continue
                     }
-                    return refusal
+                    return refusal.copy(said = said)
                 }
             } finally {
                 hold?.release()
@@ -1196,8 +1199,8 @@ internal class VisitPool(
                 .coerceAtLeast(1)
 
         /**
-         * Warns once at boot when the streams' dials and tails together could crowd the OkHttp
-         * dispatcher. An upper bound: a relay two streams want is one socket charged to both.
+         * Warns once at boot when the streams' dials and tails together could crowd the peer
+         * client's dispatcher. An upper bound: a relay two streams want is one socket charged to both.
          */
         internal fun warnOnSocketBudget(streams: List<SyncStream>) {
             val dials = workersFor(streams)
@@ -1205,19 +1208,16 @@ internal class VisitPool(
             if (dials + tails <= SOCKET_HEADROOM) return
             System.err.println(
                 "router: the streams together ask for up to $dials simultaneous dial(s) and $tails tail(s) — " +
-                    "at most ${dials + tails} sockets against a dispatcher ceiling of $DISPATCHER_CEILING, which " +
-                    "leaves little for the static upstreams, the monitor's probes and the healer. An UPPER bound: " +
+                    "at most ${dials + tails} sockets against a dispatcher ceiling of ${PeerClient.MAX_CONCURRENT_SOCKETS}, which " +
+                    "leaves little for the up streams' relays and the healer. An UPPER bound: " +
                     "one relay two streams both want is one socket charged to both budgets, so the real count is " +
                     "lower by however much their rosters overlap. Lower `visitConcurrency` or `maxLiveConcurrency` on the " +
                     "streams that need them least",
             )
         }
 
-        /** OkHttp's dispatcher ceiling, shared by every plane in this process. */
-        internal const val DISPATCHER_CEILING = 1_024
-
-        /** What the visit pool may take of it, leaving the other planes theirs. */
-        internal const val SOCKET_HEADROOM = 900
+        /** What the visit pool may take of the dispatcher, leaving the up streams and the healer theirs. */
+        internal const val SOCKET_HEADROOM = PeerClient.MAX_CONCURRENT_SOCKETS / 8 * 7
 
         /**
          * The revisit delay a relay has earned. A tailed relay's base is longer, since its

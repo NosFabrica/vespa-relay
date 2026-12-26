@@ -506,7 +506,7 @@ Two consequences of the sums:
   could never get a permit.
 - **The socket ceiling is a sum now, so the router says it.** Dial widths plus
   live budgets plus `monitor.dialConcurrency` and the static upstreams share
-  OkHttp's ~1,024 dispatcher limit. At boot the pool adds up the first two and
+  the peer client's 4,096-socket dispatcher. At boot the pool adds up the first two and
   prints a line if they crowd it — printed rather than refused, since a tuned
   dispatcher is a legitimate deployment. The sum is an **upper bound**: a tail
   is one subscription carrying every wanting stream's filter, so a relay two
