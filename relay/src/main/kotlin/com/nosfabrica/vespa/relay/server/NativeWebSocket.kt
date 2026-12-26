@@ -28,13 +28,10 @@ import com.vitorpamplona.quartz.nip01Core.relay.server.LiveFrameSink
 import com.vitorpamplona.quartz.nip01Core.relay.server.RelaySession
 import com.vitorpamplona.quartz.nip01Core.relay.server.SessionSink
 import io.netty.buffer.ByteBuf
-import io.netty.buffer.ByteBufAllocator
-import io.netty.buffer.ByteBufUtil
 import io.netty.buffer.Unpooled
 import io.netty.channel.ChannelHandlerContext
 import io.netty.channel.ChannelInboundHandlerAdapter
 import io.netty.channel.ChannelPipeline
-import io.netty.channel.EventLoop
 import io.netty.channel.socket.DuplexChannel
 import io.netty.handler.codec.http.DefaultFullHttpRequest
 import io.netty.handler.codec.http.DefaultHttpHeaders
@@ -54,7 +51,6 @@ import io.netty.handler.codec.http.websocketx.WebSocketFrame
 import io.netty.handler.codec.http.websocketx.WebSocketServerHandshaker
 import io.netty.handler.codec.http.websocketx.WebSocketServerHandshakerFactory
 import io.netty.util.ReferenceCountUtil
-import io.netty.util.concurrent.ScheduledFuture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -63,7 +59,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -80,7 +75,7 @@ private const val WS_DECODER = "wsdecoder"
 private const val LIVE_COPY_MAX_BYTES = 4_096
 
 /** The keepalive tick, and the ping period in ticks; the slow-consumer and silence rules are the Ktor path's (RelayWebSocket.kt). */
-private const val TICK_MS = 1_000L
+internal const val TICK_MS = 1_000L
 
 /** The least a closing connection waits for answers to the commands it already read. */
 private const val ANSWER_SETTLE_MS = 1_000L
@@ -173,277 +168,6 @@ private class NativeWebSocketUpgrade(
     }
 }
 
-/**
- * The connections served by one event loop. Those with frames waiting are drained by one task on the loop however
- * many a fan-out touched, and one timer a second ticks them all, so neither costs a task per connection.
- * [sessions] is the loop's own: touched only on the loop thread.
- */
-private class EventLoopSessions(
-    private val loop: EventLoop,
-) : FanoutExecutor {
-    private val dirty = ConcurrentLinkedQueue<NativeWebSocketSession>()
-    private val scheduled = AtomicBoolean()
-    private val drainTask = Runnable { drain() }
-    private val sessions = LinkedHashSet<NativeWebSocketSession>()
-    private var ticker: ScheduledFuture<*>? = null
-
-    fun join(session: NativeWebSocketSession) {
-        sessions.add(session)
-        if (ticker == null) ticker = loop.scheduleAtFixedRate({ tick() }, TICK_MS, TICK_MS, TimeUnit.MILLISECONDS)
-    }
-
-    fun leave(session: NativeWebSocketSession) {
-        sessions.remove(session)
-    }
-
-    fun mark(session: NativeWebSocketSession) {
-        dirty.add(session)
-        if (scheduled.compareAndSet(false, true)) loop.execute(drainTask)
-    }
-
-    private fun drain() {
-        scheduled.set(false)
-        while (true) dirty.poll()?.let { isolated(it) { drain() } } ?: break
-    }
-
-    /** Sessions written to since the last flush; this loop's own. */
-    private val written = ArrayList<NativeWebSocketSession>()
-    private var flushQueued = false
-    private val flushTask = Runnable { flushWritten() }
-
-    /** Quartz's fan-out for this loop's subscriptions, run here. */
-    override fun execute(task: () -> Unit) = loop.execute(task)
-
-    /**
-     * Flushes [session] from a task queued behind the work already on the loop: on an idle loop that runs next, and
-     * under load it waits out the fan-outs queued ahead of it, so a socket those events reach takes them in one write.
-     */
-    fun wrote(session: NativeWebSocketSession) {
-        written.add(session)
-        if (!flushQueued) {
-            flushQueued = true
-            loop.execute(flushTask)
-        }
-    }
-
-    private fun flushWritten() {
-        flushQueued = false
-        for (session in written) isolated(session) { flushWritten() }
-        written.clear()
-    }
-
-    private var lastBody: String? = null
-    private var lastBodyBytes: ByteBuf? = null
-
-    /**
-     * [body] and the frame's closing `]` as bytes, encoded once per event however many of this loop's sockets
-     * it reaches: fan-out hands every subscription the same string, so identity finds it. The loop's own buffer,
-     * valid until the next event: copy it or take a retained duplicate, never keep it.
-     */
-    fun sharedBody(
-        body: String,
-        alloc: ByteBufAllocator,
-    ): ByteBuf {
-        if (body !== lastBody) {
-            lastBodyBytes?.release()
-            val utf8 = utf8(body)
-            val bytes = alloc.directBuffer(utf8.size + 1)
-            bytes.writeBytes(utf8)
-            bytes.writeByte(']'.code)
-            lastBody = body
-            lastBodyBytes = bytes
-        }
-        return lastBodyBytes!!
-    }
-
-    /** This loop's compression, made the first time a socket on it agrees to permessage-deflate. */
-    val deflate by lazy(LazyThreadSafetyMode.NONE) { LoopDeflate() }
-
-    private var lastDeflatedBody: String? = null
-    private var lastDeflatedBytes: ByteBuf? = null
-
-    /** [sharedBody] deflated on an empty window, once per event for every compressed socket here; held as it is. */
-    fun sharedDeflatedBody(
-        body: String,
-        alloc: ByteBufAllocator,
-    ): ByteBuf {
-        if (body !== lastDeflatedBody) {
-            lastDeflatedBytes?.release()
-            lastDeflatedBytes = null
-            val plain = sharedBody(body, alloc)
-            val bytes = alloc.directBuffer(plain.readableBytes() / 2 + 64)
-            try {
-                deflate.fresh.deflate(plain, bytes, keepContext = false)
-            } catch (e: Throwable) {
-                bytes.release()
-                throw e
-            }
-            lastDeflatedBody = body
-            lastDeflatedBytes = bytes
-        }
-        return lastDeflatedBytes!!
-    }
-
-    // A copy, since a tick can close a connection and so leave this set mid-walk.
-    private fun tick() = sessions.toTypedArray().forEach { isolated(it) { tick() } }
-
-    /** One session's failure ends that connection; it never escapes into the shared task, which a periodic one would not survive. */
-    private inline fun isolated(
-        session: NativeWebSocketSession,
-        block: NativeWebSocketSession.() -> Unit,
-    ) {
-        try {
-            session.block()
-        } catch (e: Throwable) {
-            session.fail(e)
-        }
-    }
-
-    companion object {
-        private val byLoop = ConcurrentHashMap<EventLoop, EventLoopSessions>()
-
-        fun of(loop: EventLoop): EventLoopSessions = byLoop.computeIfAbsent(loop, ::EventLoopSessions)
-    }
-}
-
-/**
- * [text] as one server-to-client websocket text frame (RFC 6455 §5.2: final, unmasked) in a pooled buffer: the
- * header and the UTF-8 written once, with no frame object or encoder between it and the socket.
- */
-internal fun encodeTextFrame(
-    alloc: ByteBufAllocator,
-    text: CharSequence,
-): ByteBuf = encodeTextFrame(alloc, utf8(text))
-
-/** A text frame of [bytes], already UTF-8. */
-internal fun encodeTextFrame(
-    alloc: ByteBufAllocator,
-    bytes: ByteArray,
-): ByteBuf {
-    val frame = alloc.ioBuffer(frameHeaderSize(bytes.size) + bytes.size)
-    writeFrameHeader(frame, bytes.size)
-    frame.writeBytes(bytes)
-    return frame
-}
-
-/**
- * [text] as UTF-8 in one pass, the JDK's: an all-ASCII string, which nearly every Nostr frame is, encodes as a
- * near-copy of its bytes. Netty's `utf8Bytes` + `writeUtf8` walked it twice a char at a time into the frame,
- * and under read load that walk was the relay's largest single method (5% of its CPU, JFR, 2026-11-25).
- * Measured on one core: a 600-byte EVENT frame 650 -> 220 ns, a 64 KB page 177 -> 12 us, a 600-byte
- * non-ASCII one 1.5 -> 1.1 us. The bytes are the same for every input, an unpaired surrogate included: both
- * write it as `?` (WebSocketProtocolTest). What it costs is one short-lived array per frame.
- */
-internal fun utf8(text: CharSequence): ByteArray = text.toString().toByteArray(Charsets.UTF_8)
-
-/**
- * A live frame appended to [out]: its header, [prefix], and a copy of [body], the event's shared bytes with the
- * closing `]`. One buffer whole, so a frame costs the socket one write, not a head and a body to track and release.
- * [deflated] when [body] is that compressed once for every socket ([encodeLiveFrameHead] says how the two join).
- */
-internal fun appendLiveFrame(
-    out: ByteBuf,
-    prefix: String,
-    body: ByteBuf,
-    deflated: Boolean = false,
-) {
-    val prefixBytes = ByteBufUtil.utf8Bytes(prefix)
-    val length = liveFrameLength(prefixBytes, body.readableBytes(), deflated)
-    out.ensureWritable(frameHeaderSize(length) + length)
-    writeLiveFrameHead(out, prefix, prefixBytes, length, deflated)
-    out.writeBytes(body, body.readerIndex(), body.readableBytes())
-}
-
-/**
- * The header and [prefix] of a live frame whose body, `]` included, is [bodyBytes] long and written after it. A
- * [deflated] prefix rides uncompressed as a stored block, so the body after it can be deflated once per event.
- */
-internal fun encodeLiveFrameHead(
-    alloc: ByteBufAllocator,
-    prefix: String,
-    bodyBytes: Int,
-    deflated: Boolean = false,
-): ByteBuf {
-    val prefixBytes = ByteBufUtil.utf8Bytes(prefix)
-    val length = liveFrameLength(prefixBytes, bodyBytes, deflated)
-    val head = alloc.ioBuffer(frameHeaderSize(length) + length - bodyBytes)
-    writeLiveFrameHead(head, prefix, prefixBytes, length, deflated)
-    return head
-}
-
-/** [appendLiveFrame] into a buffer of its own. */
-internal fun encodeLiveFrame(
-    alloc: ByteBufAllocator,
-    prefix: String,
-    body: ByteBuf,
-    deflated: Boolean = false,
-): ByteBuf = alloc.ioBuffer(prefix.length + body.readableBytes() + 16).also { appendLiveFrame(it, prefix, body, deflated) }
-
-private fun liveFrameLength(
-    prefixBytes: Int,
-    bodyBytes: Int,
-    deflated: Boolean,
-): Int = prefixBytes + bodyBytes + if (deflated) STORED_BLOCK_HEADER else 0
-
-private fun writeLiveFrameHead(
-    frame: ByteBuf,
-    prefix: String,
-    prefixBytes: Int,
-    length: Int,
-    deflated: Boolean,
-) {
-    writeFrameHeader(frame, length, deflated)
-    if (deflated) writeStoredBlockHeader(frame, prefixBytes)
-    ByteBufUtil.writeUtf8(frame, prefix)
-}
-
-/** The longest header RFC 6455 §5.2 gives a server's frame: the 64-bit length form. */
-internal const val MAX_FRAME_HEADER = 10
-
-internal fun frameHeaderSize(length: Int): Int =
-    when {
-        length < 126 -> 2
-        length <= 0xFFFF -> 4
-        else -> 10
-    }
-
-private fun writeFrameHeader(
-    frame: ByteBuf,
-    length: Int,
-    compressed: Boolean = false,
-) {
-    val at = frame.writerIndex()
-    frame.ensureWritable(frameHeaderSize(length))
-    frame.writerIndex(at + setFrameHeader(frame, at, length, compressed))
-}
-
-/** A final text frame's header at [at], RSV1 set when [compressed] (RFC 7692 §6); its size in bytes. */
-internal fun setFrameHeader(
-    frame: ByteBuf,
-    at: Int,
-    length: Int,
-    compressed: Boolean,
-): Int {
-    frame.setByte(at, if (compressed) 0xC1 else 0x81)
-    val size = frameHeaderSize(length)
-    when (size) {
-        2 -> {
-            frame.setByte(at + 1, length)
-        }
-
-        4 -> {
-            frame.setByte(at + 1, 126)
-            frame.setShort(at + 2, length)
-        }
-
-        else -> {
-            frame.setByte(at + 1, 127)
-            frame.setLong(at + 2, length.toLong())
-        }
-    }
-    return size
-}
-
 /** A live `EVENT` frame queued in its two parts; [body] is shared by every subscription it reaches. */
 private class LiveFrame(
     val prefix: String,
@@ -455,7 +179,7 @@ private class LiveFrame(
  * [EventLoopSessions] flushes; frames from any other thread join a lock-free queue it drains while the socket takes
  * writes. Commands are read in order by one coroutine per connection.
  */
-private class NativeWebSocketSession(
+internal class NativeWebSocketSession(
     private val relay: NostrRelayServer,
     private val handshaker: WebSocketServerHandshaker,
     private val decoder: InboundFrameDecoder,
