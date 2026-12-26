@@ -20,7 +20,7 @@ store. Seven Gradle modules, JVM only (toolchain 25, run on JDK 27 in the image)
   `StoreCalls`, `QuartzLogLevel`, `fmtDuration`, `ServingPressure`). Never
   quartz's relay client, never Ktor.
 - `:ingest` — the write path all three processes share: `IngestPipeline`,
-  `StoreWriter`, `StoreProbes`, `MirrorDelete`, `refused/`. Sits above `:common`
+  `StoreWriter`, `StoreProbes`, `MirrorDelete`, `RefusalSink`. Sits above `:common`
   and opens no socket. It is how `:relay` writes its publishes the way it writes
   the mirror's downloads (`RELAY_INGEST`).
 - `:peers` — how this deployment talks to other relays, shared by the two
@@ -138,16 +138,18 @@ common/…/relay/
                               that task declares the whole tree as an input (`./gradlew archTest`)
 ingest/…/relay/
   ingest/                     IngestPipeline (the relay's write path, as quartz's EventIngest: its publishes and
-                              the mirror lane; the sync runs one ahead of its RelayWriter, the only way it writes), StoreWriter,
-                              StoreProbes, BatchFill, BisectingInsert, ProbeGate, ProbeTrouble, ParseAudit, IngestHealth, refused/
+                              the mirror lane; the sync runs one ahead of its RelayWriter, the only way it writes) over
+                              BatchAdmission (dedup, supersession, signatures; DropProbes), BatchWrite, Answers, IngestTally, StoreWriter,
+                              StoreProbes, BatchFill, BisectingInsert, ProbeGate, ProbeTrouble, ParseAudit, IngestHealth, refused/ (the RefusalSink a process plugs in)
 peers/…/relay/
   peers/                      PeerClient (websocket client, 4,096-socket dispatcher, cached bounded DNS, Tor, NIP-42 behind AuthGate), RelaySockets,
-                              RelayVerdictRecord + Verdict + RelayFacts (the 30166 contract), RelayDiscovery,
+                              RelayVerdictRecord (reads and publishes verdicts) + VerdictCodec + Verdict + RelayFacts (the 30166 contract),
+                              RecordEdits (its read-modify-write), SweepRecords (our records, walked once a sweep), RelayDiscovery,
                               RelayUrlCache, TorTransport (SYNC_TOR_SOCKS, SYNC_TOR_CONNECT_TIMEOUT_SECONDS),
                               RelayWriter, IngestTarget (the relay dial and its NIP-11 key check, for both client processes),
                               BlockedIdsPoller (SYNC_BLOCKED_IDS_URL: the sync's copy of the ban ledger)
-  config/                     RouterConfig, RelaySourceConfig, RouterConfigLoader (HOCON `streams { }`; monitorFromEnv
-                              reads monitor.conf for the monitor process)
+  config/                     RouterConfig, RelaySourceConfig, RouterConfigLoader (`sync.conf`, HOCON: StreamParser, RelaySourceParser, FilterParser),
+                              MonitorConfigLoader (monitor.conf, the monitor process's)
   fold/                       FoldReading, RelayAliases, ServerIndex, StoredFold: the duplicate-url fold as 30166
                               records state it, read by the mirror's roster and the monitor's passes alike
   progress/                   Processors, StatusVocabulary (resources/glossary/{shared,mirror,monitor}.json: the glossary per plane)
@@ -166,14 +168,14 @@ sync/…/relay/
   SyncMain.kt                 entrypoint; the root package holds this and nothing else
   sync/                       SyncSettings (the boot's environment), SyncEngine (wiring) and HealthLine (the health line), VisitPool
                               (the mirror: queue, permits, a visit's order), CatchUp (the walk; StallPager pauses it on our own
-                              full queue), AuditRunner, VisitIntake, RosterFeed, TailBook (live tails), PoolStatus (what the page reads), VisitQueue,
+                              full queue), AuditRunner, VisitIntake, IngestAcks (a walk's verdicts), RosterFeed, TailBook (live tails), PoolStatus (what the page reads), VisitQueue,
                               VisitAborts, RelayComplaints, RelayPages, FilterWidths, RosterBuilder, RetractionAudit,
                               NegentropyPager (SYNC_NEG_PAGE_TARGET; WindowSync one window on the wire, WindowSize, DenseDrain), SweepState, SyncBands (SYNC_STATE_FILE; AskLedger
                               its audit clocks and standing verdicts, SyncBandsFormat its bytes),
                               LensWaivers (read anonymously; `include:spam` learned from a refusal naming it, AUTH only on one that does not or an EOSE `auth` hint; `peers` forces it per url),
                               ShrinkGuard (no delete or push on a reconciled set that shrank past belief),
                               PersistedJsonState (the state files' durable write),
-                              UpstreamPush, BlockedIndex (a blocked author's ids count as held), PressurePoller (SYNC_PRESSURE_URL), RouterTuning, PoolLimits, heal/, refused/
+                              UpstreamPush, BlockedIndex (a blocked author's ids count as held), PressurePoller (SYNC_PRESSURE_URL), RouterTuning, PoolLimits, heal/, refused/ (RefusedIds, its CuckooFilter)
   status/                     StreamPhases, SyncProgress, SyncStatus (the mirror's /stats.json on SYNC_STATUS_PORT),
                               SyncCoverageReport, RelayStatusReport, GaugeSeries, AuthorCoverage (/coverage/<pubkey>,
                               what the search page asks about a reader's own posts)
@@ -265,7 +267,7 @@ is [docs/router-internals.md](docs/router-internals.md); the config format is
   `MONITOR_CONFIG_FILE`, `monitor.conf`; a `MONITOR_*` variable or a
   `monitor { }` block aimed at the sync stops the sync's boot). It names the
   relay lists it scans and nothing else, because every derived url becomes a
-  signed public claim; `RouterConfigLoader.monitorFromEnv` reads it, refuses one
+  signed public claim; `MonitorConfigLoader.fromEnv` reads it, refuses one
   with no `sources`, and `sources = []` is how you measure nothing on purpose. With
   no config at all the process says so and exits 0. `unwatched` on the mirror's
   `/stats.json` counts the pairs the two files have drifted apart on.
@@ -276,7 +278,7 @@ is [docs/router-internals.md](docs/router-internals.md); the config format is
   `compliant` and `nip77`. A url the fold has not decided waits behind one
   stand-in per server (`RelayAliases.heldForFold`), so a server is graded and
   rostered once until the fold says its paths are distinct. All ride one signed kind-30166 record per url, so
-  `RelayVerdictRecord.edit` is a read-modify-write: every pass runs on `AliasMonitor`'s one scheduler coroutine, and `edit` throws on an overlap.
+  `RecordEdits.edit` is a read-modify-write: every pass runs on `AliasMonitor`'s one scheduler coroutine, and `edit` throws on an overlap.
   A verdict ages on its own stamp (`DEFAULT_TTL_SECONDS`) and on a rules epoch
   (`FOLD_EPOCH`, `CONSISTENCY_EPOCH`, `FITNESS_EPOCH`: bump one in the same
   commit as the rule it versions). No pass may join on its slowest url; every

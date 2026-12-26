@@ -84,20 +84,23 @@ class IngestCostBench {
                 servingPressure = null,
                 scope = scope,
                 logPrefix = "router",
-                knownIds = if (arm.probe) store.engine::existingIds else null,
-                newestVersions =
-                    if (!arm.probe) {
-                        null
-                    } else {
-                        { kind, authors ->
-                            store.engine
-                                .search(EventQuery(kinds = listOf(kind), authors = authors))
-                                .groupBy { it.pubkey }
-                                .mapValues { (_, docs) ->
-                                    docs.maxWith(compareBy<EventDoc> { it.createdAt }.thenByDescending { it.id }).let { AddressVersion(it.createdAt, it.id) }
+                probes =
+                    DropProbes(
+                        knownIds = if (arm.probe) store.engine::existingIds else null,
+                        newestVersions =
+                            if (!arm.probe) {
+                                null
+                            } else {
+                                { kind, authors ->
+                                    store.engine
+                                        .search(EventQuery(kinds = listOf(kind), authors = authors))
+                                        .groupBy { it.pubkey }
+                                        .mapValues { (_, docs) ->
+                                            docs.maxWith(compareBy<EventDoc> { it.createdAt }.thenByDescending { it.id }).let { AddressVersion(it.createdAt, it.id) }
+                                        }
                                 }
-                        }
-                    },
+                            },
+                    ),
             )
         IngestStats.statusLine() // zero the deltas
         pipeline.start()

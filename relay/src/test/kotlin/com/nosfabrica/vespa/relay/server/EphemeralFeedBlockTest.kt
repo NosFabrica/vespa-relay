@@ -25,6 +25,7 @@ import com.nosfabrica.vespa.eventstore.engine.EventIndex
 import com.nosfabrica.vespa.eventstore.engine.client.EngineRefusesWrites
 import com.nosfabrica.vespa.eventstore.engine.doc.EventDoc
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
+import com.nosfabrica.vespa.relay.ingest.DropProbes
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.server.config.relayIngestFromEnv
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -73,7 +74,7 @@ class EphemeralFeedBlockTest {
                 }
             val store = NostrSemanticsStore(refusing, relay = relayUrl)
             val scope = CoroutineScope(Job())
-            val pipeline = IngestPipeline(store, relayIngestFromEnv(emptyMap()).tuning!!, audit = null, servingPressure = null, scope = scope, logPrefix = "relay", knownIds = inner::existingIds).also { it.start() }
+            val pipeline = IngestPipeline(store, relayIngestFromEnv(emptyMap()).tuning!!, audit = null, servingPressure = null, scope = scope, logPrefix = "relay", probes = DropProbes(knownIds = inner::existingIds)).also { it.start() }
             val server = NostrRelayServer(store, relayUrl, requireReadLens = false, ingest = pipeline)
 
             val now = System.currentTimeMillis() / 1000

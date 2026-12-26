@@ -21,6 +21,7 @@
 package com.nosfabrica.vespa.relay.peers
 
 import com.nosfabrica.vespa.eventstore.VespaEventStore
+import com.nosfabrica.vespa.relay.config.MonitorConfigLoader
 import com.nosfabrica.vespa.relay.config.RelayDiscoveryConfig
 import com.nosfabrica.vespa.relay.config.RouterConfigLoader
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -74,7 +75,7 @@ class RelayListLiveProbe {
                 val conf =
                     RouterConfigLoader
                         .parse(at("sync.conf.example").readText())
-                        .copy(monitor = RouterConfigLoader.parseMonitorConf(at("monitor.conf.example").readText()))
+                        .copy(monitor = MonitorConfigLoader.parse(at("monitor.conf.example").readText()))
                 val monitor = requireNotNull(conf.monitor) { "the example has no monitor config" }
                 val sources = monitor.sources.orEmpty().filter { it.filter.kinds?.contains(kind) == true }
                 val selects = sources.flatMap { it.selects }

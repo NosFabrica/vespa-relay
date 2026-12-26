@@ -50,7 +50,7 @@ class RouterConfExamplesTest {
     private val example: RouterConfig =
         RouterConfigLoader
             .parse(syncOrigin = at("rules-sync.conf"))
-            .copy(monitor = RouterConfigLoader.parseMonitorConf(origin = at("rules-monitor.conf")))
+            .copy(monitor = MonitorConfigLoader.parse(origin = at("rules-monitor.conf")))
 
     /** The fixture's monitor names what it measures; a config that did not would be the bug. */
     private fun monitorSources() = checkNotNull(example.monitor?.sources) { "config/rules-monitor.conf must declare `sources`" }
@@ -59,7 +59,7 @@ class RouterConfExamplesTest {
     fun `the shipped pair boots`() {
         // sync.conf.example's header copies BOTH files; the monitor process refuses one that names no sources.
         assertTrue(example.discoveryStreams().isNotEmpty(), "the shape: the streams discover their relays")
-        RouterConfigLoader.refuseUndeclaredSources(example.monitor!!)
+        MonitorConfigLoader.refuseUndeclaredSources(example.monitor!!)
         assertNotNull(example.monitorSources(), "…and the monitor half declares what it measures")
     }
 

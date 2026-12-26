@@ -306,7 +306,7 @@ relay type. A tag left out is honest; a guessed one is a signed claim.
 `RelayDiscovery.undialable` read the `dead` label by hand and aged it only by
 the record's `created_at`, which every writer bumps, so a grade under older
 rules or measured long ago held a url out for as long as anything kept
-re-signing its record. It now asks `RelayVerdictRecord.currentFitnessLabel`,
+re-signing its record. It now asks `VerdictCodec.currentFitnessLabel`,
 the test `load` applies: `FITNESS_EPOCH` and the label's own measured-at stamp.
 
 **A failed verdict edit is said, and its read is booked.** `edit` returned

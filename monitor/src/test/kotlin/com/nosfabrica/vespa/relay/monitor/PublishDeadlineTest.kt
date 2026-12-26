@@ -24,6 +24,7 @@ import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.fold.RelayAliases
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -166,7 +167,7 @@ class PublishDeadlineTest {
             val graded =
                 inner
                     .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey)))
-                    .count { event -> event.tags.any { it.size >= 3 && it[0] == "l" && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE } }
+                    .count { event -> event.tags.any { it.size >= 3 && it[0] == "l" && it[2] == VerdictCodec.FITNESS_NAMESPACE } }
             assertEquals(23, graded)
             val err = captured.toString()
             assertTrue("7 earned verdict(s) NOT written" in err, err)
@@ -384,7 +385,7 @@ class PublishDeadlineTest {
             val graded =
                 inner
                     .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey)))
-                    .count { event -> event.tags.any { it.size >= 3 && it[0] == "l" && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE } }
+                    .count { event -> event.tags.any { it.size >= 3 && it[0] == "l" && it[2] == VerdictCodec.FITNESS_NAMESPACE } }
             assertEquals(7, graded, "the writes around a straggler must land; only the straggler's verdict waits for the next pass")
         }
 }

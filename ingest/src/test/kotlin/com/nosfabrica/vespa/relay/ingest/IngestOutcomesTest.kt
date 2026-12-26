@@ -81,13 +81,16 @@ class IngestOutcomesTest {
                     servingPressure = null,
                     scope = scope,
                     logPrefix = "router",
-                    knownIds = index::existingIds,
-                    newestVersions = { kind, authors ->
-                        index
-                            .search(EventQuery(kinds = listOf(kind), authors = authors))
-                            .groupBy { it.pubkey }
-                            .mapValues { (_, docs) -> docs.maxWith(compareBy<EventDoc> { it.createdAt }.thenByDescending { it.id }).let { AddressVersion(it.createdAt, it.id) } }
-                    },
+                    probes =
+                        DropProbes(
+                            knownIds = index::existingIds,
+                            newestVersions = { kind, authors ->
+                                index
+                                    .search(EventQuery(kinds = listOf(kind), authors = authors))
+                                    .groupBy { it.pubkey }
+                                    .mapValues { (_, docs) -> docs.maxWith(compareBy<EventDoc> { it.createdAt }.thenByDescending { it.id }).let { AddressVersion(it.createdAt, it.id) } }
+                            },
+                        ),
                     refusals = refusals,
                 )
             val heard = ConcurrentHashMap<Int, MutableList<IEventStore.InsertOutcome>>()

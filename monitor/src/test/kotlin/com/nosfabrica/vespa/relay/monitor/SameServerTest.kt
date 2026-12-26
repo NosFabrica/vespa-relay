@@ -27,6 +27,7 @@ import com.nosfabrica.vespa.relay.fold.RelayAliases
 import com.nosfabrica.vespa.relay.fold.ServerIndex
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -123,7 +124,7 @@ class SameServerTest {
             .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey), tags = mapOf("d" to listOf(url.url))))
             .maxByOrNull { it.createdAt }
             ?.tags
-            ?.firstOrNull { it.size > 2 && it[0] == RelayVerdictRecord.LABEL_TAG && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE }
+            ?.firstOrNull { it.size > 2 && it[0] == VerdictCodec.LABEL_TAG && it[2] == VerdictCodec.FITNESS_NAMESPACE }
 
     private suspend fun primeAmong(
         store: NostrSemanticsStore,
@@ -155,7 +156,7 @@ class SameServerTest {
 
             val grade = gradeOf(store, coracleAlphaCharlie)
             assertEquals(Verdict.ALIAS.value, grade?.get(1))
-            assertEquals("folds onto ${coracleIndia.url}", grade?.get(RelayVerdictRecord.LABEL_EVIDENCE_INDEX))
+            assertEquals("folds onto ${coracleIndia.url}", grade?.get(VerdictCodec.LABEL_EVIDENCE_INDEX))
             assertEquals(0, servers.askedOf(coracleAlphaCharlie))
         }
 
@@ -168,8 +169,8 @@ class SameServerTest {
             signedEarlier(
                 store,
                 coracleAlphaCharlie,
-                arrayOf(RelayVerdictRecord.SAME_AS_TAG, coracle.url, "500 newest events, 500 shared", stamp, "2"),
-                arrayOf(RelayVerdictRecord.LABEL_TAG, Verdict.ALIAS.value, RelayVerdictRecord.FITNESS_NAMESPACE, "folds onto ${coracle.url}", stamp, "2"),
+                arrayOf(VerdictCodec.SAME_AS_TAG, coracle.url, "500 newest events, 500 shared", stamp, "2"),
+                arrayOf(VerdictCodec.LABEL_TAG, Verdict.ALIAS.value, VerdictCodec.FITNESS_NAMESPACE, "folds onto ${coracle.url}", stamp, "2"),
             )
             val both = listOf(coracle, coracleAlphaCharlie)
 
@@ -276,7 +277,7 @@ class SameServerTest {
             for (path in paths) {
                 val grade = gradeOf(store, path)
                 assertEquals(Verdict.DEAD.value, grade?.get(1), "${path.url} shares the socket the pre-probe proved gone")
-                assertEquals("no TCP answer at the pre-probe", grade?.get(RelayVerdictRecord.LABEL_EVIDENCE_INDEX))
+                assertEquals("no TCP answer at the pre-probe", grade?.get(VerdictCodec.LABEL_EVIDENCE_INDEX))
                 assertNull(asked[path], "the proof is the stand-in's; the path costs no dial")
             }
             // Another port is another socket, and plain ws another port: the proof says nothing of either.

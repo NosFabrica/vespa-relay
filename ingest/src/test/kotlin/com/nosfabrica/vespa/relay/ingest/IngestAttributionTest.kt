@@ -94,7 +94,7 @@ class IngestAttributionTest {
         count: Int,
     ) {
         val scope = CoroutineScope(SupervisorJob())
-        val pipeline = IngestPipeline(store, config(), null, null, scope, "router", null, null, sink)
+        val pipeline = IngestPipeline(store, config(), null, null, scope, "router", refusals = sink)
         try {
             pipeline.start()
             repeat(count) { pipeline.submit(event(it), skipVerify = true, IngestOrigin.Local) }
@@ -153,7 +153,7 @@ class IngestAttributionTest {
                     ): Unit = throw OutOfMemoryError("sink")
                 }
             val scope = CoroutineScope(SupervisorJob())
-            val pipeline = IngestPipeline(Rejecting(base()), config(), null, null, scope, "router", null, null, sink)
+            val pipeline = IngestPipeline(Rejecting(base()), config(), null, null, scope, "router", refusals = sink)
             try {
                 pipeline.start()
                 repeat(8) { pipeline.submit(event(it), skipVerify = true, IngestOrigin.Local) }
@@ -196,7 +196,7 @@ class IngestAttributionTest {
             val newer = hashed(2, createdAt = 1_700_009_999L)
 
             val scope = CoroutineScope(SupervisorJob())
-            val pipeline = IngestPipeline(base(), config(), null, null, scope, "router", null, null, sink)
+            val pipeline = IngestPipeline(base(), config(), null, null, scope, "router", refusals = sink)
             try {
                 // Both queued before a worker runs, so they share one batch: started first, a worker
                 // can take `older` alone, store it, and leave nothing superseded inside the batch.
@@ -241,7 +241,7 @@ class IngestAttributionTest {
                 )
 
             val scope = CoroutineScope(SupervisorJob())
-            val pipeline = IngestPipeline(base(), config(), null, null, scope, "router", null, null, sink)
+            val pipeline = IngestPipeline(base(), config(), null, null, scope, "router", refusals = sink)
             try {
                 pipeline.start()
                 pipeline.submit(forged, skipVerify = true, IngestOrigin.Local)

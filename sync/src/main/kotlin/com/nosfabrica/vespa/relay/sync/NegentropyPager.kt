@@ -20,7 +20,6 @@
  */
 package com.nosfabrica.vespa.relay.sync
 
-import com.nosfabrica.vespa.relay.ingest.IngestAcks
 import com.nosfabrica.vespa.relay.store.StoreCalls
 import com.nosfabrica.vespa.relay.store.storeCall
 import com.nosfabrica.vespa.relay.util.fmtCount

@@ -105,5 +105,5 @@ class ExampleMatchesLiveConfTest {
     }
 
     /** A monitor file, read as the monitor process reads it. */
-    private fun loadMonitor(file: File): MonitorConfig = RouterConfigLoader.parseMonitorConf(origin = file)
+    private fun loadMonitor(file: File): MonitorConfig = MonitorConfigLoader.parse(origin = file)
 }

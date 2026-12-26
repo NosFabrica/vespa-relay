@@ -88,13 +88,16 @@ class IngestDedupTest {
                     servingPressure = null,
                     scope = scope,
                     logPrefix = "router",
-                    knownIds = if (probe) index::existingIds else null,
-                    newestVersions =
-                        if (!probe) {
-                            null
-                        } else {
-                            { kind, authors -> index.newestVersions(kind, authors).mapValues { AddressVersion(it.value.createdAt, it.value.id) } }
-                        },
+                    probes =
+                        DropProbes(
+                            knownIds = if (probe) index::existingIds else null,
+                            newestVersions =
+                                if (!probe) {
+                                    null
+                                } else {
+                                    { kind, authors -> index.newestVersions(kind, authors).mapValues { AddressVersion(it.value.createdAt, it.value.id) } }
+                                },
+                        ),
                     refusals = refusals,
                     writer = writer?.invoke(store) ?: StoreWriter.local(store),
                 )

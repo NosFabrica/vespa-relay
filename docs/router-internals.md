@@ -223,7 +223,7 @@ Decisions: [ingest.md](decisions/ingest.md).
 ## The monitor's clock
 
 `AliasMonitor` runs one scheduler coroutine. Every pass edits the same record per
-url, and `RelayVerdictRecord.edit` is a read-modify-write, so an overlap throws.
+url, and `RecordEdits.edit` is a read-modify-write, so an overlap throws.
 
 - **The sweep** goes over the whole candidate set on `sweepSeconds`: the fold,
   then the stability gate, then fitness. It reads our own records in one walk and

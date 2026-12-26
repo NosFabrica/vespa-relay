@@ -36,7 +36,7 @@ class PanelEpochsTest {
 
     @Test
     fun `the panel's epochs are the record's`() {
-        val signed = epochs("peers/src/main/kotlin/com/nosfabrica/vespa/relay/peers/RelayVerdictRecord.kt", "const val")
+        val signed = epochs("peers/src/main/kotlin/com/nosfabrica/vespa/relay/peers/VerdictCodec.kt", "const val")
 
         assertEquals(setOf("FOLD_EPOCH", "CONSISTENCY_EPOCH", "FITNESS_EPOCH"), signed.keys)
         assertEquals(signed, epochs("web/src/main/resources/web/shared/verdicts.js", "export const"))

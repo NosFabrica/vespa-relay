@@ -44,7 +44,7 @@ class IngestProbeFailureTest {
         offer: List<Event>,
         knownIds: (suspend (List<String>) -> Set<String>)?,
         newestVersions: (suspend (Int, List<String>) -> Map<String, AddressVersion>)?,
-        probeTimeoutMs: Long = IngestPipeline.PROBE_TIMEOUT_MS,
+        probeTimeoutMs: Long = DropProbes.PROBE_TIMEOUT_MS,
     ): IngestPipeline =
         runBlocking {
             val store = NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl)
@@ -57,9 +57,12 @@ class IngestProbeFailureTest {
                     servingPressure = null,
                     scope = scope,
                     logPrefix = "router",
-                    knownIds = knownIds,
-                    newestVersions = newestVersions,
-                    probeTimeoutMs = probeTimeoutMs,
+                    probes =
+                        DropProbes(
+                            knownIds = knownIds,
+                            newestVersions = newestVersions,
+                            timeoutMs = probeTimeoutMs,
+                        ),
                 )
             offer.forEach { pipeline.submit(it, skipVerify = false) }
             pipeline.start()

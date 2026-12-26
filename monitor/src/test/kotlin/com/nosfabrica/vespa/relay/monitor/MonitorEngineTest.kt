@@ -22,12 +22,12 @@ package com.nosfabrica.vespa.relay.monitor
 
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
-import com.nosfabrica.vespa.relay.config.RouterConfigLoader
+import com.nosfabrica.vespa.relay.config.MonitorConfigLoader
 import com.nosfabrica.vespa.relay.ingest.StoreWriter
 import com.nosfabrica.vespa.relay.peers.PeerClient
-import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Sockets
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.sun.net.httpserver.HttpServer
@@ -97,7 +97,7 @@ class MonitorEngineTest {
         val peers = PeerClient(scope, signer, connectionTimeoutSec = 2, configured = configured, dns = Dns.SYSTEM)
         val processors = Processors()
         val config =
-            RouterConfigLoader.parseMonitorConf(
+            MonitorConfigLoader.parse(
                 """
                 sources = [ { select = [ { kind = $RELAY_LIST, tag = "r", marker = "write" } ], filter = { "kinds": [$RELAY_LIST] } } ]
                 """.trimIndent(),
@@ -133,7 +133,7 @@ class MonitorEngineTest {
             .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey), tags = mapOf("d" to listOf(url.url))))
             .firstOrNull() as? RelayDiscoveryEvent
 
-    private fun gradeOf(record: RelayDiscoveryEvent?): String? = record?.tags?.firstOrNull(RelayVerdictRecord::isFitnessLabel)?.get(1)
+    private fun gradeOf(record: RelayDiscoveryEvent?): String? = record?.tags?.firstOrNull(VerdictCodec::isFitnessLabel)?.get(1)
 
     /** A `prime` of ours on [url], signed under [epoch]. */
     private suspend fun primeUnder(
@@ -146,8 +146,8 @@ class MonitorEngineTest {
                 RelayDiscoveryEvent.KIND,
                 arrayOf(
                     arrayOf("d", url.url),
-                    arrayOf("l", Verdict.PRIME.value, RelayVerdictRecord.FITNESS_NAMESPACE, "graded before", (nowSeconds() - 60).toString(), epoch),
-                    arrayOf("L", RelayVerdictRecord.FITNESS_NAMESPACE),
+                    arrayOf("l", Verdict.PRIME.value, VerdictCodec.FITNESS_NAMESPACE, "graded before", (nowSeconds() - 60).toString(), epoch),
+                    arrayOf("L", VerdictCodec.FITNESS_NAMESPACE),
                 ),
                 "",
             ),
@@ -210,7 +210,7 @@ class MonitorEngineTest {
         val current = RelayUrlNormalizer.normalize("wss://current${LoopbackNames.SUFFIX}")
         runBlocking {
             primeUnder(stale, epoch = "0")
-            primeUnder(current, epoch = RelayVerdictRecord.FITNESS_EPOCH)
+            primeUnder(current, epoch = VerdictCodec.FITNESS_EPOCH)
         }
         withEngine(sources = false) {
             while (gradeOf(recordOf(stale)) != null) delay(20)

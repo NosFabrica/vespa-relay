@@ -1,8 +1,8 @@
 # Proposal: events we will never store, re-downloaded forever
 
 **Status: closed, implemented.** Fix 2 is `sync/heal/` (`HealQueue`, `Healer`,
-`OkClassifier`, `WriteCapability`) and Fix 3a is `RefusedIds` in `:ingest`
-(`ingest/refused/`), fed by `RouterRefusalSink`; `healContent` and
+`OkClassifier`, `WriteCapability`) and Fix 3a is `RefusedIds` in `:sync`
+(`sync/refused/`), fed by `RouterRefusalSink`; `healContent` and
 `healRetractions` in `sync.conf.example` turn it on per stream. Fix 1 and Fix 3b were not built. What follows is the
 argument as it was made; its line numbers and its test plan are of their day.
 

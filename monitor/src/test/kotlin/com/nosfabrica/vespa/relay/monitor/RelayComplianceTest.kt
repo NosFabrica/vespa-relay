@@ -23,6 +23,7 @@ package com.nosfabrica.vespa.relay.monitor
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -226,7 +227,7 @@ class RelayComplianceTest {
                 .query<Event>(
                     Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey), tags = mapOf("d" to listOf(url.url))),
                 ).maxByOrNull { it.createdAt }
-        val label = published?.tags?.firstOrNull { it[0] == RelayVerdictRecord.LABEL_TAG }?.getOrNull(1)
+        val label = published?.tags?.firstOrNull { it[0] == VerdictCodec.LABEL_TAG }?.getOrNull(1)
         val facts = published?.tags?.associateBy { it[0] }.orEmpty()
         return label to facts
     }
@@ -239,7 +240,7 @@ class RelayComplianceTest {
                 grade(newStore(), signed(kind = 7, at = settled, n = 40), honoursCursor = true, refusesBare = true)
 
             assertEquals("noncompliant", label)
-            val compliant = assertNotNull(facts[RelayVerdictRecord.COMPLIANT_TAG])
+            val compliant = assertNotNull(facts[VerdictCodec.COMPLIANT_TAG])
             assertEquals("false", compliant[1])
             assertTrue(compliant[2].contains("of a kind the filter did not ask for"), compliant[2])
         }
@@ -250,8 +251,8 @@ class RelayComplianceTest {
             val (label, facts) = grade(newStore(), signed(kind = 1, at = settled, n = 40), honoursCursor = true)
 
             assertEquals("prime", label)
-            assertEquals("true", assertNotNull(facts[RelayVerdictRecord.COMPLIANT_TAG])[1])
-            val pageable = assertNotNull(facts[RelayVerdictRecord.PAGEABLE_TAG])
+            assertEquals("true", assertNotNull(facts[VerdictCodec.COMPLIANT_TAG])[1])
+            val pageable = assertNotNull(facts[VerdictCodec.PAGEABLE_TAG])
             assertEquals("true", pageable[1])
             assertTrue(pageable[2].startsWith("walked two pages"), pageable[2])
         }
@@ -299,10 +300,10 @@ class RelayComplianceTest {
             assertTrue(parked.get() > 0, "page two has to have been reached, or this proves nothing")
             assertEquals(
                 "prime",
-                published?.tags?.firstOrNull { it[0] == RelayVerdictRecord.LABEL_TAG }?.getOrNull(1),
+                published?.tags?.firstOrNull { it[0] == VerdictCodec.LABEL_TAG }?.getOrNull(1),
                 "the ladder earned this before the second page was asked; our clock does not un-earn it",
             )
-            assertNull(facts[RelayVerdictRecord.PAGEABLE_TAG], "…and the fact it could not take is simply absent")
+            assertNull(facts[VerdictCodec.PAGEABLE_TAG], "…and the fact it could not take is simply absent")
         }
 
     @Test
@@ -340,8 +341,8 @@ class RelayComplianceTest {
                     .query<Event>(
                         Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey), tags = mapOf("d" to listOf(url.url))),
                     ).maxByOrNull { it.createdAt }
-            assertEquals("noncompliant", published?.tags?.firstOrNull { it[0] == RelayVerdictRecord.LABEL_TAG }?.getOrNull(1))
-            assertEquals("false", published?.tags?.firstOrNull { it[0] == RelayVerdictRecord.COMPLIANT_TAG }?.getOrNull(1))
+            assertEquals("noncompliant", published?.tags?.firstOrNull { it[0] == VerdictCodec.LABEL_TAG }?.getOrNull(1))
+            assertEquals("false", published?.tags?.firstOrNull { it[0] == VerdictCodec.COMPLIANT_TAG }?.getOrNull(1))
         }
 
     @Test
@@ -350,8 +351,8 @@ class RelayComplianceTest {
             val (label, facts) = grade(newStore(), signed(kind = 1, at = nowSeconds(), n = 20))
 
             assertEquals("unpageable", label)
-            assertEquals("false", assertNotNull(facts[RelayVerdictRecord.PAGEABLE_TAG])[1])
-            assertEquals("false", assertNotNull(facts[RelayVerdictRecord.COMPLIANT_TAG])[1])
+            assertEquals("false", assertNotNull(facts[VerdictCodec.PAGEABLE_TAG])[1])
+            assertEquals("false", assertNotNull(facts[VerdictCodec.COMPLIANT_TAG])[1])
         }
 
     @Test
@@ -360,9 +361,9 @@ class RelayComplianceTest {
             val (label, facts) = grade(newStore(), emptyList())
 
             assertEquals("prime", label)
-            assertNull(facts[RelayVerdictRecord.COMPLIANT_TAG], "no events came back, so there is no claim to make")
+            assertNull(facts[VerdictCodec.COMPLIANT_TAG], "no events came back, so there is no claim to make")
             assertNull(
-                facts[RelayVerdictRecord.PAGEABLE_TAG],
+                facts[VerdictCodec.PAGEABLE_TAG],
                 "an empty anchored page proves the relay answers; there was never anything here to page from",
             )
         }
@@ -378,7 +379,7 @@ class RelayComplianceTest {
             val (label, facts) = grade(newStore(), signed(kind = 1, at = settled, n = 20), honoursCursor = false)
 
             assertEquals("unpageable", label)
-            val pageable = assertNotNull(facts[RelayVerdictRecord.PAGEABLE_TAG])
+            val pageable = assertNotNull(facts[VerdictCodec.PAGEABLE_TAG])
             assertEquals("false", pageable[1])
             assertTrue(pageable[2].contains("page two"), pageable[2])
         }
@@ -402,7 +403,7 @@ class RelayComplianceTest {
             val (label, facts) = grade(newStore(), signed(kind = 1, at = settled, n = 20), honoursCursor = true)
 
             assertEquals("prime", label)
-            val pageable = assertNotNull(facts[RelayVerdictRecord.PAGEABLE_TAG])
+            val pageable = assertNotNull(facts[VerdictCodec.PAGEABLE_TAG])
             assertEquals("true", pageable[1])
             assertTrue(pageable[2].contains("drained"), pageable[2])
         }

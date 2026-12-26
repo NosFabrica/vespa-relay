@@ -24,9 +24,7 @@ import com.nosfabrica.vespa.eventstore.VespaEventStore
 import com.nosfabrica.vespa.relay.blocked.LedgerCopy
 import com.nosfabrica.vespa.relay.identity.adminPubkeysFromEnv
 import com.nosfabrica.vespa.relay.ingest.ParseAudit
-import com.nosfabrica.vespa.relay.ingest.knownIdsProbe
-import com.nosfabrica.vespa.relay.ingest.newestVersionsProbe
-import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
+import com.nosfabrica.vespa.relay.ingest.dropProbes
 import com.nosfabrica.vespa.relay.peers.BlockedIdsPoller
 import com.nosfabrica.vespa.relay.peers.RelayWriter
 import com.nosfabrica.vespa.relay.peers.refuseAnotherRelayKey
@@ -46,6 +44,7 @@ import com.nosfabrica.vespa.relay.sync.SyncBands
 import com.nosfabrica.vespa.relay.sync.SyncEngine
 import com.nosfabrica.vespa.relay.sync.SyncSettings
 import com.nosfabrica.vespa.relay.sync.blockedLedgerFromEnv
+import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.nosfabrica.vespa.relay.util.BootClock
 import com.nosfabrica.vespa.relay.util.BootTask
 import com.nosfabrica.vespa.relay.util.OurRelay
@@ -173,8 +172,7 @@ fun main() {
             torSettings = settings.torSettings,
             progress = progress,
             storeCalls = storeCalls,
-            knownIds = store.knownIdsProbe(),
-            newestVersions = store.newestVersionsProbe(),
+            dropProbes = store.dropProbes(),
             writer = writer,
             relayAliases = settings.relayAliases,
             blockedIds = blockedIds,

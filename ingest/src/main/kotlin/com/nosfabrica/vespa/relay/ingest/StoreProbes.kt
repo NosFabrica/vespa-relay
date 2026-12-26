@@ -25,11 +25,12 @@ import com.nosfabrica.vespa.relay.ingest.refused.RefusalSink
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import kotlinx.coroutines.CoroutineScope
 
-/** A pure membership read, which is all ingest needs to skip verifying a duplicate. */
-fun VespaEventStore.knownIdsProbe(): suspend (List<String>) -> Set<String> = engine::existingIds
-
-/** The stored winner per author of one plain replaceable kind, by the store's own NIP-01 rule. */
-fun VespaEventStore.newestVersionsProbe(): suspend (Int, List<String>) -> Map<String, AddressVersion> = { kind, authors -> engine.newestVersions(kind, authors).mapValues { AddressVersion(it.value.createdAt, it.value.id) } }
+/** Both probes over this store: a pure membership read, and the stored winner per author of one plain replaceable kind, by the store's own NIP-01 rule. */
+fun VespaEventStore.dropProbes(): DropProbes =
+    DropProbes(
+        knownIds = engine::existingIds,
+        newestVersions = { kind, authors -> engine.newestVersions(kind, authors).mapValues { AddressVersion(it.value.createdAt, it.value.id) } },
+    )
 
 /** The pipeline over [store] with both drop-probes wired, as both processes run it. Not started. */
 fun probedIngestPipeline(
@@ -42,4 +43,4 @@ fun probedIngestPipeline(
     refusals: RefusalSink = RefusalSink.None,
     bootName: String? = null,
     onWorkerStopped: ((worker: Int, cause: Throwable) -> Unit)? = null,
-): IngestPipeline = IngestPipeline(store, tuning, audit, servingPressure, scope, logPrefix, store.knownIdsProbe(), store.newestVersionsProbe(), refusals, bootName = bootName, onWorkerStopped = onWorkerStopped)
+): IngestPipeline = IngestPipeline(store, tuning, audit, servingPressure, scope, logPrefix, store.dropProbes(), refusals, bootName = bootName, onWorkerStopped = onWorkerStopped)

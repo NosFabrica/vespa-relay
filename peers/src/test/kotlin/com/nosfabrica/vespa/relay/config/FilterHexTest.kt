@@ -30,7 +30,7 @@ import kotlin.test.assertTrue
 class FilterHexTest {
     private val hex = "a1".repeat(32)
 
-    private fun filter(body: String) = RouterConfigLoader.parseFilter(ConfigFactory.parseString(body))
+    private fun filter(body: String) = FilterParser.parse(ConfigFactory.parseString(body))
 
     @Test
     fun `an npub or a short key in an id or pubkey tag is refused by name`() {

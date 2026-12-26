@@ -230,7 +230,6 @@ internal class CandidateSet(
                 RelayDiscovery.discover(
                     store,
                     bound(discovery).copy(exclude = RelayExcludes.NONE),
-                    skip = emptySet(),
                     allowOnion = tor != null,
                     onSource = {
                         ticked++

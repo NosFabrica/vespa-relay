@@ -96,7 +96,7 @@ class RelayVerdictRecordTest {
 
             val after = tagNames(recordFor(store, alias.url))
             assertTrue(
-                RelayVerdictRecord.SAME_AS_TAG in after,
+                VerdictCodec.SAME_AS_TAG in after,
                 "the monitor erased the fold's verdict: left $after",
             )
             assertTrue("rtt-open" in after, "the monitor recorded nothing: left $after")
@@ -142,7 +142,7 @@ class RelayVerdictRecordTest {
             val held = record.load(listOf(alias))
             assertEquals(setOf(alias), held.distinct)
             assertTrue(held.aliases.isEmpty(), "the stale fold outlived the verdict that replaced it")
-            assertEquals(1, recordFor(store, alias.url)?.tags?.count { it.firstOrNull() == RelayVerdictRecord.SAME_AS_TAG })
+            assertEquals(1, recordFor(store, alias.url)?.tags?.count { it.firstOrNull() == VerdictCodec.SAME_AS_TAG })
         }
 
     @Test
@@ -155,7 +155,7 @@ class RelayVerdictRecordTest {
 
             assertEquals(
                 "500 newest events, best 2 shared with 19 compared peer(s)",
-                recordFor(store, alias.url)?.tags?.first { it.firstOrNull() == RelayVerdictRecord.SAME_AS_TAG }?.get(2),
+                recordFor(store, alias.url)?.tags?.first { it.firstOrNull() == VerdictCodec.SAME_AS_TAG }?.get(2),
             )
         }
 
@@ -172,10 +172,10 @@ class RelayVerdictRecordTest {
 
             val after = tagNames(recordFor(store, alias.url))
             assertTrue(
-                after.containsAll(before - RelayVerdictRecord.SAME_AS_TAG),
+                after.containsAll(before - VerdictCodec.SAME_AS_TAG),
                 "publishing the verdict dropped the monitor's tags: had $before, left $after",
             )
-            assertTrue(RelayVerdictRecord.SAME_AS_TAG in after)
+            assertTrue(VerdictCodec.SAME_AS_TAG in after)
         }
 
     @Test
@@ -188,10 +188,10 @@ class RelayVerdictRecordTest {
             record.publish(alias, canonical, sampled = 500, shared = 500)
 
             val held = recordFor(store, alias.url)
-            assertEquals(1, held?.tags?.count { it.firstOrNull() == RelayVerdictRecord.SAME_AS_TAG })
+            assertEquals(1, held?.tags?.count { it.firstOrNull() == VerdictCodec.SAME_AS_TAG })
             assertEquals(
                 "500 newest events, 500 shared with ${canonical.url}",
-                held?.tags?.first { it.firstOrNull() == RelayVerdictRecord.SAME_AS_TAG }?.get(2),
+                held?.tags?.first { it.firstOrNull() == VerdictCodec.SAME_AS_TAG }?.get(2),
             )
         }
 
@@ -207,7 +207,7 @@ class RelayVerdictRecordTest {
             val written = record.publish(alias, canonical, sampled = 500, shared = 500)
 
             assertTrue(written != null, "the edit was silently lost to replaceable-event ordering")
-            assertTrue(RelayVerdictRecord.SAME_AS_TAG in tagNames(recordFor(store, alias.url)))
+            assertTrue(VerdictCodec.SAME_AS_TAG in tagNames(recordFor(store, alias.url)))
         }
 
     @Test
@@ -241,7 +241,7 @@ class RelayVerdictRecordTest {
                             arrayOf("d", alias.url),
                             arrayOf("l", "CA", "countryCode"),
                             arrayOf("L", "countryCode"),
-                            arrayOf("l", "prime", RelayVerdictRecord.FITNESS_NAMESPACE, "an older pass", nowSeconds().toString(), "1"),
+                            arrayOf("l", "prime", VerdictCodec.FITNESS_NAMESPACE, "an older pass", nowSeconds().toString(), "1"),
                         ),
                         "",
                     ),
@@ -252,12 +252,12 @@ class RelayVerdictRecordTest {
             val tags = recordFor(store, alias.url)!!.tags
             val labels = tags.filter { it[0] == "l" }.map { it[1] to it.getOrNull(2) }
             assertEquals(
-                setOf("CA" to "countryCode", "dead" to RelayVerdictRecord.FITNESS_NAMESPACE),
+                setOf("CA" to "countryCode", "dead" to VerdictCodec.FITNESS_NAMESPACE),
                 labels.toSet(),
                 "our grade was replaced; the country label was not touched",
             )
             assertEquals(
-                setOf("countryCode", RelayVerdictRecord.FITNESS_NAMESPACE),
+                setOf("countryCode", VerdictCodec.FITNESS_NAMESPACE),
                 tags.filter { it[0] == "L" }.map { it[1] }.toSet(),
                 "and both namespaces are still declared — ours re-stated, theirs carried",
             )
@@ -280,19 +280,19 @@ class RelayVerdictRecordTest {
             suspend fun labelIn(url: NormalizedRelayUrl) =
                 recordFor(store, url.url)
                     ?.tags
-                    ?.firstOrNull { it[0] == "l" && it.getOrNull(2) == RelayVerdictRecord.NEGENTROPY_NAMESPACE }
+                    ?.firstOrNull { it[0] == "l" && it.getOrNull(2) == VerdictCodec.NEGENTROPY_NAMESPACE }
 
-            assertEquals(RelayVerdictRecord.SPEAKS_NEGENTROPY, labelIn(canonical)?.get(1))
-            assertEquals(RelayVerdictRecord.REFUSES_NEGENTROPY, labelIn(alias)?.get(1))
+            assertEquals(VerdictCodec.SPEAKS_NEGENTROPY, labelIn(canonical)?.get(1))
+            assertEquals(VerdictCodec.REFUSES_NEGENTROPY, labelIn(alias)?.get(1))
             assertNull(labelIn(self), "a relay the probe never got an answer from is not a no")
 
             // The grade keeps its own namespace: `#l` on one must not select the other.
             assertEquals(
-                RelayVerdictRecord.FITNESS_NAMESPACE,
+                VerdictCodec.FITNESS_NAMESPACE,
                 recordFor(store, canonical.url)!!.tags.first { it[0] == "l" && it.getOrNull(1) == "prime" }[2],
             )
             assertTrue(
-                recordFor(store, canonical.url)!!.tags.any { it[0] == "L" && it[1] == RelayVerdictRecord.NEGENTROPY_NAMESPACE },
+                recordFor(store, canonical.url)!!.tags.any { it[0] == "L" && it[1] == VerdictCodec.NEGENTROPY_NAMESPACE },
                 "a label whose namespace is never declared is not a NIP-32 label",
             )
         }
@@ -310,11 +310,11 @@ class RelayVerdictRecordTest {
             record.publishFitness(alias, "prime", "answered", pageable = null, nip77 = Fact(true, "answered a NEG-OPEN"))
             record.publishFitness(alias, "prime", "answered", pageable = null, nip77 = Fact(false, "declined the NEG-OPEN"))
 
-            val labels = recordFor(store, alias.url)!!.tags.filter { it[0] == "l" && it.getOrNull(2) == RelayVerdictRecord.NEGENTROPY_NAMESPACE }
-            assertEquals(listOf(RelayVerdictRecord.REFUSES_NEGENTROPY), labels.map { it[1] }, "the stale verdict is still selectable")
+            val labels = recordFor(store, alias.url)!!.tags.filter { it[0] == "l" && it.getOrNull(2) == VerdictCodec.NEGENTROPY_NAMESPACE }
+            assertEquals(listOf(VerdictCodec.REFUSES_NEGENTROPY), labels.map { it[1] }, "the stale verdict is still selectable")
             assertEquals(
                 1,
-                recordFor(store, alias.url)!!.tags.count { it[0] == "L" && it[1] == RelayVerdictRecord.NEGENTROPY_NAMESPACE },
+                recordFor(store, alias.url)!!.tags.count { it[0] == "L" && it[1] == VerdictCodec.NEGENTROPY_NAMESPACE },
                 "the namespace declaration was added a second time",
             )
         }
@@ -392,10 +392,10 @@ class RelayVerdictRecordTest {
 
             val grade = recordFor(store, alias.url)!!.tags.single { it[0] == "l" }
             assertEquals("prime", grade[1])
-            assertEquals(RelayVerdictRecord.FITNESS_NAMESPACE, grade[RelayVerdictRecord.LABEL_NAMESPACE_INDEX])
+            assertEquals(VerdictCodec.FITNESS_NAMESPACE, grade[VerdictCodec.LABEL_NAMESPACE_INDEX])
             assertEquals("answered 20 events", grade[3])
-            assertTrue(grade[RelayVerdictRecord.LABEL_MEASURED_AT_INDEX].toLong() > 0)
-            assertEquals(RelayVerdictRecord.FITNESS_EPOCH, grade[RelayVerdictRecord.LABEL_EPOCH_INDEX])
+            assertTrue(grade[VerdictCodec.LABEL_MEASURED_AT_INDEX].toLong() > 0)
+            assertEquals(VerdictCodec.FITNESS_EPOCH, grade[VerdictCodec.LABEL_EPOCH_INDEX])
         }
 
     @Test
@@ -440,7 +440,7 @@ class RelayVerdictRecordTest {
                     RelayDiscoveryEvent.build(alias, "", nowSeconds()) {
                         add(
                             arrayOf(
-                                RelayVerdictRecord.SAME_AS_TAG,
+                                VerdictCodec.SAME_AS_TAG,
                                 canonical.url,
                                 "500 newest events, 498 shared with ${canonical.url}",
                                 nowSeconds().toString(),
@@ -470,7 +470,7 @@ class RelayVerdictRecordTest {
                     RelayDiscoveryEvent.build(alias, "", nowSeconds()) {
                         add(
                             arrayOf(
-                                RelayVerdictRecord.SAME_AS_TAG,
+                                VerdictCodec.SAME_AS_TAG,
                                 canonical.url,
                                 "500 newest events, 498 shared with ${canonical.url}",
                                 nowSeconds().toString(),
@@ -494,7 +494,7 @@ class RelayVerdictRecordTest {
             store.insert(
                 signer.sign(
                     RelayDiscoveryEvent.build(alias, "", nowSeconds()) {
-                        add(arrayOf(RelayVerdictRecord.SAME_AS_TAG, canonical.url, "old-style, no timestamp"))
+                        add(arrayOf(VerdictCodec.SAME_AS_TAG, canonical.url, "old-style, no timestamp"))
                     },
                 ),
             )
@@ -660,7 +660,7 @@ class RelayVerdictRecordTest {
             } finally {
                 Locale.setDefault(previous)
             }
-            val evidence = recordFor(store, alias.url)?.tags?.single { it[0] == RelayVerdictRecord.SELF_CONSISTENT_TAG }?.get(2)
+            val evidence = recordFor(store, alias.url)?.tags?.single { it[0] == VerdictCodec.SELF_CONSISTENT_TAG }?.get(2)
             assertTrue(evidence?.endsWith("-> 0.500") == true, "a signed record must not carry a decimal comma: $evidence")
         }
 

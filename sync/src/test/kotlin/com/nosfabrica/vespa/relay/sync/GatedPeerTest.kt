@@ -28,8 +28,8 @@ import com.nosfabrica.vespa.relay.config.SyncStream
 import com.nosfabrica.vespa.relay.config.SyncUpstream
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
-import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
 import com.nosfabrica.vespa.relay.peers.GatedResponder
+import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -193,7 +193,7 @@ class GatedPeerTest {
                 ClientRetractionReads(router.client, router.waivers),
                 store,
                 SyncBands(null),
-                IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router", null, null).also { it.start() },
+                IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router").also { it.start() },
                 RefusedIds.disabled(),
             )
         router.client.keepConnected(url)

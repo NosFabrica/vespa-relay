@@ -61,7 +61,7 @@ class SweepRecordsTest {
             .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey)))
             .associate { e -> e.tags.first { it[0] == "d" }[1] to e.tags.map(::unstamped) }
 
-    private fun unstamped(tag: Array<String>): List<String> = tag.mapIndexed { i, v -> if (i == 3 && tag[0] in setOf(RelayVerdictRecord.SAME_AS_TAG, RelayVerdictRecord.SELF_CONSISTENT_TAG)) "*" else v }
+    private fun unstamped(tag: Array<String>): List<String> = tag.mapIndexed { i, v -> if (i == 3 && tag[0] in setOf(VerdictCodec.SAME_AS_TAG, VerdictCodec.SELF_CONSISTENT_TAG)) "*" else v }
 
     /** The same records before either run: graded, folded, and one whose every tag aged out long ago. */
     private suspend fun seed(
@@ -75,7 +75,7 @@ class SweepRecordsTest {
         val old = nowSeconds() - RelayVerdictRecord.DEFAULT_TTL_SECONDS - 1_000
         store.insert(
             signer.sign(
-                EventTemplate<Event>(old, RelayDiscoveryEvent.KIND, arrayOf(arrayOf("d", urls[5].url), arrayOf(RelayVerdictRecord.SAME_AS_TAG, urls[5].url, "old", old.toString(), "1")), ""),
+                EventTemplate<Event>(old, RelayDiscoveryEvent.KIND, arrayOf(arrayOf("d", urls[5].url), arrayOf(VerdictCodec.SAME_AS_TAG, urls[5].url, "old", old.toString(), "1")), ""),
             ),
         )
     }
@@ -125,7 +125,7 @@ class SweepRecordsTest {
             assertEquals(plainRead, sweptRead, "a read inside the sweep differed")
             assertEquals(recordsOf(plainStore), recordsOf(sweptStore), "the records written differed")
             val u2 = recordsOf(sweptStore).getValue(urls[1].url).map { it[0] }
-            assertTrue(RelayVerdictRecord.SAME_AS_TAG in u2 && RelayVerdictRecord.SELF_CONSISTENT_TAG in u2 && "l" in u2, "three passes' edits did not merge: $u2")
+            assertTrue(VerdictCodec.SAME_AS_TAG in u2 && VerdictCodec.SELF_CONSISTENT_TAG in u2 && "l" in u2, "three passes' edits did not merge: $u2")
 
             fun issued(
                 calls: StoreCalls,
@@ -179,7 +179,7 @@ class SweepRecordsTest {
                 record.endSweep()
             }
             val tags = recordsOf(store).getValue(urls[0].url).map { it[0] }
-            assertTrue(RelayVerdictRecord.SELF_CONSISTENT_TAG in tags && RelayVerdictRecord.SAME_AS_TAG in tags && "l" in tags, "an edit after a refused write lost what landed: $tags")
+            assertTrue(VerdictCodec.SELF_CONSISTENT_TAG in tags && VerdictCodec.SAME_AS_TAG in tags && "l" in tags, "an edit after a refused write lost what landed: $tags")
         }
 
     /** Our records' whole-corpus walk, counted, each page held long enough for readers to arrive together; [failFirst] refuses the first. */

@@ -398,7 +398,7 @@ Moved from AGENTS.md on 2026-09-04, unchanged. This is the long form of the AGEN
   ingest frame for it: a suspended coroutine is invisible there. Read
   `progress.store.calls` or the `store call SLOW` lines, which named it from
   the first five minutes. Bound it where you call it: the drop-probes are cut
-  at `IngestPipeline.PROBE_TIMEOUT_MS`, a walk's wait for verdicts at
+  at `DropProbes.PROBE_TIMEOUT_MS`, a walk's wait for verdicts at
   `LEG_QUIET_GIVE_UP_MS`. The store cuts a body that stalls for 120 s from
   NosFabrica/vespa-eventstore c0a5fae on, pinned since fec452107fe8; a
   query that keeps streaming, however slowly, is still bounded by nothing but

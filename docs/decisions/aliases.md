@@ -24,7 +24,7 @@ missed by three minutes. One `ALL_STREAMS` row rather than one per stream,
 because grouping within a stream never folded a host whose urls were split
 across two.
 
-**Passes never overlap, sweep or fast lane.** `RelayVerdictRecord.edit` is a
+**Passes never overlap, sweep or fast lane.** `RecordEdits.edit` is a
 read-modify-write with no compare-and-set on one addressable record per url,
 so two passes writing one url at once silently drop a tag. The fast lane runs
 the stability gate before fitness (it used to be fitness alone): a relay was

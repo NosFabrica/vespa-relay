@@ -63,7 +63,7 @@ data class DiscoveredRelay(
 /**
  * Reads a dynamic stream's relay list out of the store. Every relay list in the protocol is a
  * tag with a url at a fixed offset, so one extraction path driven by [RelaySource] covers all
- * of them. Every source is read and unioned; only `exclude` and the caller's `skip` leave relays out.
+ * of them. Every source is read and unioned; only `exclude` leaves relays out.
  */
 object RelayDiscovery {
     /**
@@ -96,7 +96,6 @@ object RelayDiscovery {
     suspend fun discover(
         store: IEventStore,
         dynamic: RelayDiscoveryConfig,
-        skip: Set<NormalizedRelayUrl> = emptySet(),
         pageSize: Int = SCAN_PAGE,
         allowOnion: Boolean = false,
         now: Long = nowSeconds(),
@@ -173,7 +172,7 @@ object RelayDiscovery {
 
         return found
             .asSequence()
-            .filter { it !in dynamic.exclude && it !in skip }
+            .filter { it !in dynamic.exclude }
             .map { url ->
                 DiscoveredRelay(url, narrowing[url]?.mapValues { (_, v) -> v.toSet() }.orEmpty())
             }.sortedBy { it.url.url }
@@ -228,7 +227,7 @@ object RelayDiscovery {
     /**
      * Records whose current fitness label is [verdict], signed by these identities. The tag index
      * answers on the label's value alone, so the author and the label are re-checked on what comes
-     * back, the label by [RelayVerdictRecord.currentFitnessLabel] like every other reader.
+     * back, the label by [VerdictCodec.currentFitnessLabel] like every other reader.
      */
     private suspend fun verdicts(
         store: IEventStore,
@@ -262,7 +261,7 @@ object RelayDiscovery {
                         kinds = listOf(RelayDiscoveryEvent.KIND),
                         // Absent, not empty: an empty `authors` list matches nothing.
                         authors = monitorAuthors.takeIf { it.isNotEmpty() },
-                        tags = mapOf(RelayVerdictRecord.LABEL_TAG to listOf(verdict.value)),
+                        tags = mapOf(VerdictCodec.LABEL_TAG to listOf(verdict.value)),
                         since = now - maxAgeSeconds,
                     ),
                 )
@@ -270,7 +269,7 @@ object RelayDiscovery {
         val floor = now - maxAgeSeconds
         return queried.filter { event ->
             (monitorAuthors.isEmpty() || event.pubKey in monitorAuthors) &&
-                RelayVerdictRecord.currentFitnessLabel(event, floor)?.get(1) == verdict.value
+                VerdictCodec.currentFitnessLabel(event, floor)?.get(1) == verdict.value
         }
     }
 
@@ -300,12 +299,12 @@ object RelayDiscovery {
 
     /**
      * A verdict record's subject as a url to dial: the relay-list rules, the onion gate included, because
-     * what this returns becomes a candidate. A verdict read keys on any url instead (`RelayVerdictRecord.subjectOf`).
+     * what this returns becomes a candidate. A verdict read keys on any url instead (`VerdictCodec.subjectOf`).
      */
     private fun dialableSubjectOf(
         event: Event,
         allowOnion: Boolean,
-    ): NormalizedRelayUrl? = RelayVerdictRecord.subjectOf(event)?.let { normalize(it, allowOnion) }
+    ): NormalizedRelayUrl? = VerdictCodec.subjectOf(event)?.let { normalize(it, allowOnion) }
 
     /**
      * Walk everything [filter] matches a page at a time, oldest-ward. `until` is inclusive, so

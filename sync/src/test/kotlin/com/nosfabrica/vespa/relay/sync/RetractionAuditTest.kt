@@ -29,7 +29,7 @@ import com.nosfabrica.vespa.relay.config.SyncDirection
 import com.nosfabrica.vespa.relay.config.SyncStream
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
-import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
+import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -110,7 +110,7 @@ class RetractionAuditTest {
                     reads = reads,
                     store = store,
                     bands = bands,
-                    ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1), null, null, scope, "router", null, null),
+                    ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1), null, null, scope, "router"),
                     refusedIds = RefusedIds.disabled(),
                 )
             val before = reads.asked
@@ -197,7 +197,7 @@ class RetractionAuditTest {
                     reads = reads,
                     store = store,
                     bands = SyncBands(null),
-                    ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1), null, null, scope, "router", null, null),
+                    ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1), null, null, scope, "router"),
                     refusedIds = RefusedIds.disabled(),
                 )
             val enforcing = stream.copy(deleteMissing = DeleteMissing.ON)
@@ -262,7 +262,7 @@ class RetractionAuditTest {
                         reads = reads,
                         store = store,
                         bands = bands,
-                        ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1), null, null, scope, "router", null, null),
+                        ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1), null, null, scope, "router"),
                         refusedIds = RefusedIds.disabled(),
                     )
                 audit.reconcileAndDelete(stream.copy(deleteMissing = enforce), relay, ask, sharedAuthors)
@@ -340,7 +340,7 @@ class RetractionAuditTest {
                     reads = reads,
                     store = store,
                     bands = SyncBands(null),
-                    ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1), null, null, scope, "router", null, null),
+                    ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1), null, null, scope, "router"),
                     refusedIds = RefusedIds.disabled(),
                     blockedIds = ledger,
                 )

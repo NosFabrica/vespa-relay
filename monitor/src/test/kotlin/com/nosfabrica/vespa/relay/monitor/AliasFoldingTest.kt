@@ -28,6 +28,7 @@ import com.nosfabrica.vespa.relay.fold.ServerIndex
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Sockets
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -483,7 +484,7 @@ class AliasFoldingTest {
         store
             .query<Event>(Filter(kinds = listOf(30166), authors = listOf(signer.pubKey), tags = mapOf("d" to listOf(url.url))))
             .flatMap { it.tags.toList() }
-            .firstOrNull { it.size >= 3 && it[0] == "l" && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE }
+            .firstOrNull { it.size >= 3 && it[0] == "l" && it[2] == VerdictCodec.FITNESS_NAMESPACE }
             ?.get(1)
 
     @Test
@@ -902,7 +903,7 @@ class AliasFoldingTest {
                 store
                     .query<Event>(Filter(kinds = listOf(30166), authors = listOf(signer.pubKey), tags = mapOf("d" to listOf(plain.url))))
                     .single()
-            val sameAs = record.tags.single { it[0] == RelayVerdictRecord.SAME_AS_TAG }
+            val sameAs = record.tags.single { it[0] == VerdictCodec.SAME_AS_TAG }
             assertEquals(secure.url, sameAs[1])
             assertTrue(sameAs[2].startsWith("same endpoint as ${secure.url} over TLS, both answered"), "the evidence reads: ${sameAs[2]}")
         }
@@ -1258,7 +1259,7 @@ class AliasFoldingTest {
             .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND), tags = mapOf("d" to listOf(url.url))))
             .maxByOrNull { it.createdAt }
             ?.tags
-            ?.firstOrNull { it[0] == RelayVerdictRecord.SAME_AS_TAG }
+            ?.firstOrNull { it[0] == VerdictCodec.SAME_AS_TAG }
 
     @Test
     fun `a single url is returned untouched by both halves`() =

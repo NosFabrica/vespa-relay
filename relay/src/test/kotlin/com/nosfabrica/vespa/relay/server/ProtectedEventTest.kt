@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.server
 
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
+import com.nosfabrica.vespa.relay.ingest.DropProbes
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.server.config.relayIngestFromEnv
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -53,7 +54,7 @@ class ProtectedEventTest {
     private val index = InMemoryEventIndex()
     private val store = NostrSemanticsStore(index, relay = relayUrl)
     private val scope = CoroutineScope(Job())
-    private val pipeline = IngestPipeline(store, relayIngestFromEnv(emptyMap()).tuning!!, audit = null, servingPressure = null, scope = scope, logPrefix = "relay", knownIds = index::existingIds).also { it.start() }
+    private val pipeline = IngestPipeline(store, relayIngestFromEnv(emptyMap()).tuning!!, audit = null, servingPressure = null, scope = scope, logPrefix = "relay", probes = DropProbes(knownIds = index::existingIds)).also { it.start() }
     private val server = NostrRelayServer(store, relayUrl, requireReadLens = false, ingest = pipeline)
 
     private val author = NostrSignerSync()

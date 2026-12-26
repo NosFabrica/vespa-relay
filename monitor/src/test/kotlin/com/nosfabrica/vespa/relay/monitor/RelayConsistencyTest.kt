@@ -23,6 +23,7 @@ package com.nosfabrica.vespa.relay.monitor
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -167,11 +168,11 @@ class RelayConsistencyTest {
                     RelayDiscoveryEvent.build(shuffler, "", nowSeconds()) {
                         add(
                             arrayOf(
-                                RelayVerdictRecord.SELF_CONSISTENT_TAG,
-                                RelayVerdictRecord.CONSISTENT_NO,
+                                VerdictCodec.SELF_CONSISTENT_TAG,
+                                VerdictCodec.CONSISTENT_NO,
                                 "203 + 179 events at a 7d anchor, 128 shared -> 0.715",
                                 (nowSeconds() - month - 1).toString(),
-                                RelayVerdictRecord.CONSISTENCY_EPOCH,
+                                VerdictCodec.CONSISTENCY_EPOCH,
                             ),
                         )
                     },
@@ -377,12 +378,12 @@ class RelayConsistencyTest {
                     RelayDiscoveryEvent.build(steady, "", nowSeconds()) {
                         add(
                             arrayOf(
-                                RelayVerdictRecord.SELF_CONSISTENT_TAG,
-                                RelayVerdictRecord.CONSISTENT_YES,
+                                VerdictCodec.SELF_CONSISTENT_TAG,
+                                VerdictCodec.CONSISTENT_YES,
                                 "500 + 500 events at a 7d anchor, 500 shared -> 1.000",
                                 (nowSeconds() - month - 1).toString(),
                                 // Current rules, so age is the only thing left that can make this stale.
-                                RelayVerdictRecord.CONSISTENCY_EPOCH,
+                                VerdictCodec.CONSISTENCY_EPOCH,
                             ),
                         )
                     },
@@ -406,8 +407,8 @@ class RelayConsistencyTest {
                     RelayDiscoveryEvent.build(shuffler, "", nowSeconds()) {
                         add(
                             arrayOf(
-                                RelayVerdictRecord.SELF_CONSISTENT_TAG,
-                                RelayVerdictRecord.CONSISTENT_NO,
+                                VerdictCodec.SELF_CONSISTENT_TAG,
+                                VerdictCodec.CONSISTENT_NO,
                                 "old-style, no timestamp",
                             ),
                         )
