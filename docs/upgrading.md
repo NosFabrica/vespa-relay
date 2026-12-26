@@ -4,6 +4,12 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## An exception nothing caught is logged (December 2026)
+
+- **The log can show `Exception in thread …` with a stack trace where it showed nothing.** The relay, the
+  sync and the monitor dropped every uncaught exception that was not fatal. A line you have not
+  seen before is not necessarily a new fault.
+
 ## The monitor takes every verdict again, and the mirror's roster is thin until it has (December 2026)
 
 A throttled, half-silent or dropped relay used to be graded, folded or declared without NIP-77 on that

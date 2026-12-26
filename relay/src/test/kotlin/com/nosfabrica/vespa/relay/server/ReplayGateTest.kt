@@ -260,7 +260,7 @@ class ReplayGateTest {
             assertEquals(setOf("running", "waiting", "waited", "refused"), replays.keys)
             assertTrue(replays.values.all { it.jsonPrimitive.long == 0L }, body)
         } finally {
-            http.stop(0, 0)
+            http.stopNow()
             relay.close()
         }
     }

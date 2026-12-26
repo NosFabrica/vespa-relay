@@ -459,7 +459,7 @@ class OpenRankingRouteTest {
                 },
             )
         } finally {
-            server.stop(0, 0)
+            server.stopNow()
             relay.close()
         }
     }

@@ -289,7 +289,7 @@ internal fun <T> withRawRelay(
             block(RawWebSocket(socket, port))
         }
     } finally {
-        server.stop(0, 0)
+        server.stopNow()
         relay.close()
     }
 }

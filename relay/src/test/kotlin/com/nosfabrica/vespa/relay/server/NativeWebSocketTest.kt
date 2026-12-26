@@ -124,7 +124,7 @@ class NativeWebSocketTest {
                 }
             requests.map { statusLine(port, it) }
         } finally {
-            server.stop(0, 0)
+            server.stopNow()
             relay.close()
         }
     }

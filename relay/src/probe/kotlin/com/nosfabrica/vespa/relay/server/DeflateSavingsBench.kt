@@ -150,7 +150,7 @@ class DeflateSavingsBench {
             }
         } finally {
             http.dispatcher.executorService.shutdown()
-            server.stop(0, 0)
+            server.stopNow()
             relay.close()
         }
     }

@@ -75,7 +75,7 @@ class BlockedIdsSiteTest {
 
     @AfterTest
     fun clean() {
-        server.stop(0, 0)
+        server.stopNow()
         base.deleteRecursively()
     }
 

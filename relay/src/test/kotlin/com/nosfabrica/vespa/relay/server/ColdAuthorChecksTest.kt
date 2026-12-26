@@ -243,7 +243,7 @@ class ColdAuthorChecksTest {
             assertEquals(0, gate.getValue("failed").jsonPrimitive.long)
             assertEquals(0, gate.getValue("shed").jsonPrimitive.long)
         } finally {
-            server.stop(0, 0)
+            server.stopNow()
             relay.close()
         }
     }

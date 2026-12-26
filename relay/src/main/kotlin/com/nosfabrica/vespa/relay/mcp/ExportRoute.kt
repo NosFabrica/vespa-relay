@@ -143,7 +143,7 @@ private suspend fun ApplicationCall.streamExport(
 
 /**
  * How fast the reader takes an export: the time spent waiting on its socket and what was written meanwhile. A reader
- * that took less than [MIN_BYTES] over [WINDOW] of such waiting holds a slot for nothing.
+ * that took less than [MIN_BYTES] over [WINDOW_NANOS] of such waiting holds a slot for nothing.
  */
 private class ReaderPace {
     private var nanos = 0L
