@@ -46,7 +46,6 @@ import io.netty.handler.codec.http.QueryStringDecoder
 import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame
 import io.netty.handler.codec.http.websocketx.CorruptedWebSocketFrameException
 import io.netty.handler.codec.http.websocketx.PingWebSocketFrame
-import io.netty.handler.codec.http.websocketx.PongWebSocketFrame
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame
 import io.netty.handler.codec.http.websocketx.WebSocketCloseStatus
 import io.netty.handler.codec.http.websocketx.WebSocketFrame
@@ -172,6 +171,7 @@ internal class NativeWebSocketSession(
     private lateinit var loop: EventLoopSessions
     private lateinit var outbound: NativeOutbound
     private lateinit var inbox: NativeInbox
+    private lateinit var pongs: PongReplies
 
     /** Set on the loop once this connection takes no more input: what it still sends is read and dropped. */
     private var inputEnded = false
@@ -188,6 +188,7 @@ internal class NativeWebSocketSession(
         channel = ctx.channel()
         loop = EventLoopSessions.of(channel.eventLoop())
         outbound = NativeOutbound(ctx, loop, outboundFrameCap(relay.limits), deflateTerms?.let { SocketDeflate(it, loop.deflate) }, ::fail)
+        pongs = PongReplies(ctx)
         inbox = NativeInbox(channel, inbound, decoder) { outbound.closing }
         val session =
             relay.connect(
@@ -237,7 +238,7 @@ internal class NativeWebSocketSession(
             }
 
             is PingWebSocketFrame -> {
-                ctx.writeAndFlush(PongWebSocketFrame(msg.content()))
+                pongs.answer(msg.content())
             }
 
             is CloseWebSocketFrame -> {
@@ -257,6 +258,8 @@ internal class NativeWebSocketSession(
     }
 
     override fun channelWritabilityChanged(ctx: ChannelHandlerContext) {
+        // Nothing follows a close.
+        if (!outbound.closing) pongs.writabilityChanged()
         outbound.writabilityChanged()
         ctx.fireChannelWritabilityChanged()
     }
@@ -369,6 +372,7 @@ internal class NativeWebSocketSession(
         if (!ended.compareAndSet(false, true)) return
         loop.leave(this)
         outbound.end()
+        pongs.end()
         inbox.end()
         endingClose?.release()
         endingClose = null
