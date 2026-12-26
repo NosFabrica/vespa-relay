@@ -127,9 +127,12 @@ import com.nosfabrica.vespa.relay.util.cacheDnsBriefly
 import com.nosfabrica.vespa.relay.util.exitOnBootFailure
 import com.nosfabrica.vespa.relay.util.loadTimeZoneRules
 import com.nosfabrica.vespa.relay.util.removedSettingsNote
+import com.nosfabrica.vespa.relay.util.setting
+import com.nosfabrica.vespa.relay.util.shutdownStep
 import com.nosfabrica.vespa.relay.util.strictFlag
 import com.nosfabrica.vespa.relay.util.strictInt
 import com.nosfabrica.vespa.relay.util.strictLong
+import com.nosfabrica.vespa.relay.util.watchForFatals
 import com.nosfabrica.vespa.relay.web.Nip98AdminGate
 import com.nosfabrica.vespa.relay.web.PulseGuard
 import com.nosfabrica.vespa.relay.web.StatsSnapshot
@@ -161,6 +164,7 @@ fun main() {
     loadTimeZoneRules()
     BootClock.main("relay")
     exitOnBootFailure()
+    watchForFatals("relay")
     val env = System.getenv()
     val boot = readSettings(env)
     BootClock.mark("relay: settings read")
@@ -195,17 +199,19 @@ fun main() {
     Runtime.getRuntime().addShutdownHook(
         Thread {
             // Cancelled and not waited for: an unfinished reconcile costs what it costs anyway.
-            maintenance.cancel()
+            shutdownStep("cancel the maintenance", "relay") { maintenance.cancel() }
             // Before the store: the page reads counters the store is about to stop keeping.
-            pulseSite?.stop(0, 0)
-            blockedIdsSite?.stop(0, 0)
-            sweeper.close()
-            banSweeper?.close()
-            relay.close()
-            if (!shutDownIngest(listOfNotNull(ingest, mirror), ingestScope, INGEST_DRAIN_MS)) {
-                System.err.println("relay: ingest was still writing ${INGEST_DRAIN_MS / 1000}s into shutdown; the rest was cancelled")
+            shutdownStep("stop the pulse page", "relay") { pulseSite?.stop(0, 0) }
+            shutdownStep("stop the ban ledger's site", "relay") { blockedIdsSite?.stop(0, 0) }
+            shutdownStep("stop the expiration sweeper", "relay") { sweeper.close() }
+            shutdownStep("stop the ban sweeper", "relay") { banSweeper?.close() }
+            shutdownStep("close the connections", "relay") { relay.close() }
+            shutdownStep("drain the ingest", "relay") {
+                if (!shutDownIngest(listOfNotNull(ingest, mirror), ingestScope, INGEST_DRAIN_MS)) {
+                    System.err.println("relay: ingest was still writing ${INGEST_DRAIN_MS / 1000}s into shutdown; the rest was cancelled")
+                }
             }
-            store.close()
+            shutdownStep("close the store", "relay") { store.close() }
         },
     )
     BootClock.mark("relay: built, starting the server")
@@ -299,7 +305,7 @@ private fun readSettings(given: Map<String, String>): Boot {
     syncSettingsIgnored(env).takeIf { it.isNotEmpty() }?.let {
         System.err.println("relay: ${it.joinToString()} — read by the sync process, not the relay; set them on that service or they do nothing")
     }
-    val vespaUrl = env["VESPA_URL"]?.trim()?.takeIf { it.isNotEmpty() } ?: "http://localhost:8080"
+    val vespaUrl = env.setting("VESPA_URL") ?: "http://localhost:8080"
     val vespa = vespaEndpoints(env)
     vespa.describe()?.let { System.err.println("relay: the store sends its $it") }
     // Strict, and every bad VESPA_* setting named in one refusal; the store would read them leniently.
@@ -370,7 +376,7 @@ private fun readSettings(given: Map<String, String>): Boot {
         vespaUrl = vespaUrl,
         vespa = vespa,
         storeTuning = storeTuning,
-        configUrl = env["VESPA_CONFIG_URL"]?.trim()?.takeIf { it.isNotEmpty() } ?: VespaEventStore.deriveConfigUrl(vespaUrl),
+        configUrl = env.setting("VESPA_CONFIG_URL") ?: VespaEventStore.deriveConfigUrl(vespaUrl),
         autoDeploy = env.strictFlag("AUTO_DEPLOY") ?: true,
         port = env.strictInt("RELAY_PORT", 1..65_535) ?: 7777,
         endpoint = endpoint,
@@ -431,7 +437,7 @@ private fun pulseFromEnv(
         public = public,
         slowReadMs = pulseSlowReadMs(env, "PULSE_SLOW_READ_MS", clientDetail, "PULSE_CLIENT_DETAIL"),
         guard = if (port <= 0) null else PulseGuard(Nip98AdminGate(pulseAdmins(adminPubkeys, "PULSE_PORT", public = public), pulsePublicUrl(env, "PULSE_PUBLIC_URL", port))),
-        icon = env["RELAY_ICON"]?.trim()?.takeIf { it.isNotEmpty() },
+        icon = env.setting("RELAY_ICON"),
     )
 }
 

@@ -27,9 +27,10 @@ import java.util.concurrent.atomic.AtomicLong
  * a worker to an OutOfMemoryError says it is degraded instead of running on without it.
  */
 fun watchForFatals(
-    /** The log prefix: `router` for the sync, `monitor` for the monitor. */
+    /** The log prefix: `router` for the sync, `monitor` for the monitor, `relay` for the relay. */
     process: String,
-    fatals: AtomicLong,
+    /** What the process shows on its status line, where it has one. */
+    fatals: AtomicLong = AtomicLong(),
 ) {
     val previous = Thread.getDefaultUncaughtExceptionHandler()
     Thread.setDefaultUncaughtExceptionHandler { thread, error ->
