@@ -174,6 +174,8 @@ internal class ClientWindowSync(
     private val reads: RelayReads = WaivedReads(ClientRelayReads(client), waivers),
     /** Adds the circuit's connect budget to [idleTimeoutMs] over Tor; [reads] adds its own. */
     private val tor: TorTransport? = null,
+    /** How long a by-id answer may bring nothing it was asked for before the window is given up. */
+    private val quietMs: Long = LEG_QUIET_GIVE_UP_MS,
 ) : WindowSync {
     /**
      * The predicate quartz consults for every id the reconcile names. Null when suppression is
@@ -199,7 +201,7 @@ internal class ClientWindowSync(
         val wire = waivers.onWire(url, window)
         val gate = wantIdFor(window)
         if (!fetchesOwnIds(url, wire)) {
-            return client.boundedNegentropy(url, wire) {
+            return client.boundedNegentropy(url, wire, quietMs = quietMs) {
                 client.negentropySync(
                     relay = url,
                     filter = wire,
@@ -215,7 +217,7 @@ internal class ClientWindowSync(
         }
         val named = Collections.synchronizedList(ArrayList<String>())
         val result =
-            client.boundedNegentropy(url, wire) {
+            client.boundedNegentropy(url, wire, quietMs = quietMs) {
                 client.negentropySync(
                     relay = url,
                     filter = wire,
@@ -231,7 +233,7 @@ internal class ClientWindowSync(
                     onEvent = onEvent,
                 )
             }
-        val fetched = fetchWaived(url, window, wire, named.toList(), onEvent)
+        val fetched = client.boundedNegentropy(url, wire, quietMs = quietMs) { fetchWaived(url, window, wire, named.toList(), onEvent) }
         return NegentropySyncResult(result.needCount, result.haveCount, result.downloaded + fetched, result.windows, result.peerCap, result.skipped - named.size)
     }
 

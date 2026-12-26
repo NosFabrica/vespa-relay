@@ -45,6 +45,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import com.vitorpamplona.quartz.nip01Core.store.IdAndTime
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 /** The two reads the retraction audit makes of a relay, and the seam its tests stand in for. */
@@ -64,11 +65,13 @@ internal interface RetractionReads {
     ): Boolean
 }
 
-/** Quartz, unchanged: a by-id answer reports how it ended, so a stall never reads as an empty answer. */
+/** Quartz, given up on a relay that repeats itself: a by-id answer reports how it ended, so a stall never reads as an empty answer. */
 internal class ClientRetractionReads(
     private val client: NostrClient,
     private val waivers: LensWaivers = LensWaivers.none(),
     private val tor: TorTransport? = null,
+    /** How long a by-id answer may bring nothing it was asked for before it is given up. */
+    private val quietMs: Long = LEG_QUIET_GIVE_UP_MS,
 ) : RetractionReads {
     override suspend fun reconcileIds(
         url: NormalizedRelayUrl,
@@ -84,13 +87,20 @@ internal class ClientRetractionReads(
         ids: List<String>,
         onEvent: suspend (Event) -> Unit,
     ): Boolean {
-        val result =
-            client.fetchAllWithHooks(filters = mapOf(url to listOf(waivers.onWire(url, Filter(ids = ids)))), idleTimeoutMs = probeIdleMs(url, tor, NEG_IDLE_MS)) { relay, event ->
-                if (relay == url) onEvent(event)
-                // Handed on above; true would have quartz keep every event in a result list no one reads.
-                false
+        val awaited = ConcurrentHashMap.newKeySet<String>().apply { addAll(ids) }
+        val hook = ClosableHook()
+        val answered =
+            client.unlessStuck(url, quietMs = quietMs, onStuck = { false }) {
+                val result =
+                    client.fetchAllWithHooks(filters = mapOf(url to listOf(waivers.onWire(url, Filter(ids = ids)))), idleTimeoutMs = probeIdleMs(url, tor, NEG_IDLE_MS)) { relay, event ->
+                        if (relay == url && awaited.remove(event.id)) hook.run { onEvent(event) }
+                        // Handed on above; true would have quartz keep every event in a result list no one reads.
+                        false
+                    }
+                result.doneReasons[url] == DONE_REASON_EOSE && url !in result.stalled && url !in result.dead
             }
-        return result.doneReasons[url] == DONE_REASON_EOSE && url !in result.stalled && url !in result.dead
+        hook.close()
+        return answered
     }
 }
 
