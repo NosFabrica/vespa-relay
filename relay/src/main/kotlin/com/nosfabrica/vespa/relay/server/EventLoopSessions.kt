@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class EventLoopSessions(
     private val loop: EventLoop,
 ) : FanoutExecutor {
-    private val dirty = ConcurrentLinkedQueue<NativeWebSocketSession>()
+    private val dirty = ConcurrentLinkedQueue<NativeOutbound>()
     private val scheduled = AtomicBoolean()
     private val drainTask = Runnable { drain() }
     private val sessions = LinkedHashSet<NativeWebSocketSession>()
@@ -53,18 +53,18 @@ internal class EventLoopSessions(
         sessions.remove(session)
     }
 
-    fun mark(session: NativeWebSocketSession) {
-        dirty.add(session)
+    fun mark(outbound: NativeOutbound) {
+        dirty.add(outbound)
         if (scheduled.compareAndSet(false, true)) loop.execute(drainTask)
     }
 
     private fun drain() {
         scheduled.set(false)
-        while (true) dirty.poll()?.let { isolated(it) { drain() } } ?: break
+        while (true) dirty.poll()?.let { isolated(it.fail) { it.drain() } } ?: break
     }
 
-    /** Sessions written to since the last flush; this loop's own. */
-    private val written = ArrayList<NativeWebSocketSession>()
+    /** Connections written to since the last flush; this loop's own. */
+    private val written = ArrayList<NativeOutbound>()
     private var flushQueued = false
     private val flushTask = Runnable { flushWritten() }
 
@@ -72,11 +72,11 @@ internal class EventLoopSessions(
     override fun execute(task: () -> Unit) = loop.execute(task)
 
     /**
-     * Flushes [session] from a task queued behind the work already on the loop: on an idle loop that runs next, and
+     * Flushes [outbound] from a task queued behind the work already on the loop: on an idle loop that runs next, and
      * under load it waits out the fan-outs queued ahead of it, so a socket those events reach takes them in one write.
      */
-    fun wrote(session: NativeWebSocketSession) {
-        written.add(session)
+    fun wrote(outbound: NativeOutbound) {
+        written.add(outbound)
         if (!flushQueued) {
             flushQueued = true
             loop.execute(flushTask)
@@ -85,7 +85,7 @@ internal class EventLoopSessions(
 
     private fun flushWritten() {
         flushQueued = false
-        for (session in written) isolated(session) { flushWritten() }
+        for (outbound in written) isolated(outbound.fail) { outbound.flushWritten() }
         written.clear()
     }
 
@@ -142,17 +142,17 @@ internal class EventLoopSessions(
     }
 
     // A copy, since a tick can close a connection and so leave this set mid-walk.
-    private fun tick() = sessions.toTypedArray().forEach { isolated(it) { tick() } }
+    private fun tick() = sessions.toTypedArray().forEach { isolated(it::fail) { it.tick() } }
 
-    /** One session's failure ends that connection; it never escapes into the shared task, which a periodic one would not survive. */
+    /** One connection's failure ends that connection; it never escapes into the shared task, which a periodic one would not survive. */
     private inline fun isolated(
-        session: NativeWebSocketSession,
-        block: NativeWebSocketSession.() -> Unit,
+        fail: (Throwable) -> Unit,
+        block: () -> Unit,
     ) {
         try {
-            session.block()
+            block()
         } catch (e: Throwable) {
-            session.fail(e)
+            fail(e)
         }
     }
 
