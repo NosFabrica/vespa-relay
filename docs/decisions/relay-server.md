@@ -206,6 +206,43 @@ between them is missed by both, and every joiner must share the observer and
 `AcceptPartial`; that wants the measurement first. The defaults (128, 8,192)
 are not measured.
 
+**Large pages have their own, smaller share of the replay permits.** First come,
+first served let whoever asked for the most rows hold every permit: on a private
+Vespa with four cores (2026-12-26, 12,000 notes), 32 clients asking for four
+pages of 5,000 rows each held all 128, and a one-id REQ beside them took from
+9 s to over 20 s. A replay that could return over 500 rows (`ReplayGate.LARGE_ROWS`,
+what a REQ naming no `limit` gets) now takes one of `REPLAY_LARGE_CONCURRENCY`
+first and an ordinary permit second; the other way round it would hold an
+ordinary one while it waits. The size is judged from the filters, never from
+what the store finds, since the permit is needed before the read. The two sizes
+have a queue bound each, or a queue full of large pages would refuse the small
+REQs the split is for. Medians of a one-id REQ and of a 50-row feed beside the
+pages, two runs each, and the pages answered in the 40 s given:
+
+| large at once | one id | 50 rows | pages of 128 |
+|---|---|---|---|
+| no cap | over 20 s, 9.1 s | over 20 s, 12.9 s | 0, 128 |
+| 32 | 167, 102 ms | 3.7, 2.3 s | 81, 128 |
+| 16 | 91, 60 ms | 871, 456 ms | 128, 128 |
+| 8 | 42, 35 ms | 188, 240 ms | 128, 128 |
+| 4 | 23, 96 ms | 100, 325 ms | 128, 101 |
+
+With 100 clients, no cap left the one-id REQ over 20 s in both runs and answered
+259 and 186 pages of 400 in 70 s; 8 answered it in 24-29 ms and all 400 pages in
+50-56 s, 16 in 26-29 ms and 40-46 s. So the cap costs the large pages nothing
+here: the engine renders on four threads, and more pages at once only share them.
+8 is the default for the 50-row feed. A larger machine may want more; that is
+unmeasured. The cap also bounds the heap: with 3 KB events, 100 clients without
+it ended the relay (`-Xmx700m`) or, given a larger heap, Vespa's container
+(1,536 MB), each with an `OutOfMemoryError`; at 8 both stayed up.
+
+What it does not do is share turns between clients. 50 sockets opening, sending
+five REQs and leaving, over and over, still hold another client's one-id REQ for
+5-9 s when each asks for 500 rows, as before; when each asks for 5,000 it was
+8 s to over 30 s and is now 0.3-0.7 s. Vespa finishes a search whose caller has
+gone, and the permit is already free. Keeping it until the search ends was tried
+and was worse: the other client was not answered within 30 s.
+
 **A REQ's stored rows are served partial while a Vespa node is down.** With one
 content node offline every engine answer is `non-ideal-state` below 100%, and
 the store refused them all, so every REQ and NIP-50 search closed with "PARTIAL

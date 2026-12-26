@@ -4,6 +4,17 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## Large pages no longer hold every REQ replay (December 2026)
+
+Nothing to do before the boot.
+
+- **At most `REPLAY_LARGE_CONCURRENCY` (8) of the relay's `REPLAY_CONCURRENCY` replays may be large**: a REQ that
+  could return over 500 rows. The rest of the large ones wait for each other, so a burst of 5,000-row
+  pages no longer stops small REQs, and holds less of Vespa's heap at once.
+- **A client that pages with a large `limit` can see its EOSE later when many do so at once.** On a machine with
+  more than four cores, raise it if `/pressure`'s `replays.waiting` stays above 0. `0` restores the old behaviour.
+- **`REPLAY_QUEUE` counts large pages and the rest apart**, so up to twice as many REQs may wait.
+
 ## The sync can copy the ban ledger over HTTP (December 2026)
 
 `BLOCKED_IDS_DIR` no longer has to be one directory both processes mount. Set `BLOCKED_IDS_PORT` on the

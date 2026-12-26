@@ -184,8 +184,9 @@ services:
       HTTP_RELAY: ${HTTP_RELAY:-}
       HTTP_RELAY_TOTAL: ${HTTP_RELAY_TOTAL:-}
       HTTP_RELAY_DEADLINE_SECONDS: ${HTTP_RELAY_DEADLINE_SECONDS:-}
-      # Plain REQ replays run against the store at once, and how many may wait.
+      # Plain REQ replays run against the store at once, how many of them may be large pages, and how many may wait.
       REPLAY_CONCURRENCY: ${REPLAY_CONCURRENCY:-}
+      REPLAY_LARGE_CONCURRENCY: ${REPLAY_LARGE_CONCURRENCY:-}
       REPLAY_QUEUE: ${REPLAY_QUEUE:-}
       # Ranked reads per connection, the read-lens gate, and what a search brings with it.
       SEARCH_CONCURRENCY_PER_CONNECTION: ${SEARCH_CONCURRENCY_PER_CONNECTION:-}
