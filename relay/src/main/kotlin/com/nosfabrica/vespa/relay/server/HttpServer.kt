@@ -25,7 +25,6 @@ import com.nosfabrica.vespa.relay.mcp.relayMcp
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.server.config.defaultMaxFrameBytes
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
-import com.nosfabrica.vespa.relay.server.config.messageBytes
 import com.nosfabrica.vespa.relay.web.IconedPage
 import com.nosfabrica.vespa.relay.web.StatsSnapshot
 import com.nosfabrica.vespa.relay.web.favicon
@@ -39,7 +38,6 @@ import com.vitorpamplona.quartz.nip11RelayInfo.Nip11RelayInformation
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.ServerReady
 import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.application.install
@@ -56,8 +54,6 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
-import io.ktor.server.websocket.WebSockets
-import io.ktor.websocket.ChannelOverflow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -86,19 +82,15 @@ data class Nip11Info(
 
 /** How the relay's websocket is served and how much of a client's input it takes. */
 class WebSocketOptions(
-    /** On Netty directly instead of through Ktor (NativeWebSocket.kt): the default, as it ships, so a test that does not ask runs the path operators run. */
-    val native: Boolean = true,
-    /** permessage-deflate (RFC 7692) on the native websocket, for a client that offers it. */
+    /** permessage-deflate (RFC 7692) for a client that offers it. */
     val compression: Boolean = true,
     /** The largest message read (MAX_FRAME_BYTES), null for [defaultMaxFrameBytes]; past the engine's length, under this, one is refused by id. */
     val maxFrameBytes: Int? = null,
-    /** How long the native transport holds a message that has not finished arriving. */
+    /** How long a message is held that has not finished arriving. */
     val openMessageDeadlineMs: Long = OPEN_MESSAGE_DEADLINE_MS,
     val keepalive: Keepalive = Keepalive(),
-    /** What the native transport's connections together may hold of what clients sent, in bytes; null for [defaultInboundBudget]. */
+    /** What every connection together may hold of what clients sent, in bytes; null for [defaultInboundBudget]. */
     val inboundBudgetBytes: Long? = null,
-    /** The threads Ktor's connections take their live events on; closed with the server. */
-    val ktorFanout: KtorFanout = KtorFanout.perCore(),
 )
 
 /** The markup of each page the relay serves; one left null is not served. */
@@ -170,16 +162,13 @@ fun serveRelay(
 
     val engine: NettyApplicationEngine.Configuration.() -> Unit = {
         connector { this.port = port }
-        if (socket.native) {
-            val frames = InboundLimits((socket.maxFrameBytes ?: defaultMaxFrameBytes(limits)).toLong(), limits.maxMessageLength?.let { it * 3L })
-            val budget = ProcessBudget(socket.inboundBudgetBytes ?: defaultInboundBudget(limits))
-            val inbound = NativeInbound(frames, limits.maxMessageLength, socket.openMessageDeadlineMs, socket.keepalive, budget)
-            channelPipelineConfig = { installNativeWebSocket(relay, inbound, onionLocation, socket.compression) }
-        }
+        val frames = InboundLimits((socket.maxFrameBytes ?: defaultMaxFrameBytes(limits)).toLong(), limits.maxMessageLength?.let { it * 3L })
+        val budget = ProcessBudget(socket.inboundBudgetBytes ?: defaultInboundBudget(limits))
+        val inbound = NativeInbound(frames, limits.maxMessageLength, socket.openMessageDeadlineMs, socket.keepalive, budget)
+        channelPipelineConfig = { installNativeWebSocket(relay, inbound, onionLocation, socket.compression) }
     }
     return embeddedServer(Netty, configure = engine) {
         monitor.subscribe(ServerReady) { onReady() }
-        monitor.subscribe(ApplicationStopped) { socket.ktorFanout.close() }
         installPageDefaults()
 
         // A response hook, not a route: clients record Onion-Location off any response,
@@ -193,17 +182,7 @@ fun serveRelay(
             },
         )
 
-        install(WebSockets) {
-            // The route keeps the connection alive itself (nostrRelay): Ktor's pinger hears pongs only behind commands.
-            pingPeriodMillis = 0
-            // Ktor's reader allocates a frame's declared length from its header and cannot stream a message, so
-            // past the engine's length it refuses (1009) instead of answering by id, as the native transport does.
-            maxFrameSize = messageBytes(limits)
-            // Ktor's default reads frames ahead without bound; this holds a socket's reads behind the route's.
-            channels { incoming = bounded(KTOR_FRAMES_AHEAD, ChannelOverflow.SUSPEND) }
-        }
         routing {
-            nostrRelay(relay, socket.keepalive, socket.ktorFanout)
             get("/") {
                 val accept = call.request.headers["Accept"] ?: ""
                 if (accept.contains("application/nostr+json")) {
@@ -267,14 +246,6 @@ private fun pressureDocument(
             put("refused", relay.replayGate.refused)
         }
     }
-
-/**
- * Frames Ktor may queue in each of its two raw incoming channels. With the frame its reader is collecting (a
- * buffer of the largest declared length, kept for the connection), the one its forwarding coroutine holds and
- * the message the route is joining, a Ktor connection holds about five messages of up to the engine's length
- * in bytes, on top of its inbox.
- */
-private const val KTOR_FRAMES_AHEAD = 1
 
 /** Spelled as the Tor Project spells it; readers compare case-insensitively. */
 private const val ONION_LOCATION = "Onion-Location"

@@ -120,7 +120,6 @@ internal class Boot(
     val requireReadLens: Boolean,
     val openRanking: OpenRankingConfig?,
     val httpRelay: HttpRelay?,
-    val nativeWebSocket: Boolean,
     val websocketCompression: Boolean,
     val searchExpansion: SearchExpansionLimits,
     val nip11: Nip11Info,
@@ -211,9 +210,9 @@ internal fun readSettings(given: Map<String, String>): Boot {
     if (httpRelay == null) {
         env.setUnder("HTTP_RELAY_").takeIf { it.isNotEmpty() }?.let { System.err.println("relay: HTTP_RELAY=false — ${it.joinToString()} do nothing") }
     }
-    val nativeWebSocket = env.strictFlag("NATIVE_WEBSOCKET") ?: true
-    val websocketCompression = env.strictFlag("WEBSOCKET_COMPRESSION")
-    if (!nativeWebSocket && websocketCompression != null) System.err.println("relay: NATIVE_WEBSOCKET=false — WEBSOCKET_COMPRESSION does nothing")
+    env
+        .removedSettingsNote("relay", listOf("NATIVE_WEBSOCKET"), "every websocket is served on Netty directly")
+        ?.let(System.err::println)
     env
         .removedSettingsNote("relay", REMOVED_HTTP_RELAY_SETTINGS, "HTTP commands have no per-address cap, only HTTP_RELAY_TOTAL")
         ?.let(System.err::println)
@@ -270,8 +269,7 @@ internal fun readSettings(given: Map<String, String>): Boot {
         requireReadLens = requireReadLens,
         openRanking = openRanking,
         httpRelay = httpRelay,
-        nativeWebSocket = nativeWebSocket,
-        websocketCompression = nativeWebSocket && websocketCompression != false,
+        websocketCompression = env.strictFlag("WEBSOCKET_COMPRESSION") ?: true,
         searchExpansion = searchExpansion,
         nip11 = nip11FromEnv(env, identity?.pubKey, endpoint.selfIconUrl),
         adminPubkeys = adminPubkeys,

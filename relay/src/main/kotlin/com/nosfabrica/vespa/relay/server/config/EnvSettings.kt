@@ -146,7 +146,7 @@ fun maxFrameBytesFromEnv(
 
 /**
  * Past every real event, and a bound on what one message may make the relay read: past the engine's length
- * the native transport streams a message without holding it, Ktor holds it whole (docs/decisions/relay-server.md).
+ * a message is streamed without being held (docs/decisions/relay-server.md).
  */
 const val DEFAULT_MAX_FRAME_BYTES = 16 * 1_048_576
 

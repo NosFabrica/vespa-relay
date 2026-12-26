@@ -106,14 +106,11 @@ class NativeWebSocketTest {
                 .orEmpty()
         }
 
-    /** The status lines a relay on each transport gives [requests], one connection each. */
-    private fun answers(
-        nativeWebSocket: Boolean,
-        requests: List<String>,
-    ): List<String> {
+    /** The status lines a relay gives [requests], one connection each. */
+    private fun answers(requests: List<String>): List<String> {
         val relayUrl = RelayUrlNormalizer.normalize("ws://localhost:7777")
         val relay = NostrRelayServer(NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl), relayUrl)
-        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), socket = WebSocketOptions(native = nativeWebSocket), wait = false)
+        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), wait = false)
         return try {
             val port =
                 runBlocking {
@@ -130,13 +127,10 @@ class NativeWebSocketTest {
     }
 
     @Test
-    fun `an upgrade the native handler does not take is answered as the Ktor path answers it`() {
+    fun `an upgrade without its key is refused, and a whole one is taken`() {
         val keyless = "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\r\n"
         val whole = keyless.replace("Sec-WebSocket-Version", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version")
-        val requests = listOf(keyless, whole)
-        val native = answers(nativeWebSocket = true, requests)
-        assertTrue(native.all { it.startsWith("HTTP/1.1 ") }, "every request answered, none reset: $native")
-        assertEquals(answers(nativeWebSocket = false, requests), native)
-        assertTrue(native[1].startsWith("HTTP/1.1 101"), "a whole upgrade is taken")
+        val elsewhere = whole.replace("GET / ", "GET /elsewhere/x ")
+        assertEquals(listOf("400", "101", "404"), answers(listOf(keyless, whole, elsewhere)).map { it.split(" ").getOrNull(1) })
     }
 }

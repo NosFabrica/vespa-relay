@@ -48,7 +48,7 @@ unranked.
   [operator pages](#operator-pages) included.
 - **Filling one?** The [router](#the-router-mirror-from-upstream-relays) mirrors
   from upstream relays and discovers new ones from the store as it fills.
-- **Building on one?** The whole thing [embeds](#embed-it) in your own Ktor app,
+- **Building on one?** The whole thing [embeds](#embed-it) in your own JVM app,
   and every diagnostic page is a JSON document you can read instead.
 
 **What you get:**
@@ -507,9 +507,8 @@ each panel shows and why, the pulse's sign-in and what it retains, the mirror's
 
 ## Embed it
 
-The relay also runs inside your own JVM/Ktor app. `serveRelay(relay, port, ...)` binds a
-port batteries-included, or `Route.nostrRelay(relay)` and friends mount the pieces in an
-existing server. See `server/NostrRelayServer.kt` and `server/HttpServer.kt`.
+The relay also runs inside your own JVM app: `serveRelay(relay, port, ...)` binds a port of
+its own, batteries-included. The websocket cannot be mounted as a route of another server. See `server/NostrRelayServer.kt` and `server/HttpServer.kt`.
 
 ## Build
 

@@ -37,7 +37,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
-/** A stored page the relay's own limits allow reaches a client that reads it late, on both transports. */
+/** A stored page the relay's own limits allow reaches a client that reads it late. */
 class StoredPageDeliveryTest {
     private val relayUrl = RelayUrlNormalizer.normalize("ws://localhost:7777")
     private val perFilter = 5_000
@@ -54,17 +54,12 @@ class StoredPageDeliveryTest {
         // Large enough that the socket buffers hold a small share of the page, so most of it waits in the queue.
         val content = "x".repeat(3_000)
         runBlocking { repeat(total) { store.insert(signer.sign<Event>(base + it, 1, emptyArray(), content)) } }
-        for (native in listOf(false, true)) {
-            assertEquals(total, readPage(store, native), "events before EOSE, native=$native")
-        }
+        assertEquals(total, readPage(store), "events before EOSE")
     }
 
-    private fun readPage(
-        store: NostrSemanticsStore,
-        nativeWebSocket: Boolean,
-    ): Int {
+    private fun readPage(store: NostrSemanticsStore): Int {
         val relay = NostrRelayServer(store, relayUrl, requireReadLens = false)
-        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), socket = WebSocketOptions(native = nativeWebSocket), wait = false)
+        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), wait = false)
         return try {
             val port =
                 runBlocking {

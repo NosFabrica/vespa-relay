@@ -88,7 +88,7 @@ internal class NativeInbox(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    // As on the Ktor path, where the throw leaves serve(): a connection that cannot answer its commands ends.
+                    // A connection that cannot answer its commands ends.
                     fail(e)
                     if (e is Error) throw e
                 }

@@ -4,6 +4,15 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## The Ktor websocket path is gone (December 2026)
+
+- **Drop `NATIVE_WEBSOCKET` from your configuration.** Every websocket is served on Netty directly, as
+  by default since November; set, it does nothing. If you ran with `false`, compression
+  is now on (`WEBSOCKET_COMPRESSION=false` turns it off) and `MAX_FRAME_BYTES` applies.
+- **A websocket handshake with no `Sec-WebSocket-Key` is answered 400.** It used to be let in.
+- **`Route.nostrRelay` is removed.** An app that mounted the relay in its own Ktor server calls
+  `serveRelay`, which binds a port of its own.
+
 ## An exception nothing caught is logged (December 2026)
 
 - **The log can show `Exception in thread …` with a stack trace where it showed nothing.** The relay, the

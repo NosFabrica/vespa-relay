@@ -28,16 +28,20 @@ import com.vitorpamplona.quartz.nip01Core.relay.server.LiveFrameSink
 import com.vitorpamplona.quartz.nip01Core.relay.server.SessionSink
 import io.netty.buffer.Unpooled
 import io.netty.channel.Channel
+import io.netty.channel.ChannelFutureListener
 import io.netty.channel.ChannelHandlerContext
 import io.netty.channel.ChannelInboundHandlerAdapter
 import io.netty.channel.ChannelPipeline
 import io.netty.handler.codec.http.DefaultFullHttpRequest
+import io.netty.handler.codec.http.DefaultFullHttpResponse
 import io.netty.handler.codec.http.DefaultHttpHeaders
 import io.netty.handler.codec.http.EmptyHttpHeaders
 import io.netty.handler.codec.http.HttpHeaderNames
 import io.netty.handler.codec.http.HttpHeaderValues
 import io.netty.handler.codec.http.HttpMethod
 import io.netty.handler.codec.http.HttpRequest
+import io.netty.handler.codec.http.HttpResponseStatus
+import io.netty.handler.codec.http.HttpVersion
 import io.netty.handler.codec.http.QueryStringDecoder
 import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame
 import io.netty.handler.codec.http.websocketx.CorruptedWebSocketFrameException
@@ -58,7 +62,7 @@ private const val KTOR_HTTP1 = "http1"
 /** Where the handshake puts its frame decoder, which [InboundFrameDecoder] replaces. */
 private const val WS_DECODER = "wsdecoder"
 
-/** The keepalive tick, and the ping period in ticks; the slow-consumer and silence rules are the Ktor path's (RelayWebSocket.kt). */
+/** The keepalive tick, and the ping period in ticks. */
 internal const val TICK_MS = 1_000L
 
 /** The least a closing connection waits for answers to the commands it already read. */
@@ -69,7 +73,7 @@ internal const val OPEN_MESSAGE_DEADLINE_MS = 120_000L
 
 /**
  * Serves the relay's websocket on Netty directly, ahead of Ktor's HTTP/1.1 handler: an upgrade on `/` is
- * taken here and every other request goes on to Ktor. HTTP/2 connections are left to Ktor entirely. With
+ * taken here and every other request goes on to Ktor, which serves no websocket. With
  * [compression], a client that offers permessage-deflate (RFC 7692) is answered compressed.
  */
 internal fun ChannelPipeline.installNativeWebSocket(
@@ -112,6 +116,14 @@ private class NativeWebSocketUpgrade(
             ctx.fireChannelRead(msg)
             return
         }
+        if (msg.headers()[HttpHeaderNames.SEC_WEBSOCKET_KEY].isNullOrBlank()) {
+            // RFC 6455 4.2.2: an upgrade without its key is a bad request, not a page.
+            ReferenceCountUtil.release(msg)
+            val refusal = DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.BAD_REQUEST, Unpooled.EMPTY_BUFFER)
+            refusal.headers().set(HttpHeaderNames.CONTENT_LENGTH, 0).set(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE)
+            ctx.writeAndFlush(refusal).addListener(ChannelFutureListener.CLOSE)
+            return
+        }
         // Built before anything is released: a GET upgrade carries no body, and the handshake wants a whole request.
         val request = DefaultFullHttpRequest(msg.protocolVersion(), msg.method(), msg.uri(), Unpooled.EMPTY_BUFFER, msg.headers(), EmptyHttpHeaders.INSTANCE)
         ReferenceCountUtil.release(msg)
@@ -134,13 +146,12 @@ private class NativeWebSocketUpgrade(
         if (pipeline.get(WS_DECODER) != null) pipeline.replace(WS_DECODER, WS_DECODER, decoder)
     }
 
-    /** A whole RFC 6455 upgrade on `/`; anything less is Ktor's to answer, as it was before this handler. */
+    /** A websocket upgrade asked for on `/`; anything else is Ktor's to answer. */
     private fun isUpgrade(request: HttpRequest): Boolean {
         val headers = request.headers()
         return request.method() == HttpMethod.GET &&
             headers.containsValue(HttpHeaderNames.UPGRADE, HttpHeaderValues.WEBSOCKET, true) &&
             headers.containsValue(HttpHeaderNames.CONNECTION, HttpHeaderValues.UPGRADE, true) &&
-            !headers[HttpHeaderNames.SEC_WEBSOCKET_KEY].isNullOrBlank() &&
             QueryStringDecoder(request.uri()).path() == "/"
     }
 }

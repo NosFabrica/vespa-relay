@@ -54,7 +54,7 @@ class BootSettingsTest {
         assertTrue(boot.autoDeploy && boot.switches.trustReconcile)
         assertEquals("http://localhost:8080", boot.vespaUrl)
         assertEquals(7777, boot.port)
-        assertTrue(boot.nativeWebSocket && boot.websocketCompression)
+        assertTrue(boot.websocketCompression)
         assertNull(boot.banStore, "no administrator, no ban list")
         assertNull(boot.pulse.guard, "no pulse port, no pulse page")
     }
@@ -74,12 +74,11 @@ class BootSettingsTest {
     @Test
     fun `a setting whose feature is off is named rather than silently inert`() {
         val (boot, said) =
-            read("NATIVE_WEBSOCKET" to "false", "WEBSOCKET_COMPRESSION" to "true", "HTTP_RELAY" to "false", "HTTP_RELAY_TOTAL" to "9", "ORE_CONCURRENCY" to "2", "MCP_CONCURRENCY" to "2")
-        assertFalse(boot.websocketCompression, "Ktor's path does not compress")
+            read("NATIVE_WEBSOCKET" to "false", "HTTP_RELAY" to "false", "HTTP_RELAY_TOTAL" to "9", "ORE_CONCURRENCY" to "2", "MCP_CONCURRENCY" to "2")
         assertNull(boot.httpRelay)
         assertNull(boot.openRanking)
         assertNull(boot.mcp)
-        for (key in listOf("WEBSOCKET_COMPRESSION", "HTTP_RELAY_TOTAL", "ORE_CONCURRENCY", "MCP_CONCURRENCY")) {
+        for (key in listOf("NATIVE_WEBSOCKET", "HTTP_RELAY_TOTAL", "ORE_CONCURRENCY", "MCP_CONCURRENCY")) {
             assertNotNull(said.lines().singleOrNull { key in it && "nothing" in it }, "$key: $said")
         }
     }

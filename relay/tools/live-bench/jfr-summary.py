@@ -19,7 +19,6 @@ AREAS = [
     ("loop: keepalive tick", "NativeWebSocketSession.tick"),
     ("loop: task queue", "pollTaskFrom"),
     ("loop: select", "Selector"),
-    ("ktor websocket", "io.ktor.websocket"),
     ("vespa client", "ai.vespa"),
     ("http client", "okhttp3"),
 ]

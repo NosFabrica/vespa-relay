@@ -2,7 +2,7 @@
 
 The history behind `relay/.../RelayMain.kt`, the `boot/` steps, the `server/` package (HttpServer,
 NostrRelayServer, the NIP-42 and lens policies, TrustNotice, SearchGate,
-BanListFile, RelayIcon, Nip86Route, RelayWebSocket, HttpRelayRoutes, HttpRelayGate, OpenRankingRoutes) and `config/`
+BanListFile, RelayIcon, Nip86Route, NativeWebSocket, HttpRelayRoutes, HttpRelayGate, OpenRankingRoutes) and `config/`
 (RelayAddresses, EnvSettings, PubKeys), moved out of the source so the code
 reads on its own. One paragraph per decision; `git log -L` on the function
 finds the commit.
@@ -389,11 +389,11 @@ must grow gets a `rate-limited:` NOTICE and a 1013 once what it sent before is
 answered. Pausing a half-read message instead would hold its bytes while
 waiting for others to give up theirs, and could leave every holder waiting. The
 cost is that senders filling the budget with unfinished messages turn away
-other clients' large ones until the two-minute deadline ends theirs. Ktor's
-websocket, off by default, is not counted. `InboundBudgetTest` drives it.
+other clients' large ones until the two-minute deadline ends theirs.
+`InboundBudgetTest` drives it.
 
-**`MAX_FRAME_BYTES` is a bound on reading, not on memory.** On the native
-transport it ends a message that passes it (16 MiB by default, past every real
+**`MAX_FRAME_BYTES` is a bound on reading, not on memory.** It
+ends a message that passes it (16 MiB by default, past every real
 event), with a NOTICE and 1009, judged from the header of the frame that
 passes it; before that a message costs a scan, not a buffer. Its floor is the
 engine's length in bytes, so a message the engine may take is never cut short.
@@ -413,7 +413,7 @@ batch long after the command has run (an inbox merely drained let OKs 2.5 s
 late find the connection closed). Then the output
 side shuts, so the client gets a FIN behind the close; the socket closes on its
 EOF, or five seconds later. A client that breaks the protocol gets its close
-code at once, still half-closed. Ktor closes on its own terms.
+code at once, still half-closed.
 
 **The native inbox pauses reads on characters as well as commands.** A
 connection's reads paused at 64 queued commands, which bounded it only while a
@@ -422,42 +422,14 @@ pauses at 16M queued characters (64 messages at the default engine length) and
 resumes under a quarter of that, so ordinary traffic still meets the count
 first and a run of large frames holds at most the budget and one frame.
 
-**On Ktor, a message is bounded by the engine's length, and the route reads
-its own frames.** Ktor 3 queues incoming frames without bound by default, so a
-publisher outrunning its commands had every frame read into memory (60 EVENTs
-of 600 KB all taken within two seconds while one ran every 100 ms). Bounding
-Ktor's queues to one frame fixed that and starved pongs: its session hands a
-pong to its pinger only after the frames ahead of it, which wait on the
-command running, so a backlog longer than the 60 s timeout closed a healthy
-publisher 1011 "Ping timeout" (130 EVENTs at 1 s each: closed at 90 s, 89
-answered). So the Ktor route is raw: one coroutine reads every frame as it
-comes, answers pings, hears pongs and joins messages into an inbox with the
-native transport's budgets, suspending while over them; the route pings and
-reaps silence itself, a paused connection counting as heard from, and Ktor's
-pinger is off. Ktor's reader allocates a frame's declared length from its
-header and keeps that buffer for the connection, and it cannot stream, so its
-`maxFrameSize` stays the engine's length in bytes: a message past it closes
-the connection with 1009, as before 2026-11-24, and its in-flight EVENTs go
-unanswered; the native transport, the default, answers it by id. A Ktor
-connection then holds its inbox and about five messages of up to the engine's
-length (one in each of Ktor's two raw queues, the frame its reader collects,
-the one its forwarder holds, the one the route joins). Ktor is the fallback
-transport (`NATIVE_WEBSOCKET=false`); it has no held-message deadline.
-
-**On Ktor, live events leave the ingest thread too.** The Ktor route declared no
-`liveExecutor`, so quartz delivered every Ktor subscription inline on the thread
-that accepted the event: the one publish worker, which spent about 3 µs per
-matching feed (live-feeds.md) before it could commit its next batch. The
-native transport's event loops never had this. `KtorFanout` gives the route the
-same shape: one single-threaded executor per core, started on first use so a
-relay that serves no Ktor socket starts none, each connection taking one in
-turn at connect and keeping it, so its live frames stay in order and quartz
-keeps one partition per thread (it warns at 256). Their queues are unbounded,
-as an event loop's are. Each subscriber's frame is still its own string
-encoded once per socket; sharing the body's bytes per thread, as the native
-loops do, was left out of a fallback path. Not measured: the native transport
-is the default, and `live-bench/compare.sh` with `NATIVE_WEBSOCKET=false`
-while `ingest-bench/bench.sh` publishes is the run that would size it.
+**The websocket has one transport.** Ktor's plugin served it first and stayed
+behind `NATIVE_WEBSOCKET=false` as a fallback once the native path was the
+default. Every bound had to be written and tested twice, and Ktor's could not
+match: it holds a message whole, closes on one past the engine's length instead
+of answering by id, hears a pong only behind the commands ahead of it, and
+accepts a handshake with no `Sec-WebSocket-Key`. The native path answers that
+one 400. The relay can no longer be mounted as a route of another Ktor server;
+`serveRelay` binds a port of its own.
 
 **The native websocket answers permessage-deflate.** Browsers, OkHttp and most
 Nostr clients offer it (RFC 7692), and a Nostr frame is hex ids, keys,
@@ -466,10 +438,7 @@ signatures and repeated field names that zlib halves. On 8,000 events read off
 reads and a live feed went from 2,241 KiB on the wire to 1,070 KiB, 52% less:
 the reads 50–64%, the live feed 39%. Chromium and Firefox, run once each
 through the same session, measured 52.4% and read every frame byte for byte as
-the uncompressed relay sent it. Only the native path serves it: Ktor's
-extension holds a deflater per socket from the handshake on, and
-`WEBSOCKET_COMPRESSION` with `NATIVE_WEBSOCKET=false` says at boot that it does
-nothing.
+the uncompressed relay sent it.
 
 **Answers share a window per socket, held only while it is busy.** A sliding
 window lets a frame point back at the ones before it, the same author and the

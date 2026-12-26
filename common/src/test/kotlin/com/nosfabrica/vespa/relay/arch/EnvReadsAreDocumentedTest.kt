@@ -36,6 +36,7 @@ class EnvReadsAreDocumentedTest {
     private val exempt: Map<String, String> =
         listOf(
             "HTTP_RELAY_CLIENT_HEADER",
+            "NATIVE_WEBSOCKET",
             "HTTP_RELAY_PER_CLIENT",
             "HTTP_RELAY_TRUSTED_PROXIES",
             "MONITOR_STATUS_FILE",

@@ -79,7 +79,7 @@ class InboundBudgetTest {
 
     @Test
     fun `a message past the process's budget is answered with a NOTICE and closed 1013, after what came before it`() {
-        withRawRelay(native = true, inboundBudgetBytes = 100_000) { ws ->
+        withRawRelay(inboundBudgetBytes = 100_000) { ws ->
             val before = signer.sign<Event>(1_700_000_000L, 1, emptyArray(), "before")
             ws.text("""["EVENT",${before.toJson()}]""")
             ws.send(ByteArray(300_000) { 'y'.code.toByte() }, fin = false)
@@ -96,7 +96,7 @@ class InboundBudgetTest {
     fun `commands waiting past the process's budget pause their connection's reads, and all are answered`() {
         val events = (0 until 20).map { signer.sign<Event>(1_700_000_000L + it, 1, emptyArray(), "$it".padEnd(30_000, 'z')) }
         val pauses = InboundReads.pauses.get()
-        withRawRelay(native = true, ingest = SlowIngest(50), inboundBudgetBytes = 1, soTimeoutMs = 15_000) { ws ->
+        withRawRelay(ingest = SlowIngest(50), inboundBudgetBytes = 1, soTimeoutMs = 15_000) { ws ->
             for (e in events) ws.text("""["EVENT",${e.toJson()}]""")
             val _ = ws.textsUntil { seen -> seen.count { it.startsWith("[\"OK\"") } == events.size }
             assertTrue(InboundReads.pauses.get() > pauses, "reads never paused")
@@ -123,7 +123,7 @@ class InboundBudgetTest {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { _, e -> heard.complete(e) }
         try {
-            withRawRelay(native = true, ingest = Failing()) { ws ->
+            withRawRelay(ingest = Failing()) { ws ->
                 ws.text("""["EVENT",${signer.sign<Event>(1_700_000_000L, 1, emptyArray(), "x").toJson()}]""")
                 ws.awaitEnd()
             }

@@ -146,7 +146,7 @@ internal fun serve(
         port = boot.port,
         nip11 = boot.nip11,
         limits = boot.limits,
-        socket = WebSocketOptions(native = boot.nativeWebSocket, compression = boot.websocketCompression, maxFrameBytes = boot.maxFrameBytes),
+        socket = WebSocketOptions(compression = boot.websocketCompression, maxFrameBytes = boot.maxFrameBytes),
         pages =
             RelayPages(
                 landing = resourceText("/index.html")?.let { pageWithSyncUrl(it, boot.syncPublicUrl) },

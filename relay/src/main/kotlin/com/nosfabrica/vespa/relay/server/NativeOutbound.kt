@@ -54,6 +54,7 @@ internal class NativeOutbound(
     /** Ends the connection after a failure in its own work. */
     val fail: (Throwable) -> Unit,
     budget: ProcessBudget = PROCESS_OUTBOUND,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private val channel = context.channel()
     private val outbox = ConcurrentLinkedQueue<Any>()
@@ -288,8 +289,6 @@ internal class NativeOutbound(
         pendingLive?.release()
         pendingLive = null
     }
-
-    private fun nowMs() = System.nanoTime() / 1_000_000
 
     private companion object {
         const val IDLE = Long.MIN_VALUE

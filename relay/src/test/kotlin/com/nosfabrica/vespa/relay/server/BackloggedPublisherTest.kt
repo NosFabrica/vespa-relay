@@ -20,33 +20,23 @@
  */
 package com.nosfabrica.vespa.relay.server
 
-import io.ktor.websocket.Frame
-import io.ktor.websocket.readText
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-class RelayWebSocketTest {
-    @Test
-    fun `a frame's text is what Ktor's readText reads`() {
-        for (text in listOf("", """["REQ","s",{"kinds":[1]}]""", "café 你好 🚀", "x".repeat(100_000))) {
-            val frame = Frame.Text(text)
-            assertEquals(frame.readText(), frame.utf8Text())
-        }
-    }
+/** Holding back a publisher's commands never starves its pongs. */
+class BackloggedPublisherTest {
+    private val signer = NostrSignerSync()
 
     @Test
-    fun `malformed UTF-8 is replaced as readText replaces it`() {
-        val cases =
-            listOf(
-                byteArrayOf(0x5B, 0xC3.toByte(), 0x5D),
-                byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x41),
-                byteArrayOf(0xE4.toByte(), 0xBD.toByte()),
-                byteArrayOf(0xED.toByte(), 0xA0.toByte(), 0x80.toByte(), 0x41),
-                byteArrayOf(0xF0.toByte(), 0x9F.toByte(), 0x9A.toByte(), 0x41),
-            )
-        for (bytes in cases) {
-            val frame = Frame.Text(true, bytes)
-            assertEquals(frame.readText(), frame.utf8Text(), bytes.joinToString { "%02x".format(it) })
+    fun `a publisher whose commands back up still has its pongs heard`() {
+        val events = (0 until 40).map { signer.sign<Event>(1_700_000_000L + it, 1, emptyArray(), "$it".padEnd(5_000, 'k')) }
+        // Twelve seconds of commands against a three-second silence timeout, the client answering every ping.
+        withRawRelay(ingest = SlowIngest(300), keepalive = Keepalive(pingPeriodMs = 1_000, silenceTimeoutMs = 3_000), soTimeoutMs = 30_000) { ws ->
+            for (e in events) ws.text("""["EVENT",${e.toJson()}]""")
+            val texts = ws.textsUntil(answerPings = true) { seen -> seen.count { it.startsWith("[\"OK\"") } == events.size }
+            assertEquals(events.size, texts.count { it.startsWith("[\"OK\"") && ",true," in it })
         }
     }
 }

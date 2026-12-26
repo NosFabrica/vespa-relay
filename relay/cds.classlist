@@ -7402,8 +7402,6 @@ io/ktor/http/EmptyParameters
 io/ktor/util/StringValues$Companion
 io/ktor/util/StringValuesImpl
 io/ktor/util/StringValuesImpl$Companion
-com/nosfabrica/vespa/relay/server/RelayWebSocketKt
-com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1
 io/ktor/server/websocket/RoutingKt
 io/ktor/server/websocket/RoutingKt__RoutingKt
 io/ktor/server/websocket/RoutingKt__RoutingKt$webSocket$2
@@ -8897,14 +8895,6 @@ io/ktor/server/websocket/WebSocketsKt
 kotlinx/coroutines/DisposableFutureHandle
 io/ktor/server/websocket/DefaultWebSocketServerSession
 io/ktor/server/websocket/DelegatedDefaultWebSocketServerSession
-com/nosfabrica/vespa/relay/server/OutboundQueue
-com/nosfabrica/vespa/relay/server/OutboundQueue$Companion
-@lambda-proxy com/nosfabrica/vespa/relay/server/OutboundQueue invoke ()Lkotlin/jvm/functions/Function0; ()Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/server/OutboundQueue _init_$lambda$0 ()J ()Ljava/lang/Long;
-com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1$writer$1
-com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1$watchdog$1
-com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1$writer$1$1
-com/nosfabrica/vespa/relay/server/OutboundQueue$drain$1
-@lambda-proxy com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1 invoke (Lcom/nosfabrica/vespa/relay/server/OutboundQueue;Ljava/util/concurrent/atomic/AtomicBoolean;Lio/ktor/server/websocket/DefaultWebSocketServerSession;)Lkotlin/jvm/functions/Function1; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1 invokeSuspend$lambda$0 (Lcom/nosfabrica/vespa/relay/server/OutboundQueue;Ljava/util/concurrent/atomic/AtomicBoolean;Lio/ktor/server/websocket/DefaultWebSocketServerSession;Ljava/lang/String;)Lkotlin/Unit; (Ljava/lang/String;)Lkotlin/Unit;
 com/vitorpamplona/quartz/nip01Core/relay/server/SessionSink
 com/vitorpamplona/quartz/nip01Core/relay/server/SessionSink$Companion
 com/vitorpamplona/quartz/nip01Core/relay/server/SessionSink$Companion$of$1
@@ -10466,12 +10456,6 @@ ai/vespa/feed/client/OperationStats
 @cp com/vitorpamplona/quartz/nip01Core/relay/server/SessionSink$Companion$of$1 2 4 6 13 16 23 27 29 33 35 39 49
 @cp com/vitorpamplona/quartz/nip01Core/relay/server/SessionSink$Companion 2 4 8 18 22 24 27 29 32 35
 @cp com/vitorpamplona/quartz/nip01Core/relay/server/SessionSink 2 23 27 30
-@cp com/nosfabrica/vespa/relay/server/OutboundQueue$drain$1 2 4 37 40 51 55 58 60 63
-@cp com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1$writer$1$1 2 5 14 17 44 46 48 52 56 58 62 64 68 70 74 76 78 81 83 87 89 93 109 115 117 122
-@cp com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1$watchdog$1 2 5 14 18 22 25 52 54 56 60 64 66 70 72 76 78 82 86 88 92 120
-@cp com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1$writer$1 2 5 7 14 18 21 44 48 52 54 58 60 63 65 67 71 73 77 93
-@cp com/nosfabrica/vespa/relay/server/OutboundQueue$Companion 2 4 8 12
-@cp com/nosfabrica/vespa/relay/server/OutboundQueue 2 4 12 16 19 23 26 29 31 35 39 41 42 46 51 54 74 83 85 93 95 99 103 107 109 113 115 119 124 126 128 130 133 140 143 147 151 153 156 158 162 166 169 172 175 177 181 183 185 188 191 194 197 199 203 221 225 229 232 236 239 243
 @cp io/ktor/server/websocket/DelegatedDefaultWebSocketServerSession 2 4 8 19 23 27 29 31 117 122 131
 @cp kotlinx/coroutines/DisposableFutureHandle 2 4 13 17 22 26
 @cp io/ktor/server/websocket/WebSocketsKt 2 12 31 35
@@ -11161,8 +11145,6 @@ ai/vespa/feed/client/OperationStats
 @cp io/ktor/server/websocket/RoutingKt__RoutingKt$webSocket$2 2 5 14 17 42 44 46 50 54 56 60 62 64 67 69 73 75 79 95 101 103 108
 @cp io/ktor/server/websocket/RoutingKt__RoutingKt 2 10 12 16 18 20 22 25 27 32 41 45 51 54 67 69 71 75 77 81 92 101 103 107 115 128 132 141 147 149 154 156 159 161 165 169 171 174 176 180 182 186 188 192 217 222 224 244 248 251 253 257 259 263 265 267 270 272 276 279 283 285 289 291 295 299 303 305 309 311 313 317 319 322 325 328 331 334 338 340 344 366 369 372 375 379 384 386 387 388 389 391 395 397 400 406 410 412 416 420 422 425 429 430 431 432 433 436 440 444 447 449 453 459 478 482 489 491 497 500
 @cp io/ktor/server/websocket/RoutingKt 64 73 87 98 100
-@cp com/nosfabrica/vespa/relay/server/RelayWebSocketKt$nostrRelay$1 2 5 7 14 17 52 54 56 60 64 66 70 72 75 77 79 82 84 88 90 93 95 98 108 117 119 122 124 126 129 131 133 135 137 139 143 145 148 152 154 158 179 184 186 201 211
-@cp com/nosfabrica/vespa/relay/server/RelayWebSocketKt 11 15 17 21 35 39 41 45 48 60 65 68 77 80 82 84 88
 @cp io/ktor/util/StringValuesImpl$Companion 2 4 12 23 27 31 33 37 45 50 52
 @cp io/ktor/util/StringValuesImpl 2 4 12 18 20 42 46 49 51 55 57 59 61 63 65 67 69 73 75 79 83 85 89 91 94 98 101 104 105 107 110 114 118 122 124 128 131 145 165 168 170 186 222 225 237 305
 @cp io/ktor/util/StringValues$Companion 2 4 7 17 22 73 75 77 80
