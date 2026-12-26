@@ -63,7 +63,8 @@ fun Map<String, String>.strictChoice(
         if (value !in choices) error("$key='$value' is not one of ${choices.sorted().joinToString()}.")
     }
 
-private fun Map<String, String>.setting(key: String): String? = this[key]?.trim()?.takeIf { it.isNotEmpty() }
+/** [key] trimmed, or null when unset or blank: compose delivers `""` for an unset `${X:-}`. */
+fun Map<String, String>.setting(key: String): String? = this[key]?.trim()?.takeIf { it.isNotEmpty() }
 
 /** The range as words, empty where the type's own limits are the only bound. */
 private fun bounds(
