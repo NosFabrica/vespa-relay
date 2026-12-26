@@ -1,0 +1,19 @@
+# The Gradle catalog is bumped by hand (docs/decisions/dependency-pins.md), and so is Vespa: an
+# engine bump can need a migration (docs/migrations.md).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: docker
+    directories: ['/', '/tor']
+    schedule:
+      interval: weekly
+    ignore:
+      # The JDKs of the build and the runtime are decisions (docs/decisions/build.md).
+      - dependency-name: eclipse-temurin
+        update-types: ['version-update:semver-major']
