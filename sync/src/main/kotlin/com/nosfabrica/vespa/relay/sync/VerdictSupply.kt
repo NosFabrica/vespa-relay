@@ -21,8 +21,8 @@
 package com.nosfabrica.vespa.relay.sync
 
 import com.nosfabrica.vespa.relay.config.SyncStream
-import com.nosfabrica.vespa.relay.progress.StoreCalls
-import com.nosfabrica.vespa.relay.progress.storeCall
+import com.nosfabrica.vespa.relay.store.StoreCalls
+import com.nosfabrica.vespa.relay.store.storeCall
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore

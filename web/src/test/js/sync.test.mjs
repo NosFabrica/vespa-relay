@@ -58,9 +58,8 @@ const leg = (n, quiet, over = {}) => ({
   assert.equal(feedOf({}), null, "no line, no chip");
 
   // The tooltip is the line plus the router's `feed` term, which has to explain the warning.
-  const terms = readFileSync(new URL("../../../../peers/src/main/kotlin/com/nosfabrica/vespa/relay/progress/MirrorTerms.kt", import.meta.url), "utf8");
-  const feedTerm = terms.slice(terms.indexOf('"feed",'), terms.indexOf("term(", terms.indexOf('"feed",')));
-  assert.ok(feedTerm.includes("PARKED") && feedTerm.includes("feed unbatched"), "MirrorTerms' feed term no longer explains the parked chip");
+  const { feed: feedTerm } = JSON.parse(readFileSync(new URL("../../../../peers/src/main/resources/glossary/mirror.json", import.meta.url), "utf8"));
+  assert.ok(feedTerm.includes("PARKED") && feedTerm.includes("feed unbatched"), "the mirror glossary's feed term no longer explains the parked chip");
   ok("a parked batch path is a warning, errors outrank it, and both explain themselves");
 }
 

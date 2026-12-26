@@ -1494,12 +1494,12 @@ com/nosfabrica/vespa/relay/ingest/IngestTuning
 com/nosfabrica/vespa/relay/pulse/PulseSettingsKt
 com/nosfabrica/vespa/relay/Pulse
 com/nosfabrica/vespa/relay/Boot
-com/nosfabrica/vespa/relay/store/SchemaDeployKt
+com/nosfabrica/vespa/relay/maintenance/SchemaDeployKt
 com/nosfabrica/vespa/eventstore/SchemaDeployException
 com/nosfabrica/vespa/eventstore/SchemaDeployment
 @lambda-form-invoker [LF_RESOLVE] java.lang.invoke.DirectMethodHandle$Holder newInvokeSpecial L4_L
 @lambda-form-invoker [LF_RESOLVE] java.lang.invoke.Invokers$Holder linkToTargetMethod L4_L
-@lambda-proxy com/nosfabrica/vespa/relay/store/SchemaDeployKt invoke (Ljava/lang/String;Ljava/lang/String;Lcom/nosfabrica/vespa/eventstore/EngineTuning;)Lkotlin/jvm/functions/Function0; ()Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/store/SchemaDeployKt deployBundledSchema$lambda$0 (Ljava/lang/String;Ljava/lang/String;Lcom/nosfabrica/vespa/eventstore/EngineTuning;)Lcom/nosfabrica/vespa/eventstore/SchemaDeployment; ()Lcom/nosfabrica/vespa/eventstore/SchemaDeployment;
+@lambda-proxy com/nosfabrica/vespa/relay/maintenance/SchemaDeployKt invoke (Ljava/lang/String;Ljava/lang/String;Lcom/nosfabrica/vespa/eventstore/EngineTuning;)Lkotlin/jvm/functions/Function0; ()Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/maintenance/SchemaDeployKt deployBundledSchema$lambda$0 (Ljava/lang/String;Ljava/lang/String;Lcom/nosfabrica/vespa/eventstore/EngineTuning;)Lcom/nosfabrica/vespa/eventstore/SchemaDeployment; ()Lcom/nosfabrica/vespa/eventstore/SchemaDeployment;
 com/nosfabrica/vespa/eventstore/SchemaDeploy
 java/time/temporal/TemporalAmount
 java/time/Duration
@@ -3584,7 +3584,7 @@ java/util/LinkedList$Node
 kotlin/collections/MapWithDefault
 com/nosfabrica/vespa/eventstore/SchemaDeployment$Companion
 com/nosfabrica/vespa/relay/util/BootTask
-@lambda-proxy com/nosfabrica/vespa/relay/store/SchemaDeployKt invoke (Lcom/nosfabrica/vespa/eventstore/SchemaDeployment;)Lkotlin/jvm/functions/Function0; ()Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/store/SchemaDeployKt deployBundledSchema$lambda$1 (Lcom/nosfabrica/vespa/eventstore/SchemaDeployment;)Z ()Ljava/lang/Boolean;
+@lambda-proxy com/nosfabrica/vespa/relay/maintenance/SchemaDeployKt invoke (Lcom/nosfabrica/vespa/eventstore/SchemaDeployment;)Lkotlin/jvm/functions/Function0; ()Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/maintenance/SchemaDeployKt deployBundledSchema$lambda$1 (Lcom/nosfabrica/vespa/eventstore/SchemaDeployment;)Z ()Ljava/lang/Boolean;
 @lambda-proxy com/nosfabrica/vespa/relay/util/BootTask invoke ()Lkotlin/jvm/functions/Function1; (Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/util/BootTask _init_$lambda$0 (Ljava/lang/Throwable;)Lkotlin/Unit; (Ljava/lang/Throwable;)Lkotlin/Unit;
 @lambda-proxy com/nosfabrica/vespa/relay/util/BootTask invoke (Lcom/nosfabrica/vespa/relay/util/BootTask;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0; ()Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/util/BootTask _init_$lambda$1 (Lcom/nosfabrica/vespa/relay/util/BootTask;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)Lkotlin/Unit; ()Lkotlin/Unit;
 kotlin/concurrent/ThreadsKt
@@ -5992,8 +5992,8 @@ kotlin/collections/SlidingWindowKt
 com/nosfabrica/vespa/relay/RelayMainKt$serve$1
 com/nosfabrica/vespa/relay/RelayMainKt$serve$2
 com/nosfabrica/vespa/relay/RelayMainKt$resourceText$1
-com/nosfabrica/vespa/relay/pulse/TrustDocument
-com/nosfabrica/vespa/relay/pulse/TrustDocument$reader$1
+com/nosfabrica/vespa/relay/server/TrustDocument
+com/nosfabrica/vespa/relay/server/TrustDocument$reader$1
 com/nosfabrica/vespa/relay/RelayMainKt$serve$4
 com/nosfabrica/vespa/relay/server/Nip86Admin
 @lambda-proxy com/nosfabrica/vespa/relay/RelayMainKt invoke (Lcom/nosfabrica/vespa/relay/Boot;Lcom/nosfabrica/vespa/relay/server/Nip86Admin;)Lkotlin/jvm/functions/Function0; ()Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/RelayMainKt serve$lambda$2 (Lcom/nosfabrica/vespa/relay/Boot;Lcom/nosfabrica/vespa/relay/server/Nip86Admin;)Lkotlin/Unit; ()Lkotlin/Unit;
@@ -9211,10 +9211,10 @@ com/nosfabrica/vespa/relay/ingest/BisectingInsertKt
 @lambda-proxy com/nosfabrica/vespa/relay/ingest/IngestPipeline invoke (Lcom/nosfabrica/vespa/relay/ingest/IngestPipeline;)Lkotlin/jvm/functions/Function2; (Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object; REF_invokeStatic com/nosfabrica/vespa/relay/ingest/IngestPipeline insertIsolating$lambda$5 (Lcom/nosfabrica/vespa/relay/ingest/IngestPipeline;Ljava/util/List;Ljava/lang/Throwable;)Lkotlin/Unit; (Ljava/util/List;Ljava/lang/Throwable;)Lkotlin/Unit;
 com/nosfabrica/vespa/relay/ingest/Bisection
 com/nosfabrica/vespa/relay/ingest/Bisection$run$1
-com/nosfabrica/vespa/relay/progress/StoreCalls
-com/nosfabrica/vespa/relay/progress/StoreCalls$Key
+com/nosfabrica/vespa/relay/store/StoreCalls
+com/nosfabrica/vespa/relay/store/StoreCalls$Key
 com/nosfabrica/vespa/relay/ingest/IngestPipeline$insertIsolating$2$1
-com/nosfabrica/vespa/relay/progress/StoreCallsKt
+com/nosfabrica/vespa/relay/store/StoreCallsKt
 com/nosfabrica/vespa/eventstore/NostrSemanticsStore$batchInsert$1
 com/nosfabrica/vespa/eventstore/NostrSemanticsStore$batchInsert$$inlined$withActivity$1
 com/nosfabrica/vespa/eventstore/NostrSemanticsStore$batchInsertUnder$1
@@ -10395,10 +10395,10 @@ ai/vespa/feed/client/OperationStats
 @cp com/nosfabrica/vespa/eventstore/NostrSemanticsStore$batchInsertUnder$1 2 4 48 51 62 65 68 70 74
 @cp com/nosfabrica/vespa/eventstore/NostrSemanticsStore$batchInsert$$inlined$withActivity$1 2 5 22 24 27 53 57 59 61 65 67 69 72 74 76 80 82 84 88 92 109 115 117 121 123 129 131
 @cp com/nosfabrica/vespa/eventstore/NostrSemanticsStore$batchInsert$1 2 4 38 41 51 55 58 60 63
-@cp com/nosfabrica/vespa/relay/progress/StoreCallsKt 11 15 17 21 23 25 29 31 35
+@cp com/nosfabrica/vespa/relay/store/StoreCallsKt 11 15 17 21 23 25 29 31 35
 @cp com/nosfabrica/vespa/relay/ingest/IngestPipeline$insertIsolating$2$1 2 5 14 18 21 45 49 53 55 59 61 65 67 69 73 89 94 96 100 102 105
-@cp com/nosfabrica/vespa/relay/progress/StoreCalls$Key 2 5 11 87 174 277 328
-@cp com/nosfabrica/vespa/relay/progress/StoreCalls 2 22 91 303 426 429 539 675 678 690
+@cp com/nosfabrica/vespa/relay/store/StoreCalls$Key 2 5 11 87 174 277 328
+@cp com/nosfabrica/vespa/relay/store/StoreCalls 2 22 91 303 426 429 539 675 678 690
 @cp com/nosfabrica/vespa/relay/ingest/Bisection$run$1 2 4 36 39 50 54 57 59 62
 @cp com/nosfabrica/vespa/relay/ingest/Bisection 2 4 12 16 27 30 32 34 36 38 42 60 62 64 67 71 75 77 81 83 87 89 93 95 99 102 104 108
 @cp com/nosfabrica/vespa/relay/ingest/BisectingInsertKt 11 15 19
@@ -12312,8 +12312,8 @@ ai/vespa/feed/client/OperationStats
 @cp io/ktor/http/HeaderValueWithParameters 2 4 10 24 28 32 34 36 41 60 62 88 165 167
 @cp com/nosfabrica/vespa/relay/server/HttpServerKt 2 13 17 33 39 45 47 51 53 57 61 65 67 69 73 84 93 96 106 108 112 114 116 119 121 123 127 129 133 180 184 212 245 251 255 265 268 270 274 278 281 283 287 299 300 304 307 311 314 352 355 389 392 394 397 401 405 435 441 445 449 453 457 459 463 467 470
 @cp com/nosfabrica/vespa/relay/RelayMainKt$serve$4 2 5 14 17
-@cp com/nosfabrica/vespa/relay/pulse/TrustDocument$reader$1 2 5 14 18 21
-@cp com/nosfabrica/vespa/relay/pulse/TrustDocument 2 4 8 18 22 26 29 31 220 224 454 456 459
+@cp com/nosfabrica/vespa/relay/server/TrustDocument$reader$1 2 5 14 18 21
+@cp com/nosfabrica/vespa/relay/server/TrustDocument 2 4 8 18 22 26 29 31 220 224 454 456 459
 @cp com/nosfabrica/vespa/relay/RelayMainKt$resourceText$1 4 8
 @cp com/nosfabrica/vespa/relay/RelayMainKt$serve$2 2 5 11 18 27 29 32
 @cp com/nosfabrica/vespa/relay/RelayMainKt$serve$1 5 11 18
@@ -13868,7 +13868,7 @@ ai/vespa/feed/client/OperationStats
 @cp com/nosfabrica/vespa/eventstore/engine/app/SchemaDeployer 2 4 11 15 20 23 26 28 32 35 40 44 48 52 54 58 62 67 69 114 116 140 142 145 149 153 161 163 167 170 174 177 179 183 188 190 192 194 196 200 203 205 209 211 215 219 221 223 227 229 233 237 239 240 242 248 256 259 263 265 266 270 274 278 281 286 288 292 295 299 301 305 309 318 321 365 369 372 376 406 411 415 418 422 426 430 433 438 445 449 451 454 456 459 463 466 468 472 476 478 481 496 518 521 558
 @cp com/nosfabrica/vespa/eventstore/SchemaDeploy 2 5 10 22 24 28 43 47 50 53 56 59 64 68 72
 @cp com/nosfabrica/vespa/eventstore/SchemaDeployment 2 4 12 16 19 22 26 30 34 38 54 57 59 63 69 71 90 93 97 101 105 110
-@cp com/nosfabrica/vespa/relay/store/SchemaDeployKt 2 15 19 27 31 33 39 43 67 71 74 78 90 98 102 154 156 160 163 167 169 173 175 179
+@cp com/nosfabrica/vespa/relay/maintenance/SchemaDeployKt 2 15 19 27 31 33 39 43 67 71 74 78 90 98 102 154 156 160 163 167 169 173 175 179
 @cp com/nosfabrica/vespa/relay/Boot 2 4 13 17 60 63 66 69 71 75 79 82 86 89 92 95 98 102 106 109 113 117 120 123 126 129 133 136 139 142 146 149 151 153 155 157 160 163 166 169 172 175
 @cp com/nosfabrica/vespa/relay/Pulse 2 4 10 14 18 21 25 29 33
 @cp com/nosfabrica/vespa/relay/pulse/PulseSettingsKt 2 4 13 17 23 27 29 31 33 37 41 45 122 126 151

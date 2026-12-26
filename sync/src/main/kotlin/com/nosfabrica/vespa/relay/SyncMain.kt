@@ -26,19 +26,19 @@ import com.nosfabrica.vespa.relay.blocked.LedgerCopy
 import com.nosfabrica.vespa.relay.config.RouterConfigLoader
 import com.nosfabrica.vespa.relay.identity.RelayIdentity
 import com.nosfabrica.vespa.relay.identity.adminPubkeysFromEnv
-import com.nosfabrica.vespa.relay.ingest.BlockedIdsPoller
 import com.nosfabrica.vespa.relay.ingest.ParseAudit
-import com.nosfabrica.vespa.relay.ingest.RelayWriter
-import com.nosfabrica.vespa.relay.ingest.blockedIdsUrlFromEnv
-import com.nosfabrica.vespa.relay.ingest.ingestDialFromEnv
 import com.nosfabrica.vespa.relay.ingest.knownIdsProbe
 import com.nosfabrica.vespa.relay.ingest.newestVersionsProbe
-import com.nosfabrica.vespa.relay.ingest.refuseAnotherRelayKey
 import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
+import com.nosfabrica.vespa.relay.peers.BlockedIdsPoller
+import com.nosfabrica.vespa.relay.peers.RelayWriter
 import com.nosfabrica.vespa.relay.peers.TorSettings
+import com.nosfabrica.vespa.relay.peers.blockedIdsUrlFromEnv
+import com.nosfabrica.vespa.relay.peers.ingestDialFromEnv
 import com.nosfabrica.vespa.relay.peers.onionUpstreams
+import com.nosfabrica.vespa.relay.peers.refuseAnotherRelayKey
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
-import com.nosfabrica.vespa.relay.progress.StoreCalls
+import com.nosfabrica.vespa.relay.progress.StatusVocabulary
 import com.nosfabrica.vespa.relay.pulse.PulseDocument
 import com.nosfabrica.vespa.relay.pulse.StoreMetricsLog
 import com.nosfabrica.vespa.relay.pulse.pulseAdmins
@@ -49,6 +49,7 @@ import com.nosfabrica.vespa.relay.status.AuthorCoverage
 import com.nosfabrica.vespa.relay.status.SyncProgress
 import com.nosfabrica.vespa.relay.status.SyncStatus
 import com.nosfabrica.vespa.relay.store.ReadOnlyStore
+import com.nosfabrica.vespa.relay.store.StoreCalls
 import com.nosfabrica.vespa.relay.store.providerRefreshSeconds
 import com.nosfabrica.vespa.relay.store.vespaEndpoints
 import com.nosfabrica.vespa.relay.sync.PressurePoller
@@ -107,6 +108,7 @@ fun main() {
     loadTimeZoneRules()
     BootClock.main("sync")
     exitOnBootFailure()
+    StatusVocabulary.load()
     val env = System.getenv()
 
     val vespaUrl = env["VESPA_URL"] ?: "http://localhost:8080"

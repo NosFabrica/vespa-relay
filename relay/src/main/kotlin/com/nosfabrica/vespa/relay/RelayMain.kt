@@ -37,6 +37,7 @@ import com.nosfabrica.vespa.relay.maintenance.RelayProfile
 import com.nosfabrica.vespa.relay.maintenance.RelayProfilePublisher
 import com.nosfabrica.vespa.relay.maintenance.StatsRollup
 import com.nosfabrica.vespa.relay.maintenance.StatsVespa
+import com.nosfabrica.vespa.relay.maintenance.deployBundledSchema
 import com.nosfabrica.vespa.relay.maintenance.launchFtsReindex
 import com.nosfabrica.vespa.relay.maintenance.launchOrphanScoreSweep
 import com.nosfabrica.vespa.relay.maintenance.launchStatsRollup
@@ -49,10 +50,8 @@ import com.nosfabrica.vespa.relay.mcp.EventGroupings
 import com.nosfabrica.vespa.relay.mcp.McpConfig
 import com.nosfabrica.vespa.relay.mcp.RelayMcp
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
-import com.nosfabrica.vespa.relay.progress.StoreCalls
 import com.nosfabrica.vespa.relay.pulse.PulseDocument
 import com.nosfabrica.vespa.relay.pulse.StoreMetricsLog
-import com.nosfabrica.vespa.relay.pulse.TrustDocument
 import com.nosfabrica.vespa.relay.pulse.pulseAdmins
 import com.nosfabrica.vespa.relay.pulse.pulsePublic
 import com.nosfabrica.vespa.relay.pulse.pulsePublicUrl
@@ -69,6 +68,7 @@ import com.nosfabrica.vespa.relay.server.OpenRanking
 import com.nosfabrica.vespa.relay.server.OpenRankingConfig
 import com.nosfabrica.vespa.relay.server.PublishSlots
 import com.nosfabrica.vespa.relay.server.ReplayGate
+import com.nosfabrica.vespa.relay.server.TrustDocument
 import com.nosfabrica.vespa.relay.server.TrustNotice
 import com.nosfabrica.vespa.relay.server.blockedIdsPortFromEnv
 import com.nosfabrica.vespa.relay.server.config.MaintenanceSwitches
@@ -117,8 +117,8 @@ import com.nosfabrica.vespa.relay.server.openBanStore
 import com.nosfabrica.vespa.relay.server.serveBlockedIds
 import com.nosfabrica.vespa.relay.server.serveRelay
 import com.nosfabrica.vespa.relay.store.STORE_WRITERS
+import com.nosfabrica.vespa.relay.store.StoreCalls
 import com.nosfabrica.vespa.relay.store.VespaEndpoints
-import com.nosfabrica.vespa.relay.store.deployBundledSchema
 import com.nosfabrica.vespa.relay.store.providerRefreshSeconds
 import com.nosfabrica.vespa.relay.store.vespaEndpoints
 import com.nosfabrica.vespa.relay.util.BootClock

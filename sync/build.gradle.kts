@@ -6,6 +6,7 @@ plugins {
 dependencies {
     // implementation, not api: this module is a process, nothing compiles against it.
     implementation(project(":common"))
+    implementation(project(":ingest"))
     implementation(project(":peers"))
     implementation(project(":web"))
     implementation(libs.quartz)

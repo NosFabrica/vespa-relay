@@ -3,7 +3,7 @@
 A Nostr relay with trust-ranked NIP-50 search: quartz's protocol engine
 (`RelayServerBase`) over a [vespa-eventstore](https://github.com/NosFabrica/vespa-eventstore)
 store, plus a router that mirrors events from upstream relays into the same
-store. Six Gradle modules, JVM only (toolchain 25, run on JDK 27 in the image), three processes:
+store. Seven Gradle modules, JVM only (toolchain 25, run on JDK 27 in the image), three processes:
 
 - `:relay` — the serving side. `RelayMain` is its entrypoint.
 - `:sync` — the mirror, its own process so it restarts without the relay or
@@ -17,14 +17,17 @@ store. Six Gradle modules, JVM only (toolchain 25, run on JDK 27 in the image), 
   from the store, from the signers `verdictsFrom` names, and that is all either
   knows of the other.
 - `:common` — only what the serving relay also reads (`RelayIdentity`,
-  `SchemaDeploy`, `QuartzLogLevel`, `fmtDuration`, `ServingPressure`). Never
+  `StoreCalls`, `QuartzLogLevel`, `fmtDuration`, `ServingPressure`). Never
   quartz's relay client, never Ktor.
+- `:ingest` — the write path all three processes share: `IngestPipeline`,
+  `StoreWriter`, `StoreProbes`, `MirrorDelete`, `refused/`. Sits above `:common`
+  and opens no socket. It is how `:relay` writes its publishes the way it writes
+  the mirror's downloads (`RELAY_INGEST`).
 - `:peers` — how this deployment talks to other relays, shared by the two
   client-side processes: `PeerClient`, `RelaySockets`, `RelayWriter`,
   `AuthGate` (which relays its NIP-42 responder answers), `RelayVerdictRecord` and the `Verdict` vocabulary, the fold's read side
-  (`fold/`), `RelayDiscovery`, `RouterConfig`, `IngestPipeline`, `Processors`. Sits above `:common`. `:relay` depends on it for one thing,
-  `IngestPipeline`, which writes the relay's publishes the way it writes the
-  mirror's downloads (`RELAY_INGEST`).
+  (`fold/`), `RelayDiscovery`, `RouterConfig`, `Processors`. Sits above `:ingest`. `:relay` never
+  depends on it outside its tests.
 - `:web` — every `.html`, `.js` and `.css` in the repo and the Ktor scaffolding
   that serves them. Depends on Ktor and kotlinx.serialization, nothing of ours.
 
@@ -56,7 +59,8 @@ it reads, and every reference it makes is document-relative (`./web/…`,
 ./gradlew :relay:test              # the serving side
 ./gradlew :sync:test               # the mirror plane
 ./gradlew :monitor:test            # the fold, the consistency gate, the grades
-./gradlew :peers:test              # the plumbing, the verdict record, ingest
+./gradlew :ingest:test             # the write path
+./gradlew :peers:test              # the plumbing, the verdict record, the glossary
 ./gradlew :sync:test --tests "*SyncBands*"
 ./gradlew spotlessApply            # fix formatting; the pre-commit hook runs spotlessCheck
 ./gradlew :relay:run               # the relay, locally (needs a Vespa at VESPA_URL)
@@ -127,29 +131,32 @@ common/…/relay/
   pulse/                      PulseDocument (the store's own counters as GET /pulse.json), PulseSettings
                               (PULSE_* parsing, the fail-closed admin check); here because every process
                               opens a store, and because :web must not depend on one
-  store/, util/               SchemaDeploy, StoreTopology; QuartzLogLevel (QUARTZ_LOG_LEVEL), fmtDuration, BootClock,
+  store/, util/               StoreTopology, StoreCalls (the outstanding store calls); QuartzLogLevel (QUARTZ_LOG_LEVEL), fmtDuration, BootClock,
                               Guards (shutdownStep, repeatEvery), StatusRollup
   (test) arch/                the guards that read the checkout: ModuleBoundariesTest, the browser-file
                               rule, the probe-switch list. They run in `:common:archTest`, not `test`, and
                               that task declares the whole tree as an input (`./gradlew archTest`)
+ingest/…/relay/
+  ingest/                     IngestPipeline (the relay's write path, as quartz's EventIngest: its publishes and
+                              the mirror lane; the sync runs one ahead of its RelayWriter, the only way it writes), StoreWriter,
+                              StoreProbes, BatchFill, BisectingInsert, ProbeGate, ProbeTrouble, ParseAudit, IngestHealth, refused/
 peers/…/relay/
   peers/                      PeerClient (websocket client, 4,096-socket dispatcher, cached bounded DNS, Tor, NIP-42 behind AuthGate), RelaySockets,
                               RelayVerdictRecord + Verdict + RelayFacts (the 30166 contract), RelayDiscovery,
-                              RelayUrlCache, TorTransport (SYNC_TOR_SOCKS, SYNC_TOR_CONNECT_TIMEOUT_SECONDS), DialGate
+                              RelayUrlCache, TorTransport (SYNC_TOR_SOCKS, SYNC_TOR_CONNECT_TIMEOUT_SECONDS),
+                              RelayWriter, IngestTarget (the relay dial and its NIP-11 key check, for both client processes),
+                              BlockedIdsPoller (SYNC_BLOCKED_IDS_URL: the sync's copy of the ban ledger)
   config/                     RouterConfig, RelaySourceConfig, RouterConfigLoader (HOCON `streams { }`; monitorFromEnv
                               reads monitor.conf for the monitor process)
   fold/                       FoldReading, RelayAliases, ServerIndex, StoredFold: the duplicate-url fold as 30166
                               records state it, read by the mirror's roster and the monitor's passes alike
-  ingest/, progress/          IngestPipeline (the relay's write path, as quartz's EventIngest: its publishes and
-                              the mirror lane; the sync runs one ahead of its RelayWriter, the only way it writes), StoreProbes, BatchFill, BisectingInsert, ProbeGate,
-                              ProbeTrouble, ParseAudit, refused/, IngestTarget (the relay dial and its NIP-11 key
-                              check, for both client processes), BlockedIdsPoller (SYNC_BLOCKED_IDS_URL: the sync's copy of the ban ledger); Processors, InFlight, StoreCalls, StatusVocabulary
-                              (Shared/Mirror/MonitorTerms: the glossary per plane)
+  progress/                   Processors, StatusVocabulary (resources/glossary/{shared,mirror,monitor}.json: the glossary per plane)
 monitor/…/relay/
   MonitorMain.kt              entrypoint (MONITOR_*, monitor.conf); its own PeerClient and RelayWriter
 monitor/…/relay/monitor/
   MonitorEngine, AliasMonitor, CandidateSet, MonitorStatus   the plane, its clock and fast lane, the candidate set, its /stats.json
   AliasFolding, AliasProbe, ShapeLadder                      which urls are one server: the probe, the shapes every pass asks through it, and the fold that measures it
+  DialGate                                                   dials in flight, one gate per transport
   ConsistencyPass, RelayConsistency, FitnessPass, RelayCompliance   the stability gate, and the grade the roster selects on
   FitnessDial, FitnessBatch, FitnessWrites, DeferralBackoff, FitnessReport, FitnessRetirement   the fitness pass's dial, guards, writes, backoff, log lines, boot retirement
   ReachabilityProbe, Silence, RelayDocument   what a quiet socket said (quartz's Unreachability: what may be published), NIP-11
@@ -173,7 +180,7 @@ relay/…/relay/
   server/config/              EnvSettings (`env.intOr(...)`, grep for it; the engine's limits, ALLOW_PUBKEYS and the rest
                               of the serving policy), RelaySettings (RELAY_URL + RELAY_HTTP_URL read once, NIP-11, stats
                               intervals, state files), RelayAddresses (RELAY_ONION_HOSTNAME_FILE)
-  server/                     NostrRelayServer, LensRequiredPolicy (REQUIRE_READ_LENS), MultiAddressAuthPolicy, ProtectedEventPolicy (NIP-70), PublishSlots (PUBLISH_IN_FLIGHT_PER_CONNECTION), TrustNotice,
+  server/                     NostrRelayServer, LensRequiredPolicy (REQUIRE_READ_LENS), MultiAddressAuthPolicy, ProtectedEventPolicy (NIP-70), PublishSlots (PUBLISH_IN_FLIGHT_PER_CONNECTION), TrustNotice, TrustDocument (/trust.json),
                               SearchGate (SEARCH_CONCURRENCY_PER_CONNECTION), ReplayGate (REPLAY_CONCURRENCY, REPLAY_QUEUE), HttpServer, RelayInfo (RELAY_NAME), RelayIcon
                               (RELAY_ICON), RelayWebSocket, HttpRelayRoutes (quartz's HttpRelayHandler) + HttpRelayGate (HTTP_RELAY*: NIP-FE, a client frame POSTed to /), Nip86Route, OpenRankingRoutes (ORE_ENABLED: ORE-05 POST /search/pubkeys, the backend Brainstorm's server proxies),
                               BanListFile, BlockedIdsSite (BLOCKED_IDS_PORT: the ban ledger over HTTP, the relay's own key only), ConnectionCountListener (LOG_CONNECTIONS), ReadOnlyPolicy (RELAY_READ_ONLY: every EVENT refused;
@@ -185,7 +192,7 @@ relay/…/relay/
                               fixture is web/src/test/js/fixtures/query-parity.json), SessionReads (every read a relay session),
                               EventRows, Excerpts (a row's text cut around the words), AuthorNames (display names kept ten minutes), EventGroupings (group_by's guards over StatsVespa), ToolArgs, ToolOutputs (each tool's outputSchema), Slots (the client,
                               server, deep and export permits, held while a read runs on), ExportPages (a newest-first export a page at a time)
-  maintenance/                ExpirationSweeper, BanSweeper (a NIP-86 ban's background erase), TrustReconcile (TRUST_RECONCILE_ON_START), FtsReindex (REINDEX_FTS_ON_START, REINDEX_FTS_KINDS),
+  maintenance/                SchemaDeploy (the every-boot schema deploy), ExpirationSweeper, BanSweeper (a NIP-86 ban's background erase), TrustReconcile (TRUST_RECONCILE_ON_START), FtsReindex (REINDEX_FTS_ON_START, REINDEX_FTS_KINDS),
                               OrphanScoreSweep (SWEEP_ORPHAN_SCORES_ON_START), TrustVerify (VERIFY_TRUST_ON_START),
                               RelayProfile, StatsYql / StatsVespa /
                               StatsRollup (STATS_INTERVAL_SECONDS)

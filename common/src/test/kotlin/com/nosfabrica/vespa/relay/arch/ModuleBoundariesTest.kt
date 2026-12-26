@@ -131,6 +131,33 @@ class ModuleBoundariesTest {
         assertTrue(offenders.isEmpty(), "the relay client belongs to :peers:\n" + offenders.joinToString("\n"))
     }
 
+    /** The modules [module]'s main sources can reach, through every project dependency behind it. */
+    private fun reached(module: String): Set<String> {
+        val seen = mutableSetOf<String>()
+
+        fun walk(at: String) {
+            projectDeps(at).forEach { (scope, target) -> if (scope in compileScopes && seen.add(target)) walk(target) }
+        }
+        walk(module)
+        return seen
+    }
+
+    @Test
+    fun `the serving relay dials nobody`() {
+        // Its publishes take :ingest's path. A route to :peers brings the relay client, Tor and the router's HOCON with it.
+        assertEquals(setOf("common", "web", "ingest"), reached("relay"), ":relay's main sources stay clear of :peers")
+        val offenders =
+            listOf("relay", "ingest").flatMap { module ->
+                Repo
+                    .imports(module, "main")
+                    .filter { name -> OUTBOUND.any(name::startsWith) && name != COVERAGE }
+                    .map { ":$module imports $it" }
+            }
+        assertTrue(offenders.isEmpty(), "talking to other relays is :peers:\n" + offenders.joinToString("\n"))
+        val declared = listOf("relay", "ingest").filter { OUTBOUND_LIBRARY.containsMatchIn(Repo.buildFile(it)) }
+        assertTrue(declared.isEmpty(), "$declared declare OkHttp or HOCON for their main sources")
+    }
+
     @Test
     fun `main sources reach the store's engine only where they already did`() {
         // The engine is the store's own layer; a consumer that needs one of its names is missing a facade member.
@@ -242,6 +269,13 @@ class ModuleBoundariesTest {
         const val ENGINE = "$STORE.engine"
         const val CLIENT = "com.vitorpamplona.quartz.nip01Core.relay.client"
         const val SOCKETS = "com.vitorpamplona.quartz.nip01Core.relay.sockets"
+
+        /** What dialling a relay or reading the router's config takes. */
+        val OUTBOUND = listOf(CLIENT, SOCKETS, "okhttp3", "com.typesafe.config")
+
+        /** Coverage arithmetic beside quartz's client, and no part of one: `RefusedIds` takes its floor. */
+        const val COVERAGE = "$CLIENT.accessories.SyncCoverage"
+        val OUTBOUND_LIBRARY = Regex("""^\s+(api|implementation|compileOnly|runtimeOnly)\(libs\.(okhttp|typesafe\.config)\)""", RegexOption.MULTILINE)
         val ROOT_PACKAGE = Regex("""^package $ROOT$""", RegexOption.MULTILINE)
         val PROJECT_DEP = Regex("""(\w+)\(project\(":([A-Za-z0-9_-]+)"\)\)""")
 
@@ -254,10 +288,10 @@ class ModuleBoundariesTest {
                 "common:pulse/PulseDocument.kt" to
                     setOf("$ENGINE.client.EngineResources", "$ENGINE.metrics.CostLedger", "$ENGINE.metrics.IngestStats"),
                 "common:pulse/StoreMetricsLog.kt" to setOf("$ENGINE.metrics.CostLedger", "$ENGINE.metrics.IngestStats"),
-                "common:pulse/TrustDocument.kt" to setOf("$ENGINE.metrics.DegradedReads"),
+                "relay:server/TrustDocument.kt" to setOf("$ENGINE.metrics.DegradedReads"),
                 // EngineReads.group's own parameter type: the store's facade names it.
                 "relay:maintenance/StatsVespa.kt" to setOf("$ENGINE.query.EventQuery"),
-                "peers:ingest/IngestPipeline.kt" to
+                "ingest:ingest/IngestPipeline.kt" to
                     setOf("$ENGINE.async.QUERY_FANOUT", "$ENGINE.async.mapBounded", "$ENGINE.metrics.IngestStats"),
                 "sync:sync/SyncEngine.kt" to setOf("$ENGINE.metrics.IngestStats"),
             )

@@ -22,8 +22,8 @@ package com.nosfabrica.vespa.relay.sync
 
 import com.nosfabrica.vespa.relay.config.IncludeSpam
 import com.nosfabrica.vespa.relay.config.SyncStream
-import com.nosfabrica.vespa.relay.progress.InFlight
 import com.nosfabrica.vespa.relay.progress.Processors
+import com.nosfabrica.vespa.relay.status.InFlight
 import com.nosfabrica.vespa.relay.status.RelayStatusReport
 import com.nosfabrica.vespa.relay.status.StreamPhases
 import com.nosfabrica.vespa.relay.sync.VisitPool.VisitKey

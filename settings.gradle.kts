@@ -48,13 +48,15 @@ rootProject.name = "vespa-relay"
 //
 //   :common  — what the serving relay also reads. Never quartz's relay client, never Ktor.
 //   :web     — the browser files and the Ktor scaffolding; the seam is /stats.json.
-//   :peers   — how this deployment talks to other relays; above :common.
+//   :ingest  — the write path every process shares: the pipeline and what only it needs; no relay client.
+//   :peers   — how this deployment talks to other relays; above :ingest.
 //   :monitor — the measuring process (MonitorMain): the alias fold, the consistency gate and the
 //              fitness grades; never depends on :sync.
 //   :relay   — the serving side (RelayMain).
 //   :sync    — the mirror (SyncMain).
 include(":common")
 include(":web")
+include(":ingest")
 include(":peers")
 include(":monitor")
 include(":relay")

@@ -26,17 +26,18 @@ import com.nosfabrica.vespa.relay.config.MonitorConfig
 import com.nosfabrica.vespa.relay.config.RelayDiscoveryConfig
 import com.nosfabrica.vespa.relay.config.RouterConfigLoader
 import com.nosfabrica.vespa.relay.identity.RelayIdentity
-import com.nosfabrica.vespa.relay.ingest.RelayWriter
-import com.nosfabrica.vespa.relay.ingest.refuseAnotherRelayKey
-import com.nosfabrica.vespa.relay.ingest.relayDialFromEnv
 import com.nosfabrica.vespa.relay.monitor.MonitorEngine
 import com.nosfabrica.vespa.relay.peers.PeerClient
 import com.nosfabrica.vespa.relay.peers.RelaySockets
+import com.nosfabrica.vespa.relay.peers.RelayWriter
 import com.nosfabrica.vespa.relay.peers.TorSettings
+import com.nosfabrica.vespa.relay.peers.refuseAnotherRelayKey
+import com.nosfabrica.vespa.relay.peers.relayDialFromEnv
 import com.nosfabrica.vespa.relay.progress.Processors
-import com.nosfabrica.vespa.relay.progress.StoreCalls
+import com.nosfabrica.vespa.relay.progress.StatusVocabulary
 import com.nosfabrica.vespa.relay.pulse.StoreMetricsLog
 import com.nosfabrica.vespa.relay.store.ReadOnlyStore
+import com.nosfabrica.vespa.relay.store.StoreCalls
 import com.nosfabrica.vespa.relay.store.providerRefreshSeconds
 import com.nosfabrica.vespa.relay.store.vespaEndpoints
 import com.nosfabrica.vespa.relay.util.BootClock
@@ -94,6 +95,7 @@ fun main() {
     loadTimeZoneRules()
     BootClock.main("monitor")
     exitOnBootFailure()
+    StatusVocabulary.load()
     val env = System.getenv()
     RouterConfigLoader.refuseSyncEnv(env)
     exitIfUnconfigured(env)

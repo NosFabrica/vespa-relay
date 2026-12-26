@@ -23,8 +23,8 @@ package com.nosfabrica.vespa.relay.server
 import com.nosfabrica.vespa.relay.blocked.BlockedId
 import com.nosfabrica.vespa.relay.blocked.BlockedLedger
 import com.nosfabrica.vespa.relay.blocked.LedgerCopy
-import com.nosfabrica.vespa.relay.ingest.BlockedIdsPoller
-import com.nosfabrica.vespa.relay.ingest.blockedIdsUrlFromEnv
+import com.nosfabrica.vespa.relay.peers.BlockedIdsPoller
+import com.nosfabrica.vespa.relay.peers.blockedIdsUrlFromEnv
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
