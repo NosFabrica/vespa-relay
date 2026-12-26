@@ -37,6 +37,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Dispatcher
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -95,7 +97,7 @@ class RelayDocument(
         val body =
             try {
                 // The call's own clock starts once it leaves the queue; this one only keeps a slot that never frees from hanging the read.
-                withTimeoutOrNull(outerSeconds * 1000) { fetch(url, address, timer) }
+                withTimeoutOrNull(outerSeconds * 1000) { fetch(clientOver(url, timer), address) }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -105,22 +107,46 @@ class RelayDocument(
         return Reading(doc = body?.let { parse(it) }, openMs = timer.openMs)
     }
 
+    private fun clientOver(
+        url: NormalizedRelayUrl,
+        timer: ConnectTimer,
+    ): OkHttpClient =
+        clientFor(url)
+            .newBuilder()
+            .dispatcher(dispatcher)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .eventListener(timer)
+            .build()
+
     /**
-     * The document's body, or null for a status that is not success or a document another host served:
-     * a redirect is followed only on the url's own host. Cancelling the caller cancels the call.
+     * The document's body, or null for a status that is not success. A redirect is followed only on the
+     * url's own host, by hand: OkHttp would ask any address one names, unchecked.
      */
     private suspend fun fetch(
-        url: NormalizedRelayUrl,
+        client: OkHttpClient,
         address: String,
-        timer: ConnectTimer,
     ): String? {
-        val client =
-            clientFor(url)
-                .newBuilder()
-                .dispatcher(dispatcher)
-                .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
-                .eventListener(timer)
-                .build()
+        var at = address.toHttpUrlOrNull() ?: return null
+        repeat(MAX_HOPS) {
+            val answer = ask(client, at)
+            at = answer.movedTo?.takeIf { it.host == at.host } ?: return answer.body
+        }
+        return null
+    }
+
+    /** One request's answer: the body where it succeeded, or where it points instead. */
+    private class Answer(
+        val body: String?,
+        val movedTo: HttpUrl?,
+    )
+
+    /** Cancelling the caller cancels the call. */
+    private suspend fun ask(
+        client: OkHttpClient,
+        address: HttpUrl,
+    ): Answer {
         val request =
             Request
                 .Builder()
@@ -129,7 +155,6 @@ class RelayDocument(
                 .get()
                 .build()
         val call = client.newCall(request)
-        val host = request.url.host
         return suspendCancellableCoroutine { waiting ->
             waiting.invokeOnCancellation { call.cancel() }
             call.enqueue(
@@ -143,14 +168,19 @@ class RelayDocument(
                         call: Call,
                         response: Response,
                     ) {
-                        val body =
+                        val answer =
                             try {
-                                response.use { if (it.isSuccessful && it.request.url.host == host) it.peekBody(MAX_DOCUMENT_BYTES).string() else null }
+                                response.use {
+                                    Answer(
+                                        body = if (it.isSuccessful) it.peekBody(MAX_DOCUMENT_BYTES).string() else null,
+                                        movedTo = if (it.isRedirect) it.header("Location")?.let(address::resolve) else null,
+                                    )
+                                }
                             } catch (e: IOException) {
                                 waiting.resumeWithException(e)
                                 return
                             }
-                        waiting.resume(body)
+                        waiting.resume(answer)
                     }
                 },
             )
@@ -158,7 +188,7 @@ class RelayDocument(
     }
 
     /**
-     * Brackets the TCP and TLS handshake alone, one instance per call. OkHttp races an address's attempts
+     * Brackets the TCP and TLS handshake alone, one instance per document. OkHttp races an address's attempts
      * (`fastFallback`), so each start is kept by its address; only the first connect, to the url's own address, is timed.
      */
     internal class ConnectTimer(
@@ -198,6 +228,9 @@ class RelayDocument(
 
         /** Documents asked of one host at once; a host serving many paths is still one server. */
         const val DOCUMENTS_PER_HOST = 4
+
+        /** Requests one document may take: the url itself and the redirects on its own host. */
+        const val MAX_HOPS = 4
 
         /** Anything larger is a url that answered with something other than a document. */
         const val MAX_DOCUMENT_BYTES = 64L * 1024

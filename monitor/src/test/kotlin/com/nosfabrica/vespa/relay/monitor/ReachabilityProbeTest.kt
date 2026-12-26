@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.monitor
 
 import com.nosfabrica.vespa.relay.peers.TorSettings
 import com.nosfabrica.vespa.relay.peers.TorTransport
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -88,6 +89,14 @@ class ReachabilityProbeTest {
         addresses: List<InetAddress>,
         failures: Map<InetAddress, IOException?>,
     ) = runBlocking { probe(addresses, failures).reach(url) }
+
+    @Test
+    fun `a name that resolves inside the deployment is not connected to and earns no claim`() {
+        ServerSocket(0).use { inside ->
+            val probe = ReachabilityProbe(tor = null, resolve = ReachabilityProbe::publicAddresses, connect = { address, _ -> error("connected to $address") })
+            assertEquals(Reach.UNEXPLAINED, runBlocking { probe.reach(NormalizedRelayUrl("ws://localhost:${inside.localPort}/")) })
+        }
+    }
 
     @Test
     fun `one address that connects makes the host reachable whatever the others said`() {

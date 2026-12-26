@@ -26,10 +26,12 @@ import com.vitorpamplona.quartz.nip01Core.relay.client.auth.RelayAuthenticator
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.MessageDecoder
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.sockets.okhttp.BasicOkHttpWebSocket
+import com.vitorpamplona.quartz.nip01Core.relay.sockets.okhttp.BoundedDns
 import com.vitorpamplona.quartz.nip01Core.relay.sockets.okhttp.SurgeDns
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
 import com.vitorpamplona.quartz.utils.Log
 import com.vitorpamplona.quartz.utils.LogLevel
+import com.vitorpamplona.quartz.utils.okhttp.publicAddressesOnly
 import kotlinx.coroutines.CoroutineScope
 import okhttp3.Dispatcher
 import okhttp3.Dns
@@ -61,8 +63,14 @@ class PeerClient(
     private val logPrefix: String = "router",
     /** Which relays [signer] answers challenges on; null answers every one. */
     authGate: AuthGate? = null,
+    /** Urls the operator named, dialled wherever they resolve. Any other is a stranger's, and reaches public addresses only. */
+    private val configured: Set<NormalizedRelayUrl> = emptySet(),
+    dns: Dns = relayDns(),
 ) : AutoCloseable {
-    private val okhttp = relayHttpBuilder(connectionTimeoutSec, relayDns()).build()
+    private val okhttp = relayHttpBuilder(connectionTimeoutSec, dns).build()
+
+    // Not direct-only: that sets a proxy of its own, which would outrank the Tor client's selector.
+    private val publicOnly = okhttp.newBuilder().publicAddressesOnly(false, null, dns).build()
 
     /**
      * Calls running against [MAX_CONCURRENT_SOCKETS] and calls queued behind it; `queued` above
@@ -77,10 +85,15 @@ class PeerClient(
     )
 
     /** The Tor client, when there is one, and which urls it takes. */
-    val tor = torSettings?.let { TorTransport(it, okhttp) }
+    val tor = torSettings?.let { TorTransport(it, publicOnly) }
 
-    /** The OkHttp client that can reach [url], for dials outside quartz's websocket path. */
-    fun httpFor(url: NormalizedRelayUrl): OkHttpClient = tor?.clientFor(url) ?: okhttp
+    /** The OkHttp client that can reach [url], for dials outside quartz's websocket path too. */
+    fun httpFor(url: NormalizedRelayUrl): OkHttpClient =
+        when {
+            tor?.routes(url) == true -> tor.clientFor(url)
+            url in configured -> okhttp
+            else -> publicOnly
+        }
 
     val client = NostrClient(BasicOkHttpWebSocket.Builder { url -> httpFor(url) }, scope, decoder)
 
@@ -166,6 +179,9 @@ class PeerClient(
                 // The ping surfaces half-open connections as a failed pong, which routes into quartz's reconnect.
                 .pingInterval(Duration.ofSeconds(PING_SECONDS))
                 .connectTimeout(Duration.ofSeconds(connectionTimeoutSec))
+                // A relay is dialled where its url says: a redirect may name any address, unchecked.
+                .followRedirects(false)
+                .followSslRedirects(false)
                 // A SOCKS proxy is handed the name unresolved, so the Tor client inheriting this still resolves inside Tor.
                 .dns(dns)
 

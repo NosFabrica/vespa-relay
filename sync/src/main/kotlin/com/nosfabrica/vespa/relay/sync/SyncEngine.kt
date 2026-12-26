@@ -141,7 +141,7 @@ class SyncEngine(
         ).also { announceWaiverOverrides(config) }
 
     /** The websocket client, socket budget, Tor and NIP-42, answered only where [waivers] lets it. */
-    private val peers = PeerClient(scope, signer, torSettings, wireLogMode, config.connectionTimeoutSec, MessageDecoder.Default, authGate = waivers)
+    private val peers = PeerClient(scope, signer, torSettings, wireLogMode, config.connectionTimeoutSec, MessageDecoder.Default, authGate = waivers, configured = config.namedUrls())
     private val client = peers.client
     private val tor = peers.tor
 

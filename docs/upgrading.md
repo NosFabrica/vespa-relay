@@ -4,6 +4,19 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## Discovered relays are dialled at public addresses only (December 2026)
+
+- **A relay read out of an event that resolves to a private, loopback, link-local, CGNAT or metadata
+  address is no longer dialled**, by the sync or the monitor. Urls you wrote, in a stream's `urls` or
+  under `peers`, still are. If a relay you want is discovered and lives on your network, give it a
+  `peers` entry.
+- **No websocket dial follows a redirect.** An upstream written as `ws://` that answers with a redirect
+  to `wss://` has to be written as `wss://`.
+- **A stream filter's `#e`, `#p`, `#E` and `#P` must be 64 hex characters.** An `npub` there stops the
+  boot; it used to match nothing, silently.
+- **The relay's log gains `relay: publish ingest …` and `relay: mirror lane ingest …` lines, only while
+  that lane is in trouble**, and `store call SLOW` lines for its own writes.
+
 ## The sync can copy the ban ledger over HTTP (December 2026)
 
 `BLOCKED_IDS_DIR` no longer has to be one directory both processes mount. Set `BLOCKED_IDS_PORT` on the

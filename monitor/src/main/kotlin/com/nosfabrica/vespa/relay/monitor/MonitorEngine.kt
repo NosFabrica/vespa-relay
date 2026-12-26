@@ -107,7 +107,7 @@ class MonitorEngine(
             probeIdleMs(url, tor, connectionTimeoutMs)
         }
 
-    private val probe = ReachabilityProbe(tor, threads = settings.dialConcurrency, reuseMs = minOf(ReachabilityProbe.REUSE_MS, sweepSeconds * 1000L))
+    private val probe = ReachabilityProbe(tor, threads = settings.dialConcurrency, resolve = ReachabilityProbe::publicAddresses, reuseMs = minOf(ReachabilityProbe.REUSE_MS, sweepSeconds * 1000L))
 
     /** What the passes measure. */
     private val world =

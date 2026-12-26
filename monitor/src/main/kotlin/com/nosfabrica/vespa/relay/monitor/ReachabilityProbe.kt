@@ -25,12 +25,14 @@ import com.nosfabrica.vespa.relay.peers.TorTransport
 import com.nosfabrica.vespa.relay.util.fmtDuration
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip66RelayMonitor.reachability.Unreachability
+import com.vitorpamplona.quartz.utils.okhttp.PublicOnlyDns
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Dns
 import java.io.EOFException
 import java.io.IOException
 import java.net.InetAddress
@@ -337,6 +339,11 @@ internal class ReachabilityProbe(
          * never reused, since `dead` is signed on it, nor our own side, which is a moment.
          */
         private val REUSABLE = setOf(Reach.REACHABLE, Reach.UNANSWERED)
+
+        /** [host]'s addresses, or a throw where one is not public: the dial refuses the same names, and no claim is signed on either. */
+        internal fun publicAddresses(host: String): Array<InetAddress> = PUBLIC_DNS.lookup(host).toTypedArray()
+
+        private val PUBLIC_DNS = PublicOnlyDns(Dns.SYSTEM)
 
         /** The longest a [REUSABLE] answer stands, whatever the sweep. */
         internal const val REUSE_MS = 60L * 60 * 1000
