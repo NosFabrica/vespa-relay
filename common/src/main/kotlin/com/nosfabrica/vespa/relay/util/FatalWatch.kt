@@ -24,7 +24,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Counts into [fatals] and names every VirtualMachineError that kills a thread, so a process that lost
- * a worker to an OutOfMemoryError says it is degraded instead of running on without it.
+ * a worker to an OutOfMemoryError says it is degraded instead of running on without it. Every uncaught error still
+ * reaches the handler there was, or is printed as the JVM prints it when there was none.
  */
 fun watchForFatals(
     /** The log prefix: `router` for the sync, `monitor` for the monitor, `relay` for the relay. */
@@ -38,6 +39,10 @@ fun watchForFatals(
             fatals.incrementAndGet()
             System.err.println("$process: FATAL ${error.javaClass.simpleName} killed thread ${thread.name} — the $process is now degraded")
         }
-        previous?.uncaughtException(thread, error)
+        if (previous != null) {
+            previous.uncaughtException(thread, error)
+        } else {
+            System.err.println("Exception in thread \"${thread.name}\" ${error.stackTraceToString()}")
+        }
     }
 }
