@@ -1,45 +1,31 @@
 // What lands after a list is drawn: a rank read is not asked again while it is out, and the
-// lookups that land together repaint the list once. Lifted out of app.js and run on stubs.
+// lookups that land together repaint the list once.
 import assert from "assert";
-import { readFileSync } from "node:fs";
 
-const app = readFileSync(new URL("../../main/resources/web/app.js", import.meta.url), "utf8");
-
-function lift(head) {
-  const start = app.indexOf(head);
-  assert.notStrictEqual(start, -1, `app.js has no ${head}`);
-  return app.slice(start, app.indexOf("\n}", start) + 2);
-}
+globalThis.location = { protocol: "http:", host: "localhost:7787" };
+globalThis.window = { addEventListener: () => {} };
+const { paintLate, repaintWith } = await import(new URL("../../main/resources/web/answers.js", import.meta.url));
+const { TrustScores } = await import(new URL("../../main/resources/web/scores.js", import.meta.url));
 
 const pk = (c) => c.repeat(64);
 let chips = [];
-const frames = [];
+globalThis.document = { querySelectorAll: () => chips, querySelector: () => null };
 const asked = [];
 const answers = [];
-const env = {
-  observers: { viewingAs: null }, me: () => pk("f"), scores: new Map(), scoring: new Set(), scoreLensKey: null,
-  rankServicesOf: async () => [pk("s")],
-  refConn: async () => ({
+const cards = (filter, rank) =>
+  Object.assign(filter["#d"].map((d) => ({ pubkey: filter.authors[0], tags: [["d", d], ["rank", rank]] })), { complete: true });
+const { paint: paintScores } = new TrustScores({
+  lens: () => pk("f"), borrowed: () => false,
+  providers: async () => new Map([["30382:rank", [pk("s")]]]),
+  connect: async () => ({
     req: (filter) => {
       asked.push(...filter["#d"]);
-      return new Promise((resolve) => answers.push(() => {
-        const evs = filter["#d"].map((d) => ({ pubkey: pk("s"), tags: [["d", d], ["rank", "7"]] }));
-        evs.complete = true;
-        resolve(evs);
-      }));
+      return new Promise((resolve) => answers.push(() => resolve(cards(filter, "7"))));
     },
   }),
-  document: { querySelectorAll: () => chips, querySelector: () => null },
-  paintChips: (cs) => { for (const c of cs) c.textContent = env.scores.get(c.dataset.pk) ?? ""; },
-  requestAnimationFrame: (f) => frames.push(f),
-  field: { repaint: () => {} },
-};
-const src = ["async function paintScores()", "async function readScores(", "function paintLate(", "function repaintSoon("]
-  .map(lift).join("\n") + "\nconst lateRepaints = new Map();";
-const { paintScores, paintLate } = new Function(...Object.keys(env),
-  `${src}\nreturn { paintScores, paintLate };`)(...Object.values(env));
+});
 
-const chip = (p) => ({ dataset: { pk: p }, textContent: "" });
+const chip = (p) => ({ dataset: { pk: p }, textContent: "", classList: { add() {}, remove() {} }, removeAttribute() {} });
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 // Every paintList calls paintScores; three in a row while the first read is out ask once.
@@ -62,6 +48,10 @@ answers.splice(0).forEach((f) => f());
 await fourth;
 
 // The lookups that land in one frame are one repaint.
+const frames = [];
+globalThis.requestAnimationFrame = (f) => frames.push(f);
+let beside = 0;
+repaintWith(() => beside++);
 const st = { requestId: 1 };
 let renders = 0;
 const draw = () => renders++;
@@ -70,6 +60,7 @@ await flush();
 assert.strictEqual(frames.length, 1, "one repaint is queued for the frame");
 frames.splice(0).forEach((f) => f());
 assert.strictEqual(renders, 1);
+assert.strictEqual(beside, 1, "the search field is named from the same caches");
 
 // A newer answer drops the old one's repaint, and its own landing still paints.
 paintLate(st, 1, [Promise.resolve(1)], draw);
@@ -85,28 +76,16 @@ assert.strictEqual(renders, 2, "the landing for the current answer is drawn");
 {
   const services = new Map();
   const asks = [];
-  const lensEnv = {
-    observers: { viewingAs: pk("1") }, me: null, scores: new Map(), scoring: new Set(), scoreLensKey: null,
-    rankServicesOf: (observer) => new Promise((resolve) => services.set(observer, resolve)),
-    refConn: async () => ({
-      req: async (filter) => {
-        asks.push(...filter["#d"]);
-        const evs = filter["#d"].map((d) => ({ pubkey: filter.authors[0], tags: [["d", d], ["rank", "9"]] }));
-        evs.complete = true;
-        return evs;
-      },
-    }),
-    document: { querySelectorAll: () => chips, querySelector: () => null },
-    paintChips: (cs) => { for (const c of cs) c.textContent = lensEnv.scores.get(c.dataset.pk) ?? ""; },
-    requestAnimationFrame: (f) => f(),
-    field: { repaint: () => {} },
-  };
-  const { paint, setLens } = new Function(...Object.keys(lensEnv),
-    `${src}\nreturn { paint: paintScores, setLens: (v) => { observers.viewingAs = v; } };`)(...Object.values(lensEnv));
+  let lens = pk("1");
+  const { paint } = new TrustScores({
+    lens: () => lens, borrowed: () => true,
+    providers: (observer) => new Promise((resolve) => services.set(observer, (keys) => resolve(new Map([["30382:rank", keys]])))),
+    connect: async () => ({ req: async (filter) => { asks.push(...filter["#d"]); return cards(filter, "9"); } }),
+  });
   chips = [chip(pk("a"))];
   const old = paint();
   await flush();
-  setLens(pk("2"));
+  lens = pk("2");
   const current = paint();
   await flush();
   services.get(pk("1"))([pk("s")]);
