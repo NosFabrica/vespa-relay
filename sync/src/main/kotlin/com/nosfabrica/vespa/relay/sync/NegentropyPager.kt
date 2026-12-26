@@ -132,6 +132,8 @@ internal class NegentropyPager(
     /** Why each window that could not reconcile failed, and how often. */
     private val drops: NegentropyDrops = NegentropyDrops(),
 ) {
+    private val dense = DenseDrain(local, peer, drops)
+
     /** How far below `now` a sweep stops. */
     internal val slackSeconds: Long get() = tuning.slackSeconds
 
@@ -179,9 +181,9 @@ internal class NegentropyPager(
         private val awaitStored: suspend (IngestAcks) -> IngestAcks.Verdicts,
         private val onEvent: suspend IngestAcks.(Event) -> Unit,
     ) {
-        private var target = state.target(url, tuning.target).coerceIn(tuning.minTarget, tuning.maxTarget)
-        private val startedTarget = target
-        private val stack = ArrayDeque<LongRange>().also { pushResumed(it, url, cursor, floor, ceiling) }
+        private val size = WindowSize(url, state, tuning)
+        private val startedTarget = size.target
+        private val stack = resumedStack()
 
         /** A cursor was earned by an earlier sweep, so a failed first window here is a drop, not a refusal. */
         private val resumedAt = state.reconciled(cursor)?.downTo
@@ -215,9 +217,9 @@ internal class NegentropyPager(
                 val minimal = sweepWindow.last - sweepWindow.first <= MIN_WINDOW_SECONDS
 
                 // Our side first: this sizes the checkpoint.
-                val ours = if (minimal) null else local.count(windowFilter(shape, sweepWindow))
-                if (ours != null && ours > target) {
-                    bisect(stack, sweepWindow)
+                val ours = if (minimal) null else local.count(windowFilter(sweepWindow))
+                if (ours != null && ours > size.target) {
+                    bisect(sweepWindow)
                     continue
                 }
                 // After the cut, so the reported depth only descends.
@@ -269,13 +271,13 @@ internal class NegentropyPager(
                 val result =
                     peer.reconcile(
                         url = url,
-                        window = windowFilter(shape, sweepWindow),
-                        local = PrimedIndex(local, windowFilter(shape, sweepWindow), ours),
-                        targetWindow = target,
+                        window = windowFilter(sweepWindow),
+                        local = PrimedIndex(local, windowFilter(sweepWindow), ours),
+                        targetWindow = size.target,
                         onProgress = progress,
                         // A second the peer will not reconcile at any size is drained inside the call.
-                        onUnreconcilable = { dense ->
-                            val drained = drainDense(url, shape, dense, target, deliver)
+                        onUnreconcilable = { slice ->
+                            val drained = dense.drain(url, shape, slice, size.target, deliver)
                             downloaded += drained.downloaded
                             if (drained.refused) refusedHere = true
                             pagedHere++
@@ -288,16 +290,10 @@ internal class NegentropyPager(
                 unclaimedInARow = 0
                 droppedInARow = 0
                 state.stopPagingOnly(url)
-                // Their side: a stated cap fits in one step, a split shrinks, anything else grows.
-                target =
-                    when {
-                        result.peerCap != null -> fitToCap(url, result.peerCap!!)
-                        result.windows > 1 -> shrink(url, target)
-                        else -> grow(url, target)
-                    }
+                size.learn(result)
                 if (refusedHere) {
                     refusedWindows++
-                    sayRefused(url, sweepWindow, "a dense slice was refused or cut short", askedAtMs)
+                    sayRefused(sweepWindow, "a dense slice was refused or cut short", askedAtMs)
                 } else {
                     unconfirmed.addLast(sweepWindow to acks)
                 }
@@ -323,11 +319,10 @@ internal class NegentropyPager(
             sweepWindow: LongRange,
             askedAtMs: Long,
         ) {
-            e.cap?.let { fitToCap(url, it) } ?: shrink(url, target)
-            target = state.target(url, tuning.target)
+            size.refused(e.cap)
             val badFrom = (e.window.since ?: sweepWindow.first).coerceIn(sweepWindow.first, sweepWindow.last)
             val badTo = (e.window.until ?: sweepWindow.last).coerceIn(badFrom, sweepWindow.last)
-            val drained = drainDense(url, shape, windowFilter(shape, badFrom..badTo), target, deliver)
+            val drained = dense.drain(url, shape, windowFilter(badFrom..badTo), size.target, deliver)
             downloaded += drained.downloaded
             paged++
             if (badFrom > sweepWindow.first) stack.addLast(sweepWindow.first..(badFrom - 1))
@@ -335,7 +330,7 @@ internal class NegentropyPager(
             // Claimable only when the drained slice reaches the top of the window and the drain was served.
             if (drained.refused) {
                 refusedWindows++
-                sayRefused(url, badFrom..sweepWindow.last, "the dense slice was refused or cut short", askedAtMs)
+                sayRefused(badFrom..sweepWindow.last, "the dense slice was refused or cut short", askedAtMs)
             } else if (badTo >= sweepWindow.last) {
                 unconfirmed.addLast(badFrom..sweepWindow.last to acks)
             }
@@ -362,7 +357,7 @@ internal class NegentropyPager(
                     0,
                     complete = false,
                     negentropyUsable = false,
-                    outstanding = outstanding(shape, floor, ceiling, cursor),
+                    outstanding = outstanding(),
                     failure = e,
                     refusedWindows = refusedWindows,
                 )
@@ -374,7 +369,7 @@ internal class NegentropyPager(
             pageWindow(sweepWindow, askedAtMs, "the fallback page was refused or cut short too")
             if (++droppedInARow >= DROPS_BEFORE_PAGING_ONLY) {
                 // Remembered even when this was the last window, so the next audit starts paging.
-                state.startPagingOnly(url, target, nowSeconds())
+                state.startPagingOnly(url, size.target, nowSeconds())
                 if (stack.isNotEmpty()) {
                     pagingOnly = true
                     System.err.println(
@@ -392,14 +387,14 @@ internal class NegentropyPager(
             askedAtMs: Long,
             why: String,
         ) {
-            val walked = peer.page(url, windowFilter(shape, sweepWindow), deliver)
+            val walked = peer.page(url, windowFilter(sweepWindow), deliver)
             downloaded += walked.downloaded
             pagedEvents += walked.downloaded
             paged++
             if (walked.refused) {
                 refusedWindows++
                 unclaimedInARow++
-                sayRefused(url, sweepWindow, why, askedAtMs)
+                sayRefused(sweepWindow, why, askedAtMs)
             } else {
                 unclaimedInARow = 0
                 unconfirmed.addLast(sweepWindow to acks)
@@ -459,9 +454,9 @@ internal class NegentropyPager(
             val complete = refusedWindows == 0 && unstoredWindows == 0
             // The band the caller records is then the durable statement.
             if (complete) state.finish(cursor) else state.hold(cursor)
-            if (target != startedTarget) {
+            if (size.target != startedTarget) {
                 System.err.println(
-                    "router: sweep ${url.url} window size ${fmtCount(startedTarget)} → ${fmtCount(target)} event(s)" +
+                    "router: sweep ${url.url} window size ${fmtCount(startedTarget)} → ${fmtCount(size.target)} event(s)" +
                         (state.peer(url)?.cap?.let { " (their cap ${fmtCount(it)})" } ?: ""),
                 )
             }
@@ -483,191 +478,57 @@ internal class NegentropyPager(
             unstoredWindows = unstoredWindows,
             advanced = advanced,
         )
-    }
 
-    /** The peer stated its `max_sync_events`: fit the target to it now. Never raises the target. */
-    private fun fitToCap(
-        url: NormalizedRelayUrl,
-        cap: Long,
-    ): Int {
-        val fitted =
-            (cap * CAP_MARGIN)
-                .coerceIn(tuning.minTarget.toDouble(), tuning.maxTarget.toDouble())
-                .toInt()
-        val next = minOf(state.target(url, tuning.target), fitted)
-        state.learnCap(url, cap.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), next)
-        return next
-    }
-
-    /** The slice of the leg below what the cursor claims. */
-    private fun outstanding(
-        shape: Filter,
-        floor: Long,
-        ceiling: Long,
-        cursor: SweepState.Cursor,
-    ): Filter {
-        val done = state.reconciled(cursor)
-        val top = if (done != null && done.downTo > floor) done.downTo - 1 else ceiling
-        return shape.copy(since = floor, until = minOf(top, ceiling), limit = null)
-    }
-
-    /** The stack's starting state: the leg minus what a previous run reconciled. Pushed low-then-high. */
-    private fun pushResumed(
-        stack: ArrayDeque<LongRange>,
-        url: NormalizedRelayUrl,
-        cursor: SweepState.Cursor,
-        floor: Long,
-        ceiling: Long,
-    ) {
-        val done = state.reconciled(cursor)
-        if (done == null || done.upTo < floor || done.downTo > ceiling) {
-            stack.addLast(floor..ceiling)
-            return
+        /** The slice of the leg below what the cursor claims. */
+        private fun outstanding(): Filter {
+            val done = state.reconciled(cursor)
+            val top = if (done != null && done.downTo > floor) done.downTo - 1 else ceiling
+            return shape.copy(since = floor, until = minOf(top, ceiling), limit = null)
         }
-        System.err.println(
-            "router: sweep ${url.url} resuming — [${done.downTo}, ${done.upTo}] already reconciled",
-        )
-        if (done.downTo > floor) stack.addLast(floor..(done.downTo - 1))
-        if (done.upTo < ceiling) stack.addLast((done.upTo + 1)..ceiling)
-    }
 
-    /** Halve a window in time; the halves are pushed newest-last so they pop newest-first. */
-    private fun bisect(
-        stack: ArrayDeque<LongRange>,
-        sweepWindow: LongRange,
-    ) {
-        val mid = sweepWindow.first + (sweepWindow.last - sweepWindow.first) / 2
-        stack.addLast(sweepWindow.first..mid)
-        stack.addLast((mid + 1)..sweepWindow.last)
-    }
-
-    /** What one fallback drain delivered, and whether the relay turned any of it away. */
-    private class Paged(
-        val downloaded: Int,
-        val refused: Boolean,
-    )
-
-    /**
-     * A slice the peer will not reconcile at any window size: one second can hold more than a
-     * relay's cap. Split by kind where the filter allows, else page it over REQ.
-     */
-    private suspend fun drainDense(
-        url: NormalizedRelayUrl,
-        shape: Filter,
-        dense: Filter,
-        target: Int,
-        onEvent: suspend (Event) -> Unit,
-    ): Paged {
-        var downloaded = 0
-        var refused = false
-        val kinds = shape.kinds
-        val span = (dense.until ?: 0L) - (dense.since ?: 0L) + 1
-
-        suspend fun pageSlice(slice: Filter) {
-            val walked = peer.page(url, slice, onEvent)
-            downloaded += walked.downloaded
-            if (walked.refused) refused = true
-        }
-        if (kinds != null && kinds.size > 1) {
-            var stillOver = 0
-            for (kind in kinds) {
-                val perKind = dense.copy(kinds = listOf(kind), limit = null)
-                // Over the target or uncountable, paging is the only bounded move left.
-                val mine = local.count(perKind)
-                if (mine == null || mine > target) {
-                    stillOver++
-                    pageSlice(perKind)
-                    continue
-                }
-                try {
-                    // A slice the peer still refuses inside the per-kind reconcile lands on this hook.
-                    var pagedSlices = 0
-                    val result =
-                        peer.reconcile(url, perKind, PrimedIndex(local, perKind, mine), target, null, { slice ->
-                            pagedSlices++
-                            pageSlice(slice)
-                        }, onEvent)
-                    // Added after the call: `+=` on it would read the total before the hook's own additions.
-                    downloaded += result.downloaded
-                    if (pagedSlices > 0) stillOver++
-                } catch (e: NegentropySyncException) {
-                    stillOver++
-                    if (e.reason == NegentropySyncException.Reason.UNAVAILABLE) {
-                        System.err.println(
-                            "router: sweep ${url.url} [${perKind.since}, ${perKind.until}] kind $kind could not reconcile (${drops.record(url, mine, e)}) — paging it",
-                        )
-                    }
-                    pageSlice(perKind)
-                }
+        /** The stack's starting state: the leg minus what a previous run reconciled. Pushed low-then-high. */
+        private fun resumedStack(): ArrayDeque<LongRange> {
+            val stack = ArrayDeque<LongRange>()
+            val done = state.reconciled(cursor)
+            if (done == null || done.upTo < floor || done.downTo > ceiling) {
+                stack.addLast(floor..ceiling)
+                return stack
             }
             System.err.println(
-                "router: sweep ${url.url} [${dense.since}, ${dense.until}] over the peer's cap at ${span}s" +
-                    " — split by kind${if (stillOver > 0) ", $stillOver kind(s) still over and paged" else ""}",
+                "router: sweep ${url.url} resuming — [${done.downTo}, ${done.upTo}] already reconciled",
             )
-        } else {
-            System.err.println(
-                "router: sweep ${url.url} [${dense.since}, ${dense.until}] over the peer's cap and un-splittable" +
-                    " (single kind, ${span}s) — paging it",
-            )
-            pageSlice(dense)
+            if (done.downTo > floor) stack.addLast(floor..(done.downTo - 1))
+            if (done.upTo < ceiling) stack.addLast((done.upTo + 1)..ceiling)
+            return stack
         }
-        return Paged(downloaded, refused)
-    }
 
-    /** A window the sweep could not read, said once with the relay's own words. */
-    private suspend fun sayRefused(
-        url: NormalizedRelayUrl,
-        sweepWindow: LongRange,
-        why: String,
-        /** When this window's own asks went out, so an older refusal is not printed as its cause. */
-        askedAtMs: Long,
-    ) {
-        System.err.println(
-            "router: sweep ${url.url} window [${sweepWindow.first}, ${sweepWindow.last}] NOT claimed — $why" +
-                (complaints.awaitSince(url, askedAtMs)?.let { "; the relay said: $it" } ?: "") +
-                " — the cursor holds and the next audit re-reads it",
-        )
-    }
+        /** Halve a window in time; the halves are pushed newest-last so they pop newest-first. */
+        private fun bisect(sweepWindow: LongRange) {
+            val mid = sweepWindow.first + (sweepWindow.last - sweepWindow.first) / 2
+            stack.addLast(sweepWindow.first..mid)
+            stack.addLast((mid + 1)..sweepWindow.last)
+        }
 
-    /** Shrink toward what the peer will take: their number if stated, else halving. */
-    private fun shrink(
-        url: NormalizedRelayUrl,
-        target: Int,
-    ): Int {
-        val cap = state.peer(url)?.cap
-        val next =
-            if (cap != null) {
-                minOf(target, (cap * CAP_MARGIN).toInt())
-            } else {
-                target / 2
-            }
-        return next.coerceIn(tuning.minTarget, tuning.maxTarget).also { state.setTarget(url, it) }
-    }
+        /** A window the sweep could not read, said once with the relay's own words. */
+        private suspend fun sayRefused(
+            sweepWindow: LongRange,
+            why: String,
+            /** When this window's own asks went out, so an older refusal is not printed as its cause. */
+            askedAtMs: Long,
+        ) {
+            System.err.println(
+                "router: sweep ${url.url} window [${sweepWindow.first}, ${sweepWindow.last}] NOT claimed — $why" +
+                    (complaints.awaitSince(url, askedAtMs)?.let { "; the relay said: $it" } ?: "") +
+                    " — the cursor holds and the next audit re-reads it",
+            )
+        }
 
-    /** Grow after a clean single-window reconcile, never past a cap the peer has stated. */
-    private fun grow(
-        url: NormalizedRelayUrl,
-        target: Int,
-    ): Int {
-        val cap = state.peer(url)?.cap?.let { (it * CAP_MARGIN).toInt() } ?: tuning.maxTarget
-        val next = (target * GROWTH).toInt().coerceAtMost(minOf(cap, tuning.maxTarget)).coerceAtLeast(tuning.minTarget)
-        if (next != target) state.setTarget(url, next)
-        return next
+        private fun windowFilter(sweepWindow: LongRange): Filter = shape.copy(since = sweepWindow.first, until = sweepWindow.last, limit = null)
     }
-
-    private fun windowFilter(
-        shape: Filter,
-        sweepWindow: LongRange,
-    ): Filter = shape.copy(since = sweepWindow.first, until = sweepWindow.last, limit = null)
 
     companion object {
         /** Where bisection bottoms out: NIP-01 timestamps are seconds. */
         const val MIN_WINDOW_SECONDS = 1L
-
-        /** How much of a peer's stated cap we ask for, leaving room for the set to grow. */
-        private const val CAP_MARGIN = 0.8
-
-        private const val GROWTH = 1.25
 
         /** Windows that may go unread in a row before the sweep stops; the cursor keeps what was earned. */
         internal const val MAX_UNCLAIMED_IN_A_ROW = 3
