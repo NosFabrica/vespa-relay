@@ -4,6 +4,17 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## Reads no longer miss documents after a mass delete: the Vespa package changed (December 2026)
+
+- **The first boot redeploys the application package**, with no restart of Vespa and no reindex. Under
+  `AUTO_DEPLOY=false`, deploy it yourself: until then reads can miss documents for about half a second after a
+  mass delete, and writes decided in that gap stay wrong.
+- **What earlier runs stored wrongly is not repaired.**
+- **Vespa's memory stays at its peak document count after a mass delete**, until the store grows into it again.
+- **On two or more content nodes**, writes and strict reads are refused for longer around a node loss, and clients'
+  pages are marked partial where they were silently short. Before adding or removing a node, read the store's
+  `docs/scaling.md`: while documents move, reads can still be silently wrong.
+
 ## Clients take turns at the store, and stalled HTTP connections are closed (December 2026)
 
 Nothing to do before the boot, unless Vespa has many more cores than the relay's machine.

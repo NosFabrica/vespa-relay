@@ -79,12 +79,12 @@ signing is queued rather than dropped (quartz#194), which was the race behind
 `GatedPeerTest`'s timeouts; `publishAwaitingOkThroughAuth` keeps its relays
 connected until it returns.
 
-**`vespaEventStore` `b5968bd7046a`** (`main`, December 2026). Adds the store
-gate, which holds writes, and reads below a floor, off a Vespa that is reloading
-or short of memory ([relay-maintenance.md](relay-maintenance.md)), and walks that
-notice a missing node. No schema change; its settings here are `RELAY_WRITE_GATE*`
-and `RELAY_READ_FLOOR_PERCENT`. The merge commit is the tree of the branch commit
-that was tested.
+**`vespaEventStore` `67d107bf59eb`** (`main`, December 2026). Reads no longer come
+back silently short after a mass delete or when a content node goes, waits for an
+answer the engine lost are bounded, and `AbandonedReads` tells `ReplayGate` when the
+engine is done with a read whose client left. The application package changed
+(`services.xml`), with no field or reindex; no new setting. The merge commit is the
+tree of the branch commit that was tested.
 
 **`kotlin`, `coroutines`, `serialization`, `ktor`, `okhttp`, `spotless`,
 `ktlint`** follow their releases. Kotlin is the one to check with care: warnings
