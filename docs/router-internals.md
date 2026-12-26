@@ -1348,6 +1348,13 @@ any window floor down to 0. But quartz's guard alone ends the leg `UNPAGEABLE`,
 which settles nothing and re-walks next boot; the floor is what makes the same
 walk end at real data, DRAINED, with the leg closed.
 
+Neither bounds a relay that keeps answering off the ask. One that ignores `since`
+or the authors sends pages that are neither empty nor all above the cursor, so
+quartz steps `until` back one second a page, past the ask's own floor; one that
+never sends EOSE keeps its idle clock alive with repeats. `StuckWalk.kt` ends both
+walks here, `UNPAGEABLE` and `IDLE`, and `StuckReconcile.kt` does the same for a
+NIP-77 session that never settles or sends a frame that does not decode.
+
 Do not "simplify" this by flooring inside `SyncBands.legs`. The legs feed the
 negentropy branches too, and narrowing the remote filter while the local id
 snapshot stays wide is a false diff — on the `deleteMissing` path, a retraction.
