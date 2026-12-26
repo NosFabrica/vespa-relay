@@ -106,6 +106,7 @@ class HttpRelayTest {
         commands: Boolean = true,
         admin: Nip86Admin? = null,
         bodyTimeoutMs: Long = HttpRelay.DEFAULT_BODY_TIMEOUT_MS,
+        page: String? = null,
         block: (base: String) -> Unit,
     ) {
         val server =
@@ -115,6 +116,10 @@ class HttpRelayTest {
                 nip11 = Nip11Info(),
                 httpRelay = if (commands) HttpRelay(gate, deadlineMs, origins = { listOf(origin, onion) }, bodyTimeoutMs = bodyTimeoutMs) else null,
                 admin = admin,
+                landingPage = page,
+                observerStatsPage = page,
+                statsPage = page,
+                trustPage = page,
                 wait = false,
             )
         try {
@@ -428,6 +433,19 @@ class HttpRelayTest {
                 release.complete(Unit)
             }
             assertEquals(200, banned.get(5, java.util.concurrent.TimeUnit.SECONDS).status)
+        }
+    }
+
+    @Test
+    fun `an icon changed over NIP-86 re-themes every page`() {
+        serving(admin = admin(), page = """<head><link rel="icon" href="./web/favicon.svg" /></head>""") { base ->
+            val icon = "https://cdn.example/logo.png"
+            val change = """{"method":"changerelayicon","params":["$icon"]}"""
+            assertEquals(200, post(base, change, authorization = token(change), contentType = "application/nostr+json+rpc").status)
+            for (path in listOf("/", "/observer_stats.html", "/stats.html", "/trust.html")) {
+                val html = client.send(HttpRequest.newBuilder(URI(base + path)).header("Accept", "text/html").build(), HttpResponse.BodyHandlers.ofString()).body()
+                assertContains(html, icon, message = path)
+            }
         }
     }
 

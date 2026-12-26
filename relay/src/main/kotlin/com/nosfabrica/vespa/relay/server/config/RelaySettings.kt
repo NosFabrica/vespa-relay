@@ -24,6 +24,7 @@ import com.nosfabrica.vespa.relay.identity.PubKeys
 import com.nosfabrica.vespa.relay.server.Nip11Info
 import com.nosfabrica.vespa.relay.server.selfIconUrl
 import com.nosfabrica.vespa.relay.util.strictFlag
+import com.nosfabrica.vespa.relay.util.strictHttpUrl
 import com.nosfabrica.vespa.relay.util.strictInt
 import com.nosfabrica.vespa.relay.util.strictLong
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
@@ -50,8 +51,14 @@ fun relayEndpointFromEnv(env: Map<String, String>): RelayEndpoint {
             ?: error("RELAY_URL is required — this relay's own ws url (NIP-42 identity / NIP-62 vanish scope).")
     val ws = RelayUrlNormalizer.normalizeOrNull(raw) ?: error("RELAY_URL '$raw' is not a valid relay url.")
     // The operator's spelling, not the normalized one: a NIP-98 `u` is compared as text.
-    return RelayEndpoint(ws, env.text("RELAY_HTTP_URL") ?: raw.httpFromWs())
+    return RelayEndpoint(ws, env.strictHttpUrl("RELAY_HTTP_URL") ?: derivedHttpUrl(raw, ws))
 }
+
+/** The normalized url stands in where [raw] names no scheme, as `relay.example.com` may. */
+private fun derivedHttpUrl(
+    raw: String,
+    ws: NormalizedRelayUrl,
+): String = raw.httpFromWs().takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: ws.url.httpFromWs().trimEnd('/')
 
 /** The http/https origin of a ws/wss url, for NIP-98's `u` tag. */
 fun String.httpFromWs(): String =
