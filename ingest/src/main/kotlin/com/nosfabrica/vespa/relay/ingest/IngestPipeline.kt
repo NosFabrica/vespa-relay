@@ -167,7 +167,7 @@ class IngestPipeline(
 
     /**
      * Good events the store failed to write: a store error, not a refusal. Not a loss by itself in
-     * the sync, where a walk or retraction audit that has one records no band ([IngestAcks]) and
+     * the sync, where a walk or retraction audit that has one records no band (its `IngestAcks`) and
      * fetches its events again; a count that keeps climbing is a store that keeps failing.
      */
     val lostToStore = AtomicLong()

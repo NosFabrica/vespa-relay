@@ -29,7 +29,6 @@ import com.nosfabrica.vespa.relay.identity.adminPubkeysFromEnv
 import com.nosfabrica.vespa.relay.ingest.ParseAudit
 import com.nosfabrica.vespa.relay.ingest.knownIdsProbe
 import com.nosfabrica.vespa.relay.ingest.newestVersionsProbe
-import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
 import com.nosfabrica.vespa.relay.peers.BlockedIdsPoller
 import com.nosfabrica.vespa.relay.peers.RelayWriter
 import com.nosfabrica.vespa.relay.peers.TorSettings
@@ -56,6 +55,7 @@ import com.nosfabrica.vespa.relay.sync.PressurePoller
 import com.nosfabrica.vespa.relay.sync.SweepState
 import com.nosfabrica.vespa.relay.sync.SyncBands
 import com.nosfabrica.vespa.relay.sync.SyncEngine
+import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.nosfabrica.vespa.relay.util.BootClock
 import com.nosfabrica.vespa.relay.util.BootTask
 import com.nosfabrica.vespa.relay.util.OurRelay

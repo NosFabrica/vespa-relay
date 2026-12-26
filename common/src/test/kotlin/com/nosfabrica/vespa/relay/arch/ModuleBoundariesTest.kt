@@ -150,7 +150,7 @@ class ModuleBoundariesTest {
             listOf("relay", "ingest").flatMap { module ->
                 Repo
                     .imports(module, "main")
-                    .filter { name -> OUTBOUND.any(name::startsWith) && name != COVERAGE }
+                    .filter { name -> OUTBOUND.any(name::startsWith) }
                     .map { ":$module imports $it" }
             }
         assertTrue(offenders.isEmpty(), "talking to other relays is :peers:\n" + offenders.joinToString("\n"))
@@ -273,8 +273,6 @@ class ModuleBoundariesTest {
         /** What dialling a relay or reading the router's config takes. */
         val OUTBOUND = listOf(CLIENT, SOCKETS, "okhttp3", "com.typesafe.config")
 
-        /** Coverage arithmetic beside quartz's client, and no part of one: `RefusedIds` takes its floor. */
-        const val COVERAGE = "$CLIENT.accessories.SyncCoverage"
         val OUTBOUND_LIBRARY = Regex("""^\s+(api|implementation|compileOnly|runtimeOnly)\(libs\.(okhttp|typesafe\.config)\)""", RegexOption.MULTILINE)
         val ROOT_PACKAGE = Regex("""^package $ROOT$""", RegexOption.MULTILINE)
         val PROJECT_DEP = Regex("""(\w+)\(project\(":([A-Za-z0-9_-]+)"\)\)""")

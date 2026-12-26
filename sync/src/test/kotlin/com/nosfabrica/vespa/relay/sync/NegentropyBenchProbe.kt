@@ -21,7 +21,7 @@
 package com.nosfabrica.vespa.relay.sync
 
 import com.nosfabrica.vespa.eventstore.VespaEventStore
-import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
+import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.sun.management.GarbageCollectionNotificationInfo
 import com.sun.management.ThreadMXBean
 import com.vitorpamplona.negentropy.storage.IStorage
