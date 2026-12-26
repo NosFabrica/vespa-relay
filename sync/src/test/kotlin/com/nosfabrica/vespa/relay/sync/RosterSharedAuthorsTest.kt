@@ -42,6 +42,9 @@ class RosterSharedAuthorsTest {
     private val near = RelayUrlNormalizer.normalize("wss://near.example/")
     private val far = RelayUrlNormalizer.normalize("wss://far.example/")
 
+    /** Another domain pointed at this relay, as the lists would name it. */
+    private val here = RelayUrlNormalizer.normalize("wss://here.example/")
+
     private var nowSec = 1_800_000_000L
 
     private val store = NostrSemanticsStore(InMemoryEventIndex(), relay = RelayUrlNormalizer.normalize("ws://localhost:7777"))
@@ -60,6 +63,9 @@ class RosterSharedAuthorsTest {
     private fun roster(
         urls: String = "",
         gate: String = """gatedBy = [ { filter = { "kinds": [30166], "#l": ["prime"] } } ]""",
+        folds: Map<NormalizedRelayUrl, NormalizedRelayUrl> = emptyMap(),
+        pinnedHere: Set<String> = emptySet(),
+        filter: String = """{ "kinds": [30382] }""",
     ) = RosterBuilder(
         store = store,
         streams =
@@ -67,7 +73,7 @@ class RosterSharedAuthorsTest {
                 .parse(
                     """
                     streams {
-                        scores { dir = "down", filter = { "kinds": [30382] }, deleteMissing = true, ownedKinds = [30382]
+                        scores { dir = "down", filter = $filter, deleteMissing = true, ownedKinds = [30382]
                             negentropySyncThePastSeconds = 86400
                             $urls
                             relaySource = [ { select = [ { tag = "30382:rank", relay = 2, authors = 1 } ], filter = { "kinds": [10040] }, refreshSeconds = 60 } ]
@@ -76,6 +82,9 @@ class RosterSharedAuthorsTest {
                     """.trimIndent(),
                 ).streams,
         bands = SyncBands(null),
+        foldedAway = { urls -> folds.filterKeys { it in urls } },
+        aliases = setOf(here),
+        pinnedHere = pinnedHere,
         clock = { nowSec },
     )
 
@@ -107,5 +116,57 @@ class RosterSharedAuthorsTest {
 
             nowSec += RosterBuilder.NAMED_FOR_SECONDS
             assertEquals(emptySet(), roster.shared(), "a sibling nothing has named for that long is gone")
+        }
+
+    /** What was published here directly is not the other relay's to retract. */
+    @Test
+    fun `an author named at this relay too is a shared one, and this relay is still never asked`() =
+        runBlocking {
+            for (spelling in listOf("wss://here.example/", "ws://here.example/", "wss://here.example/nip85")) {
+                list(scorer to near, scorer to RelayUrlNormalizer.normalize(spelling), alone to near)
+                val built = roster(gate = "").rebuild()
+
+                assertEquals(setOf(near), built.asks.keys, spelling)
+                assertEquals(setOf(scorer), built.sharedAuthors["scores"], spelling)
+            }
+        }
+
+    @Test
+    fun `this relay counts though the gate vouches for nothing and the stream excludes it`() =
+        runBlocking {
+            list(scorer to near, scorer to here)
+            prime(near)
+
+            assertEquals(setOf(scorer), roster().shared(), "no verdict is ever signed about this relay")
+            assertEquals(setOf(scorer), roster(gate = """exclude = [ "wss://here.example/" ]""").shared())
+        }
+
+    @Test
+    fun `a url measured as this relay's own server counts as this relay`() =
+        runBlocking {
+            list(scorer to near, scorer to far)
+            val built = roster(gate = "", folds = mapOf(far to here)).rebuild()
+
+            assertEquals(setOf(near), built.asks.keys, "the premise: the folded name is dropped whole")
+            assertEquals(setOf(scorer), built.sharedAuthors["scores"])
+        }
+
+    @Test
+    fun `this relay under two names is one relay`() =
+        runBlocking {
+            list(scorer to here, scorer to RelayUrlNormalizer.normalize("ws://here.example/nip85"), alone to near)
+
+            assertEquals(emptySet(), roster(gate = "").shared())
+        }
+
+    /** The engine takes this relay out of a stream's `urls` before the roster sees them. */
+    @Test
+    fun `an author declared at this relay and found at another is a shared one`() =
+        runBlocking {
+            list(alone to near)
+            val declared = """{ "kinds": [30382], "authors": ["$alone"] }"""
+
+            assertEquals(setOf(alone), roster(gate = "", filter = declared, pinnedHere = setOf("scores")).shared())
+            assertEquals(emptySet(), roster(gate = "", filter = declared).shared())
         }
 }

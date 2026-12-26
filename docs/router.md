@@ -837,7 +837,7 @@ like "they retracted everything". So:
 | a **believable** answer | nothing is deleted on an answer that shrank too far; see below |
 | deletes | issued by id, inside the ask, so they cannot reach past what the reconcile compared |
 | only `ownedKinds` | see below — nothing outside them is ever judged by its absence, and a stream should ask for no more than it owns |
-| the author's **sole** upstream | an author named at more than one relay is mirrored and never deleted for: one relay's silence does not retract what a sibling may still serve. A relay `gatedBy` holds out counts, and so does one the sources stopped naming in the last two days (in memory, so a restart forgets it). Measured, 3 of 266 services are bound to several relays, and two of those name general relays that will never carry their scores |
+| the author's **sole** upstream | an author named at more than one relay is mirrored and never deleted for: one relay's silence does not retract what a sibling may still serve. This relay counts as one, though never asked: a score published here directly is not another relay's to retract. A relay `gatedBy` holds out counts too, and so does one the sources stopped naming in the last two days (in memory, so a restart forgets it). Measured, 3 of 266 services are bound to several relays, and two of those name general relays that will never carry their scores |
 
 **An answer too small to believe deletes nothing, and verifies nothing.** A
 relay that reads us through a trust lens answers a clean, near-empty reconcile

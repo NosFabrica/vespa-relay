@@ -126,8 +126,10 @@ class SyncEngine(
     /** The authors the relay blocked and the ids it erased; null when no ledger is shared. */
     private val blockedIds: BlockedLedger? = null,
 ) : AutoCloseable {
+    private val ourselves = OurRelay(setOfNotNull(store.relay) + relayAliases)
+
     /** [configured] with this relay, under every name it answers at, taken out of each stream's `urls`. */
-    private val config: RouterConfig = withoutOurselves(configured, OurRelay(setOfNotNull(store.relay) + relayAliases))
+    private val config: RouterConfig = withoutOurselves(configured, ourselves)
 
     /** The scope every subsystem runs on. [storeCalls] rides it as a context element. */
     private val scope = CoroutineScope(Dispatchers.IO + parentContext + storeCalls)
@@ -260,6 +262,7 @@ class SyncEngine(
                     // Drift is counted against the signers followed; following nobody owes no verdict.
                     watching = verdictSigners.isNotEmpty(),
                     aliases = relayAliases,
+                    pinnedHere = streamsNaming(configured, ourselves),
                 ),
             streams = visitStreams,
             progress = processors.of(VISITS_PROCESSOR),
@@ -541,7 +544,7 @@ class SyncEngine(
             config: RouterConfig,
             ourselves: OurRelay,
         ): RouterConfig {
-            if (config.streams.none { s -> s.urls.any { it in ourselves } }) return config
+            if (streamsNaming(config, ourselves).isEmpty()) return config
             val streams =
                 config.streams.map { stream ->
                     val (self, kept) = stream.urls.partition { it in ourselves }
@@ -555,6 +558,12 @@ class SyncEngine(
                 }
             return config.copy(streams = streams)
         }
+
+        /** The streams of [config] with this relay in their own `urls`. */
+        internal fun streamsNaming(
+            config: RouterConfig,
+            ourselves: OurRelay,
+        ): Set<String> = config.streams.filter { s -> s.urls.any { it in ourselves } }.mapTo(HashSet()) { it.name }
 
         /** Said once at boot per relay `peers` forces, so an override is never a silent difference from a sibling relay. */
         private fun announceWaiverOverrides(config: RouterConfig) {
