@@ -13,7 +13,7 @@ RUN --mount=type=cache,target=/root/.gradle ./gradlew --no-daemon :relay:install
 # The runtime is JDK 27 while the build is on the 25 toolchain (the LTS): 27 turns compact object headers on by
 # default, about 9% less heap per open connection, and its CPU and latency matched 21 (docs/live-feeds.md).
 # Pinned by digest, since 27 publishes only moving tags so far: Temurin 27+35 on Ubuntu 26.04.
-FROM eclipse-temurin:27-jre-resolute@sha256:7520762e9fac9c34ae0ef3a898ff0e9fc652b019860ab859728b17df41f2b497
+FROM eclipse-temurin:27-jre-resolute@sha256:76868e7c0f4a3fe21d1a86c2736fc2d0cf0e486b5164a0ca05e2c7044f9bbcab
 WORKDIR /app
 COPY --from=build /src/relay/build/install/vespa-relay /app/relay
 COPY --from=build /src/sync/build/install/vespa-sync /app/sync
