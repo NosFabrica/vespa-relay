@@ -114,6 +114,7 @@ class SearchGateTest {
                 awaitMessage(out) { it.startsWith("""["EOSE","p"]""") }
                 assertEquals(1, index.plainReads.get(), "a plain read is not held")
 
+                awaitStarted("alpha")
                 settle()
                 assertEquals(listOf("alpha"), index.terms(), "the second ranked read waits for the first to finish")
                 assertFalse(out.any { it.startsWith("""["EOSE","a"]""") }, "the first is still in the engine")
@@ -124,13 +125,13 @@ class SearchGateTest {
                 val other = server.connect { out2.add(it) }
                 try {
                     other.receive("""["REQ","c",{"kinds":[1],"search":"gamma include:spam","limit":5}]""")
-                    settle()
+                    awaitStarted("gamma")
                     assertEquals(listOf("alpha", "gamma"), index.terms(), "another connection never waits behind this one")
                     assertEquals(2, server.searchLanesOpen)
                 } finally {
                     other.close()
                 }
-                settle()
+                withTimeout(5_000) { while (server.searchLanesOpen > 1) delay(5) }
                 assertEquals(1, server.searchLanesOpen, "a closed connection's lane is dropped")
 
                 // The first REQ stays open at its live tail after its EOSE, so the lane must free at EOSE.
