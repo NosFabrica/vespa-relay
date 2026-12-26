@@ -1,18 +1,20 @@
 # Relay MCP decisions
 
-The history behind `relay/.../mcp/` (RelayMcp, McpEras, McpRoutes, EventsTools,
-ToolOutputs, EventsGet, PeopleFind, AgentQuery, Prefixes, TimeBounds, SearchBox, SessionReads, EventRows,
-AuthorNames, Excerpts, EventGroupings, ToolArgs) and
-`RELAY_READ_ONLY` (`server/ReadOnlyPolicy.kt`, `config/ReadOnlySettings.kt`),
-moved out of the source so the code reads on its own. One paragraph per
-decision; `git log -L` on the function finds the commit.
+The history behind `relay/.../mcp/` (RelayMcp, McpProtocol, CallSlots,
+TrustGap, McpEras, McpRoutes, ExportRoute, ExportLink, EventsSearch,
+EventsCount, EventsTools, AnswerFit, ToolOutputs, EventsGet, PeopleFind,
+AgentQuery, Prefixes, TimeBounds, SearchBox, SessionReads, EventRows,
+AuthorNames, Excerpts, EventGroupings, ToolArgs) and `RELAY_READ_ONLY`
+(`server/ReadOnlyPolicy.kt`, `config/ReadOnlySettings.kt`), moved out of the
+source so the code reads on its own. One paragraph per decision; `git log -L`
+on the function finds the commit.
 
 **Renamed the Relay MCP (2026-12-04).** The server was the Events MCP until
 then; the operator renamed it the Relay MCP, as brainstorm-k8s and the
 Brainstorm MCP already called it. `EventsMcp` became `RelayMcp`, `EventsMcpTest`
 `RelayMcpTest`, `serverInfo.name` `brainstorm-events` `brainstorm-relay`, and its
 title `Brainstorm Relay (read-only search)`. The tools keep their names
-(`events_search`, `events_count`, built in `EventsTools`), and so do the `MCP_*`
+(`events_search`, `events_count`, built in `EventsSearch` and `EventsCount`), and so do the `MCP_*`
 settings. The paragraphs below were written before the rename and keep the names
 they used.
 

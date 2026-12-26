@@ -177,17 +177,17 @@ relay/…/relay/
                               (RELAY_ICON), RelayWebSocket, HttpRelayRoutes (quartz's HttpRelayHandler) + HttpRelayGate (HTTP_RELAY*: NIP-FE, a client frame POSTed to /), Nip86Route, OpenRankingRoutes (ORE_ENABLED: ORE-05 POST /search/pubkeys, the backend Brainstorm's server proxies),
                               BanListFile, BlockedIdsSite (BLOCKED_IDS_PORT: the ban ledger over HTTP, the relay's own key only), ConnectionCountListener (LOG_CONNECTIONS), ReadOnlyPolicy (RELAY_READ_ONLY: every EVENT refused;
                               config/ReadOnlySettings turns off what writes)
-  mcp/                        the Relay MCP (MCP_ENABLED; docs/decisions/mcp.md): RelayMcp (JSON-RPC, tools/list, the slot
-                              semaphore), McpEras (2026-07-28 per request or the 2025 versions, headers against body), McpRoutes (POST /mcp, /mcp/{npub}, GET /mcp/search, GET /mcp/server-card), McpMetadata (serverInfo and the card, off the root server.json, the MCP Registry entry), EventsTools (events_search,
-                              events_count), EventsGet (events_get: ids and pointers to whole events and their replies), PeopleFind (people_find, the store's
-                              profile search), AgentQuery (observer resolution, kind:), Prefixes (a prefix that cannot be read is refused), TimeBounds, SearchBox (query.js ported; its parity
+  mcp/                        the Relay MCP (MCP_ENABLED; docs/decisions/mcp.md): RelayMcp (the wiring, and a tool's run), McpProtocol (the JSON-RPC
+                              envelope, tools/list), McpTool, CallSlots (who may run now, and what one turned away reads), TrustGap (why an observer ranks nothing), McpEras (2026-07-28 per request or the 2025 versions, headers against body), McpRoutes (POST /mcp, /mcp/{npub}, GET /mcp/server-card), ExportRoute (GET /mcp/search) + ExportLink (its URL, written and read), McpMetadata (serverInfo and the card, off the root server.json, the MCP Registry entry), EventsSearch, EventsCount,
+                              EventsTools (what the tools share), AnswerFit (rows cut to the answer's budget), FilterTally, EventsGet (events_get: ids and pointers to whole events and their replies), PeopleFind (people_find, the store's
+                              profile search), AgentQuery (observer resolution, kind:), Prefixes (a prefix that cannot be read is refused), TimeBounds, Nip19, Spellings (the forms a tag value is asked in), SearchBox (query.js ported; its parity
                               fixture is web/src/test/js/fixtures/query-parity.json), SessionReads (every read a relay session),
-                              EventRows, Excerpts (a row's text cut around the words), AuthorNames (display names kept ten minutes), EventGroupings (group_by's guards over StatsVespa), ToolArgs, ToolOutputs (each tool's outputSchema), Slots (the client,
+                              EventRows, Excerpts (a row's text cut around the words), AuthorProfiles + AuthorNames (display names kept ten minutes), EventGroupings (group_by's guards over StatsVespa), ToolArgs, ToolOutputs (each tool's outputSchema), Slots (the client,
                               server, deep and export permits, held while a read runs on), ExportPages (a newest-first export a page at a time)
   maintenance/                ExpirationSweeper, BanSweeper (a NIP-86 ban's background erase), TrustReconcile (TRUST_RECONCILE_ON_START), FtsReindex (REINDEX_FTS_ON_START, REINDEX_FTS_KINDS),
                               OrphanScoreSweep (SWEEP_ORPHAN_SCORES_ON_START), TrustVerify (VERIFY_TRUST_ON_START),
                               RelayProfile, StatsYql / StatsVespa /
-                              StatsRollup (STATS_INTERVAL_SECONDS)
+                              StatsRollup (STATS_INTERVAL_SECONDS) + StatsActivity (its time series), StatsSection (a section's status), StatsReads
 web/…/relay/web/
   StatusSite, CachedPages, WebAssets, PageIcon, StatsSnapshot   the page routes, cache, /web assets, icon, document
   PubkeyDocument, PageSyncUrl  a per-pubkey JSON route any origin may read; the search page's <meta name="sync-url">

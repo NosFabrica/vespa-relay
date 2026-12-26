@@ -1,6 +1,6 @@
 # Relay maintenance decisions
 
-The history behind `relay/.../maintenance/` (`StatsRollup`, `StatsYql`,
+The history behind `relay/.../maintenance/` (`StatsRollup`, `StatsActivity`, `StatsSection`, `StatsYql`,
 `StatsVespa`, `RelayProfile`, `MirrorReport`, `FtsReindex`, `TrustReconcile`,
 `OrphanScoreSweep`, `ExpirationSweeper`), moved out of the source so the code
 reads on its own. One paragraph per decision; `git log -L` on the function
