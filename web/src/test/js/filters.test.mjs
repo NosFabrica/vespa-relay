@@ -64,22 +64,33 @@ for (const [id, f] of Object.entries(FILTERS)) {
   assert.ok(write.includes(f.state), `currentUrl() never passes ${f.state} — #${id} is not written`);
 }
 
-// exportText() compares `sort` against a bare token, so only the spelling is held here.
 const sortOptions = [...panel.matchAll(/<select id="sort"[\s\S]*?<\/select>/g)]
   .flatMap((sel) => [...sel[0].matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]));
 assert.ok(sortOptions.includes(""), "#sort must offer the empty default (relevance)");
 assert.ok(sortOptions.length > 1, "the sort menu lost its options (or the markup changed shape)");
 
-const exportBody = bodyOf(app, "exportText");
-const branchedOn = [...new Set([...exportBody.matchAll(/\bsort ===? "([^"]+)"/g)].map((m) => m[1]))];
-// Finding nothing is a failure: a respelled comparison would otherwise pass a loop over nothing.
-assert.ok(
-  branchedOn.length > 0,
-  "exportText() no longer compares `sort` against any literal — either the chronological question is gone, " +
-  "or the comparison was respelled and this guard is now watching nothing",
-);
-for (const v of branchedOn) {
-  assert.ok(sortOptions.includes(v), `exportText() branches on the sort value "${v}", which #sort does not offer`);
+// The export names every filter that shaped the answer, and asks about membership only where the
+// menu's own chronological value ordered it.
+{
+  globalThis.location = { protocol: "http:", host: "localhost:7787" };
+  globalThis.window = { addEventListener: () => {} };
+  const { exportText } = await import(new URL("../../main/resources/web/export.js", import.meta.url));
+  const lens = "a".repeat(64), author = "b".repeat(64);
+  const event = { id: "1".repeat(64), pubkey: author, kind: 1, created_at: 1, tags: [], content: "x" };
+  const text = (sort, over = {}) => exportText({
+    typed: "bitcoin #t", filters: [{ search: ["bitcoin", sort && `sort:${sort}`].filter(Boolean).join(" "), limit: 40 }],
+    tab: { label: "Notes", kinds: [1] }, sortMenu: sort, spam: false, lensless: false, me: null, lens,
+    s: { hits: [event], page: 0, exhausted: true, lastMs: 7 }, scoreOf: () => 42, ...over,
+  });
+  assert.deepStrictEqual(sortOptions.filter((v) => /MEMBERSHIP/.test(text(v))), ["recent"], "only a time order is not a ranking");
+  assert.ok(text("rank").includes("sort          rank\n"));
+  assert.match(text("recent", { sortMenu: "" }), /recent {2}\(from the search box/, "a typed sort is told from the menu's");
+  assert.match(text(""), /tab {11}Notes \(kinds 1\)/);
+  assert.match(text(""), /include spam {2}no/);
+  assert.match(text("", { spam: true }), /include spam {2}yes — unranked/);
+  assert.match(text("", { lensless: true, lens: null }), /include spam {2}yes — nothing signed in/);
+  assert.match(text(""), new RegExp(`npub1\\w+ {2}42`), "the author's score under the lens");
+  assert.ok(text("").includes(JSON.stringify([event], null, 2)), "the events are verbatim");
 }
 
 // `display: inline-flex` beats the UA's `[hidden] { display: none }` on specificity.
