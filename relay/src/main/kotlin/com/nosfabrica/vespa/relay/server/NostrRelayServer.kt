@@ -256,6 +256,7 @@ internal class ObserverBackend(
     private val coldChecks: ColdAuthorChecks = ColdAuthorChecks(),
     /** Taken inside the connection's search lane, so a reader waiting on its own lane holds no relay-wide permit. */
     private val replays: ReplayGate = ReplayGate(0),
+    private val outage: StoreOutage = StoreOutage(),
 ) : LiveSubscriptionBackend {
     /** Quartz's REQ path: [inner]'s registration, its replay run like [queryRaw]'s and its live events held to the gate. */
     override fun openSubscription(
@@ -502,7 +503,7 @@ internal class ObserverBackend(
         maxEntries: Int,
     ): IStorage? =
         if (filters.all { ReadShape.of(it).answersEveryConnectionAlike }) {
-            inner.sealedNegentropyStorage(filters, maxEntries)
+            outage.unnamed { inner.sealedNegentropyStorage(filters, maxEntries) }
         } else {
             ranked(ctx) { inner.sealedNegentropyStorage(ctx, filters, maxEntries) }
         }
@@ -515,8 +516,7 @@ internal class ObserverBackend(
         observer?.let { onObserver?.invoke(it) }
         val asked: CoroutineContext = observer?.let { StoreQueryContext(setOf(it)) } ?: EmptyCoroutineContext
         val bounded = ReadTimeLimit.of(ctx.policy)?.limit?.let { asked + ReadDeadline(it) } ?: asked
-        if (bounded === EmptyCoroutineContext) return block()
-        return withContext(bounded) { block() }
+        return outage.unnamed { if (bounded === EmptyCoroutineContext) block() else withContext(bounded) { block() } }
     }
 
     /**
