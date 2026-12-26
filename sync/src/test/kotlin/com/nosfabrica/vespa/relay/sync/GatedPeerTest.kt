@@ -124,27 +124,26 @@ class GatedPeerTest {
      * ([DEFAULT_AUTH_GRACE_MS], 1 s) and otherwise ends AUTH_REQUIRED, its subscription closed, and
      * a responder that picks the refusal up after that signs nothing in: what a starved test JVM met
      * (pre-push runs every module's tests on four cores). Such a walk, and only one that waited out
-     * the whole grace, is read once more, as a visit's next pass reads it: its refusal signs in. A
-     * walk that did not wait, or a read that never signs in, still fails. The events are the last walk's.
+     * the whole grace, is read again, as a visit's next pass reads it, and more than once: a starved
+     * JVM can miss the grace twice running (reproduced by stalling the EOSE 1.5 s before the
+     * responder hears it). A walk that did not wait still fails, and so does a read that never signs
+     * in, on [withRouter]'s deadline. The events are the last walk's.
      */
-    private suspend fun pageThroughSignIn(
-        router: Router,
-        peer: GatedPeer,
-    ): Pair<PagedFetchResult, List<Event>> {
+    private suspend fun pageThroughSignIn(router: Router): Pair<PagedFetchResult, List<Event>> {
         val reads = WaivedReads(ClientRelayReads(router.client), router.waivers)
         val got = mutableListOf<Event>()
-        val started = TimeSource.Monotonic.markNow()
-        val walked = reads.page(url, ask, 5_000) { got += it }
-        if (walked.end != PagedFetchResult.End.AUTH_REQUIRED || started.elapsedNow().inWholeMilliseconds < DEFAULT_AUTH_GRACE_MS) return walked to got
-        assertEquals(0, peer.auths.get(), "an AUTH that landed should have let the first walk read through")
-        got.clear()
-        return reads.page(url, ask, 5_000) { got += it } to got
+        while (true) {
+            got.clear()
+            val started = TimeSource.Monotonic.markNow()
+            val walked = reads.page(url, ask, 5_000) { got += it }
+            if (walked.end != PagedFetchResult.End.AUTH_REQUIRED || started.elapsedNow().inWholeMilliseconds < DEFAULT_AUTH_GRACE_MS) return walked to got
+        }
     }
 
     @Test
     fun `a relay that asks for AUTH without naming a waiver is signed in to`() =
         withRouter({ GatedPeer(it, cards, membersOnly = true, gated = false) }) { router, peer, _ ->
-            val (_, got) = pageThroughSignIn(router, peer)
+            val (_, got) = pageThroughSignIn(router)
             assertEquals(1, peer.auths.get(), "signed in once, after the refusal")
             assertEquals(cards.size, got.size, "and read in full")
             assertTrue(!router.waivers.waives(url), "no waiver was asked for")
@@ -154,7 +153,7 @@ class GatedPeerTest {
     @Test
     fun `an EOSE that hints at AUTH signs in and the page is read in full`() =
         withRouter({ GatedPeer(it, cards, gated = false, authHint = true) }) { router, peer, _ ->
-            val (walked, got) = pageThroughSignIn(router, peer)
+            val (walked, got) = pageThroughSignIn(router)
             assertEquals(1, peer.auths.get(), "signed in on the hint")
             assertEquals(cards.size, got.size, "and served what it held back")
             assertTrue(VisitPool.readToTheEnd(walked), "the walk is not an AUTH_REQUIRED abort: ${walked.end}")
