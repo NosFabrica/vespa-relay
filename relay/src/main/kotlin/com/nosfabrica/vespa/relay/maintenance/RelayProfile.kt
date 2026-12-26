@@ -158,6 +158,8 @@ class RelayProfilePublisher(
     private val time: TimeSource = TimeSource.Monotonic,
     private val log: (String) -> Unit = ::println,
     private val alarm: (String) -> Unit = System.err::println,
+    /** Waited on before each publish, outside its deadline: a store holding writes takes none. */
+    private val ready: suspend () -> Unit = {},
 ) {
     private val wanted = Channel<Unit>(Channel.CONFLATED)
 
@@ -186,6 +188,7 @@ class RelayProfilePublisher(
     /** One request's publish; its failure is said and the next request tries again. */
     private suspend fun publishOnce() {
         try {
+            ready()
             publishWaitingOutTheEngine()
         } catch (e: Exception) {
             // Shutdown rethrows here; a stray CancellationException while still active is one failed publish.

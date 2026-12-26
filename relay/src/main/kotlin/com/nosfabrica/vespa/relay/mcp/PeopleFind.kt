@@ -24,6 +24,7 @@ import com.nosfabrica.vespa.eventstore.AcceptPartial
 import com.nosfabrica.vespa.eventstore.PartialServed
 import com.nosfabrica.vespa.eventstore.ReadDeadline
 import com.nosfabrica.vespa.eventstore.ScoredSearch
+import com.nosfabrica.vespa.eventstore.isStoreNotReady
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
 import kotlinx.coroutines.CancellationException
@@ -115,7 +116,8 @@ private suspend fun RelayMcp.findPeople(
             throw e
         } catch (e: Exception) {
             log("mcp: a people search failed (${e::class.simpleName})")
-            return ToolResult.text("The search for people failed on the store's side; try again.", isError = true)
+            val why = if (e.isStoreNotReady()) "This relay's storage is reloading; try again in a minute." else "The search for people failed on the store's side; try again."
+            return ToolResult.text(why, isError = true)
         } ?: return ToolResult.text(refusal(ReadEnd.Deadline), isError = true)
     val hits = found.hits.take(limit)
     if (hits.isEmpty() && partly.served) return ToolResult.text(refusal(ReadEnd.Partial), isError = true)

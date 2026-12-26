@@ -38,6 +38,9 @@ import com.nosfabrica.vespa.relay.progress.StatusVocabulary
 import com.nosfabrica.vespa.relay.pulse.StoreMetricsLog
 import com.nosfabrica.vespa.relay.store.ReadOnlyStore
 import com.nosfabrica.vespa.relay.store.StoreCalls
+import com.nosfabrica.vespa.relay.store.awaitWholeCorpus
+import com.nosfabrica.vespa.relay.store.gateAlarmMillis
+import com.nosfabrica.vespa.relay.store.logStoreGate
 import com.nosfabrica.vespa.relay.store.providerRefreshSeconds
 import com.nosfabrica.vespa.relay.store.vespaEndpoints
 import com.nosfabrica.vespa.relay.util.BootClock
@@ -115,6 +118,7 @@ fun main() {
 
     val configUrl = ReadOnlyStore.awaitSchema(env, boot.vespaUrl, boot.storeTuning, process = "monitor")
     val store = ReadOnlyStore.open(env, boot.vespaUrl, boot.relayUrl, configUrl, boot.storeTuning, process = "monitor")
+    logStoreGate("monitor", store, gateAlarmMillis(env), CoroutineScope(Dispatchers.IO + SupervisorJob()))
 
     val storeCalls = StoreCalls(LOG)
     // From here on a pass runs on pool threads; one killed by an OutOfMemoryError must say so.
@@ -150,6 +154,7 @@ fun main() {
     peers.announceTor()
     peers.connect()
     if (boot.sources == null) System.err.println("monitor: `sources = []` — this monitor measures nothing on purpose; stale verdicts are still retired")
+    awaitWholeCorpus("monitor", store)
     engine.start()
     BootClock.mark("monitor: engine started")
     startHealthLine(scope, fatals, storeCalls, engine)

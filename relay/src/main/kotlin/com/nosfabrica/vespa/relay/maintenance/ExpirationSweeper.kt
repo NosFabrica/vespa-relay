@@ -37,6 +37,8 @@ class ExpirationSweeper(
     private val store: IEventStore,
     private val intervalSeconds: Long,
     parentContext: CoroutineContext = SupervisorJob() + Dispatchers.IO,
+    /** Waited on before each sweep: a store that is reloading is not asked for one. */
+    private val ready: suspend () -> Unit = {},
 ) : AutoCloseable {
     private val scope = CoroutineScope(parentContext)
 
@@ -44,6 +46,7 @@ class ExpirationSweeper(
         if (intervalSeconds <= 0) return this
         scope.launch {
             while (isActive) {
+                ready()
                 sweepOnce()
                 delay(intervalSeconds * 1_000)
             }

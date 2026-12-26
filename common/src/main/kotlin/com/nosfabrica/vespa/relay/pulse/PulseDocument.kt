@@ -25,6 +25,7 @@ import com.nosfabrica.vespa.eventstore.VespaEventStore
 import com.nosfabrica.vespa.eventstore.engine.client.EngineResources
 import com.nosfabrica.vespa.eventstore.engine.metrics.CostLedger
 import com.nosfabrica.vespa.eventstore.engine.metrics.IngestStats
+import com.nosfabrica.vespa.relay.store.gateDocument
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -53,7 +54,8 @@ object PulseDocument {
         scope: String,
         startedAtMillis: Long,
         clientDerived: Boolean = false,
-    ): JsonObject = of(store.telemetry(), title, scope, startedAtMillis, clientDerived)
+        gateAlarmMillis: Long = Long.MAX_VALUE,
+    ): JsonObject = of(store.telemetry(), title, scope, startedAtMillis, clientDerived, gateAlarmMillis)
 
     /** [telemetry] as the document; a failed headroom probe arrives as a null reading, never a failed page. */
     fun of(
@@ -62,6 +64,8 @@ object PulseDocument {
         scope: String,
         startedAtMillis: Long,
         clientDerived: Boolean = false,
+        /** How long writes may be held before the document calls it overdue. */
+        gateAlarmMillis: Long = Long.MAX_VALUE,
     ): JsonObject =
         of(
             telemetry.metrics,
@@ -75,6 +79,7 @@ object PulseDocument {
             held = telemetry.held,
             stages = telemetry.stages,
             blocked = telemetry.blocked,
+            gate = telemetry.gate?.let { gateDocument(it, gateAlarmMillis, telemetry.atMillis, forOperator = true) },
         )
 
     /**
@@ -88,7 +93,8 @@ object PulseDocument {
         title: String,
         scope: String,
         clientDerived: Boolean = false,
-    ): suspend () -> JsonObject = { of(store, title, scope, startedAtMillis, clientDerived) }
+        gateAlarmMillis: Long = Long.MAX_VALUE,
+    ): suspend () -> JsonObject = { of(store, title, scope, startedAtMillis, clientDerived, gateAlarmMillis) }
 
     /** The pure form, so the shape can be asserted without a store. */
     fun of(
@@ -103,6 +109,7 @@ object PulseDocument {
         held: List<IngestStats.Held>,
         stages: Map<String, IngestStats.Stage>,
         blocked: Map<String, Map<String, Long>>,
+        gate: JsonObject? = null,
     ): JsonObject =
         buildJsonObject {
             put("schema", SCHEMA)
@@ -119,6 +126,7 @@ object PulseDocument {
             putEngine(metrics)
             putEngineByCaller(metrics)
             putHeadroom(headroom, nowMillis)
+            gate?.let { put("storeGate", it) }
             putGauges(metrics)
             putLocks(held, blocked)
             putStages(stages)

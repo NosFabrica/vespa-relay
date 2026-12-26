@@ -53,7 +53,8 @@ class ReadOnlyStoreTest {
 
     @Test
     fun `every write is refused as read-only, and a read is not`() {
-        ReadOnlyStore.open(emptyMap(), url, RelayUrlNormalizer.normalize("wss://relay.example"), url, EngineTuning(), process = "test").use { store ->
+        // Without the gate, which would have the read wait for a Vespa that is never whole here.
+        ReadOnlyStore.open(mapOf("RELAY_WRITE_GATE" to "false"), url, RelayUrlNormalizer.normalize("wss://relay.example"), url, EngineTuning(), process = "test").use { store ->
             val event: Event = NostrSignerSync(KeyPair()).sign(1_700_000_000L, 1, emptyArray(), "hello")
             val byId = Filter(ids = listOf(event.id))
             val writes =

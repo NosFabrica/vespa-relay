@@ -72,6 +72,14 @@ class IngestPipeline(
     private val bootName: String? = null,
     /** Told once per worker whose loop an uncaught throwable ended; nothing restarts it, so its owner decides what follows. */
     private val onWorkerStopped: ((worker: Int, cause: Throwable) -> Unit)? = null,
+    /**
+     * Suspends while the store holds writes; for a pipeline whose events can wait, where the full queue is what
+     * pauses the walks. Such a pipeline also keeps what the relay it writes to refuses for the same reason, and
+     * sends it again: the two watch the store apart, so either may hold first. Null where a publisher awaits its OK.
+     */
+    private val awaitWritable: (suspend () -> Unit)? = null,
+    /** The first pause before a refused batch is sent again; doubled up to [HeldWrites.RESEND_MAX_MS]. */
+    resendMs: Long = HeldWrites.RESEND_MS,
 ) : EventIngest {
     private val workers = tuning.concurrency
     private val configuredBatch = tuning.batch
@@ -105,7 +113,7 @@ class IngestPipeline(
 
     private val admission = BatchAdmission(probes, tuning.dedupChunk, tuning.verifyThreads, writer, tally, logPrefix)
 
-    private val write = BatchWrite(writer, probes.knownIds, tuning.dedupChunk, tally, faults, bootName)
+    private val write = BatchWrite(writer, probes.knownIds, tuning.dedupChunk, tally, faults, bootName, awaitWritable?.let { HeldWrites(it, resendMs, logPrefix) })
 
     val accepted: AtomicLong get() = tally.accepted
     val rejected: AtomicLong get() = tally.rejected
@@ -273,6 +281,8 @@ class IngestPipeline(
             servingPressure?.backoffMs()?.takeIf { it > 0 }?.let { delay(it) }
             val open = fillTurn?.withLock { fill.fill(source, batch, ::budgetOpen) } ?: fill.fill(source, batch, ::budgetOpen)
             if (!open) break
+            // After the fill, which may have waited on an empty queue since before the hold began.
+            holdOut(batch)
             // Around the whole pass: the only record that a worker is inside a store round trip.
             // Marked before the batch leaves [queued], so hasBacklog() never reads an event that
             // is out of the channel and not yet answered as no backlog at all.
@@ -294,7 +304,8 @@ class IngestPipeline(
                     if (refusals.tracksOrigins) valid.associateTo(HashMap(valid.size)) { batch[it].event.id to batch[it].origin } else emptyMap()
                 // The write tallies every event it is handed, through its own callbacks.
                 untallied = 0
-                write.insertIsolating(valid, batch, answers, origins)
+                // A hold is not a wedge: each resend is a pass begun anew.
+                write.insertIsolating(valid, batch, answers, origins) { busySince.set(worker, System.currentTimeMillis()) }
             } catch (e: Exception) {
                 // Our own cancellation ends the worker; a stray one costs the batch, like any fault.
                 currentCoroutineContext().ensureActive()
@@ -308,6 +319,19 @@ class IngestPipeline(
                 intakeBudget?.let { budget -> budget.release(batch.sumOf { it.weight }) }
                 busySince.set(worker, 0)
             }
+        }
+    }
+
+    /** Waits until the store takes writes, with [batch] still counted as queued; a shutdown meanwhile answers it. */
+    private suspend fun holdOut(batch: List<Inbound>) {
+        val wait = awaitWritable ?: return
+        try {
+            wait()
+        } catch (e: CancellationException) {
+            queued.addAndGet(-batch.size)
+            Answers(batch, refusals, tally, faults).rest(SHUTTING_DOWN)
+            intakeBudget?.release(batch.sumOf { it.weight })
+            throw e
         }
     }
 

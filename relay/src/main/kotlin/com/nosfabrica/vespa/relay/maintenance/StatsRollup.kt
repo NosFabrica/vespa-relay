@@ -317,9 +317,12 @@ internal fun launchStatsRollup(
     rollup: StatsRollup,
     snapshot: StatsSnapshot,
     everySeconds: Long,
+    /** Waited on before each rollup: a store that is reloading is not asked for one. */
+    ready: suspend () -> Unit = {},
 ) {
     scope.launch {
         while (true) {
+            ready()
             val startedMs = System.currentTimeMillis()
             try {
                 val doc = rollup.compute(everySeconds)

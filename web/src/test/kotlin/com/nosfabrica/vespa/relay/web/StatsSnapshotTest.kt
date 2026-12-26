@@ -49,6 +49,21 @@ class StatsSnapshotTest {
     }
 
     @Test
+    fun `the store's gate is carried live, and only its change mints a new validator`() {
+        var gate = buildJsonObject { put("held", false) }
+        val snap = StatsSnapshot(gateNow = { gate })
+        assertNull(snap.served(), "the gate alone is no document")
+        snap.publish(doc(1))
+        val open = assertNotNull(snap.served())
+        assertEquals(gate, open.doc["storeGate"])
+        assertEquals(open.etag, assertNotNull(snap.served()).etag)
+        gate = buildJsonObject { put("held", true) }
+        val held = assertNotNull(snap.served())
+        assertEquals(gate, Json.parseToJsonElement(held.bytes.decodeToString()).jsonObject["storeGate"])
+        assertTrue(open.etag != held.etag)
+    }
+
+    @Test
     fun `publishing swaps the bytes and the validator together`() {
         val snap = StatsSnapshot()
         snap.publish(doc(1))

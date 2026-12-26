@@ -41,6 +41,7 @@ import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip11RelayInfo.Nip11RelayInformation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 
@@ -50,25 +51,31 @@ internal fun startMaintenance(
     store: VespaEventStore,
     scope: CoroutineScope,
 ) {
-    if (boot.switches.reindexFts) launchFtsReindex(scope, store, boot.files.ftsCursor.path, boot.reindexKinds)
-    boot.orphanSweepDryRun?.let { dryRun -> launchOrphanScoreSweep(scope, store, dryRun) }
+    scope.launch {
+        store.awaitCorpus(heavy = true)
+        if (boot.switches.reindexFts) launchFtsReindex(scope, store, boot.files.ftsCursor.path, boot.reindexKinds, ready = { store.awaitWritable(heavy = true) })
+        boot.orphanSweepDryRun?.let { dryRun -> launchOrphanScoreSweep(scope, store, dryRun) }
+    }
     // On by default: the page is gated, these counters are not, and a diagnostic nobody enables is missing.
     StoreMetricsLog.startLogging("relay", store, boot.switches.storeMetricsLogSeconds)
     launchTrustWork(
         scope,
         reconcile = if (boot.switches.trustReconcile) ({ reconcileTrustWithRetry(store) }) else null,
         verify = boot.trustVerifyRepair?.let { repair -> { verifyTrustOnStart(store, repair) } },
+        ready = { store.awaitWritable(heavy = true) },
     )
 }
 
-/** The trust [reconcile], then [verify]: beside it, a service the reconcile is still walking would read as drift. */
+/** The trust [reconcile] once the store is [ready], then [verify]: beside it, a service the reconcile is still walking would read as drift. */
 internal fun launchTrustWork(
     scope: CoroutineScope,
     reconcile: (suspend () -> Unit)?,
     verify: (suspend () -> Unit)?,
+    ready: suspend () -> Unit = {},
 ) {
     if (reconcile == null && verify == null) return
     scope.launch {
+        ready()
         if (reconcile != null) {
             println("trust: reconciling in the background — ranked search may return less until this finishes")
             val startedMs = System.currentTimeMillis()
@@ -80,23 +87,25 @@ internal fun launchTrustWork(
     }
 }
 
-/** The `/stats.json` [rollup], or a snapshot that says it is off. */
+/** The `/stats.json` [rollup], computed only while the store is [ready], or a snapshot that says it is off; either carries [gate]. */
 internal fun startStats(
     boot: Boot,
     scope: CoroutineScope,
+    gate: () -> JsonObject? = { null },
+    ready: suspend () -> Unit = {},
     rollup: () -> StatsRollup,
 ): StatsSnapshot {
     val charts = boot.stats.chartsSeconds
     if (boot.readOnly) {
         println("stats: RELAY_READ_ONLY — no rollup; /stats.json answers 503 and says so")
-        return StatsSnapshot(offBecause = "This is a read-only instance of the relay; its corpus statistics are served by the relay that writes the store.")
+        return StatsSnapshot(gateNow = gate, offBecause = "This is a read-only instance of the relay; its corpus statistics are served by the relay that writes the store.")
     }
     if (charts == 0L) {
         println("stats: STATS_INTERVAL_SECONDS=0 — no rollup; /stats.json answers 503 and says so")
-        return StatsSnapshot(offBecause = "This relay's operator has turned the corpus statistics off (STATS_INTERVAL_SECONDS=0).")
+        return StatsSnapshot(gateNow = gate, offBecause = "This relay's operator has turned the corpus statistics off (STATS_INTERVAL_SECONDS=0).")
     }
-    val snapshot = StatsSnapshot()
-    launchStatsRollup(scope, rollup(), snapshot, charts)
+    val snapshot = StatsSnapshot(gateNow = gate)
+    launchStatsRollup(scope, rollup(), snapshot, charts, ready = ready)
     return snapshot
 }
 
@@ -126,7 +135,7 @@ internal fun startProfile(
 ): Profile =
     Profile(boot.nip11) { source ->
         // A read-only relay publishes nothing, its own profile included: the writing relay's is the one.
-        boot.identity?.takeUnless { boot.readOnly }?.let { RelayProfilePublisher(scope, RelayProfile(store, it, boot.endpoint.ws), source) }
+        boot.identity?.takeUnless { boot.readOnly }?.let { RelayProfilePublisher(scope, RelayProfile(store, it, boot.endpoint.ws), source, ready = { store.awaitWritable() }) }
     }.also { it.publish() }
 
 /** The background half of a NIP-86 pubkey ban; null where this process keeps no ban list or writes nothing. */

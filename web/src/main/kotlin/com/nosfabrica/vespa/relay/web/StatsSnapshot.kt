@@ -38,12 +38,33 @@ class StatsSnapshot(
      * off); the route says so instead of "not computed yet". Null for a service that will publish.
      */
     val offBecause: String? = null,
+    /** The store's gate now, carried as `storeGate` beside whatever was last computed; null for a service that has none. */
+    private val gateNow: () -> JsonObject? = { null },
 ) {
     /** Bytes and ETag swapped as one reference, so a request never pairs new bytes with the old tag. */
     private val current = AtomicReference<Served?>(null)
 
+    /** The last document with the gate it was joined to, so an unchanged pair keeps its bytes. */
+    private val joined = AtomicReference<Joined?>(null)
+
     /** The current document's bytes and ETag, or null before the first rollup. */
-    fun served(): Served? = current.get()
+    fun served(): Served? {
+        val computed = current.get() ?: return null
+        val gate = gateNow() ?: return computed
+        joined.get()?.let { if (it.computed === computed && it.gate == gate) return it.served }
+        val doc = JsonObject(computed.doc + ("storeGate" to gate))
+        val bytes = JSON.encodeToString(JsonObject.serializer(), doc).toByteArray(Charsets.UTF_8)
+        return Served(doc, bytes, etagOf(bytes)).also { joined.set(Joined(computed, gate, it)) }
+    }
+
+    /** The gate alone, for the answer given before there is a document to carry it. */
+    fun gate(): JsonObject? = gateNow()
+
+    private class Joined(
+        val computed: Served,
+        val gate: JsonObject,
+        val served: Served,
+    )
 
     /** Replaces the served document with [doc], clearing any `stale` notice. */
     @Synchronized

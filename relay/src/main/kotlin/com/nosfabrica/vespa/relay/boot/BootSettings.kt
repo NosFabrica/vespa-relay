@@ -21,6 +21,7 @@
 package com.nosfabrica.vespa.relay.boot
 
 import com.nosfabrica.vespa.eventstore.EngineTuning
+import com.nosfabrica.vespa.eventstore.StoreGateSettings
 import com.nosfabrica.vespa.eventstore.VespaEventStore
 import com.nosfabrica.vespa.eventstore.search.SearchExpansionLimits
 import com.nosfabrica.vespa.relay.blocked.BlockedLedger
@@ -86,7 +87,9 @@ import com.nosfabrica.vespa.relay.server.config.syncSettingsIgnored
 import com.nosfabrica.vespa.relay.server.config.withRestrictedWrites
 import com.nosfabrica.vespa.relay.server.openBanStore
 import com.nosfabrica.vespa.relay.store.VespaEndpoints
+import com.nosfabrica.vespa.relay.store.gateAlarmMillis
 import com.nosfabrica.vespa.relay.store.providerRefreshSeconds
+import com.nosfabrica.vespa.relay.store.storeGateFromEnv
 import com.nosfabrica.vespa.relay.store.vespaEndpoints
 import com.nosfabrica.vespa.relay.util.removedSettingsNote
 import com.nosfabrica.vespa.relay.util.setting
@@ -152,6 +155,9 @@ internal class Boot(
     /** RELAY_READ_ONLY: the store opens read-only, every EVENT is refused, and nothing that writes is started. */
     val readOnly: Boolean,
     val mcp: McpConfig?,
+    /** What is held off a Vespa that is reloading or short of memory; null holds nothing. */
+    val storeGate: StoreGateSettings?,
+    val gateAlarmMs: Long,
 )
 
 /** The pulse site's settings, resolved with the rest so a port with no administrator stops the boot early. */
@@ -297,6 +303,8 @@ internal fun readSettings(given: Map<String, String>): Boot {
         pulse = pulseFromEnv(env, adminPubkeys),
         readOnly = readOnly,
         mcp = mcp,
+        storeGate = storeGateFromEnv(env),
+        gateAlarmMs = gateAlarmMillis(env),
     )
 }
 

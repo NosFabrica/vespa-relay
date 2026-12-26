@@ -42,6 +42,8 @@ internal class BatchWrite(
     private val tally: IngestTally,
     private val faults: IngestFaults,
     private val bootName: String?,
+    /** Sends again what a held store refused; null answers it refused. */
+    private val held: HeldWrites?,
 ) {
     /**
      * Answers [admitted]'s ephemeral events Accepted, the store's verdict on them without a write, so neither their OK
@@ -73,7 +75,9 @@ internal class BatchWrite(
         batch: List<Inbound>,
         answers: Answers,
         origins: Map<String, IngestOrigin>,
+        onResend: () -> Unit,
     ) {
+        suspend fun send(part: List<Event>) = storeCall(StoreCalls.CALLER_INGEST_WRITE, StoreCalls.OP_BATCH_INSERT, StoreCalls.events(part.size)) { writer.batchInsert(part) }
         val events = valid.map { batch[it].event }
         // By identity: the bisection hands back sublists of [events], and copies of one id are separate submissions.
         val indexOf = IdentityHashMap<Event, Int>(events.size).apply { events.forEachIndexed { k, e -> put(e, valid[k]) } }
@@ -82,7 +86,7 @@ internal class BatchWrite(
         insertBisecting(
             events = events,
             // Booked apart from the probes: this waits on the writer mutex, they wait on the query path.
-            write = { batch -> storeCall(StoreCalls.CALLER_INGEST_WRITE, StoreCalls.OP_BATCH_INSERT, StoreCalls.events(batch.size)) { strayAsFault { writer.batchInsert(batch) } } },
+            write = { part -> strayAsFault { held?.write(part, ::send, onResend) ?: send(part) } },
             onOutcomes = { written, outcomes ->
                 owed = outcomes.size
                 // A misattributed rejection would suppress a wanted id, so only attribution is withheld.

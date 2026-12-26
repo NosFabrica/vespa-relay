@@ -82,6 +82,20 @@ evidence. The rules changed, so no verdict signed under the old ones is read.
 - The images Vespa, Temurin and Alpine come from are pinned by digest; a bump is an edit to
   `docker-compose.yml` or a Dockerfile.
 
+## Work is held off a Vespa that is reloading (December 2026)
+
+On by default. While a content node is down or replaying, or one is at 90% of its memory, the relay refuses
+writes itself instead of passing them on, and the sync, the monitor and the relay's own maintenance wait. Under
+half the corpus searchable, it refuses reads too. See
+[configuration.md](configuration.md#while-vespa-reloads).
+
+- **Nothing to set.** `RELAY_WRITE_GATE=false`, on all three processes, turns it off. A deployment that
+  normally runs its nodes above 0.90 of memory must raise `RELAY_WRITE_GATE_MEMORY` or its writes stop.
+- **Writes resume about two minutes after the last node is back** (`VESPA_RECOVERY_SETTLE_SECS`), as before.
+- **It does not make a replay smaller**, and it holds nothing for the few seconds before a probe notices.
+- **A write gate would not have prevented an OOM that reads or Vespa's own work caused.** The log line that
+  closes the gate says what was happening when it did.
+
 ## The sync can copy the ban ledger over HTTP (December 2026)
 
 `BLOCKED_IDS_DIR` no longer has to be one directory both processes mount. Set `BLOCKED_IDS_PORT` on the

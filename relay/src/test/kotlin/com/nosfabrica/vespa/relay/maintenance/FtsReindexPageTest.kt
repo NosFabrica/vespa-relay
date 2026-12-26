@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.maintenance
 
+import com.nosfabrica.vespa.eventstore.engine.client.EngineRefusesWrites
 import com.vitorpamplona.quartz.nip01Core.store.FtsReindexProgress
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -64,6 +65,23 @@ class FtsReindexPageTest {
                 }, log = {}, pause = {})
             }
             assertEquals(6, calls, "the first try and five retries, all from the same cursor")
+        }
+
+    /** A node's reload outlasts every retry, and nothing but a restart would resume the walk. */
+    @Test
+    fun `a store that takes no writes is waited for, however long, and costs no retry`() =
+        runBlocking {
+            var calls = 0
+            var asked = 0
+            val said = mutableListOf<String>()
+            val read =
+                readFtsPage("mid", fromSavedFile = false, read = {
+                    if (++calls <= 50) throw IllegalStateException("page", EngineRefusesWrites("writes are held"))
+                    page("next")
+                }, log = { said += it }, pause = {}, ready = { asked++ })
+            assertEquals("next", read.cursor)
+            assertEquals(51, asked, "asked before every try")
+            assertEquals(1, said.size, "$said")
         }
 
     @Test

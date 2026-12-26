@@ -3,6 +3,7 @@
 // states. A page supplies its panels (a name, the sections it reads, a builder).
 
 import { ago, el, fmtDur, isoOf, stampOf } from "./page.js";
+import { gateNotes } from "./storegate.js";
 
 /** How old a tier may be before the page says so, when the document states no cadence. */
 const STALE_AFTER_MS = 6 * 3600 * 1000;
@@ -53,6 +54,8 @@ function staleBanner(stale) {
   return p;
 }
 
+const gateBanners = (gate) => gateNotes(gate).map((n) => el("p", "err", n.text));
+
 function render(doc) {
   // Whose page this is, from the document: one file is served by the relay, the mirror and the monitor.
   if (doc.title) {
@@ -75,7 +78,7 @@ function render(doc) {
   }
   renderedAt = doc.generatedAt || null;
   // Unconditionally: the one thing that can change while no section has.
-  fill(panelBox("stale"), [staleBanner(doc.stale)]);
+  fill(panelBox("stale"), [...gateBanners(doc.storeGate), staleBanner(doc.stale)]);
   // A page-supplied hook that must run before the panels.
   beforePanels(doc);
   for (const panel of panels) {
@@ -146,7 +149,7 @@ async function load() {
       const c = el("div", "card pending");
       c.appendChild(el("h2", null, off ? "Statistics are turned off" : "Waiting for the first rollup"));
       c.appendChild(el("p", "why", off ? String(why.error || "") : pendingNote));
-      bodyEl.appendChild(c);
+      bodyEl.append(...gateBanners(why && why.storeGate), c);
       return;
     }
     if (!res.ok) throw new Error(`GET ${docUrl} — ${res.status} ${res.statusText}`);

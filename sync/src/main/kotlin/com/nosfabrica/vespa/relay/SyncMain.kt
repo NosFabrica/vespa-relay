@@ -37,6 +37,9 @@ import com.nosfabrica.vespa.relay.status.SyncProgress
 import com.nosfabrica.vespa.relay.status.SyncStatus
 import com.nosfabrica.vespa.relay.store.ReadOnlyStore
 import com.nosfabrica.vespa.relay.store.StoreCalls
+import com.nosfabrica.vespa.relay.store.awaitWholeCorpus
+import com.nosfabrica.vespa.relay.store.gateAlarmMillis
+import com.nosfabrica.vespa.relay.store.logStoreGate
 import com.nosfabrica.vespa.relay.sync.PressurePoller
 import com.nosfabrica.vespa.relay.sync.PulsePageSettings
 import com.nosfabrica.vespa.relay.sync.SweepState
@@ -124,6 +127,7 @@ fun main() {
             process = "sync",
             slowQueryThresholdMillis = pulse.slowReadMillis,
         )
+    logStoreGate("sync", store, gateAlarmMillis(env), CoroutineScope(Dispatchers.IO + SupervisorJob()))
     // When the counters start; the page states every total as cumulative over this window.
     val storeOpenedAt = System.currentTimeMillis()
 
@@ -176,6 +180,7 @@ fun main() {
             writer = writer,
             relayAliases = settings.relayAliases,
             blockedIds = blockedIds,
+            awaitWritable = { store.awaitWritable() },
         )
     coverage.set(AuthorCoverage(bands, engine::primeUnitsFor, here = OurRelay(setOf(settings.relayUrl) + settings.relayAliases)))
     // Not started yet: the pages get their first documents, and are bound, first, so a boot that
@@ -195,6 +200,7 @@ fun main() {
         System.err.println("router: no whole copy of the relay's ban ledger after ${BLOCKED_IDS_WAIT_SECONDS}s; starting without reconciles until there is one")
     }
     BootClock.mark("sync: status page published, starting the engine")
+    awaitWholeCorpus("sync", store)
     engine.start()
     BootClock.mark("sync: engine started (streams and visits launched)")
 

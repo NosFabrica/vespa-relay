@@ -78,6 +78,7 @@ internal fun buildRelay(
         mirrorLane = lanes.mirror?.let { pipeline -> boot.identity?.let { MirrorLane(it.pubKey, pipeline) } },
         publishSlots = boot.publishSlots,
         readOnly = boot.readOnly,
+        storeGate = store.gate?.let { gate -> { gate.value } },
     ).also { relay ->
         // The retraction audit's deletes, from a sync that forwards here; see MirrorDelete.
         if (!boot.readOnly) boot.identity?.let { relay.eventCommandHandler = MirrorDeleteHandler(it.pubKey, purge = { filter -> store.delete(filter) }) }
@@ -103,6 +104,7 @@ internal fun startPulseSite(
                 title = "Eventstore pulse — relay",
                 scope = "The serving relay's own store: what reads cost, what the engine did, and what the write path is waiting on.",
                 clientDerived = pulse.clientDetail,
+                gateAlarmMillis = boot.gateAlarmMs,
             ),
         icon = pulse.icon,
     ).also {

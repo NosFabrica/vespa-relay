@@ -333,3 +333,25 @@ look identical from one message.
 list once produced a 38,920-character log line. A deletion is not a tombstone,
 so the by-kind 30382 stream re-downloads what the sweep frees unless its filter
 is narrowed in the same change.
+
+## The store gate (`StoreGate.kt`, `StoreGatePolicy.kt`)
+
+Issue 375. In December 2026 a content node's OOM on the 1.4-billion-event deployment replayed for 21 minutes,
+and restarting the relay and the sync against nodes at 0.90 of memory lost three more nodes in three minutes.
+
+- **The store decides, the relay words it.** Coverage, node counts and memory are Vespa's, so the state machine is
+  `EngineGate` in the store, which also refuses what gets past the door. The policy exists so a refusal costs no
+  queue slot, and so a client hears it at once.
+- **Refuse clients, pause ourselves.** A client can go elsewhere; a sync read that is refused is a visit wasted
+  and dialled again. So the sync and the monitor open with `readsWait`, and ingest stops taking batches, which
+  fills the queue and trips the back-off the walks already have.
+- **A read floor and not "whole or nothing".** One node of six down leaves 83% of the corpus, which a REQ was
+  already served with a `partial:` notice. Refusing it would turn every node loss into an outage.
+- **Coverage 100 over 0 nodes is nothing.** With every content node killed, Vespa 8.763.13 answers 503 with
+  `coverage: 100, full: true, nodes: 0, documents: 0`. The gate reads the node count first.
+- **Two lines for memory**, so a node hovering at one does not open and close the gate on every reading. The store
+  remembers it per node, so a node that died over the line is still held to the lower one when it returns.
+- **Each process judges alone**, so the sync can open before the relay does. Its ingest therefore keeps what the relay
+  refuses for its storage and sends it again, instead of counting the batch as failed.
+- **Nothing resumes at once.** A hold leaves every periodic job overdue in three processes, and a node that has just
+  come back has cold caches.

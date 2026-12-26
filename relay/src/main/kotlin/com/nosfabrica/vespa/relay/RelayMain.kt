@@ -40,6 +40,9 @@ import com.nosfabrica.vespa.relay.maintenance.deployBundledSchema
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.server.TrustNotice
 import com.nosfabrica.vespa.relay.store.STORE_WRITERS
+import com.nosfabrica.vespa.relay.store.awaitFirstLook
+import com.nosfabrica.vespa.relay.store.gateDocument
+import com.nosfabrica.vespa.relay.store.logStoreGate
 import com.nosfabrica.vespa.relay.store.providerRefreshSeconds
 import com.nosfabrica.vespa.relay.util.BootClock
 import com.nosfabrica.vespa.relay.util.BootTask
@@ -78,14 +81,26 @@ fun main() {
     val storeOpenedAt = System.currentTimeMillis()
     // Runs behind the server and is awaited nowhere; blocking the port on it makes a restart an outage.
     val maintenance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    logStoreGate("relay", store, boot.gateAlarmMs, maintenance)
+    if (!awaitFirstLook(store)) BootClock.mark("relay: serving with writes held — ${store.gate?.value?.writes?.detail}")
     startMaintenance(boot, store, maintenance)
-    val statsSnapshot = startStats(boot, maintenance) { StatsRollup(StatsVespa(store.engine), relayUrl = boot.endpoint.ws.url) }
+    val statsSnapshot =
+        startStats(
+            boot,
+            maintenance,
+            gate = { store.gate?.value?.let { gateDocument(it, boot.gateAlarmMs) } },
+            ready = { store.awaitCorpus(heavy = true) },
+        ) { StatsRollup(StatsVespa(store.engine), relayUrl = boot.endpoint.ws.url) }
     val profile = startProfile(boot, store, maintenance)
     val servingPressure = ServingPressure(thresholdMs = boot.pressureThresholdMs)
     val lanes = startWriteLanes(boot, store, servingPressure, maintenance)
     val relay = buildRelay(boot, store, servingPressure, TrustNotice(store, maintenance), lanes)
-    val sweeper = ExpirationSweeper(store, boot.expirationSweepSeconds).start()
-    val banSweeper = startBanSweeper(boot, store::eraseAuthor)
+    val sweeper = ExpirationSweeper(store, boot.expirationSweepSeconds, ready = { store.awaitCorpus(heavy = true) }).start()
+    val banSweeper =
+        startBanSweeper(boot) { author, onErased ->
+            store.awaitCorpus(heavy = true)
+            store.eraseAuthor(author, onErased)
+        }
     val blockedIdsSite = startBlockedIdsSite(boot)
     applyQuartzLogLevel(env)
     val pulseSite = startPulseSite(boot, store, storeOpenedAt)
@@ -140,4 +155,5 @@ private fun openStore(boot: Boot): VespaEventStore =
         searchExpansion = boot.searchExpansion,
         slowQueryThresholdMillis = boot.pulse.slowReadMs,
         tuning = boot.storeTuning,
+        gate = boot.storeGate,
     )
