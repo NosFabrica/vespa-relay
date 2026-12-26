@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.ingest
 
+import com.nosfabrica.vespa.relay.peers.Refusal
 import com.nosfabrica.vespa.relay.util.BootClock
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
@@ -402,8 +403,7 @@ class RelayWriter(
 
         private val DUPLICATE = IEventStore.InsertOutcome.Rejected(RejectionReason.DUPLICATE)
 
-        /** OK false prefixes that say "not now" rather than "never": the write is retried, not suppressed. */
-        private val TRANSIENT = listOf("error:", "rate-limited:", "auth-required:")
+        private val NOT_NOW = setOf(Refusal.TRANSIENT, Refusal.AUTH)
 
         /**
          * The relay's OK read back as the store outcome it was made from. The relay answers a
@@ -416,9 +416,14 @@ class RelayWriter(
         fun outcomeOf(result: PublishResult): IEventStore.InsertOutcome =
             when {
                 result.accepted && result.message.startsWith(RejectionReason.PREFIX_DUPLICATE) -> IEventStore.InsertOutcome.Rejected(result.message)
+
                 result.accepted -> IEventStore.InsertOutcome.Accepted
+
                 result.isTransportFailure -> IEventStore.InsertOutcome.Failed("error: ${result.message}")
-                TRANSIENT.any { result.message.startsWith(it) } -> IEventStore.InsertOutcome.Failed(result.message)
+
+                // "Not now" rather than "never": the write is retried, not suppressed.
+                Refusal.ofWrite(result.message) in NOT_NOW -> IEventStore.InsertOutcome.Failed(result.message)
+
                 else -> IEventStore.InsertOutcome.Rejected(result.message)
             }
 

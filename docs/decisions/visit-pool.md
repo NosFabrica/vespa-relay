@@ -265,7 +265,7 @@ serves kinds …`, `blocked: kinds 10000 not allowed`, `invalid-filter: only wal
 allowed`, `blocked: … must have 'h', 'e' or 'a' tag`, or a NIP-42 gate that will not take our
 identity. Each revisit asked again, logged an abort, and left the pair in `neverRun`, so a past-only
 stream's counter had a floor it could not get below. `StandingRefusal` reads the ending and the
-relay's sentence: NIP-01's refusal prefixes and a "kind not allowed" phrase count; anything about
+relay's sentence, through `Refusal` (`peers.md`): NIP-01's refusal prefixes and a "kind not allowed" phrase count; anything about
 our load (`rate-limited:`, `blocked: already 50 subscriptions`, "too many") never does, and width
 refusals still go to `FilterWidths` first. Two such refusals make the ask unreadable. Other endings
 neither add a strike nor reset the count, because mostro-p2p.tech was measured alternating its
