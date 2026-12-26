@@ -127,8 +127,9 @@ stream-level replacement.
 **`maxAgeSeconds` is unbounded by default and inferred from nothing.** A NIP-65
 relay list is timeless (replaceable, newest version is the truth); a monitor's
 verdict is a measurement that goes stale. Which of those a filter asks for is
-the operator's knowledge, so `DEFAULT_MAX_AGE_SECONDS` is a documented number
-to reach for, not one the loader applies by tag name. It bounds the event's
+the operator's knowledge, so 14 hours (two default sweeps plus slack, so one
+missed sweep empties no relay list) is the number to reach for on a verdict
+read, not one the loader applies by tag name. It bounds the event's
 own `created_at`, which for a monitor record is the last re-check; before the
 passive NIP-66 writer went away, a 30166's `created_at` tracked the last time
 we opened a socket to the relay, and the bound meant nothing.

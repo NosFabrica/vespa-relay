@@ -54,21 +54,21 @@ class OurRelay(
     /** The names as configured; what an exact-url filter can skip before the host check. */
     val urls: Set<NormalizedRelayUrl>,
 ) {
-    private val hosts: Set<String> = urls.mapTo(HashSet()) { hostOf(it.url) }
+    private val hosts: Set<String> = urls.mapTo(HashSet()) { relayHostOf(it.url) }
 
-    operator fun contains(url: NormalizedRelayUrl): Boolean = hosts.isNotEmpty() && hostOf(url.url) in hosts
+    operator fun contains(url: NormalizedRelayUrl): Boolean = hosts.isNotEmpty() && relayHostOf(url.url) in hosts
 
     override fun toString(): String = urls.joinToString { it.url }
 
     companion object {
         val NONE = OurRelay(emptySet())
-
-        /** The host of a normalized relay url: after the scheme, before any port or path, lowercased. */
-        internal fun hostOf(url: String): String {
-            val rest = url.substringAfter("://")
-            // An IPv6 literal keeps its colons inside the brackets.
-            val host = if (rest.startsWith("[")) rest.substringBefore("]") + "]" else rest.substringBefore('/').substringBefore(':')
-            return host.lowercase()
-        }
     }
+}
+
+/** The host of a relay url, lowercased: what stands between its scheme and any port, path or query. */
+fun relayHostOf(url: String): String {
+    val authority = url.substringAfter("://").substringBefore('/').substringBefore('?')
+    // An IPv6 literal keeps its brackets; only a colon after them starts a port.
+    val host = if (authority.startsWith("[")) authority.substringBefore(']') + "]" else authority.substringBefore(':')
+    return host.lowercase()
 }

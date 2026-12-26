@@ -986,8 +986,10 @@ object RouterConfigLoader {
                 .root()
                 .keys
                 .filter(::isTagFilter)
-                .associate { it.substring(1) to f.getStringList(quote(it)) }
-                .ifEmpty { null }
+                .associate { key ->
+                    val values = f.getStringList(quote(key))
+                    key.substring(1) to if (key in HEX_TAG_FILTERS) hexKeys(f, key, values).orEmpty() else values
+                }.ifEmpty { null }
 
         val since = epochAsAbsent(nonNegative("since", if (f.hasPath("since")) f.getLong("since") else null))
         val until = nonNegative("until", if (f.hasPath("until")) f.getLong("until") else null)
@@ -1012,7 +1014,7 @@ object RouterConfigLoader {
     }
 
     /**
-     * A filter's `ids` and `authors`, validated as raw hex: a `filter { }` block is a NIP-01
+     * A filter's `ids`, `authors` and [HEX_TAG_FILTERS], validated as raw hex: a `filter { }` block is a NIP-01
      * filter, so bech32 is refused rather than decoded. An `nsec1` is called out by name.
      */
     private fun hexKeys(
@@ -1038,6 +1040,9 @@ object RouterConfigLoader {
             }
             key
         }
+
+    /** The tag filters whose every value is an event id or a pubkey. */
+    private val HEX_TAG_FILTERS = setOf("#e", "#p", "#E", "#P")
 
     private const val SYNC_CONFIG = "the sync config"
 
