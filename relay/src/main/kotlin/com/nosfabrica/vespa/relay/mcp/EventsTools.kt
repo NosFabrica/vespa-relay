@@ -194,7 +194,7 @@ private suspend fun RelayMcp.search(
     val export = exportUrl(args, q)
     val notes =
         listOfNotNull(if (events.isEmpty() && end == ReadEnd.Answered) trustGapNote(q.lens, ctx.left()) else null) +
-            searchNotes(q, events.size, tally, end, notices) + listOfNotNull(slowNote(q, readTook))
+            searchNotes(q, events.size, tally, end, notices) + listOfNotNull(slowNote(q, readTook), TOO_LARGE_TO_SHOW.takeIf { head.compacted })
     val took = ctx.took()
 
     fun render(
@@ -214,7 +214,7 @@ private suspend fun RelayMcp.search(
                 if (export != null) {
                     putJsonObject("export") {
                         put("url", export)
-                        put("note", "All ${events.size} events as NDJSON, one signed event per line. It runs the search again, so a newer event can appear; if it is cut short, its last line is {\"truncated\":true,…} instead of an event.")
+                        put("note", "All ${events.size} events as NDJSON, one signed event per line. It runs the search again, so a newer event can appear; if it is not whole, its last line is {\"truncated\":true,…} instead of an event.")
                     }
                 }
             }
@@ -269,12 +269,18 @@ private class HeadRows(
     private var chars = 0L
     private var closed = false
 
+    /** Whether a [full] row went compact because its signed event would take most of the answer. */
+    var compacted = false
+        private set
+
     fun offer(
         event: Event,
         json: String,
     ) {
         if (closed || rows.size >= ROWS_CONSIDERED) return
-        val row = EventRows.row(event, json, emptyMap(), full, words)
+        val whole = full && json.length <= budget / 2
+        compacted = compacted || (full && !whole)
+        val row = EventRows.row(event, json, emptyMap(), whole, words)
         chars += row.toString().length + 1 // and its comma
         if (chars > budget) {
             closed = true
@@ -412,6 +418,9 @@ private fun RelayMcp.exportUrl(
 /** Under the 4,096-byte request line the server and most proxies take, with room for the method and the version. */
 internal const val MAX_LINK_CHARS = 3_500
 
+private const val TOO_LARGE_TO_SHOW =
+    "A signed event too large for this answer is given without its event field: events_get its id reads its text in parts, and the export has it whole."
+
 private const val TOO_LONG_FOR_A_LINK =
     "The query is too long for an export link (it would pass $MAX_LINK_CHARS characters once encoded): shorten it, or narrow it so the answer " +
         "fits, or read it from the relay with a REQ over its websocket."
@@ -533,6 +542,9 @@ private fun RelayMcp.slowNote(
         "faster, and so is sort:recent. Each is another search: sort:recent gives the newest events that match, not the best."
 }
 
+/** What an answer read from part of the index says of itself. */
+internal const val PARTIAL_READ = "Part of the relay's index did not answer, so more may match than is here; try again later for all of it."
+
 private fun RelayMcp.searchNotes(
     q: AgentQuery,
     returned: Int,
@@ -544,6 +556,7 @@ private fun RelayMcp.searchNotes(
         addAll(q.notes)
         when (end) {
             ReadEnd.Answered -> Unit
+            ReadEnd.Partial -> add(PARTIAL_READ)
             is ReadEnd.Closed -> add("The relay ended the read early (${end.reason}); these are the events it sent before.")
             ReadEnd.Deadline -> add("The read did not finish within ${callDeadline.inWholeSeconds} s; these are the events sent before it stopped. Narrow the query for all of them.")
             ReadEnd.Cut -> add("The read was cut short; these are the events sent before it stopped.")
@@ -557,7 +570,7 @@ private fun RelayMcp.searchNotes(
             add("A search also returns the records its hits point at (a list's members, a label's subjects), so more than limit came back.")
         }
         val reached = tally.reachedLimit()
-        if (end == ReadEnd.Answered && reached.isNotEmpty()) {
+        if ((end == ReadEnd.Answered || end == ReadEnd.Partial) && reached.isNotEmpty()) {
             val which = if (q.filters.size == 1) "as many as limit (${q.limit})" else "as many as its own limit for ${reached.joinToString(", ")}"
             add("The relay sent $which, so there may be more: narrow the query, or raise limit (at most $maxLimit).")
         }
@@ -584,6 +597,10 @@ internal fun RelayMcp.refusal(end: ReadEnd): String =
 
         ReadEnd.TooLarge -> {
             "The read's first events passed ${readBytes / (1024 * 1024)} MB; narrow the query or lower limit."
+        }
+
+        ReadEnd.Partial -> {
+            "Part of the relay's index did not answer and the rest holds no match, so this is not a sign that there is none; try again later."
         }
 
         ReadEnd.Answered -> {

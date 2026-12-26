@@ -72,12 +72,11 @@ fun launchFtsReindex(
         var fromSavedFile = cursor != null
         try {
             do {
-                val page =
+                val progress =
                     readFtsPage(cursor, fromSavedFile, read = { at ->
                         if (kinds == null) store.reindexFullTextSearch(at) else store.reindexFullTextSearch(kinds, at)
                     })
                 fromSavedFile = false
-                val progress = page.progress
                 cursor = progress.cursor
                 saver.save(kinds, cursor)
                 total += progress.processedThisBatch
@@ -119,12 +118,6 @@ fun launchFtsReindex(
     }
 }
 
-/** A page of the walk, and whether reading it started the walk over ([readFtsPage]). */
-internal class FtsPage(
-    val progress: FtsReindexProgress,
-    val restarted: Boolean,
-)
-
 /**
  * One page of the walk from [cursor], retried [FTS_PAGE_RETRIES] times before giving up.
  *
@@ -142,13 +135,13 @@ internal suspend fun readFtsPage(
     read: suspend (String?) -> FtsReindexProgress,
     log: (String) -> Unit = System.err::println,
     pause: suspend (Long) -> Unit = { delay(it) },
-): FtsPage {
+): FtsReindexProgress {
     var at = cursor
     var restarted = false
     var attempt = 0
     while (true) {
         try {
-            return FtsPage(read(at), restarted)
+            return read(at)
         } catch (e: CancellationException) {
             // A shutdown mid-page is not a failed page.
             throw e

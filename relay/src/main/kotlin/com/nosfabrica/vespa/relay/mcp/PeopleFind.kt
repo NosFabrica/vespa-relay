@@ -20,6 +20,8 @@
  */
 package com.nosfabrica.vespa.relay.mcp
 
+import com.nosfabrica.vespa.eventstore.AcceptPartial
+import com.nosfabrica.vespa.eventstore.PartialServed
 import com.nosfabrica.vespa.eventstore.ReadDeadline
 import com.nosfabrica.vespa.eventstore.ScoredSearch
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -104,10 +106,11 @@ private suspend fun RelayMcp.findPeople(
     val limit = args["limit"]?.let { ToolInput.whole(it) }?.toInt() ?: PEOPLE
     val time = ctx.left()
     val engine = time + RelayMcp.ENGINE_SLACK
+    val partly = PartialServed()
     val found =
         try {
             answerWithin(time, minOf(lingerMax, engine + RelayMcp.LINGER_MARGIN), background) {
-                withContext(ReadDeadline(engine)) { search(name, observer, limit) }
+                withContext(ReadDeadline(engine) + AcceptPartial + partly) { counted { search(name, observer, limit) } }
             }
         } catch (e: CancellationException) {
             throw e
@@ -116,9 +119,12 @@ private suspend fun RelayMcp.findPeople(
             return ToolResult.text("The search for people failed on the store's side; try again.", isError = true)
         } ?: return ToolResult.text(refusal(ReadEnd.Deadline), isError = true)
     val hits = found.hits.take(limit)
-    val (profiles, _) = profilesOf(hits.map { it.pubkey }, ctx.left())
+    if (hits.isEmpty() && partly.served) return ToolResult.text(refusal(ReadEnd.Partial), isError = true)
+    val (profiles, named) = profilesOf(hits.map { it.pubkey }, ctx.left())
     val notes =
-        if (hits.isEmpty()) {
+        if (partly.served || named == ReadEnd.Partial) {
+            listOf("Part of the relay's index did not answer, so a better match, or a person's name, may be missing here; try again later.")
+        } else if (hits.isEmpty()) {
             listOf(trustGapNote(lens, ctx.left()) ?: "Nobody this web of trust ranks matches. Try part of the name, another observer, or events_search with kinds [0] and include:spam for every profile, unranked.")
         } else {
             emptyList()

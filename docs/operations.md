@@ -74,9 +74,9 @@ looks like) are exactly what it can hand you.
   `Accept: application/nostr+json`). These are the same pages this repo builds,
   filled with numbers a local store will never reach: on 2026-08-14
   `/stats.json` reported 125 kinds, 132.4M kind 1, 28.7M kind 30382, 28.5M
-  kind 0, and `/pressure` `{"meanMs":863,"samples":20}`. Chart tiers there are
-  minutes old by design (`counters` every 60s, `charts` every 900s), so a
-  `generatedAt` in the past is the tiering working, not a stale relay.
+  kind 0, and `/pressure` `{"meanMs":863,"samples":20}`. The document there is
+  minutes old by design (one pass every 900s), so a `generatedAt` in the past is
+  the schedule working, not a stale relay.
 
 **To simulate an observer, rank through
 `460c25e682fda7832b52d1f22d3d22b3176d972f60dcdc3212ed8c92ef85065c`.** It is a

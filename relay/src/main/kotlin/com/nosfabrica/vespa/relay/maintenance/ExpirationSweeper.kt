@@ -21,12 +21,13 @@
 package com.nosfabrica.vespa.relay.maintenance
 
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.coroutines.CoroutineContext
@@ -52,12 +53,13 @@ class ExpirationSweeper(
 
     /** One sweep; a failure is logged so the loop survives it. */
     suspend fun sweepOnce() {
-        runCatching { store.deleteExpiredEvents() }
-            .onFailure {
-                // Cancellation is shutdown, not a failed sweep.
-                if (it is CancellationException) throw it
-                System.err.println("expiration sweep failed: ${it.message}")
-            }
+        try {
+            store.deleteExpiredEvents()
+        } catch (e: Exception) {
+            // Shutdown rethrows here; a stray CancellationException while still active is one failed sweep.
+            currentCoroutineContext().ensureActive()
+            System.err.println("expiration sweep failed: ${e.message}")
+        }
     }
 
     override fun close() {

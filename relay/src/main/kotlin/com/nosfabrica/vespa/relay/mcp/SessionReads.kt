@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.mcp
 
+import com.nosfabrica.vespa.relay.server.PartialNotice
 import com.nosfabrica.vespa.relay.server.ReadTimeLimit
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.ClosedMessage
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.CountMessage
@@ -50,6 +51,9 @@ import kotlin.time.TimeSource
 internal sealed interface ReadEnd {
     /** EOSE, or the COUNT's answer: everything asked for was sent. */
     data object Answered : ReadEnd
+
+    /** EOSE, but part of the relay's index did not answer: the events sent are right and others may be missing. */
+    data object Partial : ReadEnd
 
     /** The relay refused or ended it, with its NIP-01 reason (`auth-required:`, `rate-limited:`, `error:` …). */
     data class Closed(
@@ -248,17 +252,20 @@ internal class SessionReads(
         val queue = FrameQueue(room, maxBytes)
         val sink =
             object : SessionSink {
+                // The relay sends the notice on the read's own thread before its EOSE, and each read has a connection to itself.
+                @Volatile private var partial = false
+
                 override fun message(message: Message) {
                     when (message) {
                         is EventMessage -> queue.offer(ReadFrame.Event(message.event.toJson()))
 
-                        is EoseMessage -> queue.offer(ReadFrame.End(ReadEnd.Answered), last = true)
+                        is EoseMessage -> queue.offer(ReadFrame.End(if (partial) ReadEnd.Partial else ReadEnd.Answered), last = true)
 
                         is ClosedMessage -> queue.offer(ReadFrame.End(ReadEnd.Closed(message.message)), last = true)
 
                         is CountMessage -> queue.offer(ReadFrame.Counted(message.result.count, message.result.approximate), last = true)
 
-                        is NoticeMessage -> queue.offer(ReadFrame.Notice(message.message))
+                        is NoticeMessage -> if (message.message == PartialNotice.MESSAGE) partial = true else queue.offer(ReadFrame.Notice(message.message))
 
                         // The AUTH challenge every session opens with: this one reads anonymously.
                         else -> Unit

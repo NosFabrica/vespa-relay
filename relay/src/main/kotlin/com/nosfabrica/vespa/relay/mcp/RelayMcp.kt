@@ -20,9 +20,12 @@
  */
 package com.nosfabrica.vespa.relay.mcp
 
+import com.nosfabrica.vespa.eventstore.EngineReads
 import com.nosfabrica.vespa.eventstore.ReadDeadline
 import com.nosfabrica.vespa.eventstore.TrustChain
 import com.nosfabrica.vespa.relay.maintenance.StatsQueries
+import com.nosfabrica.vespa.relay.maintenance.StatsYql
+import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.server.ScoredProfileSearch
 import com.vitorpamplona.quartz.nip01Core.relay.server.RelayServerBase
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
@@ -204,6 +207,8 @@ class RelayMcp internal constructor(
     private val trustChain: (suspend (String) -> TrustChain?)? = null,
     /** The store's profile search (`LensedEventStore.scoredProfileSearch`), which `people_find` is; null leaves that tool out. */
     internal val profiles: ScoredProfileSearch? = null,
+    /** The relay's read latency, which the mirror throttles ingest on: the engine reads that go past [relay]'s sessions are counted here. */
+    private val pressure: ServingPressure? = null,
     /** A search by words slower than this says what a faster one would be. */
     internal val slowSearch: Duration = SLOW_SEARCH,
     /** Where a failure is reported; never with what was searched. */
@@ -214,7 +219,7 @@ class RelayMcp internal constructor(
     /** Where the reads a call stopped waiting for run on, holding their slots, until they end. */
     internal val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     internal val reads = SessionReads(relay, background, lingerMax)
-    internal val groupings = groupings?.let { EventGroupings(it, background, minOf(lingerMax, EventGroupings.LINGER)) }
+    internal val groupings = groupings?.let { EventGroupings(CountedQueries(it), background, minOf(lingerMax, EventGroupings.LINGER)) }
     internal val authorNames = AuthorNames()
     internal val slots = SharedPermits(config.concurrency)
     private val deepSlots = SharedPermits(config.deepConcurrency)
@@ -253,6 +258,26 @@ class RelayMcp internal constructor(
                 }
             } ?: Slotted.Busy("busy: this server is running its limit of ${config.concurrency} calls and exports; retry in $RETRY_SECONDS s.")
         } ?: Slotted.Busy(clientBusy(client))
+
+    private inner class CountedQueries(
+        private val queries: StatsQueries,
+    ) : StatsQueries {
+        override suspend fun group(
+            pipeline: String,
+            scope: StatsYql.Scope,
+            source: EngineReads.Source,
+        ): JsonObject = counted { queries.group(pipeline, scope, source) }
+    }
+
+    /** Runs [block], an engine read no session times, as one of the relay's reads; one that fails or is cancelled is no sample. */
+    internal suspend fun <T> counted(block: suspend () -> T): T {
+        val read = pressure?.begin() ?: return block()
+        try {
+            return block().also { read.finish() }
+        } finally {
+            read.abandon()
+        }
+    }
 
     /** Runs [block], a read of [q], holding a deep slot too when [q] is deep. */
     internal suspend fun <T> inDeepSlot(
@@ -332,10 +357,12 @@ class RelayMcp internal constructor(
         val m = message as? JsonObject
         val method = (m?.get("method") as? JsonPrimitive)?.takeIf { it.isString }?.content
         if (m == null || (m["jsonrpc"] as? JsonPrimitive)?.content != "2.0" || method == null) {
-            return Reply(listOf(failure(m?.get("id") ?: JsonNull, INVALID_REQUEST, "Not a JSON-RPC 2.0 request.")))
+            return Reply(listOf(failure(m?.get("id")?.takeIf(::isId) ?: JsonNull, INVALID_REQUEST, "Not a JSON-RPC 2.0 request.")))
         }
         val params = m["params"] as? JsonObject ?: JsonObject(emptyMap())
         val id = m["id"] ?: return headers.protocolVersion?.takeIf { it !in PROTOCOL_VERSIONS }?.let { rejected(JsonNull, Era.unsupported(it)) } ?: Reply(emptyList(), Reply.ACCEPTED)
+        // Every reply repeats the id, so only what a client may match on comes back.
+        if (!isId(id)) return Reply(listOf(failure(JsonNull, INVALID_REQUEST, "A request's id is a string or a number.")))
         return when (val era = Era.of(method, params, headers)) {
             is Era.Rejected -> rejected(id, era)
             is Era.Legacy -> Reply(listOf(legacy(id, method, params, ctx)))
@@ -359,7 +386,7 @@ class RelayMcp internal constructor(
             "initialize" -> result(id, initialize(params))
             "ping" -> result(id, JsonObject(emptyMap()))
             "tools/list" -> result(id, toolList(ctx.structured))
-            "tools/call" -> result(id, call(params, ctx).json(ctx.structured))
+            "tools/call" -> call(params, ctx)?.let { result(id, it.json(ctx.structured)) } ?: noTool(id, params)
             else -> failure(id, METHOD_NOT_FOUND, "This server has no method $method; it serves initialize, ping, tools/list and tools/call.")
         }
 
@@ -373,7 +400,7 @@ class RelayMcp internal constructor(
         when (method) {
             "server/discover" -> Reply(listOf(result(id, complete(discover()))))
             "tools/list" -> Reply(listOf(result(id, complete(toolList(withOutput = true), cacheable = true))))
-            "tools/call" -> Reply(listOf(result(id, complete(call(params, ctx).json(withStructured = true)))))
+            "tools/call" -> Reply(listOf(call(params, ctx)?.let { result(id, complete(it.json(withStructured = true))) } ?: noTool(id, params)))
             "subscriptions/listen" -> Reply(listen(id), stream = true)
             else -> Reply(listOf(failure(id, METHOD_NOT_FOUND, "This server has no method $method at ${ctx.protocolVersion}; it serves $MODERN_METHODS.")), Reply.NOT_FOUND)
         }
@@ -444,12 +471,19 @@ class RelayMcp internal constructor(
     /** The server card of this deployment (`GET /mcp/server-card`): nothing in it changes while the process runs. */
     internal val card = StaticDocument(McpMetadata.card(config.publicUrl, PROTOCOL_VERSIONS))
 
+    /** The JSON-RPC error of a call naming no tool of this server; a tool's own refusals are results, which an agent reads and acts on. */
+    private fun noTool(
+        id: JsonElement,
+        params: JsonObject,
+    ): JsonObject = failure(id, Era.INVALID_PARAMS, "This server has no tool '${toolName(params).take(64)}'; it has ${ToolInput.list(tools.map { it.name })}.")
+
+    /** The answer of the tool [params] name, or null when there is no such tool. */
     private suspend fun call(
         params: JsonObject,
         ctx: CallContext,
-    ): ToolResult {
-        val name = (params["name"] as? JsonPrimitive)?.content.orEmpty()
-        val tool = tools.firstOrNull { it.name == name } ?: return ToolResult.text("This server has no tool '${name.take(64)}'; it has ${ToolInput.list(tools.map { it.name })}.", isError = true)
+    ): ToolResult? {
+        val name = toolName(params)
+        val tool = tools.firstOrNull { it.name == name } ?: return null
         val args = params["arguments"]
         tool.input.problem(name, args)?.let { return ToolResult.text(it, isError = true) }
         val given = JsonObject((args as? JsonObject).orEmpty().filterValues { it != JsonNull })
@@ -530,8 +564,15 @@ class RelayMcp internal constructor(
 
         /** The key of clients whose address the transport did not give. */
         private const val UNNAMED_CLIENT = ""
-        private const val INVALID_REQUEST = -32600
+        internal const val INVALID_REQUEST = -32600
         private const val METHOD_NOT_FOUND = -32601
+
+        private val JSON_NUMBER = Regex("-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?")
+
+        /** What JSON-RPC lets a request's id be: a string or a number, and MCP no null. */
+        private fun isId(id: JsonElement): Boolean = id is JsonPrimitive && (id.isString || JSON_NUMBER.matches(id.content))
+
+        private fun toolName(params: JsonObject): String = (params["name"] as? JsonPrimitive)?.content.orEmpty()
 
         internal fun result(
             id: JsonElement,

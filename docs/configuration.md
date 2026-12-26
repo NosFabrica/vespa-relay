@@ -69,16 +69,15 @@ writes, and every other value is the check that writes nothing.
 A background rollup counts what this relay's store holds with Vespa grouping
 queries, publishes it as a public JSON document, and charts it on a page:
 
-- **corpus** — events, distinct pubkeys, distinct kinds, the age of the newest
-  event, and how many events are dated in the *future* (clock skew and spam;
-  every freshness number excludes them)
+- **corpus** — events, and how many are dated in the *future* (clock skew and
+  spam; every freshness number excludes them)
+- **authors** — distinct pubkeys the store holds events from
 - **trust** — observers, score providers, stored scores, and pubkeys carrying
   projected trust state. The one section reading a second document type, and the
   only place a silently-empty web of trust shows up: `scoredPubkeys` at zero
   means every ranked search is falling back to unranked, which looks identical
   to a healthy relay on every other panel
-- **kinds** — EVERY kind in the store, with distinct authors and the
-  `created_at` span. This replaced `/kind_stats.html` (whose url now 301s to the
+- **kinds** — EVERY kind in the store, with its events and `created_at` span. This replaced `/kind_stats.html` (whose url now 301s to the
   page): that page asked one NIP-45 `COUNT` per kind it already knew to name, so
   a kind nobody had registered was invisible on the only page that would have
   revealed it — a grouping histogram enumerates instead
@@ -131,28 +130,24 @@ how many lists name each relay but cannot split read from write: that marker is
 an `r` tag's *third* element, and `tag_index` stores only `<letter>:<value>`.
 Both want a walk over their kind, which is the job neither has yet.
 
-The document is computed in **two passes on two schedules**, because what feeds
-it is not within an order of magnitude of itself in cost. The router's heartbeat
-is a file read; every engine query is a walk over the documents it matches, and
-a distinct-authors-per-month series over four years of corpus is minutes.
-
-| pass | sections | why it is on that cadence |
-|---|---|---|
-| **counters** | `sync` | bounded by something other than the corpus: three file reads for the router's heartbeat, and no engine query |
-| **charts** | `corpus`, `trust`, `kinds`, `authors`, `activity`, `kindActivity`, `zaps`, `relayDistribution` | costs scale with the store or with a populous kind: a `count()` over the whole store for the event total, a walk over every stored kind-30382 score for the trust chain, full-corpus histograms, `group(pubkey)` over everything, one pubkey set **per bucket** for the distinct-author series, every tag pair on every kind-10002, and every one of millions of kind-9735 receipts to name a handful of wallets |
+The document is computed in **one pass**, `charts`, because every section's cost
+scales with the store or with a populous kind: a `count()` over the whole store
+for the event total, a walk over every stored kind-30382 score for the trust
+chain, full-corpus histograms, `group(pubkey)` over everything, one pubkey set
+**per bucket** for the distinct-author series, every tag pair on every kind-10002,
+and every one of millions of kind-9735 receipts to name a handful of wallets.
 
 **A `count()` visits every document it matches**, and a `kind` filter bounds
-the group set, not the walk. That is why the event total and the trust chain
-are with the charts despite being counts: run every minute, they walked the
-whole store and every stored score sixty times an hour. There is no
-`corpus.newestEvent` (it left in schema 3): as fresh as the charts pass meant
+the group set, not the walk, so being a count makes none of them cheap. There is no
+`corpus.newestEvent` (it left in schema 3): as fresh as the pass meant minutes to
 hours old, so the page counts freshness live over the relay's websocket.
 
-Each section states its own `generatedAt`, each pass its own
-`tiers.<name>.{generatedAt,tookMs,everySeconds}`, and every query its own
-`queryMs` — so the tiering above is checkable against your corpus rather than
-taken on faith, and a query that has outgrown the fast cadence can be found and
-moved. The page follows the fastest cadence the document states.
+A daily or weekly series covers whole UTC days, or Monday weeks, up to and
+including the current one, which is the only bucket still filling.
+
+Each section states its own `generatedAt`, the pass its
+`tiers.charts.{generatedAt,tookMs,everySeconds}`, and every query its own
+`queryMs`, so what each costs on your corpus is there to read.
 
 | var | meaning | default |
 |---|---|---|

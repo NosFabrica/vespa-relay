@@ -24,14 +24,9 @@ measured at over twelve minutes. The shutdown hook cancels the scope and does
 not wait: an unfinished reconcile costs a less complete ranking until the next
 start, which is what it costs anyway.
 
-**The stats rollup has two intervals.** The corpus-wide groupings and the cheap
-counters (totals, freshness, trust health, the sync heartbeat) are not within an
-order of magnitude of each other in cost, and the counters were being served
-fifteen minutes stale for no reason. One rollup, two timers, because the tiers
-write disjoint halves of the document. A stats interval that does not parse
-stops the boot: `=0s` and `=off` are the obvious spellings of "turn this off",
-and `?: default` accepted both by running the rollup on the schedule the
-operator was trying to change.
+**A stats interval that does not parse stops the boot.** `=0s` and `=off` are the
+obvious spellings of "turn this off", and `?: default` accepted both by running
+the rollup on the schedule the operator was trying to change.
 
 **The totals and the trust chain moved to the charts pass.** The per-minute
 tier assumed a `count()` was cheap because it materialises nothing, and that
@@ -811,6 +806,12 @@ Observer (`/.well-known/nostr.json`) can never be bound to one answer, and a
 consumer keeping the answer as evidence needs to say whose view it was. They
 are unsigned, like the rest of an HTTPS answer, and Brainstorm's server
 forwards the body as is, so they reach its clients.
+
+**An ORE answer from part of the index says `"partial": true`.** The search takes
+what the reachable nodes hold (`AcceptPartial`), and the answer was returned with
+nothing said. The store reports it on the `PartialServed` the route installs. An
+observer whose rank service was not found in such a read is a `503`, not the
+`422` that says they published no 10040: it may be on the part not read.
 
 **The relay's heap starts at half its ceiling.** With only `MaxRAMPercentage`, G1 starts small
 and grows the heap only when collection passes its time target, which a serving relay never

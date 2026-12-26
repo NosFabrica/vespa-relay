@@ -25,7 +25,6 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** [readFtsPage]: a page is retried, and a saved cursor the store refuses starts the walk over. */
@@ -48,8 +47,7 @@ class FtsReindexPageTest {
                     if (at == "stale") throw IllegalArgumentException("visit continuation 'stale' was not issued by a walk over these 2 clusters")
                     page("next")
                 }, log = { said += it }, pause = {})
-            assertTrue(read.restarted)
-            assertEquals("next", read.progress.cursor)
+            assertEquals("next", read.cursor)
             assertEquals(listOf("stale", null), asked, "refused once, then read from the start, with no retry of the stale cursor")
             assertTrue(said.single().contains("starting over"), "$said")
         }
@@ -72,13 +70,12 @@ class FtsReindexPageTest {
     fun `a transient failure on a saved cursor is retried from that cursor`() =
         runBlocking {
             val asked = mutableListOf<String?>()
-            val read =
+            val _ =
                 readFtsPage("saved", fromSavedFile = true, read = { at ->
                     asked += at
                     if (asked.size == 1) throw IllegalStateException("vespa visit 503")
                     page(null)
                 }, log = {}, pause = {})
-            assertFalse(read.restarted)
             assertEquals(listOf<String?>("saved", "saved"), asked)
         }
 }

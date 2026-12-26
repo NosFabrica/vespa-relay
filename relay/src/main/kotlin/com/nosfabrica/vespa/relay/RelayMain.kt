@@ -20,7 +20,6 @@
  */
 package com.nosfabrica.vespa.relay
 
-import com.nosfabrica.vespa.eventstore.AcceptPartial
 import com.nosfabrica.vespa.eventstore.EngineTuning
 import com.nosfabrica.vespa.eventstore.SchemaDeploy
 import com.nosfabrica.vespa.eventstore.VespaEventStore
@@ -149,7 +148,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.system.exitProcess
@@ -739,8 +737,8 @@ private fun serve(
         trustPage = resourceText("/trust.html"),
         trustJson = TrustDocument.reader(store, "This relay's trust projection"),
         trustExplain = { key -> TrustDocument.explain(store, key) },
-        openRanking = boot.openRanking?.let { config -> OpenRanking({ q, observer, limit -> withContext(AcceptPartial) { store.scoredProfileSearch(q, observer, limit) } }, config, pressure = pressure) },
-        mcp = boot.mcp?.let { config -> relayMcp(boot, config, relay, store) },
+        openRanking = boot.openRanking?.let { config -> OpenRanking(store::scoredProfileSearch, config, pressure = pressure) },
+        mcp = boot.mcp?.let { config -> relayMcp(boot, config, relay, store, pressure) },
         statsJson = statsSnapshot,
         selfIconUrl = boot.endpoint.selfIconUrl,
         httpRelay = boot.httpRelay,
@@ -764,6 +762,7 @@ private fun relayMcp(
     config: McpConfig,
     relay: NostrRelayServer,
     store: VespaEventStore,
+    pressure: ServingPressure,
 ): RelayMcp =
     RelayMcp(
         config = config,
@@ -775,7 +774,8 @@ private fun relayMcp(
         expansionPerRead = boot.searchExpansion.takeIf { it.enabled }?.maxPerRequest ?: 0,
         // What TrustNotice tells a websocket reader at sign-in, asked here only behind an empty ranked answer.
         trustChain = { observer -> store.lensOf(observer) },
-        profiles = { q, observer, limit -> withContext(AcceptPartial) { store.scoredProfileSearch(q, observer, limit) } },
+        profiles = store::scoredProfileSearch,
+        pressure = pressure,
     ).also {
         println("vespa-relay MCP at ${config.publicUrl}  [${config.concurrency} slot(s)]")
     }

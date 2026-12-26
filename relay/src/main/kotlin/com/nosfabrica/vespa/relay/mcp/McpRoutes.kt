@@ -145,10 +145,10 @@ private suspend fun ApplicationCall.answerRpc(
     val body =
         try {
             withTimeout(BODY_WAIT_MILLIS) { receiveBounded(MAX_BODY_BYTES) }
-                ?: return respondJson(HttpStatusCode.PayloadTooLarge, RelayMcp.failure(JsonNull, INVALID_REQUEST, "The request body is over $MAX_BODY_BYTES bytes."))
+                ?: return respondJson(HttpStatusCode.PayloadTooLarge, RelayMcp.failure(JsonNull, RelayMcp.INVALID_REQUEST, "The request body is over $MAX_BODY_BYTES bytes."))
         } catch (_: TimeoutCancellationException) {
             response.header(HttpHeaders.Connection, "close")
-            return respondJson(HttpStatusCode.RequestTimeout, RelayMcp.failure(JsonNull, INVALID_REQUEST, "The request body did not arrive."))
+            return respondJson(HttpStatusCode.RequestTimeout, RelayMcp.failure(JsonNull, RelayMcp.INVALID_REQUEST, "The request body did not arrive."))
         }
     val message =
         runCatching { Json.parseToJsonElement(body.decodeToString()) }.getOrNull()
@@ -182,8 +182,8 @@ private suspend fun ApplicationCall.respondJson(
 
 /**
  * `GET /mcp/search`: a search's every event as NDJSON, one signed event per line, streamed with gzip when
- * accepted. Stateless, so it runs the search again under a call's own limits; an answer cut short after
- * its first line ends with a [truncation] line, which a whole one never carries.
+ * accepted. Stateless, so it runs the search again under a call's own limits; an answer cut short, or read from
+ * part of the index, ends with a [truncation] line, which a whole one never carries.
  */
 private suspend fun ApplicationCall.export(mcp: RelayMcp) {
     val q =
@@ -255,7 +255,7 @@ private suspend fun ApplicationCall.streamExport(
                 try {
                     // The engine's frames wait in the read's own buffer, up to the byte budget; these wait for the socket.
                     mcp.reads.req(q.filters, mcp.room(q), mcp.exportDeadline, EXPORT_RANKED_BYTES) { json ->
-                        val id = ID.find(json)?.groupValues?.get(1)
+                        val id = EVENT_ID.find(json)?.groupValues?.get(1)
                         if (id == null || seen.add(id)) lines.send(json)
                     }
                 } finally {
@@ -267,7 +267,7 @@ private suspend fun ApplicationCall.streamExport(
                 try {
                     val pages = ExportPages(mcp.reads, q.filters, mcp.maxLimit, due)
                     while (true) lines.send(pages.next() ?: break)
-                    pages.end ?: ReadEnd.Answered
+                    pages.end
                 } finally {
                     lines.close()
                 }
@@ -277,6 +277,7 @@ private suspend fun ApplicationCall.streamExport(
     if (first == null) {
         when (val end = read.await()) {
             ReadEnd.Answered -> respondEmptyExport()
+            ReadEnd.Partial -> respondPlain(HttpStatusCode.ServiceUnavailable, "Part of the relay's index did not answer and the rest holds no match; try again later.")
             is ReadEnd.Closed -> respondPlain(statusOf(end.reason), "The relay refused this export: ${end.reason}")
             ReadEnd.Deadline -> respondPlain(HttpStatusCode.ServiceUnavailable, "No answer within ${mcp.exportDeadline.inWholeSeconds} s; narrow the query.")
             ReadEnd.Cut -> respondPlain(HttpStatusCode.ServiceUnavailable, "The export was cut short; try again with a smaller limit.")
@@ -306,7 +307,7 @@ private suspend fun ApplicationCall.streamExport(
             }
             val end = if (slow) null else read.await()
             if (slow || end != ReadEnd.Answered) {
-                mcp.log("mcp: an export ended early (${if (slow) "SlowReader" else end!!::class.simpleName}) after $written event(s)")
+                mcp.log("mcp: an export ended incomplete (${if (slow) "SlowReader" else end!!::class.simpleName}) after $written event(s)")
                 sink.line(truncation(end, written, mcp))
             }
             sink.finish()
@@ -351,7 +352,7 @@ private class ReaderPace {
 /** The most event JSON a ranked export holds: its page arrives whole, so this is what it can cost the heap. */
 internal const val EXPORT_RANKED_BYTES = 64L * 1024 * 1024
 
-/** The last line of an export cut short: no `id`, so it cannot be read as an event, and what stopped it. */
+/** The last line of an export that is not whole: no `id`, so it cannot be read as an event, and what stopped it. */
 internal fun truncation(
     end: ReadEnd?,
     returned: Int,
@@ -367,6 +368,7 @@ internal fun truncation(
                 is ReadEnd.Closed -> end.reason
                 ReadEnd.Deadline -> "deadline: the export did not finish within ${mcp.exportDeadline.inWholeSeconds} s; narrow the query or lower limit"
                 ReadEnd.Cut -> "cut: the relay sent faster than the export could buffer; lower limit"
+                ReadEnd.Partial -> "partial: part of the relay's index did not answer, so events may be missing anywhere in the export; try again later"
                 ReadEnd.Answered -> "answered"
             },
         )
@@ -399,8 +401,4 @@ private fun statusOf(reason: String): HttpStatusCode =
         else -> HttpStatusCode.ServiceUnavailable
     }
 
-/** An event's id, read without parsing it: an event's JSON has no other key, and no nested object, named `id`. */
-private val ID = Regex(""""id"\s*:\s*"([0-9a-f]{64})"""")
-
-private const val INVALID_REQUEST = -32600
 private const val PARSE_ERROR = -32700
