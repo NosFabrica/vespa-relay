@@ -630,6 +630,17 @@ class RouterConfigTest {
                 $gated""",
             )
         }
+        // Bands: the comparison is the whole ask's, so each would repeat it on a clock of its own.
+        val banded =
+            assertFailsWith<IllegalArgumentException> {
+                stream(
+                    """ownedKinds = [30382]
+                    deleteMissing = true
+                    negentropy = [ { maxAge = 2592000, every = 86400 }, { every = 604800 } ]
+                    $gated""",
+                )
+            }
+        assertTrue("`negentropy` bands" in banded.message.orEmpty(), banded.message)
         assertFailsWith<IllegalArgumentException> {
             stream(
                 """ownedKinds = [30382]

@@ -191,8 +191,9 @@ three separate attempts is recorded as unable to reconcile for a week.
 
 A stream with `deleteMissing` runs `RetractionAudit` instead: ids we hold in its
 owned kinds and the relay no longer serves are deleted. It downloads the missing
-half first, it refuses to act on a reconciled set that shrank past belief
-(`ShrinkGuard`), and `deleteMissing = "dryRun"` reports what would go and deletes
+half first. An author its sources name at more than one relay is never judged,
+gated out or not, and an answer too small to believe (`ShrinkGuard`) deletes
+nothing and verifies nothing. `deleteMissing = "dryRun"` reports what would go and deletes
 nothing.
 
 Decisions: [sync-engine.md](decisions/sync-engine.md) (audit clocks, the pager,

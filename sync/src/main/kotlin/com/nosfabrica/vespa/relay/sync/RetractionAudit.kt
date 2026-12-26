@@ -203,7 +203,6 @@ internal class RetractionAudit(
             }
         onActivity()
 
-        // The one licence both the band and the delete run on.
         val compared = diff.windows >= 1
 
         val observed = mirrorNeeded(stream, url, ownedAsk, diff.needIds, onEvent)
@@ -229,7 +228,11 @@ internal class RetractionAudit(
                     "the band stays unverified and the next audit fetches them again",
             )
         }
-        if (compared && observed.drained && stored) {
+        // The one licence both the band and the delete run on. Fail closed: a peer reading us through a
+        // trust lens answers next to nothing and refuses nothing, so its answer verifies no band either.
+        val peerHeld = mine.size - diff.haveIds.size + diff.needIds.size
+        val believed = compared && shrink.mayDelete(ShrinkGuard.Key(stream.name, url, ownedAsk), mine.size, peerHeld)
+        if (believed && observed.drained && stored) {
             bands.record(
                 stream.name,
                 url,
@@ -249,27 +252,25 @@ internal class RetractionAudit(
                     " ($inARow audit(s) in a row; the next waits longer)",
             )
         }
-        val peerHeld = mine.size - diff.haveIds.size + diff.needIds.size
-        val shrinkKey = ShrinkGuard.Key(stream.name, url, ownedAsk)
-        if (diff.haveIds.isEmpty()) {
-            if (compared) shrink.mayDelete(shrinkKey, mine.size, peerHeld)
-            return
-        }
         if (!compared) {
-            System.err.println(
-                "router: ${stream.name} ${url.url} reconciled 0 window(s) — nothing was compared, deleting nothing",
-            )
+            if (diff.haveIds.isNotEmpty()) {
+                System.err.println(
+                    "router: ${stream.name} ${url.url} reconciled 0 window(s) — nothing was compared, deleting nothing",
+                )
+            }
             return
         }
-        // Fail closed: a peer reading us through a trust lens answers exactly this, and refuses nothing.
-        if (!shrink.mayDelete(shrinkKey, mine.size, peerHeld)) {
-            withheld.incrementAndGet()
+        if (!believed) {
+            // One backoff per audit: a short download above has already counted this one.
+            if (observed.drained) bands.noteIncompleteAudit(stream.name, url, ownedAsk)
+            if (diff.haveIds.isNotEmpty()) withheld.incrementAndGet()
             System.err.println(
                 "router: ${stream.name} ${url.url} answered $peerHeld of the ${mine.size} record(s) we hold — too few to believe; " +
-                    "deleting none of the ${diff.haveIds.size} it lacks (retractionsWithheld)",
+                    "the band stays unverified and none of the ${diff.haveIds.size} it lacks is deleted (retractionsWithheld)",
             )
             return
         }
+        if (diff.haveIds.isEmpty()) return
         deleteRetracted(stream, url, ask, ownedAsk, mine.size, diff)
     }
 

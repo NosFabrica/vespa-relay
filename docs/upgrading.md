@@ -30,6 +30,11 @@ evidence. The rules changed, so no verdict signed under the old ones is read.
   and never skips events that were still queued.
 - **A stream with several `negentropySyncThePastSeconds` bands audits all of them.** The youngest used
   to be due every time and the older ones never ran, so expect audits of old ranges to appear.
+- **`deleteMissing` judges fewer authors.** One whose sources name a second relay is left alone even
+  while the gate holds that relay out, and for two days after a source stops naming it.
+- **A repair a relay did not answer is tried again**, five visits at most, instead of being dropped.
+- **Sweep cursors from before state was kept per stream are dropped.** That costs at most the rest of one
+  sweep.
 
 ## Discovered relays are dialled at public addresses only (December 2026)
 

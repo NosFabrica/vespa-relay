@@ -50,7 +50,6 @@ node web/src/test/browser/csp.probe.mjs   # every public page under the served C
 ./gradlew :monitor:test --tests '*AuthGatedFetchProbe*' -DauthGatedProbe=true --rerun -i   # pins that the client has a NIP-42 responder; -DauthGatedUrl='wss://relay.example'
 D=$(mktemp -d)   # the band file at production scale, charted before and after
 ./gradlew :sync:test --tests '*SyncBandsProdScaleProbe*'          -DprodScaleProbe=true -DprodScaleDir=$D --rerun -i
-./gradlew :sync:test --tests '*SyncCoverageReportProdScaleProbe*' -DprodScaleProbe=true -DprodScaleDir=$D --rerun -i
 ```
 
 ## Against a Vespa

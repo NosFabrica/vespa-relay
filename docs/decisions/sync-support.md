@@ -318,9 +318,17 @@ a reader spot a document that outlived its writer.
 first.** The drain runs inside a visit and holds its dial permit. 500 pushes
 at a 15-second OK timeout let one relay that never answered hold that permit
 for about two hours, and strikes only close a relay across two passes. What
-the pass did not try goes back on the queue. A push whose result came back
+the pass did not settle goes back on the queue. A push whose result came back
 with no entry for the relay is silence like a timeout and strikes too; it used
 to be skipped and never counted.
+
+**A repair leaves the queue on a verdict, not on a try.** An `error:`, a push
+that threw, a silence short of the cut and a cancelled visit all dropped the
+repair, and an id refused twice is suppressed, so nothing ever queued it again.
+Each now goes back, five tries at most so one event a relay cannot store does
+not cost a push a visit forever. `rate-limited:` ends the pass instead, and
+like `auth-required:` spends no try: it is about our pace, not the event. What
+goes back never overwrites a stale copy queued during the pass.
 
 **`auth-required:` ends the heal pass and closes nothing.** It was read as
 policy, which closed the relay for writes for the life of the process and
@@ -350,7 +358,7 @@ the reader's browser at the address the relay writes into it
 (`SYNC_PUBLIC_URL` → `<meta name="sync-url">`), and the manifest, `MirrorReport`,
 the relay's counters tier and `sync.mirrors` went (stats schema 4). The route is
 public because the asker is a browser: it carries the walk and the reconcile but
-not why a relay refused us, answers any origin, caches an author for 30 s, and
-gives at most 20 fresh answers a second across all authors, since each walks the
-band snapshot. The HTTP half lives in `:web` as `pubkeyDocument`, because Ktor
+not why a relay refused us, answers any origin and caches an author for 30 s. An
+answer looks its own bands up (`SyncBands.snapshotOf`): through the shared
+snapshot, each first ask after a band moved built the whole band document. The HTTP half lives in `:web` as `pubkeyDocument`, because Ktor
 stays out of the engine modules (`ModuleBoundariesTest`).

@@ -53,6 +53,9 @@ class RosterReadsTest {
                 relaySource = [ { filter = { "kinds": [30166], "#l": ["prime"] } } ] }
             listed { dir = "down", filter = { "kinds": [0] }
                 relaySource = [ { select = [ { tag = "r", relay = 1, authors = "pubkey" } ], filter = { "kinds": [10002] } } ] }
+            scores { dir = "down", filter = { "kinds": [30382] }, deleteMissing = "dryRun", ownedKinds = [30382]
+                negentropySyncThePastSeconds = 86400
+                relaySource = [ { select = [ { tag = "30382:rank", relay = 2, authors = 1 } ], filter = { "kinds": [10040] } } ] }
             declared { dir = "down", filter = { "kinds": [3] }, urls = [ "wss://declared.example/" ] }
         }
         """
@@ -69,6 +72,9 @@ class RosterReadsTest {
         record.publishFitness(url("wss://declared.example/"), "prime", "answered", pageable = null, nip77 = Fact(true, "measured"))
         val writer = NostrSignerSync(KeyPair())
         store.insert(writer.sign<Event>(1_700_000_000L, 10002, arrayOf(arrayOf("r", "wss://a.example/x"), arrayOf("r", "wss://e.example/")), ""))
+        val scorer = "5".repeat(64)
+        val listed = listOf("wss://a.example/", "wss://e.example/").map { arrayOf("30382:rank", scorer, it) }.toTypedArray()
+        store.insert(writer.sign<Event>(1_700_000_000L, 10040, listed, ""))
         return store
     }
 
@@ -125,9 +131,10 @@ class RosterReadsTest {
             val actual = withContext(onceCalls) { once(store).rebuild() }
 
             assertEquals(expected.shape(), actual.shape())
+            assertEquals(mapOf("scores" to setOf("5".repeat(64))), actual.sharedAuthors)
             val keys = expected.asks.keys
             assertTrue(url("wss://a.example/x") !in keys && keys.count { it.url.startsWith("wss://d.example/") } == 1, "the fixture folds nothing: $keys")
-            assertEquals(3L, verdictReads(perCallCalls), "a read per discovering stream's fold and one for the roster's own verdicts")
+            assertEquals(4L, verdictReads(perCallCalls), "a read per discovering stream's fold and one for the roster's own verdicts")
             assertEquals(1L, verdictReads(onceCalls), "the rebuild read the verdicts more than once")
         }
 }

@@ -99,12 +99,6 @@ internal val MIRROR_TERMS: JsonObject =
                 "without this a relay in progress is indistinguishable from one nobody has touched.",
         )
         term(
-            "unnamed",
-            "A group read from state written before the file nested by stream. Its keys name no stream, so it has no " +
-                "identity beyond its filter. Not a second mirror and not an error — it disappears once every deployment " +
-                "has booted on a build that writes the nested shape.",
-        )
-        term(
             "inFlight",
             "WHICH relays a stream has a worker on right now, QUIETEST FIRST — the names behind `pending`, " +
                 "`busy` and the progress line's `running`, which were counts and nothing else. It spans passes, " +

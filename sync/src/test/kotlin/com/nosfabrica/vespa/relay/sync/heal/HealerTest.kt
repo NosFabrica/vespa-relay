@@ -30,10 +30,14 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.relay.sockets.okhttp.BasicOkHttpWebSocket
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
@@ -53,6 +57,7 @@ class HealerTest {
         val refused: RefusedIds,
         val pushes: AtomicInteger,
         val stale: List<StaleRef>,
+        val store: NostrSemanticsStore,
     )
 
     /** [n] authors with a profile in the store, each queued as a repair for [url]. */
@@ -81,7 +86,7 @@ class HealerTest {
                 pushes.incrementAndGet()
                 answer(event)
             }
-        return Setup(healer, queue, caps, refused, pushes, stale)
+        return Setup(healer, queue, caps, refused, pushes, stale, store)
     }
 
     private val quick = HealSettings(pacePerPushMs = 0)
@@ -96,9 +101,9 @@ class HealerTest {
                 assertEquals(quick.maxSilentInARow, s.pushes.get(), "silence in a row ends the pass")
                 assertEquals(quick.maxSilentInARow, s.caps.state(url).strikes, "and every timeout is a strike")
                 assertEquals(
-                    20 - quick.maxSilentInARow + 1,
+                    20,
                     s.queue.sizeFor(url),
-                    "the repairs never tried, and the one the pass stopped on, wait for the next pass",
+                    "silence settles nothing, so every repair waits for the next pass",
                 )
             } finally {
                 scope.cancel()
@@ -127,7 +132,7 @@ class HealerTest {
                 val s =
                     setup(scope, 40, budgeted) {
                         delay(50)
-                        PublishResult(false, "rate-limited: slow down")
+                        PublishResult(false, "duplicate: have it")
                     }
                 val startedMs = System.currentTimeMillis()
                 s.healer.drain(url)
@@ -172,6 +177,131 @@ class HealerTest {
                 authed = true
                 s.healer.drain(url)
                 assertEquals(3L, s.healer.accepted.get(), "and the first authenticated visit delivers all of it")
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun `a relay that rate-limits us ends the pass and loses no repair`(): Unit =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            try {
+                var busy = true
+                val s = setup(scope, 5, quick) { if (busy) PublishResult(false, "rate-limited: slow down") else PublishResult(true, "") }
+                repeat(quick.maxTries + 1) { s.healer.drain(url) }
+                assertEquals(quick.maxTries + 1, s.pushes.get(), "one push a pass: the first answer says to stop")
+                assertEquals(5, s.queue.sizeFor(url))
+
+                busy = false
+                s.healer.drain(url)
+                assertEquals(5L, s.healer.accepted.get(), "and once it lets us, every repair is delivered")
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun `a repair the relay errors on is tried again, a bounded number of times`(): Unit =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            try {
+                val s = setup(scope, 2, quick) { PublishResult(false, "error: could not connect to the database") }
+                s.healer.drain(url)
+                assertEquals(2, s.queue.sizeFor(url), "a transient refusal keeps the repair")
+                repeat(quick.maxTries) { s.healer.drain(url) }
+                assertEquals(0, s.queue.sizeFor(url), "but not for ever")
+                assertEquals(2 * quick.maxTries, s.pushes.get())
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun `a push that throws keeps its repair queued`(): Unit =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            try {
+                val s = setup(scope, 3, quick) { error("the socket went away") }
+                s.healer.drain(url)
+                assertEquals(3, s.pushes.get(), "one failure does not end the pass")
+                assertEquals(3, s.queue.sizeFor(url))
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun `a pass cancelled part way hands back what it had not settled`(): Unit =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            try {
+                val pushing = CompletableDeferred<Unit>()
+                var first = true
+                val s =
+                    setup(scope, 4, quick) {
+                        if (first) {
+                            first = false
+                            PublishResult(true, "")
+                        } else {
+                            pushing.complete(Unit)
+                            awaitCancellation()
+                        }
+                    }
+                val pass = launch { s.healer.drain(url) }
+                pushing.await()
+                pass.cancelAndJoin()
+                assertEquals(3, s.queue.sizeFor(url))
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun `a stale copy found during the pass is not overwritten by the one handed back`(): Unit =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            try {
+                val newer = StaleRef("f".repeat(64), 1_699_500_000L)
+                lateinit var s: Setup
+                s =
+                    setup(scope, 1, quick) { event ->
+                        s.queue.offer(url, HealKey.content(0, event.pubKey, null), newer)
+                        PublishResult(false, "error: try later")
+                    }
+                s.healer.drain(url)
+                assertEquals(
+                    listOf(newer),
+                    s.queue
+                        .drain(url)
+                        .values
+                        .toList(),
+                )
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    /** An empty `d` is an address of its own: the author's other addresses of the kind are not versions of it. */
+    @Test
+    fun `an empty d is repaired with that address's event, not the author's newest`(): Unit =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            try {
+                val sent = ArrayList<Event>()
+                val s =
+                    setup(scope, 0, quick) {
+                        sent += it
+                        PublishResult(true, "")
+                    }
+                val author = NostrSignerSync()
+                val unnamed: Event = author.sign(1_700_000_000L, 30023, arrayOf(arrayOf("d", "")), "the empty address")
+                s.store.insert(unnamed)
+                s.store.insert(author.sign<Event>(1_700_000_500L, 30023, arrayOf(arrayOf("d", "other")), "another article"))
+                s.queue.offer(url, HealKey.content(30023, author.pubKey, ""), StaleRef("e".repeat(64), 1_699_000_000L))
+
+                s.healer.drain(url)
+                assertEquals(listOf(unnamed.id), sent.map { it.id })
             } finally {
                 scope.cancel()
             }
