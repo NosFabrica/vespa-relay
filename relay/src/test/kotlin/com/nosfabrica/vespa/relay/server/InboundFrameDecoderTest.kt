@@ -103,6 +103,15 @@ class InboundFrameDecoderTest {
     }
 
     @Test
+    fun `a declared length reserves nothing until its bytes arrive`() {
+        val whole = clientFrame(ByteArray(700_000) { ' '.code.toByte() })
+        assertTrue(feed(whole.readRetainedSlice(14)).peak <= 16_384, "a header alone")
+        whole.resetReaderIndex()
+        assertTrue(feed(whole.readRetainedSlice(100_014)).peak <= 200_000 + 16_384, "a seventh of the message")
+        whole.release()
+    }
+
+    @Test
     fun `masks are undone at every alignment, a ping between fragments included`() {
         val text = "0123456789".repeat(70_000).toByteArray()
         val wire = Unpooled.buffer()

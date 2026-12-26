@@ -341,6 +341,28 @@ transports). The page's rows are on the heap already when they are queued, so
 the bound adds no memory a REQ could not already cost; the character budget and
 the 30s stall still close a client that stopped reading.
 
+**What the process holds for all its connections is bounded too, each way.** A
+connection's own bounds times the connections it takes to exhaust a heap is not
+many: on a 700 MB heap (2026-12-26, `-Xmx700m`) 60 clients sending commands
+and never reading the answers killed the relay in 40 s, each under its 16M
+characters, 150 publishers of 130 KB events in under 11 s, each inbox under its
+own, and 1,500 uploads of 700 KB, none finished, in seconds. Each direction now
+has a budget of an eighth of the heap in characters. Over the outbound one
+(`PROCESS_OUTBOUND`) a connection with 64K characters unread has its next
+command wait, which stops what it can add at once, and one that reads nothing
+for 5 s is a slow consumer whatever it holds. Over the inbound one
+(`PROCESS_INBOUND`, commands waiting and messages arriving) a connection is read
+only when it has nothing waiting, and a message is held 5 s instead of two
+minutes; at twice it, a message that needs more room is refused 1013, since 5 s
+of loopback uploads was still a heap. Under its budgets the relay behaves as it
+did. The same three runs then ended with the relay up and answering.
+
+**A client that pings and never reads is owed one pong.** The native transport
+wrote a pong for every ping, and a pong is not a queued frame, so nothing
+counted them: ten sockets writing pings killed the same relay in 10 s. While the
+socket takes no writes only the latest ping's payload is kept, and answered when
+it does (RFC 6455 5.5.3 asks for no more).
+
 **A message the engine cannot take is answered by id, and on the native
 transport it is read without being held.** The websocket cap was the engine's
 length at three bytes per character (786,432 with the default 256 KiB), and it
@@ -352,8 +374,10 @@ peaked at 7.2 MB of buffers (the cumulation, doubled past 4 MiB, plus its copy)
 before the decoded string, and a fragmented message held just under the cap
 with a ping every 30 s stayed pinned for good. So `InboundFrameDecoder`
 replaces Netty's decoder and aggregator: it makes the same checks with the same
-close codes, copies a frame's payload as it arrives into a buffer of its exact
-size, and once a message passes the engine's length in bytes (past which quartz
+close codes, copies a frame's payload as it arrives into a buffer that doubles
+up to its exact size (reserving the declared size from the header let 600
+sockets of 14 bytes each kill a 700 MB relay), and once a message passes the
+engine's length in bytes (past which quartz
 would refuse it whatever its characters) it stops holding it and scans it a
 byte at a time for the top-level event id, as quartz's `eventIdOfFrame` reads
 it, keeping only the first 64 KiB. Quartz then gets that head padded past its

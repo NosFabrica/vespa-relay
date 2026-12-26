@@ -123,7 +123,7 @@ class OutboundQueueTest {
      */
     @Test
     fun `past the process budget a connection over its own budget is a slow consumer`() {
-        val budget = OutboundBudget(limitChars = 150)
+        val budget = ProcessBudget(limitChars = 150)
         val first = OutboundQueue(maxFrames = 1_000, maxChars = 100, budget = budget)
         val second = OutboundQueue(maxFrames = 1_000, maxChars = 100, budget = budget)
 
@@ -141,6 +141,26 @@ class OutboundQueueTest {
         second.close()
         assertEquals(0, budget.queued())
     }
+
+    /** Many clients under their own budgets, none reading, exhaust a heap as surely as one far over its own. */
+    @Test
+    fun `past the process budget a connection that reads nothing is a slow consumer whatever it holds`() =
+        runBlocking {
+            var now = 0L
+            val budget = ProcessBudget(limitChars = 150)
+            val queue = OutboundQueue(maxFrames = 1_000, maxChars = 10_000, stallMs = 30_000, nowMs = { now }, budget = budget)
+            val writer = launch { queue.drain { awaitCancellation() } }
+            assertTrue(queue.offer("x".repeat(100)))
+            yield()
+            now += PRESSED_STALL_MS
+            assertFalse(queue.slowConsumer(), "the process is under its budget")
+            budget.add(100)
+            assertTrue(queue.slowConsumer())
+            now -= 1
+            assertFalse(queue.slowConsumer(), "it may still be reading")
+            queue.close()
+            writer.cancel()
+        }
 
     @Test
     fun `raised limits do not unbound the frame count`() {

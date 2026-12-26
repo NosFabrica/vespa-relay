@@ -61,13 +61,8 @@ internal fun outboundFrameCap(limits: RelayLimits?): Int {
 /** The most frames any connection may queue, whatever the limits allow one REQ: raised limits do not unbound it. */
 internal const val MAX_OUTGOING_FRAMES = 1 shl 20
 
-/**
- * Characters queued to EVERY connection of the process, against one budget. No one page the relay agreed to
- * serve is cut for its size ([outboundFrameCap]), but many slow readers each holding a large page would
- * together exhaust the heap: while the process holds more than [limitChars] queued, a connection holding more
- * than [MAX_OUTGOING_CHARS] of it is a slow consumer ([QueuedChars.overBudget]).
- */
-internal class OutboundBudget(
+/** Characters held for EVERY connection of the process in one direction, against one limit: [PROCESS_OUTBOUND] and [PROCESS_INBOUND]. */
+internal class ProcessBudget(
     val limitChars: Long,
 ) {
     private val queued = AtomicLong()
@@ -79,10 +74,25 @@ internal class OutboundBudget(
     fun queued(): Long = queued.get()
 
     fun exhausted(): Boolean = queued.get() > limitChars
+
+    /** At twice the limit: what is held already has not been given back in time, so nothing more is taken. */
+    fun full(): Boolean = queued.get() > 2 * limitChars
 }
 
-/** The process's [OutboundBudget]: an eighth of the heap in characters, a quarter of it in bytes at worst (UTF-16). */
-internal val PROCESS_OUTBOUND = OutboundBudget(Runtime.getRuntime().maxMemory() / 8)
+/**
+ * What is queued to the process's connections: an eighth of the heap in characters, a quarter of it in bytes at worst
+ * (UTF-16). No one page the relay agreed to serve is cut for its size ([outboundFrameCap]), but many slow readers would
+ * together exhaust the heap: past this a connection's commands wait on its unread answers ([QueuedChars.awaitRoom]), and
+ * one holding more than [MAX_OUTGOING_CHARS], or reading nothing for [PRESSED_STALL_MS], is a slow consumer.
+ */
+internal val PROCESS_OUTBOUND = ProcessBudget(Runtime.getRuntime().maxMemory() / 8)
+
+/**
+ * What the process's connections have sent and the relay has not run, commands waiting and messages still arriving, by
+ * the same share of the heap. Past it a connection is read only once it has nothing waiting ([pausesReads]), and a
+ * message is held for [PRESSED_STALL_MS] at most; at twice it, one that needs more room is refused with its connection.
+ */
+internal val PROCESS_INBOUND = ProcessBudget(Runtime.getRuntime().maxMemory() / 8)
 
 /**
  * One connection's queued characters, counted into [budget] as well. Locked, not atomic, so that [release] at
@@ -90,23 +100,40 @@ internal val PROCESS_OUTBOUND = OutboundBudget(Runtime.getRuntime().maxMemory() 
  * count against every connection for the life of the process.
  */
 internal class QueuedChars(
-    private val budget: OutboundBudget,
+    private val budget: ProcessBudget,
 ) {
     private var held = 0L
     private var released = false
 
+    /** Counts [chars] in, or out when negative; what the connection then holds. */
     @Synchronized
-    fun add(chars: Long) {
-        if (released) return
+    fun add(chars: Long): Long {
+        if (released) return 0
         held += chars
         budget.add(chars)
+        return held
     }
 
     @Synchronized
     fun held(): Long = held
 
+    /** Whether the process has no room for more of what this connection holds. */
+    fun noRoom(): Boolean = budget.full()
+
     /** Over [own] while the process is over its [budget]: the share of the shortage this connection must give back. */
     fun overBudget(own: Long): Boolean = held() > own && budget.exhausted()
+
+    /** A socket that took nothing for [waitedMs]: too long at [stallMs] over [own], or at [PRESSED_STALL_MS] while the process is over its budget. */
+    fun stalled(
+        waitedMs: Long,
+        own: Long,
+        stallMs: Long,
+    ): Boolean = (waitedMs >= stallMs && held() > own) || (waitedMs >= PRESSED_STALL_MS && overBudget(0))
+
+    /** Before a command runs: while the process is over its budget, a client's next answers wait for it to read these. */
+    suspend fun awaitRoom() {
+        while (overBudget(UNREAD_AT_PRESSURE_CHARS)) delay(ROOM_CHECK_MS)
+    }
 
     /** At close: whatever is still queued leaves the process budget, once. */
     @Synchronized
@@ -123,6 +150,13 @@ internal const val MAX_OUTGOING_CHARS = 16L * 1024 * 1024
 
 /** How long the writer may wait on one frame before a connection over [MAX_OUTGOING_CHARS] is a slow consumer. */
 internal const val WRITER_STALL_MS = 30_000L
+
+/** The same wait, and how long a message may take to arrive, while the process is over its [ProcessBudget]. */
+internal const val PRESSED_STALL_MS = 5_000L
+
+/** Characters a connection may have unread and still have its commands run while the process is over [PROCESS_OUTBOUND]. */
+private const val UNREAD_AT_PRESSURE_CHARS = 64L * 1024
+private const val ROOM_CHECK_MS = 50L
 
 /** How often a connection's writer is checked for a stall. */
 private const val STALL_CHECK_MS = 1_000L
@@ -159,6 +193,18 @@ internal const val RESUME_READS_AT = 16
 /** The same bound in characters, since one message may be megabytes: 64 messages at the engine's default length. */
 internal const val PAUSE_READS_AT_CHARS = 16L * 1024 * 1024
 internal const val RESUME_READS_AT_CHARS = PAUSE_READS_AT_CHARS / 4
+
+/** Whether a connection with [depth] commands of [chars] characters waiting stops being read. */
+internal fun pausesReads(
+    depth: Int,
+    chars: Long,
+): Boolean = depth >= PAUSE_READS_AT || chars >= PAUSE_READS_AT_CHARS || PROCESS_INBOUND.exhausted()
+
+/** Whether a paused one is read again: over the process's budget, only once nothing of its own waits. */
+internal fun resumesReads(
+    depth: Int,
+    chars: Long,
+): Boolean = if (PROCESS_INBOUND.exhausted()) depth == 0 else depth <= RESUME_READS_AT && chars <= RESUME_READS_AT_CHARS
 
 /** Every time a connection's reads paused for its own backlog, and resumed; counted for tests and diagnosis. */
 internal object InboundReads {
@@ -230,7 +276,12 @@ fun Route.nostrRelay(
         try {
             server.serve(
                 sink = KtorSink(send, fanout.next()),
-                incoming = { session -> inbox.forEach { session.receive(it) } },
+                incoming = { session ->
+                    inbox.forEach {
+                        outQueue.awaitRoom()
+                        session.receive(it)
+                    }
+                },
             )
         } finally {
             outQueue.close()
@@ -317,7 +368,7 @@ private suspend fun WebSocketSession.readFrames(
 private class KtorInbox {
     private val commands = Channel<String>(Channel.UNLIMITED)
     private val depth = AtomicInteger()
-    private val chars = AtomicLong()
+    private val held = QueuedChars(PROCESS_INBOUND)
     private val resumed = Channel<Unit>(Channel.CONFLATED)
 
     @Volatile
@@ -333,13 +384,13 @@ private class KtorInbox {
     fun silentFor(): Long = if (paused) 0 else (System.nanoTime() - lastHeard) / 1_000_000
 
     suspend fun put(command: String) {
-        chars.addAndGet(command.length.toLong())
+        held.add(command.length.toLong())
         depth.incrementAndGet()
         commands.send(command)
-        if (depth.get() < PAUSE_READS_AT && chars.get() < PAUSE_READS_AT_CHARS) return
+        if (!pausesReads(depth.get(), held.held())) return
         paused = true
         InboundReads.pauses.incrementAndGet()
-        while (depth.get() > RESUME_READS_AT || chars.get() > RESUME_READS_AT_CHARS) resumed.receive()
+        while (!resumesReads(depth.get(), held.held())) resumed.receive()
         paused = false
         heard()
         InboundReads.resumes.incrementAndGet()
@@ -347,7 +398,7 @@ private class KtorInbox {
 
     suspend fun forEach(run: suspend (String) -> Unit) {
         for (command in commands) {
-            chars.addAndGet(-command.length.toLong())
+            held.add(-command.length.toLong())
             depth.decrementAndGet()
             resumed.trySend(Unit)
             run(command)
@@ -357,20 +408,21 @@ private class KtorInbox {
     fun close() {
         commands.close()
         resumed.close()
+        held.release()
     }
 }
 
 /**
  * One connection's outbound frames. Past [maxFrames] (see [outboundFrameCap]), or past [maxChars] while the writer has waited
  * on one frame for [stallMs], the client is a slow consumer: characters alone never close one still reading, unless the
- * process as a whole is over its [OutboundBudget].
+ * process as a whole is over its [ProcessBudget].
  */
 internal class OutboundQueue(
     maxFrames: Int = MAX_OUTGOING_BUFFER,
     private val maxChars: Long = MAX_OUTGOING_CHARS,
     private val stallMs: Long = WRITER_STALL_MS,
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
-    budget: OutboundBudget = PROCESS_OUTBOUND,
+    budget: ProcessBudget = PROCESS_OUTBOUND,
 ) {
     private val frames = Channel<String>(maxFrames)
     private val queuedChars = QueuedChars(budget)
@@ -393,14 +445,15 @@ internal class OutboundQueue(
         return true
     }
 
-    /** [stalled], or holding more than its character budget while the process is over its own ([OutboundBudget]). */
+    suspend fun awaitRoom() = queuedChars.awaitRoom()
+
+    /** [stalled], or holding more than its character budget while the process is over its own ([ProcessBudget]). */
     fun slowConsumer(): Boolean = !closed && (stalled() || queuedChars.overBudget(maxChars))
 
-    /** True when the queue holds more than its character budget and the writer has made no progress for the stall window. */
+    /** True when the writer has waited on one frame for longer than what is queued behind it allows ([QueuedChars.stalled]). */
     fun stalled(): Boolean {
-        if (closed || queuedChars.held() <= maxChars) return false
         val since = writingSince.get()
-        return since != IDLE && nowMs() - since >= stallMs
+        return !closed && since != IDLE && queuedChars.stalled(nowMs() - since, maxChars, stallMs)
     }
 
     /** Hands each frame to [write] in order until the queue is closed. */
