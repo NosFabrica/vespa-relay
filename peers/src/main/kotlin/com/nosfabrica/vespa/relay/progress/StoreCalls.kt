@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.progress
 
+import com.nosfabrica.vespa.relay.util.MAX_SECONDS
 import com.nosfabrica.vespa.relay.util.fmtDuration
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import kotlinx.coroutines.CancellationException
@@ -353,7 +354,7 @@ class StoreCalls(
             fallbackMs: Long,
         ): Long =
             env[name]?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                (it.toLongOrNull()?.takeIf { n -> n >= 0 } ?: error("$name='$it' is not a whole number of seconds (0 disables the warning).")) * 1_000
+                (it.toLongOrNull()?.takeIf { n -> n in 0..MAX_SECONDS } ?: error("$name='$it' is not a whole number of seconds (0 disables the warning).")) * 1_000
             } ?: fallbackMs
 
         /** A summary of what a filter asks for, never the filter; absent members are left out. */

@@ -21,6 +21,7 @@
 package com.nosfabrica.vespa.relay.peers
 
 import com.nosfabrica.vespa.relay.config.SyncStream
+import com.nosfabrica.vespa.relay.util.MAX_SECONDS
 import com.nosfabrica.vespa.relay.util.strictFlag
 import com.nosfabrica.vespa.relay.util.strictInt
 import com.nosfabrica.vespa.relay.util.strictLong
@@ -81,7 +82,7 @@ data class TorSettings(
                 socksHost = host,
                 socksPort = port,
                 routeAll = env.strictFlag("SYNC_TOR_ALL") ?: false,
-                connectTimeoutSec = env.strictLong("SYNC_TOR_CONNECT_TIMEOUT_SECONDS", 5L..Long.MAX_VALUE) ?: DEFAULT_CONNECT_TIMEOUT_SEC,
+                connectTimeoutSec = env.strictLong("SYNC_TOR_CONNECT_TIMEOUT_SECONDS", 5L..MAX_SECONDS) ?: DEFAULT_CONNECT_TIMEOUT_SEC,
                 maxSockets = env.strictInt("SYNC_TOR_MAX_SOCKETS", 1..512) ?: DEFAULT_MAX_SOCKETS,
             )
         }

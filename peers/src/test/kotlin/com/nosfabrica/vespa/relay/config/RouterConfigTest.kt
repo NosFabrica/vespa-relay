@@ -412,6 +412,28 @@ class RouterConfigTest {
     }
 
     @Test
+    fun `a period too long to be a time in milliseconds is refused, and a never that fits is kept`() {
+        val never = "1000000000000"
+        val tooLong = Long.MAX_VALUE.toString()
+
+        fun conf(seconds: String) = """connectionTimeout = 5, streams { s { dir = down, filter = {"kinds":[1]}, urls = ["wss://a.example"], refetchThePastSeconds = $seconds } }"""
+        assertEquals(
+            never.toLong(),
+            RouterConfigLoader
+                .parse(conf(never))
+                .streams
+                .single()
+                .refetchThePastSeconds,
+        )
+        assertFailsWith<IllegalArgumentException> { RouterConfigLoader.parse(conf(tooLong)) }
+        assertFailsWith<IllegalArgumentException> { RouterConfigLoader.parseMonitorConf("sources = [], sweepSeconds = $tooLong") }
+        for (name in listOf("SYNC_UP_INTERVAL_SECONDS", "SYNC_DYNAMIC_REFRESH_SECONDS")) {
+            assertNotNull(RouterConfigLoader.fromEnv(mapOf("SYNC_CONFIG" to conf(never), name to never)))
+            assertFailsWith<IllegalStateException> { RouterConfigLoader.fromEnv(mapOf("SYNC_CONFIG" to conf(never), name to tooLong)) }
+        }
+    }
+
+    @Test
     fun `a zero limit stays legal, it is the live-only idiom, not a mistake`() {
         // `limit = 0` is NIP-01 for the live tail only: the paged walk drops the filter, the tail keeps it.
         val cfg = RouterConfigLoader.parse(sourced("""{ "kinds": [10002], "limit": 0 }"""))

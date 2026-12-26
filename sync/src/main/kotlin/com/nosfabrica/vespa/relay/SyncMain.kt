@@ -57,6 +57,7 @@ import com.nosfabrica.vespa.relay.sync.SyncBands
 import com.nosfabrica.vespa.relay.sync.SyncEngine
 import com.nosfabrica.vespa.relay.util.BootClock
 import com.nosfabrica.vespa.relay.util.BootTask
+import com.nosfabrica.vespa.relay.util.MAX_SECONDS
 import com.nosfabrica.vespa.relay.util.OurRelay
 import com.nosfabrica.vespa.relay.util.StatusRollup
 import com.nosfabrica.vespa.relay.util.cacheDnsBriefly
@@ -94,7 +95,7 @@ private const val DEFAULT_STATUS_INTERVAL_SECONDS = 30L
 private const val BLOCKED_IDS_WAIT_SECONDS = 60L
 
 /** `SYNC_STATUS_INTERVAL_SECONDS`. */
-private fun statusInterval(env: Map<String, String>): Long = env.strictLong("SYNC_STATUS_INTERVAL_SECONDS", 1L..Long.MAX_VALUE) ?: DEFAULT_STATUS_INTERVAL_SECONDS
+private fun statusInterval(env: Map<String, String>): Long = env.strictLong("SYNC_STATUS_INTERVAL_SECONDS", 1L..MAX_SECONDS) ?: DEFAULT_STATUS_INTERVAL_SECONDS
 
 /**
  * Run the sync engine as its own process against the Vespa the serving relay uses, so the

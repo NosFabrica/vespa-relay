@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.ingest.refused
 
+import com.nosfabrica.vespa.relay.util.MAX_SECONDS
 import com.nosfabrica.vespa.relay.util.fmtCount
 import com.nosfabrica.vespa.relay.util.strictInt
 import com.nosfabrica.vespa.relay.util.strictLong
@@ -348,7 +349,7 @@ class RefusedIds(
             floor: Long = SyncCoverage.PLAUSIBLE_FLOOR,
         ): RefusedIds {
             val dir = env["SYNC_REFUSED_DIR"]?.trim()?.takeIf { it.isNotEmpty() }?.let(::File)
-            val epoch = env.strictLong("SYNC_REFUSED_EPOCH_SECONDS", 1L..Long.MAX_VALUE) ?: DEFAULT_EPOCH_SECONDS
+            val epoch = env.strictLong("SYNC_REFUSED_EPOCH_SECONDS", 1L..MAX_SECONDS) ?: DEFAULT_EPOCH_SECONDS
             val capacity = env.strictInt("SYNC_REFUSED_EPOCH_CAPACITY", 1..Int.MAX_VALUE) ?: DEFAULT_EPOCH_CAPACITY
             if (dir == null) {
                 System.err.println("router: SYNC_REFUSED_DIR unset — refused-id suppression is off")

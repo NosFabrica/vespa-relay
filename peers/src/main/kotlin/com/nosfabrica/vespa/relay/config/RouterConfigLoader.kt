@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.config
 
 import com.nosfabrica.vespa.eventstore.EngineTuning
 import com.nosfabrica.vespa.relay.identity.PubKeys
+import com.nosfabrica.vespa.relay.util.MAX_SECONDS
 import com.nosfabrica.vespa.relay.util.strictInt
 import com.nosfabrica.vespa.relay.util.strictLong
 import com.typesafe.config.Config
@@ -105,7 +106,7 @@ object RouterConfigLoader {
         require(syncOrigin == null || syncOrigin.isFile) {
             "router: SYNC_CONFIG_FILE points at ${syncOrigin?.path}, which is not a readable file"
         }
-        val upInterval = env.strictLong("SYNC_UP_INTERVAL_SECONDS", 10L..Long.MAX_VALUE) ?: 300L
+        val upInterval = env.strictLong("SYNC_UP_INTERVAL_SECONDS", 10L..MAX_SECONDS) ?: 300L
         val ingestConcurrency = env.strictInt("SYNC_INGEST_CONCURRENCY", 1..64) ?: 2
         val ingestBatch = env.strictInt("SYNC_INGEST_BATCH", 1..20_000) ?: 1000
         // Removed settings are refused, never ignored.
@@ -117,12 +118,12 @@ object RouterConfigLoader {
         val only = env["SYNC_STREAMS"]?.trim()?.takeIf { it.isNotBlank() }
         val relaySourceDefaults =
             RelaySourceDefaults(
-                refreshSeconds = env.strictLong("SYNC_DYNAMIC_REFRESH_SECONDS", 60L..Long.MAX_VALUE) ?: fallback.refreshSeconds,
+                refreshSeconds = env.strictLong("SYNC_DYNAMIC_REFRESH_SECONDS", 60L..MAX_SECONDS) ?: fallback.refreshSeconds,
             )
         val pageTarget = env.strictInt("SYNC_NEG_PAGE_TARGET", 0..Int.MAX_VALUE) ?: 100_000
         val pageMin = env.strictInt("SYNC_NEG_PAGE_MIN", 1..Int.MAX_VALUE) ?: 1_000
         val pageMax = env.strictInt("SYNC_NEG_PAGE_MAX", pageMin..Int.MAX_VALUE) ?: maxOf(DEFAULT_NEG_PAGE_MAX, pageMin)
-        val pageSlack = env.strictLong("SYNC_NEG_PAGE_SLACK_SECONDS", 0L..Long.MAX_VALUE) ?: 60L
+        val pageSlack = env.strictLong("SYNC_NEG_PAGE_SLACK_SECONDS", 0L..MAX_SECONDS) ?: 60L
         return parse(
             inline,
             upInterval,
@@ -453,7 +454,7 @@ object RouterConfigLoader {
         if (!hasPath(path)) return null
         val value = getLong(path)
         require(value >= min) { "router: $where has `$path = $value` — it must be at least $min" }
-        return value
+        return notPastMax(where, path, value)
     }
 
     private fun Config.intAtLeast(
@@ -473,7 +474,7 @@ object RouterConfigLoader {
             "router: $where has `$path = $value` — it must be at least $MIN_PERIOD_SECONDS; a shorter period is a " +
                 "re-walk loop, not a schedule (a band that should be audited on every visit is a tier list's `every = 0`)"
         }
-        return value
+        return notPastMax(where, path, value)
     }
 
     /**
@@ -490,8 +491,15 @@ object RouterConfigLoader {
             "router: $where has `every = 0` — a re-fetch due on every visit re-pages the whole band each time and " +
                 "never finishes; give it a period"
         }
-        return value
+        return notPastMax(where, "every", value)
     }
+
+    /** Refuses a [value] that overflows as milliseconds or once added to a clock, which reads as due at once. */
+    private fun notPastMax(
+        where: String,
+        path: String,
+        value: Long,
+    ): Long = value.also { require(it <= MAX_SECONDS) { "router: $where has `$path = $it` — it must be at most $MAX_SECONDS" } }
 
     /**
      * `monitor.conf`, as text OR as the file to read it from: the monitor process's whole config,
@@ -528,7 +536,7 @@ object RouterConfigLoader {
         require(value >= 30L) {
             "monitor: $MONITOR_CONFIG has `fastLaneSeconds = $value` — it must be at least 30, or 0 to turn the fast lane off"
         }
-        return value
+        return notPastMax(MONITOR_CONFIG, "fastLaneSeconds", value)
     }
 
     /**

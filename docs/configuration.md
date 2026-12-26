@@ -1039,6 +1039,7 @@ anything outside the range. "Any" is a whole number of any size; a switch is
 | `NEG_MAX_SYNC_EVENTS` / `NEG_MAX_SESSIONS_PER_CONNECTION` | relay | `0` or more |
 | `STATS_INTERVAL_SECONDS` | relay | `0`–`604800` (`0` turns the rollup off) |
 | `SYNC_PUBLIC_URL` | relay | an `http`/`https` url with a host and no query, or unset |
+| any setting in seconds without a smaller limit | every process | at most `1000000000000` |
 | `EXPIRATION_SWEEP_SECONDS` | relay | any |
 | `STORE_METRICS_LOG_SECONDS` | every process | any |
 | `SYNC_UP_INTERVAL_SECONDS` | sync | `10` or more |

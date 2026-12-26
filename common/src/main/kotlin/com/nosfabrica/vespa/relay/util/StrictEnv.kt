@@ -26,6 +26,9 @@ package com.nosfabrica.vespa.relay.util
  * boot, because a value read as the default is a setting nobody can see is not applied.
  */
 
+/** The longest a setting in seconds may ask for: past any "never", and still a time once in milliseconds and added to a clock. */
+const val MAX_SECONDS = 1_000_000_000_000L
+
 /** [key] as a whole number within [range]. */
 fun Map<String, String>.strictInt(
     key: String,
