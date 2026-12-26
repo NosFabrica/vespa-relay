@@ -26,6 +26,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import java.util.Random
 import kotlin.test.Test
@@ -69,10 +70,7 @@ class SyncBandsProdScaleProbe {
 
     @Test
     fun `a production-scale state file loads, prunes and rewrites`() {
-        if (System.getProperty("prodScaleProbe") != "true") {
-            println("[skip] SyncBandsProdScaleProbe — set -DprodScaleProbe=true to build a ~14MB corpus")
-            return
-        }
+        assumeTrue(System.getProperty("prodScaleProbe") == "true", "set -DprodScaleProbe=true to build a ~14MB corpus")
         outDir.mkdirs()
         val before = File(outDir, "before.json")
         val after = File(outDir, "after.json")

@@ -44,6 +44,7 @@ import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import java.io.FilterInputStream
 import java.io.FilterOutputStream
@@ -75,10 +76,7 @@ import kotlin.test.Test
 class LiveFleetProbe {
     @Test
     fun canOneClientHoldTheWholeFleetLive() {
-        if (System.getProperty("fleetProbe") != "true") {
-            println("[skip] LiveFleetProbe — set -DfleetProbe=true to dial the public internet")
-            return
-        }
+        assumeTrue(System.getProperty("fleetProbe") == "true", "set -DfleetProbe=true to dial the public internet")
         // A sandbox's JVM may be pointed at an HTTP proxy that cannot carry a websocket; production dials direct.
         if (System.getProperty("fleetDirect") == "true") {
             listOf("https.proxyHost", "https.proxyPort", "http.proxyHost", "http.proxyPort").forEach(System::clearProperty)

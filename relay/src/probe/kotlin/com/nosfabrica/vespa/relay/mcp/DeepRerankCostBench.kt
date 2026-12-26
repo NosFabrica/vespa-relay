@@ -24,6 +24,7 @@ import com.nosfabrica.vespa.eventstore.engine.client.VespaEventIndex
 import com.nosfabrica.vespa.eventstore.engine.query.EventQuery
 import com.nosfabrica.vespa.eventstore.engine.query.EventYql
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assumptions.abort
 import kotlin.test.Test
 
 /**
@@ -36,9 +37,9 @@ import kotlin.test.Test
 class DeepRerankCostBench {
     @Test
     fun bench() {
-        val vespa = System.getProperty("deepRerankBench") ?: return println("RERANK-BENCH skipped — run with -DdeepRerankBench=<vespa url>")
-        val observer = System.getProperty("deepRerankObserver") ?: return println("RERANK-BENCH needs -DdeepRerankObserver=<hex>")
-        val service = System.getProperty("deepRerankService") ?: return println("RERANK-BENCH needs -DdeepRerankService=<the rank service the observer's 10040 names, hex>")
+        val vespa = System.getProperty("deepRerankBench") ?: abort<Nothing>("run with -DdeepRerankBench=<vespa url>")
+        val observer = System.getProperty("deepRerankObserver") ?: abort<Nothing>("needs -DdeepRerankObserver=<hex>")
+        val service = System.getProperty("deepRerankService") ?: abort<Nothing>("needs -DdeepRerankService=<the rank service the observer's 10040 names, hex>")
         val word = System.getProperty("deepRerankWord") ?: "a"
         val kinds = (System.getProperty("deepRerankKinds") ?: "30023").split(',').map { it.trim().toInt() }
         val depths = (System.getProperty("deepRerankDepths") ?: "1000,5000,20000").split(',').map { it.trim().toInt() }

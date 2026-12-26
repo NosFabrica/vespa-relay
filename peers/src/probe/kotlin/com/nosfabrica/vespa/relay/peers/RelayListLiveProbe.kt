@@ -37,6 +37,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -57,7 +58,7 @@ class RelayListLiveProbe {
     @Test
     fun `real declarations, real engine, the operator's own config`() =
         runBlocking {
-            if (!enabled) return@runBlocking println("LIVE-LIST skipped — pass -DliveListProbe=true")
+            assumeTrue(enabled, "pass -DliveListProbe=true")
 
             val pulled = pull(source, kind)
             println("LIVE-LIST pulled ${pulled.size} kind-$kind event(s) from $source")

@@ -33,6 +33,7 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.Assumptions.abort
 import java.io.InputStream
 import java.net.URI
 import java.net.http.HttpClient
@@ -73,7 +74,7 @@ class McpLiveProbe {
 
     @Test
     fun probe() {
-        base ?: return println("MCP-LIVE skipped — run with -DmcpLiveUrl=http://localhost:7777 (see the KDoc)")
+        base ?: abort<Nothing>("run with -DmcpLiveUrl=http://localhost:7777 (see the KDoc)")
         val stored = vespa?.let { documents(it) }
         section("protocol") { protocol() }
         section("search") { search() }

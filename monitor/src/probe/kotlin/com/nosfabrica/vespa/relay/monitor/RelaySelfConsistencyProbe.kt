@@ -37,6 +37,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.time.Duration
 import kotlin.test.Test
 
@@ -55,10 +56,7 @@ class RelaySelfConsistencyProbe {
 
     @Test
     fun doesAnOlderAnchorBuyConsistency() {
-        if (System.getProperty("selfConsistency") != "true") {
-            println("[skip] RelaySelfConsistencyProbe — set -DselfConsistency=true to dial the public internet")
-            return
-        }
+        assumeTrue(System.getProperty("selfConsistency") == "true", "set -DselfConsistency=true to dial the public internet")
         val okhttp =
             OkHttpClient
                 .Builder()

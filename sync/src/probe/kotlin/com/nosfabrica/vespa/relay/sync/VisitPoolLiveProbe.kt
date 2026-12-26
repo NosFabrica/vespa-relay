@@ -53,6 +53,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.time.Duration
 import kotlin.test.Test
 
@@ -88,10 +89,7 @@ class VisitPoolLiveProbe {
 
     @Test
     fun verdictsThenVisits() {
-        if (System.getProperty("visitPoolProbe") != "true") {
-            println("[skip] VisitPoolLiveProbe — set -DvisitPoolProbe=true to dial the public internet")
-            return
-        }
+        assumeTrue(System.getProperty("visitPoolProbe") == "true", "set -DvisitPoolProbe=true to dial the public internet")
         val okhttp = OkHttpClient.Builder().connectTimeout(Duration.ofSeconds(20)).build()
         val scope = CoroutineScope(SupervisorJob())
         val client = NostrClient(BasicOkHttpWebSocket.Builder { okhttp }, scope)

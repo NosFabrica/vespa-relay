@@ -51,6 +51,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -65,10 +66,7 @@ import kotlin.test.Test
 class MonitorProfileProbe {
     @Test
     fun profileASweep() {
-        if (System.getProperty("profileProbe") != "true") {
-            println("[skip] MonitorProfileProbe — set -DprofileProbe=true to dial the public internet")
-            return
-        }
+        assumeTrue(System.getProperty("profileProbe") == "true", "set -DprofileProbe=true to dial the public internet")
         // A sandbox's JVM may be pointed at an HTTP proxy that cannot carry a websocket; production dials direct.
         if (System.getProperty("profileDirect") == "true") {
             listOf("https.proxyHost", "https.proxyPort", "http.proxyHost", "http.proxyPort").forEach(System::clearProperty)

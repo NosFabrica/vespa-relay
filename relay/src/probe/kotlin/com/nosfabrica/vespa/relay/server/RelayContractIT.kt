@@ -37,6 +37,7 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.Assumptions.abort
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -118,8 +119,7 @@ class RelayContractIT {
     @Test
     fun `the relay keeps every promise its README and NIP-11 make`() {
         if (relay == null) {
-            println("CONTRACT-IT skipped — needs -DitRelay=ws://… of a DISPOSABLE relay (see the KDoc)")
-            return
+            abort<Nothing>("needs -DitRelay=ws://… of a DISPOSABLE relay (see the KDoc)")
         }
         val http = relay.replaceFirst("ws", "http")
         val info = nip11(http)

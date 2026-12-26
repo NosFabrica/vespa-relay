@@ -27,6 +27,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.relay.server.RelaySession
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import java.util.Collections
 import kotlin.test.Test
@@ -44,12 +45,10 @@ class ObserverTrustListIT {
     private val corpusDir = System.getProperty("itCorpus")
     private val relayUrl = RelayUrlNormalizer.normalize("ws://localhost:7777")
 
-    private fun skip(): String? =
-        when {
-            vespa == null || corpusDir == null -> "OBSERVER-IT skipped — needs -DitVespa and -DitCorpus (see the KDoc)"
-            !File(corpusDir, "corpus.jsonl").isFile -> "OBSERVER-IT skipped — no corpus.jsonl in $corpusDir"
-            else -> null
-        }
+    private fun requireCorpus() {
+        assumeTrue(vespa != null && corpusDir != null, "needs -DitVespa and -DitCorpus (see the KDoc)")
+        assumeTrue(File(corpusDir, "corpus.jsonl").isFile, "no corpus.jsonl in $corpusDir")
+    }
 
     private val corpus: List<Event> by lazy {
         File(corpusDir!!, "corpus.jsonl").readLines().filter { it.isNotBlank() }.map { Event.fromJson(it) }
@@ -89,11 +88,8 @@ class ObserverTrustListIT {
             ?: fail("no list in the corpus has members whose profiles do not already contain its title")
     }
 
-    private fun <T> withRelay(block: suspend (NostrRelayServer) -> T): T? {
-        skip()?.let {
-            println(it)
-            return null
-        }
+    private fun <T> withRelay(block: suspend (NostrRelayServer) -> T): T {
+        requireCorpus()
         return VespaEventStore.open(vespa!!, relay = relayUrl, autoDeploy = true).use { store ->
             runBlocking {
                 val written = store.batchInsert(corpus).count { it is IEventStore.InsertOutcome.Accepted }
@@ -111,7 +107,7 @@ class ObserverTrustListIT {
 
     @Test
     fun `the corpus is a real chain and the Map delegates its lists by bare kind`() {
-        skip()?.let { return println(it) }
+        requireCorpus()
 
         val entries = map.tags.filter { it.size > 1 && it[1].length == 64 }.map { it[0] }
         val bareList = entries.filter { !it.contains(':') && it.toIntOrNull() in 30392..30395 }

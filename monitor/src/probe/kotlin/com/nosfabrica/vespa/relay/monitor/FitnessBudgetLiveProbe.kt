@@ -38,6 +38,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.time.Duration
 import kotlin.test.Test
 
@@ -78,10 +79,7 @@ class FitnessBudgetLiveProbe {
 
     @Test
     fun whereTheBudgetGoes() {
-        if (System.getProperty("liveBudget") != "true") {
-            println("[skip] FitnessBudgetLiveProbe — set -DliveBudget=true to dial the public internet")
-            return
-        }
+        assumeTrue(System.getProperty("liveBudget") == "true", "set -DliveBudget=true to dial the public internet")
         val okhttp =
             OkHttpClient
                 .Builder()

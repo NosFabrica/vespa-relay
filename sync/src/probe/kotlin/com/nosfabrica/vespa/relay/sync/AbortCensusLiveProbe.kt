@@ -48,6 +48,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.abort
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.time.Duration
@@ -181,8 +182,7 @@ class AbortCensusLiveProbe {
     fun doTheseRelaysWorkOnEveryStream() {
         val vespa = System.getenv("ABORT_CENSUS_VESPA")
         if (vespa == null) {
-            println("[skip] AbortCensusLiveProbe — set ABORT_CENSUS_VESPA to a live engine to dial the public internet")
-            return
+            abort<Nothing>("set ABORT_CENSUS_VESPA to a live engine to dial the public internet")
         }
         val runMs = (System.getProperty("abortCensusMinutes")?.toLongOrNull() ?: DEFAULT_MINUTES) * 60_000
         val relayUrl = RelayUrlNormalizer.normalize("wss://probe.example")

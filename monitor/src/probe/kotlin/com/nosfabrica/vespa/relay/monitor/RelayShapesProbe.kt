@@ -40,6 +40,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.time.Duration
 import kotlin.test.Test
 
@@ -58,10 +59,7 @@ class RelayShapesProbe {
 
     @Test
     fun whichShapesDoesEachRelayAnswer() {
-        if (System.getProperty("shapesProbe") != "true") {
-            println("[skip] RelayShapesProbe — set -DshapesProbe=true to dial the public internet")
-            return
-        }
+        assumeTrue(System.getProperty("shapesProbe") == "true", "set -DshapesProbe=true to dial the public internet")
         val okhttp = OkHttpClient.Builder().connectTimeout(Duration.ofSeconds(20)).build()
         val scope = CoroutineScope(SupervisorJob())
         val client = NostrClient(BasicOkHttpWebSocket.Builder { okhttp }, scope)

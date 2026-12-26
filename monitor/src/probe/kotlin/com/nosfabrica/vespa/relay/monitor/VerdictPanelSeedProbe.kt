@@ -35,6 +35,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.time.Duration
 import kotlin.test.Test
 
@@ -47,10 +48,7 @@ import kotlin.test.Test
 class VerdictPanelSeedProbe {
     @Test
     fun seedVerdicts() {
-        if (System.getProperty("seedVerdicts") != "true") {
-            println("[skip] VerdictPanelSeedProbe — set -DseedVerdicts=true to seed a LOCAL relay's monitor corpus")
-            return
-        }
+        assumeTrue(System.getProperty("seedVerdicts") == "true", "set -DseedVerdicts=true to seed a LOCAL relay's monitor corpus")
         val target = RelayUrlNormalizer.normalize(System.getProperty("seedVerdictsUrl") ?: "ws://localhost:7777")
         val count = System.getProperty("seedVerdictsCount")?.toIntOrNull() ?: 600
         val legacyShare = System.getProperty("seedVerdictsLegacy")?.toIntOrNull() ?: 15

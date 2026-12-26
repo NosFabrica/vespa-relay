@@ -36,6 +36,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -95,9 +96,7 @@ class SearchExpansionCostBench {
 
     @Test
     fun bench() {
-        if (System.getProperty("searchExpansionBench") == null) {
-            return println("EXPANSION-BENCH skipped — run with -DsearchExpansionBench")
-        }
+        assumeTrue(System.getProperty("searchExpansionBench") != null, "run with -DsearchExpansionBench")
         val vespa = System.getenv("BENCH_VESPA_URL")
         println(if (vespa == null) "EXPANSION-BENCH: in-memory index (set BENCH_VESPA_URL for a real engine)" else "EXPANSION-BENCH: real engine at $vespa")
         // Counter innermost, projection outside it: the gate reads the Map off the projection, and the

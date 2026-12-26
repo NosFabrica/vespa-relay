@@ -38,6 +38,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.abort
 import java.nio.file.Files
 import java.time.Duration
 import kotlin.test.Test
@@ -81,8 +82,7 @@ class LiveRelayHealIT {
     fun `three passes over the same live filter show the loop, the gate, and the suppression`() =
         runBlocking {
             if (relays.isEmpty()) {
-                println("LiveRelayHealIT skipped — set SYNC_LIVE_RELAYS to run it")
-                return@runBlocking
+                abort<Nothing>("set SYNC_LIVE_RELAYS to run it")
             }
             val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
             val client = client(scope)
@@ -161,8 +161,7 @@ class LiveRelayHealIT {
     fun `a live relay's replaceable corpus really does hold one version per address`() =
         runBlocking {
             if (relays.isEmpty()) {
-                println("LiveRelayHealIT skipped — set SYNC_LIVE_RELAYS to run it")
-                return@runBlocking
+                abort<Nothing>("set SYNC_LIVE_RELAYS to run it")
             }
             val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
             val client = client(scope)

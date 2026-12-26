@@ -30,6 +30,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import org.junit.jupiter.api.Assumptions.abort
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -78,7 +79,7 @@ class DeflateSavingsBench {
 
     @Test
     fun `what compression saves a client`() {
-        val dir = System.getProperty("deflateBench") ?: return println("DEFLATE-BENCH skipped — run with -DdeflateBench=<dir of *.jsonl>")
+        val dir = System.getProperty("deflateBench") ?: abort<Nothing>("run with -DdeflateBench=<dir of *.jsonl>")
         val events =
             File(dir)
                 .listFiles { f -> f.name.endsWith(".jsonl") }

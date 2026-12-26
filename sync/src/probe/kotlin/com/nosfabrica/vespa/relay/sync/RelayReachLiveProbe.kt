@@ -43,6 +43,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.time.Duration
 import kotlin.test.Test
 
@@ -56,10 +57,7 @@ import kotlin.test.Test
 class RelayReachLiveProbe {
     @Test
     fun whichOfTheseRelaysCanThisRouterSync() {
-        if (System.getProperty("relayReachProbe") != "true") {
-            println("[skip] RelayReachLiveProbe — set -DrelayReachProbe=true to dial the public internet")
-            return
-        }
+        assumeTrue(System.getProperty("relayReachProbe") == "true", "set -DrelayReachProbe=true to dial the public internet")
         val urls =
             System
                 .getProperty("reachUrls")

@@ -50,6 +50,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.abort
 import java.time.Duration
 import kotlin.test.Test
 
@@ -72,8 +73,7 @@ class WidthRescueLiveProbe {
     fun doesTheNarrowingActuallyGetUsEvents() {
         val vespa = System.getenv("WIDTH_RESCUE_VESPA")
         if (vespa == null) {
-            println("[skip] WidthRescueLiveProbe — set WIDTH_RESCUE_VESPA to a live engine to dial the public internet")
-            return
+            abort<Nothing>("set WIDTH_RESCUE_VESPA to a live engine to dial the public internet")
         }
         val relayUrl = RelayUrlNormalizer.normalize("wss://probe.example")
         VespaEventStore.open(vespa, relay = relayUrl, autoDeploy = true).use { store ->

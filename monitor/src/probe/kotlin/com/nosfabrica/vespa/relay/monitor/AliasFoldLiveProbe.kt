@@ -38,6 +38,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -60,10 +61,7 @@ class AliasFoldLiveProbe {
 
     @Test
     fun reportWhatAPassDecidesAgainstRealRelays() {
-        if (System.getProperty("liveFoldProbe") != "true") {
-            println("[skip] AliasFoldLiveProbe — set -DliveFoldProbe=true to dial the public internet")
-            return
-        }
+        assumeTrue(System.getProperty("liveFoldProbe") == "true", "set -DliveFoldProbe=true to dial the public internet")
         val okhttp =
             OkHttpClient
                 .Builder()

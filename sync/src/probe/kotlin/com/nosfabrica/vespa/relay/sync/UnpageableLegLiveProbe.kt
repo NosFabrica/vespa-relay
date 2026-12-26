@@ -30,6 +30,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.time.Duration
 import kotlin.test.Test
 
@@ -42,10 +43,7 @@ import kotlin.test.Test
 class UnpageableLegLiveProbe {
     @Test
     fun theCatchUpLegAtTheBandEdge() {
-        if (System.getProperty("unpageableProbe") != "true") {
-            println("[skip] UnpageableLegLiveProbe — set -DunpageableProbe=true to dial the public internet")
-            return
-        }
+        assumeTrue(System.getProperty("unpageableProbe") == "true", "set -DunpageableProbe=true to dial the public internet")
         val legs =
             (System.getProperty("unpageableLegs") ?: DEFAULT_LEGS)
                 .split(',')

@@ -35,6 +35,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.time.Duration
 import kotlin.test.Test
 
@@ -49,10 +50,7 @@ class AuthGatedFetchProbe {
 
     @Test
     fun doesTheDerivedDefaultMatchTheFlagWeUsedToPass() {
-        if (System.getProperty("authGatedProbe") != "true") {
-            println("[skip] AuthGatedFetchProbe — set -DauthGatedProbe=true to dial the public internet")
-            return
-        }
+        assumeTrue(System.getProperty("authGatedProbe") == "true", "set -DauthGatedProbe=true to dial the public internet")
         val okhttp = OkHttpClient.Builder().connectTimeout(Duration.ofSeconds(20)).build()
         val scope = CoroutineScope(SupervisorJob())
         val client = NostrClient(BasicOkHttpWebSocket.Builder { okhttp }, scope)

@@ -39,6 +39,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.lang.management.ManagementFactory
 import java.lang.management.MemoryType
 import java.time.Duration
@@ -57,10 +58,7 @@ import kotlin.test.Test
 class NegentropyBenchProbe {
     @Test
     fun sweep() {
-        if (System.getProperty("negBench") != "true") {
-            println("[skip] NegentropyBenchProbe — set -DnegBench=true")
-            return
-        }
+        assumeTrue(System.getProperty("negBench") == "true", "set -DnegBench=true")
         val url = RelayUrlNormalizer.normalize(System.getProperty("negBenchUrl", "ws://127.0.0.1:7101"))
         val vespa = System.getProperty("negBenchVespa", "http://localhost:8080")
         val mode = System.getProperty("negBenchMode", "pager")
@@ -123,7 +121,7 @@ class NegentropyBenchProbe {
     /** What one whole-filter NEG-OPEN costs our side: the walk, the seal, and what each holds. */
     @Test
     fun snapshot() {
-        if (System.getProperty("negBench") != "true") return
+        assumeTrue(System.getProperty("negBench") == "true", "set -DnegBench=true")
         val vespa = System.getProperty("negBenchVespa", "http://localhost:8080")
         val repeat = System.getProperty("negBenchRepeat", "3").toInt()
         VespaEventStore.open(vespa, relay = RelayUrlNormalizer.normalize("ws://bench.local"), autoDeploy = false, readOnly = true).use { store ->
@@ -155,7 +153,7 @@ class NegentropyBenchProbe {
      */
     @Test
     fun snapshotPeak() {
-        if (System.getProperty("negBench") != "true") return
+        assumeTrue(System.getProperty("negBench") == "true", "set -DnegBench=true")
         val vespa = System.getProperty("negBenchVespa", "http://localhost:8080")
         val path = System.getProperty("negBenchPath", "list")
         val repeat = System.getProperty("negBenchRepeat", "3").toInt()

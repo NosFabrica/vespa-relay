@@ -23,6 +23,7 @@ package com.nosfabrica.vespa.relay.peers
 import com.nosfabrica.vespa.eventstore.VespaEventStore
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assumptions.abort
 import kotlin.test.Test
 
 /**
@@ -44,7 +45,7 @@ class RelayListReadCostBench {
     @Test
     fun `price the projection against the index`() =
         runBlocking {
-            val url = url ?: return@runBlocking println("LIST-READ-BENCH skipped — set BENCH_VESPA_URL")
+            val url = url ?: abort<Nothing>("set BENCH_VESPA_URL")
             VespaEventStore.open(url, autoDeploy = false, deferTrustProjection = false).use { store ->
                 val filter = Filter(kinds = listOf(kind))
                 val matches = store.count(filter)

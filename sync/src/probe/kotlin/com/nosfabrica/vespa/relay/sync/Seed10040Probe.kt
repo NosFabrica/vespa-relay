@@ -32,6 +32,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.time.Duration
 import kotlin.test.Test
 
@@ -44,10 +45,7 @@ import kotlin.test.Test
 class Seed10040Probe {
     @Test
     fun seedProviderList() {
-        if (System.getProperty("seed10040") != "true") {
-            println("[skip] Seed10040Probe — set -Dseed10040=true to publish a synthetic 10040 to a LOCAL relay")
-            return
-        }
+        assumeTrue(System.getProperty("seed10040") == "true", "set -Dseed10040=true to publish a synthetic 10040 to a LOCAL relay")
         val target = RelayUrlNormalizer.normalize(System.getProperty("seed10040Url") ?: "ws://localhost:7777")
         val okhttp = OkHttpClient.Builder().connectTimeout(Duration.ofSeconds(10)).build()
         val scope = CoroutineScope(SupervisorJob())

@@ -34,6 +34,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.abort
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.time.Duration
 import kotlin.test.Test
 
@@ -56,20 +58,12 @@ class AliasFoldOnionProbe {
 
     @Test
     fun reportWhetherTheseOnionUrlsCanFold() {
-        if (System.getProperty("onionFoldProbe") != "true") {
-            println("[skip] AliasFoldOnionProbe — set -DonionFoldProbe=true to dial a hidden service")
-            return
-        }
+        assumeTrue(System.getProperty("onionFoldProbe") == "true", "set -DonionFoldProbe=true to dial a hidden service")
         if (urls.size < 2) {
-            println("[skip] AliasFoldOnionProbe — need at least two urls to compare, got ${urls.size}")
-            return
+            abort<Nothing>("need at least two urls to compare, got ${urls.size}")
         }
         val socks = System.getProperty("onionFoldSocks") ?: System.getenv("SYNC_TOR_SOCKS") ?: "127.0.0.1:9050"
-        val settings = TorSettings.fromEnv(mapOf("SYNC_TOR_SOCKS" to socks))
-        if (settings == null) {
-            println("[skip] AliasFoldOnionProbe — no SOCKS proxy given")
-            return
-        }
+        val settings = TorSettings.fromEnv(mapOf("SYNC_TOR_SOCKS" to socks)) ?: abort<Nothing>("no SOCKS proxy given")
         val okhttp =
             OkHttpClient
                 .Builder()

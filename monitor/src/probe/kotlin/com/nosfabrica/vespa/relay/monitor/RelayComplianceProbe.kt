@@ -38,6 +38,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.time.Duration
 import kotlin.test.Test
 
@@ -56,10 +57,7 @@ class RelayComplianceProbe {
 
     @Test
     fun whatDoesAnHonestRelayScore() {
-        if (System.getProperty("complianceProbe") != "true") {
-            println("[skip] RelayComplianceProbe — set -DcomplianceProbe=true to dial the public internet")
-            return
-        }
+        assumeTrue(System.getProperty("complianceProbe") == "true", "set -DcomplianceProbe=true to dial the public internet")
         val okhttp =
             OkHttpClient
                 .Builder()

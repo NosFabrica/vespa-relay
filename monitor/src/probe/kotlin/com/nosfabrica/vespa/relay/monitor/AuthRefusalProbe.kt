@@ -36,6 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.time.Duration
 import kotlin.test.Test
 
@@ -56,10 +57,7 @@ class AuthRefusalProbe {
     /** Concurrent behind a small gate, as [AliasFolding] runs it; a warm run measures your own rate limit. */
     @Test
     fun rankWhatEachUrlCostsToFingerprint() {
-        if (System.getProperty("authRefusalCensus") != "true") {
-            println("[skip] AuthRefusalProbe census — set -DauthRefusalCensus=true")
-            return
-        }
+        assumeTrue(System.getProperty("authRefusalCensus") == "true", "set -DauthRefusalCensus=true")
         val okhttp =
             OkHttpClient
                 .Builder()
@@ -123,10 +121,7 @@ class AuthRefusalProbe {
 
     @Test
     fun reportWhatARefusedAuthCostsAndSays() {
-        if (System.getProperty("authRefusalProbe") != "true") {
-            println("[skip] AuthRefusalProbe — set -DauthRefusalProbe=true to dial the public internet")
-            return
-        }
+        assumeTrue(System.getProperty("authRefusalProbe") == "true", "set -DauthRefusalProbe=true to dial the public internet")
         val okhttp =
             OkHttpClient
                 .Builder()

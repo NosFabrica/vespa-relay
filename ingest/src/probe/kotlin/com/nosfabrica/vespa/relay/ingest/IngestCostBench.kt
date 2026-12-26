@@ -34,6 +34,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assumptions.abort
 import kotlin.random.Random
 import kotlin.test.Test
 
@@ -120,7 +121,7 @@ class IngestCostBench {
 
     @Test
     fun bench() {
-        val url = url ?: return println("COST-BENCH skipped — set BENCH_VESPA_URL")
+        val url = url ?: abort<Nothing>("set BENCH_VESPA_URL")
         VespaEventStore.open(url, relay = relayUrl, autoDeploy = true).use { store ->
             val base = notes(CORPUS)
             val genOne = profiles(CORPUS, gen = 1)

@@ -32,6 +32,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.time.Duration
 import kotlin.test.Test
 
@@ -44,10 +45,7 @@ import kotlin.test.Test
 class EnforceRetractionProbe {
     @Test
     fun stageProviderAndPhantom() {
-        if (System.getProperty("enforceProbe") != "true") {
-            println("[skip] EnforceRetractionProbe — set -DenforceProbe=true and -DenforceProviderRelay=wss://…")
-            return
-        }
+        assumeTrue(System.getProperty("enforceProbe") == "true", "set -DenforceProbe=true and -DenforceProviderRelay=wss://…")
         val providerRelay =
             RelayUrlNormalizer.normalize(
                 requireNotNull(System.getProperty("enforceProviderRelay")) { "set -DenforceProviderRelay" },

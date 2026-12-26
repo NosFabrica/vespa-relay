@@ -36,6 +36,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assumptions.abort
 import java.io.File
 import java.util.zip.GZIPInputStream
 import kotlin.test.Test
@@ -55,8 +56,8 @@ class CorpusIngestBench {
 
     @Test
     fun bench() {
-        val url = env["BENCH_VESPA_URL"] ?: return println("CORPUS-BENCH skipped — set BENCH_VESPA_URL")
-        val corpus = env["BENCH_CORPUS"] ?: return println("CORPUS-BENCH skipped — set BENCH_CORPUS")
+        val url = env["BENCH_VESPA_URL"] ?: abort<Nothing>("set BENCH_VESPA_URL")
+        val corpus = env["BENCH_CORPUS"] ?: abort<Nothing>("set BENCH_CORPUS")
         val tuning = IngestTuning(env["BENCH_CONCURRENCY"]?.toInt() ?: 2, env["BENCH_BATCH"]?.toInt() ?: 1000)
         val probes = env["BENCH_PROBES"] != "0"
         val events = read(File(corpus), env["BENCH_SKIP"]?.toLong() ?: 0, env["BENCH_TAKE"]?.toLong() ?: Long.MAX_VALUE)

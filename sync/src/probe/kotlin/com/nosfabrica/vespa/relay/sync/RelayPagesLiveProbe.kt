@@ -37,6 +37,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -52,10 +53,7 @@ class RelayPagesLiveProbe {
 
     @Test
     fun doesTheSamplerSeeWhatTheWalkCannot() {
-        if (System.getProperty("pagesProbe") != "true") {
-            println("[skip] RelayPagesLiveProbe — set -DpagesProbe=true to dial the public internet")
-            return
-        }
+        assumeTrue(System.getProperty("pagesProbe") == "true", "set -DpagesProbe=true to dial the public internet")
         val okhttp =
             OkHttpClient
                 .Builder()

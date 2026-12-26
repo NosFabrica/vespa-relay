@@ -42,6 +42,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import kotlin.test.Test
 
@@ -53,10 +54,7 @@ import kotlin.test.Test
 class MonitorReplayProbe {
     @Test
     fun replayASweep() {
-        if (System.getProperty("replayProbe") != "true") {
-            println("[skip] MonitorReplayProbe — set -DreplayProbe=true to dial the public internet")
-            return
-        }
+        assumeTrue(System.getProperty("replayProbe") == "true", "set -DreplayProbe=true to dial the public internet")
         val urls =
             File(System.getProperty("replayUrls")).readLines().mapNotNull { RelayUrlNormalizer.normalizeOrNull(it.trim()) }.distinct()
         val out = File(System.getProperty("replayOut"))

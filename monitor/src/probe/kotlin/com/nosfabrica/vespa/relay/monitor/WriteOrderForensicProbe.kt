@@ -34,6 +34,7 @@ import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assumptions.abort
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -50,8 +51,7 @@ class WriteOrderForensicProbe {
     fun whereTheWriteLoopStopped() {
         val path = System.getProperty("writeOrderTsv")
         if (path == null) {
-            println("[skip] WriteOrderForensicProbe — set -DwriteOrderTsv=<file> (url<TAB>measured-at)")
-            return
+            abort<Nothing>("set -DwriteOrderTsv=<file> (url<TAB>measured-at)")
         }
         val parsed =
             File(path).readLines().mapNotNull { line ->
@@ -60,8 +60,7 @@ class WriteOrderForensicProbe {
                 url to (at.trim().toLongOrNull() ?: return@mapNotNull null)
             }
         if (parsed.isEmpty()) {
-            println("[skip] WriteOrderForensicProbe — $path parsed to no usable rows (want `url<TAB>epoch-seconds`)")
-            return
+            abort<Nothing>("$path parsed to no usable rows (want `url<TAB>epoch-seconds`)")
         }
         // Bucket order does not depend on insertion order.
         val outcomes = ConcurrentHashMap<NormalizedRelayUrl, Long>()
@@ -137,8 +136,7 @@ class WriteOrderForensicProbe {
     fun coverageOverPassesOnTheRealCorpus() {
         val path =
             System.getProperty("writeOrderTsv") ?: run {
-                println("[skip] WriteOrderForensicProbe — set -DwriteOrderTsv=<file>")
-                return
+                abort<Nothing>("set -DwriteOrderTsv=<file>")
             }
         val urls =
             File(path)
@@ -149,8 +147,7 @@ class WriteOrderForensicProbe {
                 // The property is positional and scale-free, and the in-memory store's read-before-write is linear.
                 .let { all -> all.take(System.getProperty("writeOrderReplayUrls")?.toIntOrNull() ?: 4_000) }
         if (urls.isEmpty()) {
-            println("[skip] WriteOrderForensicProbe — $path named no usable urls")
-            return
+            abort<Nothing>("$path named no usable urls")
         }
         val self = RelayUrlNormalizer.normalize("ws://localhost:7777")
         val events = NostrSignerSync()

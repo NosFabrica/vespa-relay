@@ -32,6 +32,8 @@ import com.vitorpamplona.quartz.nip85TrustedAssertions.list.TrustProviderListEve
 import com.vitorpamplona.quartz.nip85TrustedAssertions.list.serviceProviders
 import com.vitorpamplona.quartz.nip85TrustedAssertions.users.UserAssertionEvent
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assumptions.abort
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import java.util.Collections
 import kotlin.test.AfterTest
@@ -51,23 +53,18 @@ class ProductionCorpusIT {
     private val corpusDir = System.getProperty("itCorpus")
     private val relayUrl = RelayUrlNormalizer.normalize("ws://localhost:7777")
 
-    private fun skip(): String? =
-        when {
-            vespa == null || corpusDir == null -> "PRODUCTION-IT skipped — needs -DitVespa and -DitCorpus (see the KDoc)"
-            !File(corpusDir, "corpus.jsonl").isFile -> "PRODUCTION-IT skipped — no corpus.jsonl in $corpusDir"
-            else -> null
-        }
+    private fun requireCorpus() {
+        assumeTrue(vespa != null && corpusDir != null, "needs -DitVespa and -DitCorpus (see the KDoc)")
+        assumeTrue(File(corpusDir, "corpus.jsonl").isFile, "no corpus.jsonl in $corpusDir")
+    }
 
     /** The corpus as quartz parses it, through the same `EventFactory` dispatch the relay's reads take. */
     private val corpus: List<Event> by lazy {
         File(corpusDir!!, "corpus.jsonl").readLines().filter { it.isNotBlank() }.map { Event.fromJson(it) }
     }
 
-    private fun <T> withRelay(block: suspend (NostrRelayServer, VespaEventStore) -> T): T? {
-        skip()?.let {
-            println(it)
-            return null
-        }
+    private fun <T> withRelay(block: suspend (NostrRelayServer, VespaEventStore) -> T): T {
+        requireCorpus()
         return VespaEventStore.open(vespa!!, relay = relayUrl, autoDeploy = true).use { store ->
             runBlocking {
                 load(store)
@@ -111,7 +108,7 @@ class ProductionCorpusIT {
 
     @Test
     fun `the Trusted List kinds are the tapestry relay's real lists, each carrying a metric`() {
-        skip()?.let { return println(it) }
+        requireCorpus()
         val inRange = corpus.filter { it.kind in 30392..30395 }
         val titled = inRange.filter { e -> e.tags.any { it.size > 1 && it[0] == "title" && it[1].isNotBlank() } }
         val untitled = inRange - titled.toSet()
@@ -139,14 +136,14 @@ class ProductionCorpusIT {
                         e.tags.none { it.size > 1 && it[0] == "title" && it[1].isNotBlank() } &&
                         e.tags.any { it.size > 1 && it[0] == "p" && it[1] in profiles }
                 }
-            if (squatters.isEmpty()) return@withRelay println("PRODUCTION-IT no 30392 naming a pubkey whose profile is in this corpus")
+            if (squatters.isEmpty()) abort<Nothing>("no 30392 naming a pubkey whose profile is in this corpus")
             val hashtag =
                 squatters
                     .first()
                     .tags
                     .firstOrNull { it.size > 1 && it[0] == "t" }
                     ?.get(1)
-                    ?: return@withRelay println("PRODUCTION-IT the 30392 squatters carry no hashtag in this corpus")
+                    ?: abort<Nothing>("the 30392 squatters carry no hashtag in this corpus")
             val named = squatters.flatMap { e -> e.tags.filter { it.size > 1 && it[0] == "p" }.map { it[1] } }.filter { it in profiles }.toSet()
             println("PRODUCTION-IT squatters: ${squatters.size} on 30392, hashtag=$hashtag, naming ${named.size} pubkeys we hold profiles for")
 
@@ -219,11 +216,11 @@ class ProductionCorpusIT {
             } finally {
                 session.close()
             }
-        } ?: Unit
+        }
 
     @Test
     fun `production contact cards carry no indexable text, so no card can be a search hit`() {
-        skip()?.let { return println(it) }
+        requireCorpus()
         // A card's subject is the pubkey in its `d`; other apps publish 30382s that name none, and no
         // expansion splices those.
         val (cards, offSpec) =
@@ -242,7 +239,7 @@ class ProductionCorpusIT {
     @Test
     fun `real provider lists enrol every service dimension they name, not just rank`() =
         runBlocking {
-            skip()?.let { return@runBlocking println(it) }
+            requireCorpus()
             val lists = corpus.filterIsInstance<TrustProviderListEvent>()
             assertTrue(lists.size > 50, "expected a real sample of kind 10040, got ${lists.size}")
 
@@ -306,7 +303,7 @@ class ProductionCorpusIT {
             } finally {
                 session.close()
             }
-        } ?: Unit
+        }
 
     @Test
     fun `and the same search cannot reach that event without the expansion`() =
@@ -323,7 +320,7 @@ class ProductionCorpusIT {
                 session.close()
                 plain.close()
             }
-        } ?: Unit
+        }
 
     /** A titled list whose members' profiles this relay holds and whose title shares no word with them. */
     private fun realList(): Chain? {
@@ -368,7 +365,7 @@ class ProductionCorpusIT {
 
     @Test
     fun `a real reader enrols a Trusted List publisher, so the splice needs nothing synthesized`() {
-        skip()?.let { return println(it) }
+        requireCorpus()
         val signers = corpus.filter { it.kind == 30392 && it.tags.any { t -> t.size > 1 && t[0] == "metric" } }.map { it.pubKey }.toSet()
         val enrolling = signers.mapNotNull { publisher -> realEnroller(publisher)?.let { publisher to it } }
         println(
@@ -386,7 +383,7 @@ class ProductionCorpusIT {
     @Test
     fun `a real Trusted List splices the real profiles of the members it names`() =
         withRelay { _, store ->
-            val chain = realList() ?: return@withRelay println("PRODUCTION-IT no titled list with usable member profiles")
+            val chain = realList() ?: abort<Nothing>("no titled list with usable member profiles")
             println("PRODUCTION-IT list ${chain.list.id.take(12)} \"${chain.title}\" by ${chain.list.pubKey.take(12)}, ${chain.members.size} member profiles held")
 
             // A real reader's 10040 when production has one; otherwise the one synthetic event.
@@ -444,7 +441,7 @@ class ProductionCorpusIT {
                 relay.close()
                 plain.close()
             }
-        } ?: Unit
+        }
 
     /**
      * Turning the floor off (`subjectFloorSpan = null`) must visibly change the answer, or the two
@@ -453,7 +450,7 @@ class ProductionCorpusIT {
     @Test
     fun `a member is placed by its publisher's confidence and never passes its list`() =
         withRelay { _, store ->
-            val scored = scoredList() ?: return@withRelay println("PRODUCTION-IT no scored list with enough held member profiles")
+            val scored = scoredList() ?: abort<Nothing>("no scored list with enough held member profiles")
             println(
                 "PRODUCTION-IT scored list ${scored.list.id.take(12)} \"${scored.title}\" by ${scored.list.pubKey.take(8)}, " +
                     "${scored.held.size} held profiles, confidences ${scored.held.map { it.second }}",
@@ -470,7 +467,7 @@ class ProductionCorpusIT {
                     .maxByOrNull { it.value }
                     ?.takeIf { it.value > 0 }
                     ?.key
-                    ?: return@withRelay println("PRODUCTION-IT no 30382 signer ranks these members — trust would be flat, and the comparison would mean nothing")
+                    ?: abort<Nothing>("no 30382 signer ranks these members — trust would be flat, and the comparison would mean nothing")
             val reader = NostrSignerSync()
             store.batchInsert(
                 listOf(
@@ -541,7 +538,7 @@ class ProductionCorpusIT {
                 rungOnly.close()
                 floored.close()
             }
-        } ?: Unit
+        }
 
     /** The titled list whose members this corpus holds the most profiles for, with the score each carries. */
     private fun scoredList(): Scored? {
@@ -596,7 +593,7 @@ class ProductionCorpusIT {
                 val page = page(relay, "dup-${value.hashCode()}", """{"limit":200,"search":"$value include:spam"}""")
                 assertTrue(page.isNotEmpty(), "\"$value\" should still match its own labels")
             }
-        } ?: Unit
+        }
 
     @Test
     fun `a plain recall over the production corpus is answered exactly as before`() =
@@ -612,7 +609,7 @@ class ProductionCorpusIT {
             } finally {
                 plain.close()
             }
-        } ?: Unit
+        }
 
     // ------------------------------------------------------------------
 

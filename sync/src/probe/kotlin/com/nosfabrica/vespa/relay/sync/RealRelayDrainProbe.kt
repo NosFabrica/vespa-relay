@@ -32,6 +32,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.time.Duration
 import kotlin.test.Test
 
@@ -54,10 +55,7 @@ class RealRelayDrainProbe {
 
     @Test
     fun reportHowTheIndexersEndAnEmptyPage() {
-        if (System.getProperty("realRelayProbe") != "true") {
-            println("[skip] RealRelayDrainProbe — set -DrealRelayProbe=true to dial the public internet")
-            return
-        }
+        assumeTrue(System.getProperty("realRelayProbe") == "true", "set -DrealRelayProbe=true to dial the public internet")
         val okhttp =
             OkHttpClient
                 .Builder()
@@ -117,10 +115,7 @@ class RealRelayDrainProbe {
      */
     @Test
     fun reportWhetherAnUnflooredLegCanEndAtAll() {
-        if (System.getProperty("realRelayProbe") != "true") {
-            println("[skip] RealRelayDrainProbe — set -DrealRelayProbe=true to dial the public internet")
-            return
-        }
+        assumeTrue(System.getProperty("realRelayProbe") == "true", "set -DrealRelayProbe=true to dial the public internet")
         val okhttp =
             OkHttpClient
                 .Builder()
