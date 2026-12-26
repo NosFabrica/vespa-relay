@@ -34,6 +34,7 @@ import com.nosfabrica.vespa.relay.peers.TorSettings
 import com.nosfabrica.vespa.relay.peers.refuseAnotherRelayKey
 import com.nosfabrica.vespa.relay.peers.relayDialFromEnv
 import com.nosfabrica.vespa.relay.progress.Processors
+import com.nosfabrica.vespa.relay.progress.StatusVocabulary
 import com.nosfabrica.vespa.relay.pulse.StoreMetricsLog
 import com.nosfabrica.vespa.relay.store.ReadOnlyStore
 import com.nosfabrica.vespa.relay.store.StoreCalls
@@ -94,6 +95,7 @@ fun main() {
     loadTimeZoneRules()
     BootClock.main("monitor")
     exitOnBootFailure()
+    StatusVocabulary.load()
     val env = System.getenv()
     RouterConfigLoader.refuseSyncEnv(env)
     exitIfUnconfigured(env)

@@ -38,6 +38,7 @@ import com.nosfabrica.vespa.relay.peers.ingestDialFromEnv
 import com.nosfabrica.vespa.relay.peers.onionUpstreams
 import com.nosfabrica.vespa.relay.peers.refuseAnotherRelayKey
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
+import com.nosfabrica.vespa.relay.progress.StatusVocabulary
 import com.nosfabrica.vespa.relay.pulse.PulseDocument
 import com.nosfabrica.vespa.relay.pulse.StoreMetricsLog
 import com.nosfabrica.vespa.relay.pulse.pulseAdmins
@@ -107,6 +108,7 @@ fun main() {
     loadTimeZoneRules()
     BootClock.main("sync")
     exitOnBootFailure()
+    StatusVocabulary.load()
     val env = System.getenv()
 
     val vespaUrl = env["VESPA_URL"] ?: "http://localhost:8080"

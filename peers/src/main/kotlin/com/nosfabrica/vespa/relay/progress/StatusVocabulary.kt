@@ -34,9 +34,19 @@ enum class StatusPlane {
 /**
  * What every number in the status documents means, shipped inside the document so the reader
  * of the JSON has the definition beside the value. One entry per published member and no
- * entry without one; `StatusVocabularyTest` pins both directions.
+ * entry without one; `StatusVocabularyTest` pins both directions. The prose is
+ * `resources/glossary/`, one file per plane and one for what both publish.
  */
 object StatusVocabulary {
+    /** What both documents publish: a processor row, and the store section. */
+    private val shared = Glossary.read("shared")
+
+    /** What only `/stats.json` on the mirror's port publishes. */
+    private val mirror = Glossary.read("mirror")
+
+    /** What only the monitor's document publishes. */
+    private val monitor = Glossary.read("monitor")
+
     /**
      * Every member either status document can publish, defined. A name each plane defines in its own
      * words reads both here; a document gets its own plane's through [termsFor].
@@ -45,9 +55,14 @@ object StatusVocabulary {
 
     private val byPlane: Map<StatusPlane, JsonObject> =
         mapOf(
-            StatusPlane.MIRROR to JsonObject(SHARED_TERMS + MIRROR_TERMS),
-            StatusPlane.MONITOR to JsonObject(SHARED_TERMS + MONITOR_TERMS),
+            StatusPlane.MIRROR to JsonObject(shared + mirror),
+            StatusPlane.MONITOR to JsonObject(shared + monitor),
         )
+
+    /** Reads the glossary now, so a file missing or malformed stops the boot rather than the first document. */
+    fun load() {
+        check(TERMS.isNotEmpty()) { "the glossary defines nothing" }
+    }
 
     /** The definitions [document] needs: every member it publishes, at any depth, and no others. */
     fun termsFor(document: JsonObject): JsonObject = select(document, TERMS)
@@ -80,30 +95,16 @@ object StatusVocabulary {
 
     /** The three sections as one map. A shared name is shared only; a per-plane pair reads as both definitions. */
     private fun union(): JsonObject {
-        val clash = SHARED_TERMS.keys intersect (MIRROR_TERMS.keys + MONITOR_TERMS.keys)
+        val clash = shared.keys intersect (mirror.keys + monitor.keys)
         check(clash.isEmpty()) { "the glossary defines $clash as shared AND per plane; one or the other" }
-        val both = MIRROR_TERMS.keys intersect MONITOR_TERMS.keys
+        val both = mirror.keys intersect monitor.keys
         val paired =
             both.associateWith {
                 JsonPrimitive(
-                    "On the mirror's document: ${MIRROR_TERMS.getValue(it).jsonPrimitive.content} " +
-                        "On the monitor's: ${MONITOR_TERMS.getValue(it).jsonPrimitive.content}",
+                    "On the mirror's document: ${mirror.getValue(it).jsonPrimitive.content} " +
+                        "On the monitor's: ${monitor.getValue(it).jsonPrimitive.content}",
                 )
             }
-        return JsonObject(SHARED_TERMS + MIRROR_TERMS + MONITOR_TERMS + paired)
-    }
-}
-
-/** One glossary section: a name defined twice in it is refused, since a lookup by name would keep only the last. */
-internal fun glossary(define: Glossary.() -> Unit): JsonObject = JsonObject(Glossary().apply(define).terms)
-
-internal class Glossary {
-    val terms = LinkedHashMap<String, JsonPrimitive>()
-
-    fun term(
-        name: String,
-        definition: String,
-    ) = check(terms.put(name, JsonPrimitive(definition)) == null) {
-        "the glossary defines `$name` twice; one entry must cover every place it is published"
+        return JsonObject(shared + mirror + monitor + paired)
     }
 }
