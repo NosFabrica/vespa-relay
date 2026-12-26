@@ -399,6 +399,8 @@ sync/src/main/kotlin/com/nosfabrica/vespa/relay/
                           yield-paced revisits
     TailBook.kt           the earned live tails: yields, eviction, and the
                           permit handed from a visit to its tail
+    TorSlots.kt           which relays may have a socket over Tor: a slot per
+                          relay, a quarter of them never given to a tail
     PoolStatus.kt         the pool's rows on /stats.json: in-flight, live,
                           prime units, limits, schedule, phase flush
     HealthLine.kt         the once-a-minute health line, worded from one

@@ -541,6 +541,14 @@ gate a url waits on is `TorTransport.routes` — the same predicate that picks i
 OkHttp client, so the gate and the dispatcher cannot disagree, `SYNC_TOR_ALL`
 included.
 
+**The visit pool admits the same way** (`TorSlots`): a unit takes a Tor slot
+before it dials and goes back to the queue without one, so no walk's silence
+window runs inside the dispatcher's queue. A tail keeps its relay's slot, and a
+quarter of the slots are never given to a tail, or the first relays to tail
+would hold every socket and the rest would never be read. While the proxy does
+not answer nothing is dialled through it. Walks and reconciles over Tor get
+`probeIdleMs` too.
+
 **Sync bands** record the `created_at` span already walked for a
 `(stream, filter, relay)` triple, so a re-run asks only outside it. Keyed by the
 *whole filter* deliberately: edit a stream's filter and its band is invalidated,

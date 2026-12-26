@@ -21,6 +21,8 @@
 package com.nosfabrica.vespa.relay.sync
 
 import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
+import com.nosfabrica.vespa.relay.peers.TorTransport
+import com.nosfabrica.vespa.relay.peers.probeIdleMs
 import com.nosfabrica.vespa.relay.progress.StoreCalls
 import com.nosfabrica.vespa.relay.progress.storeCall
 import com.nosfabrica.vespa.relay.util.fmtCount
@@ -170,6 +172,8 @@ internal class ClientWindowSync(
     private val waivers: LensWaivers = LensWaivers.none(),
     /** How a window is paged; quartz's own pager unless a test stands in for the relay. */
     private val reads: RelayReads = WaivedReads(ClientRelayReads(client), waivers),
+    /** Adds the circuit's connect budget to [idleTimeoutMs] over Tor; [reads] adds its own. */
+    private val tor: TorTransport? = null,
 ) : WindowSync {
     /**
      * The predicate quartz consults for every id the reconcile names. Null when suppression is
@@ -199,7 +203,7 @@ internal class ClientWindowSync(
                 client.negentropySync(
                     relay = url,
                     filter = wire,
-                    idleTimeoutMs = idleTimeoutMs,
+                    idleTimeoutMs = probeIdleMs(url, tor, idleTimeoutMs),
                     localIndex = local,
                     targetWindow = targetWindow,
                     onUnreconcilableWindow = onUnreconcilable,
@@ -215,7 +219,7 @@ internal class ClientWindowSync(
                 client.negentropySync(
                     relay = url,
                     filter = wire,
-                    idleTimeoutMs = idleTimeoutMs,
+                    idleTimeoutMs = probeIdleMs(url, tor, idleTimeoutMs),
                     localIndex = local,
                     targetWindow = targetWindow,
                     onUnreconcilableWindow = onUnreconcilable,
@@ -267,7 +271,7 @@ internal class ClientWindowSync(
             repeat(BY_ID_FETCHES) {
                 launch {
                     for (batch in batches) {
-                        for (event in client.fetchByIds(url, batch, idleTimeoutMs, byId, pace)) {
+                        for (event in client.fetchByIds(url, batch, probeIdleMs(url, tor, idleTimeoutMs), byId, pace)) {
                             delivering.withLock { onEvent(event) }
                             fetched.incrementAndGet()
                         }

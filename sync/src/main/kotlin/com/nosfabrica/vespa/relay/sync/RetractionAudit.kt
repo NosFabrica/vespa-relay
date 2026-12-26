@@ -28,6 +28,8 @@ import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.StoreWriter
 import com.nosfabrica.vespa.relay.ingest.refused.IngestOrigin
 import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
+import com.nosfabrica.vespa.relay.peers.TorTransport
+import com.nosfabrica.vespa.relay.peers.probeIdleMs
 import com.nosfabrica.vespa.relay.progress.StoreCalls
 import com.nosfabrica.vespa.relay.progress.storeCall
 import com.nosfabrica.vespa.relay.util.nowSeconds
@@ -66,6 +68,7 @@ internal interface RetractionReads {
 internal class ClientRetractionReads(
     private val client: NostrClient,
     private val waivers: LensWaivers = LensWaivers.none(),
+    private val tor: TorTransport? = null,
 ) : RetractionReads {
     override suspend fun reconcileIds(
         url: NormalizedRelayUrl,
@@ -73,7 +76,7 @@ internal class ClientRetractionReads(
         local: List<IdAndTime>,
     ): NegentropyIdDiff =
         waivers.onWire(url, filter).let { wire ->
-            client.boundedNegentropy(url, wire) { client.negentropyReconcileIds(url, wire, local, idleTimeoutMs = NEG_IDLE_MS) }
+            client.boundedNegentropy(url, wire) { client.negentropyReconcileIds(url, wire, local, idleTimeoutMs = probeIdleMs(url, tor, NEG_IDLE_MS)) }
         }
 
     override suspend fun fetchIds(
@@ -82,7 +85,7 @@ internal class ClientRetractionReads(
         onEvent: suspend (Event) -> Unit,
     ): Boolean {
         val result =
-            client.fetchAllWithHooks(filters = mapOf(url to listOf(waivers.onWire(url, Filter(ids = ids)))), idleTimeoutMs = NEG_IDLE_MS) { relay, event ->
+            client.fetchAllWithHooks(filters = mapOf(url to listOf(waivers.onWire(url, Filter(ids = ids)))), idleTimeoutMs = probeIdleMs(url, tor, NEG_IDLE_MS)) { relay, event ->
                 if (relay == url) onEvent(event)
                 // Handed on above; true would have quartz keep every event in a result list no one reads.
                 false

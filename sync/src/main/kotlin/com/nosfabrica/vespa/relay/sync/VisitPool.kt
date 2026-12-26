@@ -91,6 +91,8 @@ internal class VisitPool(
      * reads that carry it to the wire.
      */
     private val waivers: LensWaivers = LensWaivers.none(),
+    /** Which relays may have a socket over Tor now. */
+    private val torSlots: TorSlots = TorSlots(),
     /** Silence between asks that ends a visit; a seam for tests. */
     private val quietGiveUpMs: Long = LEG_QUIET_GIVE_UP_MS,
     /** How long, in all, one walk our ingest queue stalled may wait for it to drain; a seam for tests. */
@@ -140,6 +142,7 @@ internal class VisitPool(
             reads = reads,
             sockets = sockets,
             limits = limits,
+            torSlots = torSlots,
             widths = widths,
             ingest = ingest,
             queue = queue,
@@ -380,10 +383,17 @@ internal class VisitPool(
             turnAway(key)
             return
         }
+        // Before the dial permit, so onion relays waiting for Tor never hold one a clearnet relay could use.
+        val slot =
+            torSlots.visit(url) ?: run {
+                turnAway(key)
+                return
+            }
         // Taken before the socket claim, so `visitConcurrency` bounds simultaneous dials.
         // Workers are shared across streams, so a full share is routine and retried shortly.
         val permit =
             limits.tryHold(key.stream, JOB_VISITING) ?: run {
+                slot.release()
                 turnAway(key)
                 return
             }
@@ -452,6 +462,7 @@ internal class VisitPool(
         } finally {
             ongoing.remove(key)
             sockets.release(url)
+            slot.release()
             // The heal drain and the tail open still count as visiting.
             permit.release()
         }

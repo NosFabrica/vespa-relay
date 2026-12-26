@@ -20,6 +20,8 @@
  */
 package com.nosfabrica.vespa.relay.sync
 
+import com.nosfabrica.vespa.relay.peers.TorTransport
+import com.nosfabrica.vespa.relay.peers.probeIdleMs
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.PagedFetchResult
@@ -119,4 +121,17 @@ internal class WaivedReads(
     ) = inner.tail(subId, url, waivers.onWire(url, filters), onEvent)
 
     override fun untail(subId: String) = inner.untail(subId)
+}
+
+/** [inner] with the circuit's connect budget added to a walk's silence window, which starts before the dial. */
+internal class TorPatientReads(
+    private val inner: RelayReads,
+    private val tor: TorTransport?,
+) : RelayReads by inner {
+    override suspend fun page(
+        url: NormalizedRelayUrl,
+        filter: Filter,
+        idleTimeoutMs: Long,
+        onEvent: suspend (Event) -> Unit,
+    ): PagedFetchResult = inner.page(url, filter, probeIdleMs(url, tor, idleTimeoutMs), onEvent)
 }

@@ -146,6 +146,7 @@ class SyncEngine(
     private val peers = PeerClient(scope, signer, torSettings, wireLogMode, config.connectionTimeoutSec, MessageDecoder.Default, authGate = waivers)
     private val client = peers.client
     private val tor = peers.tor
+    private val torSlots = TorSlots.over(tor)
 
     /** VirtualMachineErrors seen by the uncaught handler; the health line reports the process as damaged. */
     private val fatals = AtomicLong()
@@ -190,7 +191,7 @@ class SyncEngine(
     private val widths = FilterWidths()
 
     /** The pool's reads, carrying the waiver where a relay takes it. */
-    private val reads = WaivedReads(ClientRelayReads(client), waivers)
+    private val reads = TorPatientReads(WaivedReads(ClientRelayReads(client), waivers), tor)
 
     /** Why negentropy windows failed, off quartz's typed failure and the socket end it carries. */
     private val negentropyDrops = NegentropyDrops()
@@ -199,7 +200,7 @@ class SyncEngine(
     private val pager =
         NegentropyPager(
             StoreWindowIndex(store).let { held -> blockedIds?.let { BlockedIndex(held, it) } ?: held },
-            ClientWindowSync(client, widths, refused = refusedIds, waivers = waivers, reads = reads),
+            ClientWindowSync(client, widths, refused = refusedIds, waivers = waivers, reads = reads, tor = tor),
             sweepState,
             NegPageTuning(
                 target = config.negPageTarget,
@@ -215,7 +216,7 @@ class SyncEngine(
     private val sockets = RelaySockets(client, pinnedUrls)
 
     /** The deleteMissing comparison for the pool's retracting asks. */
-    private val retraction = RetractionAudit(ClientRetractionReads(client, waivers), store, bands, ingest, refusedIds, writer, blockedIds)
+    private val retraction = RetractionAudit(ClientRetractionReads(client, waivers, tor), store, bands, ingest, refusedIds, writer, blockedIds)
 
     /** Whose 30166 records the roster reads: `verdictsFrom`, or this router's own key when that is unset. */
     private val verdictSigners = config.verdictSigners(signer?.pubKey)
@@ -268,9 +269,10 @@ class SyncEngine(
             limits = PoolLimits.of(visitStreams),
             widths = widths,
             waivers = waivers,
+            torSlots = torSlots,
         )
 
-    private val upPush = UpstreamPush(client, store, config.upIntervalSec, streamGate, scope, waivers)
+    private val upPush = UpstreamPush(client, store, config.upIntervalSec, streamGate, scope, waivers, tor, torSlots)
     private val pressure = servingPressure
 
     /** Starts ingest, the client, the pool and the progress document; a push-only router still needs each. */

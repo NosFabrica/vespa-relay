@@ -40,6 +40,7 @@ internal class TailBook(
     private val reads: RelayReads,
     private val sockets: Sockets,
     private val limits: PoolLimits,
+    private val torSlots: TorSlots,
     private val widths: FilterWidths,
     private val ingest: IngestPipeline,
     private val queue: VisitQueue<VisitKey>,
@@ -62,6 +63,8 @@ internal class TailBook(
         val openedMs: Long = System.currentTimeMillis(),
         /** The live permit, held for the tail's life and released by [drop]. */
         val hold: PoolLimits.Hold,
+        /** Its share of the relay's Tor socket, released with [hold]. */
+        val slot: TorSlots.Slot,
         /** The asks the tail carries, rebuilt at a later `since` by [advance]. */
         val asks: List<RosterBuilder.Ask> = emptyList(),
         /** The `since` the stored filters carry: what a reconnect asks from. */
@@ -176,17 +179,24 @@ internal class TailBook(
             if (sitting.wantsAtOpen == wantsNow && sitting.capAtOpen == capNow) return
             drop(key)
         }
+        // Without one the relay is read by its visits alone.
+        val slot = torSlots.tail(url) ?: return
         // A spare permit within the stream's budget, or one earned by evicting its weakest tail.
         // `trySpare` does not count a deferral: a full live budget is normal, not refused work.
-        val hold = limits.trySpare(key.stream, VisitPool.POOL_LIVE) ?: (if (mayEvict) earn(key) else null) ?: return
+        val hold =
+            limits.trySpare(key.stream, VisitPool.POOL_LIVE) ?: (if (mayEvict) earn(key) else null) ?: run {
+                slot.release()
+                return
+            }
         val subId = "visit-tail-${tailSeq.incrementAndGet()}"
         // Built before the listener closes over it, so the first burst lands on the counters.
-        val tail = Tail(subId, wantsNow, capAtOpen = capNow, hold = hold, asks = live, sinceAsked = since)
+        val tail = Tail(subId, wantsNow, capAtOpen = capNow, hold = hold, slot = slot, asks = live, sinceAsked = since)
 
         // Every way out before the publish hands back exactly what was taken.
         fun abandon(untail: Boolean = false) {
             if (untail) reads.untail(subId)
             sockets.release(url)
+            slot.release()
             hold.release()
         }
         // Claim and subscribe before publishing, so a concurrent drop meets a fully formed tail.
@@ -325,6 +335,7 @@ internal class TailBook(
             }
         reads.untail(tail.subId)
         sockets.release(key.url)
+        tail.slot.release()
         // The revisit timer was armed on the tailed cadence; let the next visit arm the untailed one.
         queue.disarm(key)
         onChange()
