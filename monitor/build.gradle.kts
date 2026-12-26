@@ -30,7 +30,7 @@ application {
     applicationName = "vespa-monitor"
 }
 
-tasks.test {
+tasks.probe {
     // ProbeSwitchesAreForwardedTest checks this list; it runs under `:common:archTest`.
     forwardProbeSwitches(
         "authGatedProbe",

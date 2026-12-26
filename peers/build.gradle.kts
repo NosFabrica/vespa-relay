@@ -17,7 +17,7 @@ dependencies {
     testImplementation(libs.kotlinx.serialization.json)
 }
 
-tasks.test {
+tasks.probe {
     // ProbeSwitchesAreForwardedTest checks this list; it runs under `:common:archTest`.
     forwardProbeSwitches(
         "liveListKind",

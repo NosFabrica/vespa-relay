@@ -7,7 +7,7 @@
 // something over real data. Load one first:
 //
 //   node fetch-corpus.mjs /tmp/corpus
-//   ./gradlew :relay:test --tests '*ProductionCorpusIT*' -DitVespa=http://localhost:8080 -DitCorpus=/tmp/corpus
+//   ./gradlew :relay:probe --tests '*ProductionCorpusIT*' -DitVespa=http://localhost:8080 -DitCorpus=/tmp/corpus
 //   docker compose up -d relay
 //   node nipfe-e2e.mjs http://localhost:7777
 //

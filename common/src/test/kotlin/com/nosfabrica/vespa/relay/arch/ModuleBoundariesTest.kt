@@ -113,7 +113,7 @@ class ModuleBoundariesTest {
     @Test
     fun `web never opens the store`() {
         val offenders =
-            listOf("main", "test").flatMap { set ->
+            Repo.SOURCE_SETS.flatMap { set ->
                 importedPackages("web", set).filter { it.startsWith(STORE) }
             }
 
@@ -124,7 +124,7 @@ class ModuleBoundariesTest {
     fun `common never takes quartz's relay client`() {
         // :common is what the serving relay also reads. Talking to other relays is :peers.
         val offenders =
-            listOf("main", "test").flatMap { set ->
+            Repo.SOURCE_SETS.flatMap { set ->
                 importedPackages("common", set).filter { it.startsWith(CLIENT) || it.startsWith(SOCKETS) }
             }
 
@@ -203,14 +203,14 @@ class ModuleBoundariesTest {
                 projectDeps(module).mapNotNull { (scope, target) ->
                     // Named, not defaulted: bucketing an unrecognised scope as "test" is how a
                     // `compileOnly(project(…))` used in main got reported as reaching nothing.
-                    val set =
+                    val sets =
                         when (scope) {
-                            in compileScopes -> "main"
-                            in testScopes -> "test"
+                            in compileScopes -> listOf("main")
+                            in testScopes -> listOf("test", "probe")
                             else -> error("unknown dependency scope `$scope(project(\":$target\"))` in :$module — put it in one of the two buckets")
                         }
-                    val reached = importedPackages(module, set).intersect(owned(target))
-                    "$scope(project(\":$target\")) in :$module, imported by nothing in src/$set".takeIf { reached.isEmpty() }
+                    val reached = sets.flatMap { importedPackages(module, it) }.intersect(owned(target))
+                    "$scope(project(\":$target\")) in :$module, imported by nothing in src/${sets.joinToString(" or src/")}".takeIf { reached.isEmpty() }
                 }
             }
 
@@ -232,7 +232,7 @@ class ModuleBoundariesTest {
     fun `every package belongs to one module`() {
         val owners = mutableMapOf<String, MutableSet<String>>()
         Repo.modules.forEach { module ->
-            (Repo.packages(module, "main") + Repo.packages(module, "test")).forEach {
+            Repo.SOURCE_SETS.flatMap { Repo.packages(module, it) }.forEach {
                 owners.getOrPut(it) { mutableSetOf() } += module
             }
         }
@@ -252,7 +252,7 @@ class ModuleBoundariesTest {
     fun `the root package holds one entrypoint per process and nothing else`() {
         val stray =
             Repo.modules.flatMap { module ->
-                listOf("main", "test").flatMap { set ->
+                Repo.SOURCE_SETS.flatMap { set ->
                     Repo
                         .sources(module, set)
                         .filter { f -> ROOT_PACKAGE.containsMatchIn(f.readText()) && !f.name.endsWith("Main.kt") }

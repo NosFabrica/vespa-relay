@@ -85,7 +85,7 @@ import kotlin.test.assertTrue
  *   RELAY_URL=ws://localhost:7777 VESPA_URL=http://localhost:8080 DEFAULT_LIMIT=25 MAX_LIMIT=40 \
  *     RELAY_ADMIN_PUBKEYS=npub10xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqpkge6d \
  *     ./gradlew :relay:run
- *   ./gradlew :relay:test --tests '*RelayContractIT*' -DitRelay=ws://localhost:7777 --rerun -i
+ *   ./gradlew :relay:probe --tests '*RelayContractIT*' -DitRelay=ws://localhost:7777 -i
  *
  * The admin npub is the key whose secret is 1 ([ADMIN_SECRET]) — a key nobody should ever run a
  * real relay with, which is the point. The small limits keep the enforcement checks cheap: the

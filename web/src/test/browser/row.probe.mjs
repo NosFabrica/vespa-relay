@@ -5,7 +5,7 @@
 //   docker run -d --name vespa -m 9g -p 127.0.0.1:8080:8080 \
 //       -p 127.0.0.1:19071:19071 vespaengine/vespa
 //   node relay/tools/fetch-observer-corpus.mjs /tmp/obs <observer-hex>
-//   ./gradlew :relay:test --tests '*ObserverTrustListIT*' \
+//   ./gradlew :relay:probe --tests '*ObserverTrustListIT*' \
 //       -DitVespa=http://localhost:8080 -DitCorpus=/tmp/obs      # loads it
 //   ./gradlew :relay:installDist && VESPA_URL=http://localhost:8080 \
 //       RELAY_URL=ws://localhost:7777 AUTO_DEPLOY=false \

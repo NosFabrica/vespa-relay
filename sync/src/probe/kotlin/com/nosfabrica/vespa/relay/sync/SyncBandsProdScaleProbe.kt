@@ -36,7 +36,7 @@ import kotlin.test.assertTrue
  * Builds a `SYNC_STATE_FILE` the size and shape of a production one, loads it, and asserts every
  * flat key is gone and every named stream's band survived byte for byte.
  * Leaves `before.json` and `after.json` in `-DprodScaleDir`.
- * Selected by `-DprodScaleProbe=true`; pass `--rerun` or Gradle skips it silently.
+ * Selected by `-DprodScaleProbe=true`.
  */
 class SyncBandsProdScaleProbe {
     companion object {

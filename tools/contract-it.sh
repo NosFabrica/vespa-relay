@@ -36,10 +36,10 @@ BUILD=(--build)
 [ -z "${NO_BUILD:-}" ] || BUILD=(--no-build)
 "${COMPOSE[@]}" up -d "${BUILD[@]}" --wait --wait-timeout 900 relay
 
-${GRADLE:-./gradlew} :relay:test --tests '*RelayContractIT*' -DitRelay="$RELAY_URL" --rerun -i
+${GRADLE:-./gradlew} :relay:probe --tests '*RelayContractIT*' -DitRelay="$RELAY_URL" -i
 
 # A skipped run is green too.
-RESULT=$(ls relay/build/test-results/test/TEST-*RelayContractIT.xml)
+RESULT=$(ls relay/build/test-results/probe/TEST-*RelayContractIT.xml)
 grep -q '<testsuite .*skipped="0"' "$RESULT" || {
   echo "contract-it: RelayContractIT was skipped" >&2
   exit 1

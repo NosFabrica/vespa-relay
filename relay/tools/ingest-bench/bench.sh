@@ -92,7 +92,7 @@ if [ "${MODE:-relay}" = sync ]; then
   # Includes the schema deploy the bench's open() does: small next to a slice.
   V0=$(vespa_cpu_us)
   (cd "$REPO" && taskset -c "$CPUS" env BENCH_VESPA_URL=http://localhost:8080 BENCH_CORPUS="$CORPUS" BENCH_TAKE="$TAKE" BENCH_SKIP="$SKIP" "$@" \
-    ./gradlew ${GRADLE_ARGS:-} :peers:test --tests '*CorpusIngestBench*' --no-daemon --rerun -PtestHeap=6g -i --console=plain) >"$RUN/gradle.log" 2>&1 || true
+    ./gradlew ${GRADLE_ARGS:-} :peers:probe --tests '*CorpusIngestBench*' --no-daemon -PtestHeap=6g -i --console=plain) >"$RUN/gradle.log" 2>&1 || true
   RCPU=-
 else
   # The relay deploys the schema on boot, so nothing answers on :8080 before it starts.
@@ -121,7 +121,7 @@ else
   if [ "${MODE:-relay}" = forward ]; then
     (cd "$REPO" && taskset -c "$CPUS" env BENCH_VESPA_URL=http://localhost:8080 BENCH_CORPUS="$CORPUS" BENCH_TAKE="$TAKE" BENCH_SKIP="$SKIP" \
       BENCH_RELAY_URL=ws://localhost:7777 BENCH_NSEC="$NSEC" "$@" \
-      ./gradlew ${GRADLE_ARGS:-} :peers:test --tests '*CorpusIngestBench*' --no-daemon --rerun -PtestHeap=6g -i --console=plain) >"$RUN/gradle.log" 2>&1 || true
+      ./gradlew ${GRADLE_ARGS:-} :peers:probe --tests '*CorpusIngestBench*' --no-daemon -PtestHeap=6g -i --console=plain) >"$RUN/gradle.log" 2>&1 || true
   else
     # Contiguous parts of the slice, so the set of events is the same at any PUBLISHERS.
     PART=$(((TAKE + PUBLISHERS - 1) / PUBLISHERS))

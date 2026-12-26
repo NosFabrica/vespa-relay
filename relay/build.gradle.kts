@@ -79,6 +79,9 @@ tasks.test {
         .file(rootProject.file("web/src/test/js/fixtures/query-parity.json"))
         .withPropertyName("searchLanguageFixture")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
+tasks.probe {
     // ProbeSwitchesAreForwardedTest checks this list; it runs under `:common:archTest`.
     forwardProbeSwitches(
         "deepRerankBench",
@@ -100,8 +103,6 @@ tasks.test {
         "mcpLiveUrl",
         "mcpLiveVespa",
         "mcpLiveWord",
-        "prodScaleDir",
-        "prodScaleProbe",
         "searchExpansionBench",
     )
 }
