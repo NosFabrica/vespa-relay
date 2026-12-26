@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.mcp
 
+import com.nosfabrica.vespa.relay.server.acquireWithin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -50,15 +51,7 @@ internal class SharedPermits(
 
     val available: Int get() = semaphore.availablePermits
 
-    override suspend fun take(wait: Duration): Boolean {
-        // The flag, not the timeout's result: the timeout can land after acquire() returned, and the permit would leak.
-        var acquired = false
-        withTimeoutOrNull(wait) {
-            semaphore.acquire()
-            acquired = true
-        }
-        return acquired
-    }
+    override suspend fun take(wait: Duration): Boolean = semaphore.acquireWithin(wait)
 
     override fun giveBack() = semaphore.release()
 }
