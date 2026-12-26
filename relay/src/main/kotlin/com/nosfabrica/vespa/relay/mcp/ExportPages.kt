@@ -191,6 +191,6 @@ internal class ExportPages(
 
         /** An event's id and `created_at`, read without parsing it: an event's JSON has no other key, and no nested object, of either name. */
         private val ID = Regex(""""id"\s*:\s*"([0-9a-f]{64})"""")
-        private val CREATED_AT = Regex(""""created_at"\s*:\s*(\d+)""")
+        private val CREATED_AT = Regex(""""created_at"\s*:\s*(-?\d+)""")
     }
 }

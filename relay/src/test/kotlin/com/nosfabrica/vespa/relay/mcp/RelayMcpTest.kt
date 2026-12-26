@@ -1169,6 +1169,22 @@ class RelayMcpTest {
         }
 
     @Test
+    fun `an export carries events dated before 1970`(): Unit =
+        testApplication {
+            val relay = relay()
+            val notes = listOf(1_764_000_000L, 0L, -1L, -5_000_000_000L).map { note(alice, "dated $it", at = it) }
+            publish(relay, *notes.toTypedArray())
+            serving(mcp(relay))
+            val lines =
+                client
+                    .get("/mcp/search?q=include%3Aspam&kinds=1&limit=300")
+                    .bodyAsText()
+                    .lines()
+                    .filter { it.isNotEmpty() }
+            assertEquals(notes.map { it.id }, lines.map { Event.fromJson(it).id })
+        }
+
+    @Test
     fun `rows that fit the answer whole are all shown when their author has no name`(): Unit =
         testApplication {
             val relay = relay()
