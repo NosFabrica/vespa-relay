@@ -126,6 +126,12 @@ internal class PoolFixture(
         complaints: RelayComplaints = RelayComplaints.DEAF,
         /** Which relays the pool reads with `include:spam`; [asked] records the filters as they reach the wire. */
         waivers: LensWaivers = LensWaivers.none(),
+        widths: FilterWidths = FilterWidths(),
+        /** Answers the audits' windows; null leaves them to a client that dials nothing. */
+        windows: WindowSync? = null,
+        sweeps: SweepState = SweepState(null),
+        /** Answers a retracting stream's comparison; null runs none. */
+        retractionReads: RetractionReads? = null,
     ): VisitPool {
         // Never dialled; it only satisfies the constructors.
         val client = NostrClient(BasicOkHttpWebSocket.Builder { okhttp3.OkHttpClient() }, scope)
@@ -139,11 +145,12 @@ internal class PoolFixture(
             pager =
                 NegentropyPager(
                     StoreWindowIndex(store),
-                    ClientWindowSync(client, FilterWidths(), refused = RefusedIds.disabled()),
-                    SweepState(null),
+                    windows ?: ClientWindowSync(client, FilterWidths(), refused = RefusedIds.disabled()),
+                    sweeps,
                     NegPageTuning(target = 5_000, minTarget = 500, maxTarget = 50_000, slackSeconds = 60),
                 ),
             healer = Healer(client, store, HealQueue(), WriteCapability(), RefusedIds.disabled(), null),
+            retraction = retractionReads?.let { RetractionAudit(it, store, bands, ingest, RefusedIds.disabled()) },
             sockets = NoSockets,
             scope = scope,
             rosterBuilder = roster,
@@ -153,6 +160,7 @@ internal class PoolFixture(
             limits = limits,
             quietGiveUpMs = quietGiveUpMs,
             waivers = waivers,
+            widths = widths,
         )
     }
 

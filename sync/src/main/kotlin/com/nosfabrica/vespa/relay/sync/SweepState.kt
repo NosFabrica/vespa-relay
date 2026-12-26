@@ -58,6 +58,8 @@ class SweepState(
         val downTo: Long,
         val upTo: Long,
         val at: Long,
+        /** When its first window was read; the claim ages from here once a sweep leaves windows unread ([hold]). */
+        val begunAt: Long = at,
     )
 
     /**
@@ -162,15 +164,17 @@ class SweepState(
         claim(key)
         // Merged only when the window touches the claim, which must stay one compared range;
         // a disjoint window only moves the liveness stamp.
+        val now = nowSeconds()
         sweeps.compute(key) { _, before ->
             if (before == null || (downTo <= before.upTo + 1 && upTo >= before.downTo - 1)) {
                 Reconciled(
                     downTo = minOf(before?.downTo ?: downTo, downTo),
                     upTo = maxOf(before?.upTo ?: upTo, upTo),
-                    at = nowSeconds(),
+                    at = now,
+                    begunAt = before?.begunAt ?: now,
                 )
             } else {
-                Reconciled(downTo = before.downTo, upTo = before.upTo, at = nowSeconds())
+                before.copy(at = now)
             }
         }
         changed()
@@ -182,6 +186,19 @@ class SweepState(
         // The pre-stream cursor for the same pair goes with it, or the next stream to ask would claim it.
         val hadOld = preStream.remove(key.filter to key.relay) != null
         if (had || hadOld) changed()
+    }
+
+    /**
+     * Keeps the cursor of a sweep that left windows unclaimed, so the next one resumes at them. Dropped
+     * once its first window is older than [staleAfterSeconds]: ground held behind a window that is never
+     * read would otherwise never be compared again.
+     */
+    fun hold(
+        key: Cursor,
+        now: Long = nowSeconds(),
+    ) {
+        val begunAt = sweeps[key]?.begunAt ?: return
+        if (now - begunAt > staleAfterSeconds) finish(key)
     }
 
     fun size(): Int = sweeps.size + preStream.size
@@ -215,6 +232,7 @@ class SweepState(
                 downTo = minOf(held.downTo, old.downTo),
                 upTo = maxOf(held.upTo, old.upTo),
                 at = maxOf(held.at, old.at),
+                begunAt = minOf(held.begunAt, old.begunAt),
             )
         }
     }
@@ -272,13 +290,15 @@ class SweepState(
             put("downTo", r.downTo)
             put("upTo", r.upTo)
             put("at", r.at)
+            put(BEGUN_AT, r.begunAt)
         }
 
     /** One cursor's edges, or null for an entry too damaged to be a claim. */
     private fun mark(o: JsonObject): Reconciled? {
         val downTo = o["downTo"]?.jsonPrimitive?.longOrNull ?: return null
         val upTo = o["upTo"]?.jsonPrimitive?.longOrNull ?: return null
-        return Reconciled(downTo, upTo, o["at"]?.jsonPrimitive?.longOrNull ?: 0L)
+        val at = o["at"]?.jsonPrimitive?.longOrNull ?: 0L
+        return Reconciled(downTo, upTo, at, o[BEGUN_AT]?.jsonPrimitive?.longOrNull ?: at)
     }
 
     /** Every cursor and peer cap, in the one shape the file holds and the status page reads. */
@@ -346,6 +366,9 @@ class SweepState(
 
         /** A peer's member, published by the coverage report beside its `target` and `cap`. */
         internal const val PAGING_ONLY_SINCE = "pagingOnlySince"
+
+        /** A cursor's member; absent in a file written before it, where `at` stands in. */
+        private const val BEGUN_AT = "begunAt"
 
         /** Beside `peers` and `sweeps`, which are all the status page reads. */
         private const val UNOWNED_SINCE = "unownedSince"

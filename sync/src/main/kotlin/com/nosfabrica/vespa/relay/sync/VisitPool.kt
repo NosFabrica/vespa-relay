@@ -28,6 +28,7 @@ import com.nosfabrica.vespa.relay.config.SyncTier
 import com.nosfabrica.vespa.relay.ingest.IngestAcks
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.refused.IngestOrigin
+import com.nosfabrica.vespa.relay.peers.PeerClient
 import com.nosfabrica.vespa.relay.peers.Sockets
 import com.nosfabrica.vespa.relay.progress.InFlight
 import com.nosfabrica.vespa.relay.progress.Processors
@@ -43,7 +44,9 @@ import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
@@ -265,7 +268,7 @@ internal class VisitPool(
     }
 
     /** Rebuilds the roster on the tightest `refreshSeconds` any source asks for, floored at a minute. */
-    private suspend fun rosterLoop() {
+    internal suspend fun rosterLoop() {
         val cadence =
             streams
                 .flatMap { s -> s.discovery?.let { d -> (d.sources + d.gatedBy).map { it.refreshSeconds ?: d.refreshSeconds } }.orEmpty() }
@@ -275,9 +278,9 @@ internal class VisitPool(
         while (scope.isActive) {
             try {
                 rebuildRoster()
-            } catch (e: CancellationException) {
-                throw e
             } catch (e: Exception) {
+                // Shutdown rethrows here; a stray CancellationException while still active is one failed rebuild.
+                currentCoroutineContext().ensureActive()
                 System.err.println("router: visit roster rebuild failed: ${e.javaClass.simpleName}: ${e.message?.take(80)}")
             }
             // An empty roster usually means the monitor has not published yet; retry sooner.
@@ -285,7 +288,7 @@ internal class VisitPool(
         }
     }
 
-    private suspend fun rebuildRoster() {
+    internal suspend fun rebuildRoster() {
         val built = rosterBuilder.rebuild()
         val next = built.asks
         val previous = currentRoster.asks
@@ -314,9 +317,8 @@ internal class VisitPool(
             pager.retain(next.keys.mapTo(HashSet()) { it.url })
             waivers.retain(next.keys)
             retraction?.retain { stream, url -> wantedBy(built, VisitKey(url, stream)) }
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             System.err.println("router: could not prune state off the roster: ${e.javaClass.simpleName}: ${e.message?.take(80)}")
         }
     }
@@ -368,7 +370,7 @@ internal class VisitPool(
      * One stream's turn on one relay: catch-up, the audit where due, the heal drain, then its
      * tail. Other streams may visit the same relay at the same time over the same socket.
      */
-    private suspend fun visit(key: VisitKey) {
+    internal suspend fun visit(key: VisitKey) {
         val url = key.url
         // One roster generation for the whole visit.
         val snapshot = currentRoster
@@ -421,8 +423,9 @@ internal class VisitPool(
                 val refusal = catchUp(ask, url, ongoingVisit)
                 // A refusal ends this stream's visit; the monitor's next sweep decides re-admission.
                 if (refusal != null) {
-                    resumeAt[key] = at + 1
-                    val said = saidAbout(refusal, url)?.let(RelayComplaints::kept)
+                    // A stall of ours is not the relay's answer to this ask, so the next visit starts at it.
+                    resumeAt[key] = if (refusal.reason.ours) at else at + 1
+                    val said = refusal.said?.let(RelayComplaints::kept)
                     aborts
                         .record(
                             key.stream,
@@ -448,7 +451,7 @@ internal class VisitPool(
             aborts.cleared(key.stream, url)
             ongoingVisit.stage = FINISHING
             healer.drain(url)
-            tails.open(key, mayEvict)
+            tails.open(key, mayEvict, walkedFrom = ongoingVisit.startedMs / 1000)
         } finally {
             ongoing.remove(key)
             sockets.release(url)
@@ -492,7 +495,7 @@ internal class VisitPool(
     }
 
     /** One refused walk: the ending, the chunk the relay actually saw, and when it was asked. */
-    class Refusal(
+    data class Refusal(
         val end: PagedFetchResult.End,
         val filter: Filter,
         val askedAtMs: Long,
@@ -502,7 +505,7 @@ internal class VisitPool(
         val ours: Boolean = false,
         /** The walk was read, and the store had not answered all of its events within the quiet give-up. */
         val unstored: Boolean = false,
-        /** The relay's own sentence, whole, when the walk's result carried one. */
+        /** The relay's own sentence, whole: off the walk's result, else what [saidAbout] heard. */
         val said: String? = null,
     ) {
         val reason: VisitAborts.Reason
@@ -574,7 +577,7 @@ internal class VisitPool(
                     val askedWaived = waivers.waives(url)
                     val refusal = walkLeg(ask, url, key, flooredLeg, floor, ongoingVisit) ?: break
                     // A refusal of ours has no width or waiver to learn.
-                    val said = if (refusal.reason.ours) null else saidAbout(refusal, url)
+                    val said = saidAbout(refusal, url)
                     if (narrowings < MAX_NARROWINGS && widths.learn(url, said, refusal.filter.kinds?.size ?: 0)) {
                         narrowings++
                         System.err.println(
@@ -590,7 +593,7 @@ internal class VisitPool(
                         waiverFlips++
                         continue
                     }
-                    return refusal
+                    return refusal.copy(said = said)
                 }
             } finally {
                 hold?.release()
@@ -918,24 +921,42 @@ internal class VisitPool(
         }
         val now = nowSeconds()
         // Dueness (read-only), then the cap, then the claim: any other order spends a permit or an
-        // attempt on work that never runs. Youngest band first, one band per visit.
+        // attempt on work that never runs.
         val due =
-            SyncTier.tile(tiers).firstOrNull { (tier, _, _) ->
-                schedule.isDue(ask, url, tier.everySeconds, now, SyncTier.bandIdOf(tiers, tier))
-            } ?: return
-        val (tier, olderEdge, newerEdge) = due
-        val band = SyncTier.bandIdOf(tiers, tier)
+            SyncTier
+                .tile(tiers)
+                .filter { (tier, _, _) -> schedule.isDue(ask, url, tier.everySeconds, now, SyncTier.bandIdOf(tiers, tier)) }
+                // Longest unattempted first, youngest first between equals: a band always due must not starve the older ones.
+                .sortedBy { (tier, _, _) -> schedule.attemptedAt(ask, url, SyncTier.bandIdOf(tiers, tier)) }
+        if (due.isEmpty()) return
         val hold = limits.tryHold(ask.stream.name, POOL_NEGENTROPY) ?: return
         try {
+            // One band per visit; a due band inside its attempt spacing gives its turn to the next.
+            val (tier, olderEdge, newerEdge) = due.firstOrNull { (tier, _, _) -> claimAudit(ask, url, tier.everySeconds, now, SyncTier.bandIdOf(tiers, tier)) } ?: return
+            val band = SyncTier.bandIdOf(tiers, tier)
             if (ask.stream.deleteMissing != DeleteMissing.OFF) {
-                retractionIfDue(ask, url, tier.everySeconds, ongoingVisit, sharedAuthors, band)
+                retract(ask, url, ongoingVisit, sharedAuthors)
             } else {
-                sweepAudit(ask, url, tier, olderEdge, newerEdge, band, now, ongoingVisit)
+                sweepAudit(ask, url, olderEdge, newerEdge, band, now, ongoingVisit)
             }
         } finally {
             hold.release()
         }
     }
+
+    /** Claims one attempt at this band's audit, on the clock its stream schedules it by; true commits the caller to running it. */
+    private fun claimAudit(
+        ask: RosterBuilder.Ask,
+        url: NormalizedRelayUrl,
+        everySeconds: Long,
+        now: Long,
+        band: String,
+    ): Boolean =
+        if (ask.stream.deleteMissing == DeleteMissing.OFF) {
+            bands.claimAudit(ask.stream.name, url, ask.filter, everySeconds, now, band)
+        } else {
+            retraction?.claimAudit(ask.stream, url, ask.filter, everySeconds, band) == true
+        }
 
     /**
      * Reconciles the ask's whole past in windows and downloads only the diff. The filter goes
@@ -945,7 +966,6 @@ internal class VisitPool(
     private suspend fun sweepAudit(
         ask: RosterBuilder.Ask,
         url: NormalizedRelayUrl,
-        tier: SyncTier,
         olderEdge: Long?,
         newerEdge: Long?,
         band: String,
@@ -953,14 +973,11 @@ internal class VisitPool(
         ongoingVisit: OngoingVisit,
     ) {
         val stream = ask.stream
-        // Read before the claim, which would stamp this audit's own clock.
         val verifiedBefore = bands.verifiedAt(stream.name, url, ask.filter, band)
-        if (!bands.claimAudit(stream.name, url, ask.filter, tier.everySeconds, now, band)) return
         val auditStarted = now
         var received = 0
         ongoingVisit.stage = NEGENTROPY
         val window = ask.filter.windowed(olderEdge, newerEdge, now)
-        val acks = IngestAcks()
         val outcome =
             pager.sweep(
                 // The cursor's identity. Band-qualified, or every band of a stream would resume
@@ -977,11 +994,12 @@ internal class VisitPool(
                     ongoingVisit.lastActivityMs = System.currentTimeMillis()
                     ongoingVisit.pagingUntil = since
                 },
+                awaitStored = { storedAll(it, stream.name, url, ongoingVisit) },
             ) { event ->
                 received++
                 arrived(url, ongoingVisit)
                 if (ask.filter.match(event)) {
-                    ingest.submit(event, stream.trusted, IngestOrigin(url, healContent = stream.healContent, healRetractions = stream.healRetractions), acks.track())
+                    ingest.submit(event, stream.trusted, IngestOrigin(url, healContent = stream.healContent, healRetractions = stream.healRetractions), track())
                 }
             }
         counters.auditsRun.incrementAndGet()
@@ -1004,9 +1022,12 @@ internal class VisitPool(
             // A window did reconcile, so the band is ordinary work again whatever it looked like before.
             bands.clearCannotReconcile(stream.name, url, ask.filter, band)
         }
-        if (outcome.complete && storedAll(acks, stream.name, url, ongoingVisit) == IngestAcks.Verdicts.Stored) {
+        if (outcome.complete) {
             // The sweep stops `slackSeconds` short of its start, so the claim does too.
             bands.recordStreamAudit(stream, url, ask.filter, window, olderEdge, newerEdge, verifiedAt = auditStarted - pager.slackSeconds, band = band)
+        } else if (outcome.negentropyUsable && outcome.refusedWindows > 0 && !outcome.advanced) {
+            // Nothing new was read and the relay refused what is left: wait longer before asking again.
+            bands.noteIncompleteAudit(stream.name, url, ask.filter, band, auditStarted)
         }
         System.err.println(
             "router: audit ${stream.name}${if (band.isEmpty()) "" else " [$band]"} ${url.url} — $received event(s) recovered, " +
@@ -1020,6 +1041,7 @@ internal class VisitPool(
                     }
                 ) +
                 (if (outcome.refusedWindows > 0) ", ${outcome.refusedWindows} window(s) REFUSED and not claimed" else "") +
+                (if (outcome.unstoredWindows > 0) ", ${outcome.unstoredWindows} window(s) read but not stored and not claimed" else "") +
                 ", last verified ${verifiedBefore?.let { "${auditStarted - it}s ago" } ?: "never"}",
         )
     }
@@ -1049,17 +1071,14 @@ internal class VisitPool(
         now: Long,
     ): Filter = SyncTier.windowedFilter(this, now, olderEdge, newerEdge)
 
-    /** The retraction audit for one ask, on the same clock as every other audit. */
-    private suspend fun retractionIfDue(
+    /** The retraction audit for one ask whose attempt is claimed. */
+    private suspend fun retract(
         ask: RosterBuilder.Ask,
         url: NormalizedRelayUrl,
-        negentropySyncThePastSeconds: Long,
         ongoingVisit: OngoingVisit,
         sharedAuthors: Set<String>,
-        band: String = "",
     ) {
         val retraction = retraction ?: return
-        if (!retraction.claimAudit(ask.stream, url, ask.filter, negentropySyncThePastSeconds, band)) return
         ongoingVisit.stage = RETRACTING
         retraction.reconcileAndDelete(
             ask.stream,
@@ -1196,8 +1215,8 @@ internal class VisitPool(
                 .coerceAtLeast(1)
 
         /**
-         * Warns once at boot when the streams' dials and tails together could crowd the OkHttp
-         * dispatcher. An upper bound: a relay two streams want is one socket charged to both.
+         * Warns once at boot when the streams' dials and tails together could crowd the peer
+         * client's dispatcher. An upper bound: a relay two streams want is one socket charged to both.
          */
         internal fun warnOnSocketBudget(streams: List<SyncStream>) {
             val dials = workersFor(streams)
@@ -1205,19 +1224,16 @@ internal class VisitPool(
             if (dials + tails <= SOCKET_HEADROOM) return
             System.err.println(
                 "router: the streams together ask for up to $dials simultaneous dial(s) and $tails tail(s) — " +
-                    "at most ${dials + tails} sockets against a dispatcher ceiling of $DISPATCHER_CEILING, which " +
-                    "leaves little for the static upstreams, the monitor's probes and the healer. An UPPER bound: " +
+                    "at most ${dials + tails} sockets against a dispatcher ceiling of ${PeerClient.MAX_CONCURRENT_SOCKETS}, which " +
+                    "leaves little for the up streams' relays and the healer. An UPPER bound: " +
                     "one relay two streams both want is one socket charged to both budgets, so the real count is " +
                     "lower by however much their rosters overlap. Lower `visitConcurrency` or `maxLiveConcurrency` on the " +
                     "streams that need them least",
             )
         }
 
-        /** OkHttp's dispatcher ceiling, shared by every plane in this process. */
-        internal const val DISPATCHER_CEILING = 1_024
-
-        /** What the visit pool may take of it, leaving the other planes theirs. */
-        internal const val SOCKET_HEADROOM = 900
+        /** What the visit pool may take of the dispatcher, leaving the up streams and the healer theirs. */
+        internal const val SOCKET_HEADROOM = PeerClient.MAX_CONCURRENT_SOCKETS / 8 * 7
 
         /**
          * The revisit delay a relay has earned. A tailed relay's base is longer, since its

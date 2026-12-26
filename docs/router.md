@@ -116,10 +116,10 @@ failing — a paused or down relay in the list is skipped, not fatal.
 
 Clients still come first across the process boundary: the relay serves its
 mean read latency on `GET /pressure`, and the sync process polls it
-(`SYNC_PRESSURE_URL`) to yield ingest between batches when searches slow down —
-the two share one Vespa, and a mirror batch's queries queue in the same engine
-a client's REQ does. Leave the url unset to mirror at full speed; the boot log
-says which regime you are in.
+(`SYNC_PRESSURE_URL`) so its repairs yield when searches slow down. Its ingest
+does not: every write goes through the relay's mirror lane, which yields to the
+same reads on its own measurement. Leave the url unset to repair at full speed;
+the boot log says which regime you are in.
 
 **Down** keeps a live subscription open and first negentropy-reconciles the
 history its filter asks for. **Up** re-reconciles the store against the
@@ -190,9 +190,9 @@ That is what a stream wants when its upstream is the source of truth for the
 records in the ask and its past must be re-read as of today rather than taken
 on trust.
 
-One band is walked per visit, youngest first, so the cheap frequent re-check of
-recent history always gets its turn and the long walk of the tail takes one only
-when nothing newer is due.
+One band is audited per visit: of those due, the one attempted longest ago,
+youngest first between equals. So a band that is always due, or that never
+completes, cannot keep the older ones from their turn.
 
 Each band keeps its own clock, and its own paging cursor and coverage. Those are
 keyed by the band, never by its window: the window slides with `now`, and a key
@@ -506,7 +506,7 @@ Two consequences of the sums:
   could never get a permit.
 - **The socket ceiling is a sum now, so the router says it.** Dial widths plus
   live budgets plus `monitor.dialConcurrency` and the static upstreams share
-  OkHttp's ~1,024 dispatcher limit. At boot the pool adds up the first two and
+  the peer client's 4,096-socket dispatcher. At boot the pool adds up the first two and
   prints a line if they crowd it — printed rather than refused, since a tuned
   dispatcher is a legitimate deployment. The sum is an **upper bound**: a tail
   is one subscription carrying every wanting stream's filter, so a relay two
