@@ -29,7 +29,6 @@ import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
-import com.vitorpamplona.quartz.nip01Core.relay.client.EmptyNostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -78,9 +77,8 @@ class DeferralBackoffTest {
                 fallbackPage = 40,
                 idleMs = { 20L },
             ),
-        client = EmptyNostrClient(),
+        negOpen = NegOpen(reconcile = { _, _ -> }),
         progress = Processors().of("fitness"),
-        reconcile = { _, _ -> },
         sweepMs = sweepMs,
     )
 

@@ -31,7 +31,6 @@ import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
-import com.vitorpamplona.quartz.nip01Core.relay.client.EmptyNostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -105,9 +104,8 @@ class SameServerTest {
     ) = FitnessPass(
         record = RelayVerdictRecord(store, signer),
         probe = probe(servers),
-        client = EmptyNostrClient(),
+        negOpen = NegOpen(reconcile = { _, _ -> }),
         progress = progress,
-        reconcile = { _, _ -> },
         world = { ServerIndex(world().toSet()) },
     )
 
@@ -228,9 +226,8 @@ class SameServerTest {
                         page = 40,
                         fallbackPage = 40,
                     ),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen(reconcile = { _, _ -> }),
                 progress = Processors().of("fitness"),
-                reconcile = { _, _ -> },
             ).grade(RunKind.SWEEP, all)
 
             val grades = all.associateWith { gradeOf(store, it)?.get(1) }
@@ -269,11 +266,10 @@ class SameServerTest {
                         page = 40,
                         fallbackPage = 40,
                     ),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen(reconcile = { _, _ -> }),
                 progress = Processors().of("fitness"),
-                reconcile = { _, _ -> },
                 // Port 443 of the host refuses the connect; port 7777 and anything else answer.
-                reach = { if (DialTarget.of(it) == DialTarget("gone.example", 443)) Reach.PROVED_UNREACHABLE else Reach.REACHABLE },
+                route = DialRoute(reach = { if (DialTarget.of(it) == DialTarget("gone.example", 443)) Reach.PROVED_UNREACHABLE else Reach.REACHABLE }),
             ).measure(RunKind.SWEEP, listOf(root) + paths + listOf(otherPort, plain, answering))
 
             assertEquals(Verdict.DEAD.value, gradeOf(store, root)?.get(1))
@@ -298,10 +294,9 @@ class SameServerTest {
             FitnessPass(
                 record = RelayVerdictRecord(store, signer),
                 probe = probe(Servers { emptyList() }),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen(reconcile = { _, _ -> }),
                 progress = Processors().of("fitness"),
-                reconcile = { _, _ -> },
-                reach = { Reach.PROVED_UNREACHABLE },
+                route = DialRoute(reach = { Reach.PROVED_UNREACHABLE }),
             ).measure(RunKind.SWEEP, roots + paths)
 
             assertTrue((roots + paths).all { gradeOf(store, it) == null }, "a withheld proof was signed onto a path")
@@ -324,9 +319,8 @@ class SameServerTest {
                         val status = if (at == root) 403 else 404
                         AliasProbe.Page(events = null, reason = "cannot:Server Misconfigured. Exception: Expected HTTP 101 response but was '$status X'")
                     }),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen(reconcile = { _, _ -> }),
                 progress = Processors().of("fitness"),
-                reconcile = { _, _ -> },
             ).grade(RunKind.SWEEP, listOf(root) + missing)
 
             // The walled root cannot stand in, so one path does and the other waits behind it.
@@ -352,9 +346,8 @@ class SameServerTest {
                         val status = if (at == root) 503 else 404
                         AliasProbe.Page(events = null, reason = "cannot:Server Misconfigured. Exception: Expected HTTP 101 response but was '$status X'")
                     }),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen(reconcile = { _, _ -> }),
                 progress = Processors().of("fitness"),
-                reconcile = { _, _ -> },
             ).grade(RunKind.SWEEP, listOf(root, missing))
 
             assertNull(asked[missing], "a held path is asked only beside a `prime` stand-in")

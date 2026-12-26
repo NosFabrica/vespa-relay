@@ -85,12 +85,11 @@ class MonitorReplayProbe {
             FitnessPass(
                 record = record,
                 probe = probe(FitnessPass.FITNESS_TARGET),
-                client = peers.client,
+                negOpen = NegOpen.over(peers.client),
                 progress = processors.of("fitness"),
                 gate = gate,
-                tlsCheck = reach::tls,
+                route = DialRoute(reach = reach::reach, tlsCheck = reach::tls),
                 world = { ServerIndex(urls.toSet()) },
-                reach = reach::reach,
                 sockets = sockets,
             )
         // Where the sweep is, every minute, for a run that takes an hour.

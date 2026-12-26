@@ -217,7 +217,7 @@ class RelayComplianceTest {
                     fallbackPage = FitnessPass.FITNESS_TARGET,
                     idleMs = { 200L },
                 ),
-            client = EmptyNostrClient(),
+            negOpen = NegOpen.over(EmptyNostrClient()),
             progress = Processors().of("fitness"),
         ).measure(RunKind.SWEEP, listOf(url))
 
@@ -285,7 +285,7 @@ class RelayComplianceTest {
                         fallbackPage = FitnessPass.FITNESS_TARGET,
                         idleMs = { 60L },
                     ),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen.over(EmptyNostrClient()),
                 progress = Processors().of("fitness"),
             ).measure(RunKind.SWEEP, listOf(url))
 
@@ -331,7 +331,7 @@ class RelayComplianceTest {
                         fallbackPage = FitnessPass.FITNESS_TARGET,
                         idleMs = { idleMs },
                     ),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen.over(EmptyNostrClient()),
                 progress = Processors().of("fitness"),
             ).measure(RunKind.SWEEP, listOf(url))
 

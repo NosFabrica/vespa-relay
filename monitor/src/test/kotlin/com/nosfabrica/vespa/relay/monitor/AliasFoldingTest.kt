@@ -31,7 +31,6 @@ import com.nosfabrica.vespa.relay.peers.Verdict
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
-import com.vitorpamplona.quartz.nip01Core.relay.client.EmptyNostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -467,9 +466,8 @@ class AliasFoldingTest {
                 FitnessPass(
                     record = RelayVerdictRecord(store, signer),
                     probe = AliasProbe(fetch = up::fetch, target = 40, page = 40, fallbackPage = 40),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(reconcile = { _, _ -> }),
                     progress = Processors().of("fitness"),
-                    reconcile = { _, _ -> },
                 )
             for (batch in listOf(listOf(alias), listOf(canonical, alias), listOf(alias))) {
                 fitness.measure(RunKind.SWEEP, batch)
@@ -858,7 +856,7 @@ class AliasFoldingTest {
         runBlocking {
             // Under minSample, nothing can fold onto a yardstick or be cleared against it.
             val store = newStore()
-            val urls = (listOf("") + (0 until 2 * AliasFolding.THIN_ATTEMPTS).map { "p$it" }).map { RelayUrlNormalizer.normalize("wss://quiet.example/$it") }
+            val urls = (listOf("") + (0 until 2 * HostFold.THIN_ATTEMPTS).map { "p$it" }).map { RelayUrlNormalizer.normalize("wss://quiet.example/$it") }
             val thin: List<Event> = (0 until 3).map { events.sign(1_700_000_000L - it, 1, emptyArray(), "t$it") }
             // Routed by path: a path no list names serves nothing, so the shared store is not proof of one relay.
             val up = Upstreams { at -> if (at in urls) thin else emptyList() }
@@ -867,7 +865,7 @@ class AliasFoldingTest {
 
             // The search still costs its few probes per pass, which is how a recovery is noticed, and one
             // made-up path; a server answering that one as the rest is folded instead (`one store too small`).
-            assertEquals(AliasFolding.THIN_ATTEMPTS + 1, up.contacted.size, "members were fingerprinted behind no yardstick")
+            assertEquals(HostFold.THIN_ATTEMPTS + 1, up.contacted.size, "members were fingerprinted behind no yardstick")
         }
 
     @Test
@@ -884,7 +882,7 @@ class AliasFoldingTest {
             assertEquals(1, folding(store, up).measure(RunKind.SWEEP, listOf(secure, plain, other)))
 
             // The third url was asked as a yardstick and is still too thin to be measured against.
-            assertTrue(up.contacted.size <= AliasFolding.YARDSTICK_ATTEMPTS)
+            assertTrue(up.contacted.size <= HostFold.YARDSTICK_ATTEMPTS)
             val reader = applied(store, listOf(secure, plain, other))
             assertEquals(mapOf(plain to secure), reader.aliases)
             assertEquals(listOf(secure, other), reader.dial)
@@ -1048,7 +1046,7 @@ class AliasFoldingTest {
             assertEquals(0, folding(store, up).measure(RunKind.SWEEP, urls))
 
             assertEquals(
-                AliasFolding.YARDSTICK_ATTEMPTS,
+                HostFold.YARDSTICK_ATTEMPTS,
                 up.contacted.size,
                 "the search went past its cap, or re-asked a url it had already given up on",
             )
@@ -1112,7 +1110,7 @@ class AliasFoldingTest {
             fold.measure(RunKind.SWEEP, urls)
 
             for (host in hosts) {
-                assertTrue((most[host] ?: 0) <= AliasFolding.DIALS_PER_HOST, "$host had ${most[host]} dials at once")
+                assertTrue((most[host] ?: 0) <= HostDials.DIALS_PER_HOST, "$host had ${most[host]} dials at once")
             }
             assertEquals(hosts.size, applied(store, urls).dial.size, "each host's twenty paths fold onto one url")
         }
@@ -1223,8 +1221,8 @@ class AliasFoldingTest {
     @Test
     fun `the made-up path is on the same host and port and differs every time`() {
         val url = RelayUrlNormalizer.normalize("wss://tiny.example:7447/some/path")
-        val a = AliasFolding.controlPathOf(url)
-        val b = AliasFolding.controlPathOf(url)
+        val a = HostFold.controlPathOf(url)
+        val b = HostFold.controlPathOf(url)
         assertTrue(a!!.url.startsWith("wss://tiny.example:7447/"), a.url)
         assertNotEquals(a, b)
         assertEquals(RelayAliases.authorityOf(url.url), RelayAliases.authorityOf(a.url))

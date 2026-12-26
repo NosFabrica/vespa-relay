@@ -99,6 +99,21 @@ internal class CandidateSet(
         val candidates: Int = 0,
     )
 
+    /**
+     * One row's share of the last derivation, read once so a sweep publishing meanwhile cannot tear
+     * `sourced = excluded + heldOutDead + candidates`. Nothing before the first: zeros would read as a measurement.
+     */
+    fun counts(withCandidates: Boolean): List<Processors.Count> {
+        val d = lastDerivation ?: return emptyList()
+        return listOfNotNull(
+            Processors.Count("sourced", d.sourced.toLong()),
+            Processors.Count("excluded", d.excluded.toLong()),
+            Processors.Count("heldOutDead", d.heldOutDead.toLong()),
+            Processors.Count("candidates", d.candidates.toLong()).takeIf { withCandidates },
+            Processors.Count("recordedOnly", d.recordedOnly.toLong()),
+        )
+    }
+
     /** The author-scoped dead set, read from our own `dead` verdicts; [among] null reads the whole hold-out. */
     private suspend fun ownDead(among: Collection<NormalizedRelayUrl>? = null): Set<NormalizedRelayUrl> =
         RelayDiscovery.undialable(

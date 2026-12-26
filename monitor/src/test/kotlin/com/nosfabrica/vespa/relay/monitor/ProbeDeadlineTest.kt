@@ -100,7 +100,7 @@ class ProbeDeadlineTest {
                         probe { url, want, until, _ ->
                             if (url in fine) paged(corpus(), want, until) else AliasProbe.Page(events = null, reason = null)
                         },
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = Processors().of("fitness"),
                 )
             pass.measure(RunKind.SWEEP, blind + fine)
@@ -119,7 +119,7 @@ class ProbeDeadlineTest {
                         probe { url, want, until, _ ->
                             if (url in answering) paged(corpus(), want, until) else AliasProbe.Page(events = null, reason = "cannot: Failed to connect to /1.2.3.4:443 (ConnectException)")
                         },
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = Processors().of("fitness"),
                 )
             refusedCorpus(fine).measure(RunKind.SWEEP, blind + fine)
@@ -130,7 +130,7 @@ class ProbeDeadlineTest {
             FitnessPass(
                 record = RelayVerdictRecord(dark, signer),
                 probe = probe { _, _, _, _ -> AliasProbe.Page(events = null, reason = "cannot: Failed to connect to /1.2.3.4:443 (ConnectException)") },
-                client = EmptyNostrClient(),
+                negOpen = NegOpen.over(EmptyNostrClient()),
                 progress = Processors().of("fitness"),
             ).measure(RunKind.SWEEP, blind)
             assertNull(gradeOf(dark, blind.first()), "a batch where nothing reached a server publishes no `silent`")
@@ -146,9 +146,9 @@ class ProbeDeadlineTest {
                 FitnessPass(
                     record = RelayVerdictRecord(store, signer),
                     probe = probe { _, want, until, _ -> paged(corpus(), want, until) },
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = Processors().of("fitness"),
-                    reach = { Reach.TRANSPORT_DOWN },
+                    route = DialRoute(reach = { Reach.TRANSPORT_DOWN }),
                 ).measure(RunKind.SWEEP, urls)
                 for (url in urls) assertNull(gradeOf(store, url), "our proxy being down was signed onto ${url.url}")
             }
@@ -168,9 +168,9 @@ class ProbeDeadlineTest {
                 FitnessPass(
                     record = RelayVerdictRecord(store, signer),
                     probe = probe { _, want, until, _ -> paged(corpus(), want, until) },
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = Processors().of("fitness"),
-                    reach = { if (it in dead) Reach.PROVED_UNREACHABLE else Reach.REACHABLE },
+                    route = DialRoute(reach = { if (it in dead) Reach.PROVED_UNREACHABLE else Reach.REACHABLE }),
                 ).measure(RunKind.SWEEP, dead + live)
                 return dead.map { gradeOf(store, it) } to live.map { gradeOf(store, it) }
             }
@@ -203,9 +203,9 @@ class ProbeDeadlineTest {
                 FitnessPass(
                     record = RelayVerdictRecord(store, signer),
                     probe = probe { at, want, until, _ -> if (at == answering) paged(corpus(), want, until) else AliasProbe.Page(events = null, reason = reason) },
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = Processors().of("fitness"),
-                    reach = { if (it == url && !reachable) Reach.PROVED_UNREACHABLE else Reach.REACHABLE },
+                    route = DialRoute(reach = { if (it == url && !reachable) Reach.PROVED_UNREACHABLE else Reach.REACHABLE }),
                 ).measure(RunKind.SWEEP, listOf(url, answering))
                 return gradeOf(store, url)
             }
@@ -246,9 +246,9 @@ class ProbeDeadlineTest {
                                 AliasProbe.Page(events = null, reason = "cannot:WebSocket Failure: Connect timed out (SocketTimeoutException)")
                             }
                         },
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = Processors().of("fitness"),
-                    reach = { if (it == url) Reach.UNANSWERED else Reach.REACHABLE },
+                    route = DialRoute(reach = { if (it == url) Reach.UNANSWERED else Reach.REACHABLE }),
                 ).measure(RunKind.SWEEP, listOf(url, answering))
                 return gradeOf(store, url)
             }
@@ -272,9 +272,9 @@ class ProbeDeadlineTest {
                             if (at == url) dialled = true
                             paged(corpus(), want, until)
                         },
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = Processors().of("fitness"),
-                    reach = { if (it == url) reach else Reach.REACHABLE },
+                    route = DialRoute(reach = { if (it == url) reach else Reach.REACHABLE }),
                 ).measure(RunKind.SWEEP, listOf(url, answering))
                 if (dialled) assertTrue(MonitorEngine.gateDials(reach), "fitness dials a url the pre-probe called $reach and the gate does not")
             }
@@ -297,7 +297,7 @@ class ProbeDeadlineTest {
                             AliasProbe.Page(events = null, reason = "cannot:WebSocket Failure: Connect timed out (SocketTimeoutException)")
                         }
                     },
-                client = EmptyNostrClient(),
+                negOpen = NegOpen.over(EmptyNostrClient()),
                 progress = Processors().of("fitness"),
             ).measure(RunKind.SWEEP, listOf(url, answering))
             assertEquals(Verdict.SILENT.value, gradeOf(store, url))
@@ -314,7 +314,7 @@ class ProbeDeadlineTest {
                 FitnessPass(
                     record = RelayVerdictRecord(store, signer),
                     probe = probe { at, want, until, _ -> if (at == answering) paged(corpus(), want, until) else AliasProbe.Page(events = null, reason = reason) },
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = Processors().of("fitness"),
                 ).measure(RunKind.SWEEP, listOf(url, answering))
                 return gradeOf(store, url)
@@ -348,7 +348,7 @@ class ProbeDeadlineTest {
                 FitnessPass(
                     record = record,
                     probe = probe(stalling()),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = processors.of("fitness"),
                 )
 
@@ -372,11 +372,9 @@ class ProbeDeadlineTest {
                 FitnessPass(
                     record = RelayVerdictRecord(store, signer),
                     probe = probe(stalling()),
-                    client = EmptyNostrClient(),
-                    progress = Processors().of("fitness"),
                     // The NEG-OPEN outlives the url's own deadline, so the clock cuts a url that already earned its grade.
-                    nip77DeadlineMs = deadlineMs() * 50,
-                    reconcile = { _, _ -> awaitCancellation() },
+                    negOpen = NegOpen(deadlineMs = deadlineMs() * 50, reconcile = { _, _ -> awaitCancellation() }),
+                    progress = Processors().of("fitness"),
                 )
 
             withTimeout(deadlineMs() * 20) {
@@ -465,7 +463,7 @@ class ProbeDeadlineTest {
                 FitnessPass(
                     record = RelayVerdictRecord(newStore(), signer),
                     probe = probe(stalling()),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = handle,
                 )
             // A suspended coroutine has no stack frame to dump, so the held set is how a stall is diagnosed.
@@ -505,7 +503,7 @@ class ProbeDeadlineTest {
                 FitnessPass(
                     record = RelayVerdictRecord(store, signer),
                     probe = probe { _, _, _, _ -> AliasProbe.Page(events = null, reason = null) },
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = Processors().of("fitness"),
                 )
             pass.measure(RunKind.SWEEP, listOf(wedged))
@@ -517,7 +515,7 @@ class ProbeDeadlineTest {
             FitnessPass(
                 record = RelayVerdictRecord(refusing, signer),
                 probe = probe { _, _, _, _ -> AliasProbe.Page(events = emptyList(), reason = "closed: blocked: can't handle empty filters") },
-                client = EmptyNostrClient(),
+                negOpen = NegOpen.over(EmptyNostrClient()),
                 progress = Processors().of("fitness"),
             ).measure(RunKind.SWEEP, listOf(wedged))
             assertEquals(Verdict.PRIME.value, gradeOf(refusing, wedged))

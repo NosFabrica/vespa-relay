@@ -133,18 +133,17 @@ class MonitorProfileProbe {
             FitnessPass(
                 record = RelayVerdictRecord(store, signer),
                 probe = probe(MonitorEngine.FITNESS_PROCESSOR, FitnessPass.FITNESS_TARGET),
-                client = peers.client,
+                negOpen =
+                    NegOpen(reconcile = { url, sliver ->
+                        clock.timed(MonitorEngine.FITNESS_PROCESSOR, url, "neg-open") {
+                            peers.client.negentropyReconcileIds(url, sliver, emptyList(), idleTimeoutMs = NegOpen.IDLE_MS)
+                        }
+                    }),
                 progress = processors.of(MonitorEngine.FITNESS_PROCESSOR),
                 document = RelayDocument(peers::httpFor, concurrency = concurrency),
                 gate = gate,
-                tlsCheck = { url -> clock.timed(MonitorEngine.FITNESS_PROCESSOR, url, "tls check") { reach.tls(url) } },
+                route = DialRoute(reach = timedReach(MonitorEngine.FITNESS_PROCESSOR), tlsCheck = { url -> clock.timed(MonitorEngine.FITNESS_PROCESSOR, url, "tls check") { reach.tls(url) } }),
                 world = { world.known },
-                reconcile = { url, sliver ->
-                    clock.timed(MonitorEngine.FITNESS_PROCESSOR, url, "neg-open") {
-                        peers.client.negentropyReconcileIds(url, sliver, emptyList(), idleTimeoutMs = FitnessPass.NIP77_IDLE_MS)
-                    }
-                },
-                reach = timedReach(MonitorEngine.FITNESS_PROCESSOR),
                 sockets = sockets,
             )
 

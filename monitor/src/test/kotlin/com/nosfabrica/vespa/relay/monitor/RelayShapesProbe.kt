@@ -91,7 +91,7 @@ class RelayShapesProbe {
                 val store = NostrSemanticsStore(InMemoryEventIndex(), relay = null)
                 runBlocking {
                     withTimeoutOrNull(4 * PER_URL_MS) {
-                        FitnessPass(RelayVerdictRecord(store, signer), probe, client, progress = Processors().of("fitness"))
+                        FitnessPass(RelayVerdictRecord(store, signer), probe, negOpen = NegOpen.over(client), progress = Processors().of("fitness"))
                             .measure(RunKind.SWEEP, listOf(url))
                     }
                 }

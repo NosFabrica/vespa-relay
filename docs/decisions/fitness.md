@@ -1,8 +1,8 @@
 # Fitness pass decisions
 
 The history behind `monitor/.../FitnessPass.kt` (with `FitnessDial.kt`,
-`FitnessBatch.kt`, `FitnessWrites.kt`, `DeferralBackoff.kt`, `FitnessReport.kt`
-and `FitnessRetirement.kt`), `ConsistencyPass.kt`,
+`NegOpen.kt`, `FitnessGrades.kt`, `FitnessBatch.kt`, `FitnessWrites.kt`,
+`DeferralBackoff.kt`, `FitnessReport.kt` and `FitnessRetirement.kt`), `ConsistencyPass.kt`,
 `RelayConsistency.kt`, `RelayCompliance.kt`, `ReachabilityProbe.kt`,
 `Silence.kt`, `HostStrikes.kt` and `Unreachability.kt`, moved out of the
 source so the code reads on its own. One paragraph per decision; `git log -L`
@@ -58,7 +58,7 @@ their verdict to the budget every sweep. `FitnessBudgetLiveProbe` refuted it
 against real relays: the whole job ran 1.1-11.9s against a 240s budget, the
 NEG-OPEN's share never exceeding its own 10s idle window (59ms to 10.1s across
 nine relays). #172 was the write loop. The cut-late hole was real and is
-shut, and `NIP77_DEADLINE_MS` exists because the idle window is re-armed by
+shut, and `NegOpen.DEADLINE_MS` exists because the idle window is re-armed by
 every round and so bounds nothing on a relay that keeps answering slowly.
 
 **Every verdict write has a wall clock (#165).** The store's HTTP client
