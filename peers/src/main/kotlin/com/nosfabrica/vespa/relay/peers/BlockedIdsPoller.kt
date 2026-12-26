@@ -132,11 +132,10 @@ class BlockedIdsPoller(
         }
         sayKept(ledger.keptBeyond(manifest))
         failure?.let { throw it }
-        if (current) {
-            copy.whole = true
-            firstWhole.countDown()
-        }
+        if (current) copy.whole = true
         if (copy.whole) copy.trouble = null
+        // Last: who waits for the first copy reads both.
+        if (current) firstWhole.countDown()
     }
 
     /** False when the ban was lifted since the manifest, which the next round's will say. */

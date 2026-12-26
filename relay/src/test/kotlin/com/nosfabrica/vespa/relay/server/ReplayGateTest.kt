@@ -238,7 +238,7 @@ class ReplayGateTest {
     @Test
     fun `the pressure endpoint reports the replay gate`() {
         val relay = NostrRelayServer(store, relayUrl, replays = ReplayGate(permits = 3))
-        val http = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), pressure = ServingPressure(), wait = false)
+        val http = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), reports = RelayReports(pressure = ServingPressure()), wait = false)
         try {
             val port =
                 runBlocking {
