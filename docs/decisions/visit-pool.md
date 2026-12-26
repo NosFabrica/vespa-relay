@@ -88,7 +88,7 @@ by hand inside two seconds. Those two endings are now re-read at the instant
 the walk returns against `IngestPipeline.parkedOn`, and filed as
 `abortedBackpressured`, which never writes the relay's row. `CLOSED`,
 `AUTH_REQUIRED` and `CANNOT_CONNECT` came through the same consumer, so it was
-not parked when they were said. See `docs/router-internals.md`.
+not parked when they were said.
 
 **A walk our queue stalled pauses instead of ending.** The pager's idle window
 counts the time a hook of ours sits parked in the full queue as the relay's

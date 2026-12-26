@@ -310,8 +310,8 @@ now reads a temporary resolver failure and an unreachable network as our side,
 and the batch withholds its pre-probe `dead` when no dial reached a server (at
 any size, so the fast lane too) or when the pre-probe failed more than
 `DEAD_GUARD_SHARE` of a batch past `GUARD_FLOOR`. Three quarters sits well
-above the near-half share of name and refusal failures a real sweep has shown
-(the funnel in router-internals.md). Only the `dead` verdicts are withheld: a
+above the near-half share of name and refusal failures a real sweep has shown.
+Only the `dead` verdicts are withheld: a
 false trip costs those urls a cheap re-probe, not every grade in the batch.
 
 **Fitness grades `alias` off every stored fold, not off the batch's collapse.**
@@ -726,3 +726,14 @@ publish the verdicts the rest earned. `FitnessBatch.abandoned` now counts a
 non-held slot with no result, as `ConsistencyPass` files a missing outcome
 `ABANDONED`; a held url still writes nothing either way and stays outside the
 count. `FitnessBatchUnfiledTest` holds both.
+
+**The slow `rtt-read` on stale verdicts (#172) was a confound.** The round trip and the verdict's stamp are written by one
+edit, so a record not re-taken carries an old reading. Binned by the verdict's age, the actual symptom, the median was flat:
+664 ms fresh, 675 at 11 h, 680 at 29 h. Neither raising a stream's `maxAgeSeconds` nor widening the per-url deadline was a
+fix: no bound short of "never expire" holds a verdict nothing re-takes, and a cadence that depends on the deadline is the bug.
+
+**What `unpageable` aborts on staging turned out to be.** #187 read 137 `prime` relays aborting visits as relays that ignore
+the cursor. Six ask shapes against the named relays, the mirror's own legs through quartz's own pager included, all drained,
+and a twenty-minute run of the real pool over all 137 aborted none that way. The mirror's own full ingest queue was silencing
+the sockets (visit-pool.md, "A walk stalled by our own ingest queue"). The second page stayed, because one page is no
+evidence of paging whoever was at fault.

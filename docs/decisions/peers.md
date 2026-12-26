@@ -320,3 +320,7 @@ the same drops (198 on 102 relays against 180 on 97). Opening the sockets is
 another matter: the sandbox admitted ~55 connections a second, so there the
 fleet still took ~28s to open either way.
 
+
+**Two thirds of a relay-list read is needed, one third is not.** The store's recall returns whole events, and discovery uses
+everything but `content`, `sig` and `owner`: about 200 bytes of a 700-byte list. Dropping them takes a document summary of its
+own in the store's schema, deployed without a reindex. Worth doing when the store is next touched, not worth a pin.

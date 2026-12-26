@@ -199,3 +199,20 @@ into one. Silently decoding an `npub1` would make the block "mostly NIP-01",
 the worst of both. Bech32 belongs to the settings that are ours to define,
 where the checksum is a free guard on a typed value. An `nsec1` is called out
 by name because it is a private key in a file people commit.
+
+**The mirror does not know that `l` is the tag or `prime` the value.** A gate is a filter, so another monitor's vocabulary, or
+something that is no monitor at all, needs a different filter and no code. A default tag, a refusal of other values, an
+inferred freshness bound and a "this source vouches for itself" rule were each tried and removed. The loader keys only on
+what NIP-66 fixes about kind 30166: the url is in `d`, and the author is a monitor.
+
+**Admitting widens and holding out forecloses, so they have different defaults.** A verdict source without `authors` is
+unscoped, since what it admits is still dialled and measured. The `dead` hold-out is bound to our signer and the monitors the
+config names: one stranger's record would otherwise keep a relay from ever being measured again. A fallback to our own key
+for sources was removed, because it emptied every roster when `RELAY_NSEC` rotated.
+
+**An ungated scan is a boot warning, not an error.** The rule that refused one had to decide which tag and value constitute a
+vouching, and that is the operator's to say. It is a deliberate downgrade of a safety check, bought for gates the router
+does not have to understand.
+
+**A `filter { }` block takes raw hex keys.** It is a NIP-01 filter, copied out of a REQ and pasted into one, so an `npub1…`
+in it is refused rather than decoded. Bech32 belongs to the settings that are ours to define.

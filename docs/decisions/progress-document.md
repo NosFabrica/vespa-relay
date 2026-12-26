@@ -145,3 +145,13 @@ reads its own plane's words. The flat `TERMS` remains the union, with a
 per-plane pair read as both, so `StatusVocabularyTest`'s two-way pinning is
 unchanged, and a plane's lookup falls back to it, so a term filed under the
 other plane is never hidden from a document that publishes it.
+
+**A cap is for a list the network can grow.** The survivors a fold names, the hosts under a reason and the store's rejection
+strings are bounded because strangers decide their length. A list our own source or config bounds (processors, a stream's
+rows, held urls) is published whole: a cap there only chose which rows an operator was not shown, and one dropped a
+processor the page had been taught to draw. A second cap on a list the writer already cut was short twice, each time a
+reason was added.
+
+**Returned, settled and evidence are three words.** "Done" had covered a leg that came back, whatever it achieved; an ask
+with nothing outstanding below its span; and the span in which every kind of the filter produced an event. A band is none of
+the store's holdings either: it says where a stream has asked.
