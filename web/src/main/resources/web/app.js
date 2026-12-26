@@ -14,6 +14,7 @@ import { parseQuery, buildFilters as filtersFor, effectiveSort } from "./shared/
 import { SPAM_TOKEN } from "./shared/lens.js";
 import { metaGroup, postedTo, rank as rankGroups } from "./shared/groups.js";
 import { seedGroupNames, seedGroupEvents, enrichGroupNames, forgetPrivateGroupNames } from "./shared/groupnames.js";
+import { markActive, wrapIndex } from "./shared/listbox.js";
 import { isTyping, navKey, stepIndex } from "./shared/keynav.js";
 import { replyPerson, seedParentAuthors, unknownParents, loadParentAuthors } from "./shared/parents.js";
 import { selfHref } from "./cards/base.js";
@@ -28,6 +29,7 @@ import { mountSearchField, softKeyboard } from "./searchfield.js";
 import { AskCache } from "./shared/asks.js";
 import { checkReadiness, clearReadiness } from "./readiness.js";
 import { assumeRememberedFace, claimed, ensureLogin, faceOf, forgetConnection, loginSettled, me, onSignIn, rememberedFace, signIn, signInFailed, signOut, wantsSignIn } from "./signin.js";
+import { ObserverPicker } from "./observerpicker.js";
 import { OwnGroups } from "./owngroups.js";
 import { entitySegOf, feedUrl, goTo, linkTarget, pushUrl, readSearch, searchUrl, whileRestoring } from "./urlstate.js";
 
@@ -59,7 +61,7 @@ onSignIn({
   face: () => renderMe(),
   // The picker stays live: it is a signed-out reader's only way to a ranked answer.
   unproved: (e) => {
-    applyViewingAs(viewingAs, $obsCurrent.textContent);
+    observers.refresh();
     if (e) $whoami.innerHTML = `<span class="err">${esc(e.message || String(e))} — showing the whole corpus, unranked</span>`;
     else renderWhoami();
   },
@@ -87,7 +89,7 @@ let tab = KIND_TABS[0];
  * Whether this page has a web of trust to read through at all. `me`, not `claimed`: an unproved
  * pubkey is not a lens.
  */
-const lensless = () => !me() && !viewingAs;
+const lensless = () => !me() && !observers.viewingAs;
 
 /** Whether this read waives a lens: the reader's switch, or having none. */
 const spamOn = () => $spam.checked || lensless();
@@ -99,7 +101,7 @@ const spamOn = () => $spam.checked || lensless();
 function askString(words) {
   if (me()) return words || "";
   const parts = words ? [words] : [];
-  parts.push(viewingAs ? "observer:" + viewingAs : SPAM_TOKEN);
+  parts.push(observers.viewingAs ? "observer:" + observers.viewingAs : SPAM_TOKEN);
   return parts.join(" ");
 }
 
@@ -108,7 +110,7 @@ function searchString(text) {
   const parts = text ? [text] : [];
   if (sort) parts.push("sort:" + sort);
   // Whose web of trust ranks this. Sent signed out too: the store resolves `observer:` anonymously.
-  if (viewingAs) parts.push("observer:" + viewingAs);
+  if (observers.viewingAs) parts.push("observer:" + observers.viewingAs);
   // Last, so the exported string reads lens then waiver. Never both.
   if (spamOn()) parts.push("include:spam");
   return parts.join(" ");
@@ -205,67 +207,19 @@ async function replyParents(events) {
   return learned + await enrichProfiles(events.map(replyPerson).filter(Boolean));
 }
 
-// ---- viewing as somebody else -------------------------------------------
-// Only a pubkey with a kind 10040 is a usable observer. The set is small, so it is fetched
-// once and filtered by name here.
-let viewingAs = null;         // hex pubkey, or null for "as me"
-let observers = null;         // [{pubkey, name}] once loaded
-
-async function loadObservers() {
-  if (observers) return observers;
-  // Anonymous on purpose: the list of lenses you could switch to must not be personalised.
-  const anon = await refConn();
-  const lists = await anon.req({ kinds: [10040], limit: 2000 });
-  const ks = [...new Set(lists.map((e) => e.pubkey))];
-  // The chunks are one question, so they go out together.
-  const chunks = [];
-  for (let i = 0; i < ks.length; i += 200) chunks.push(ks.slice(i, i + 200));
-  const answers = await Promise.all(chunks.map((c) => anon.req({ kinds: [0], authors: c, limit: c.length })));
-  seedProfiles(answers.flat());
-  observers = ks.map(pubkey => {
-    const p = profiles.get(pubkey);
-    return { pubkey, name: displayName(p), nip05: (p?.nip05 || "").trim() };
-  }).sort((a, b) => (a.name || "\uffff").localeCompare(b.name || "\uffff"));
-  return observers;
-}
-
-function renderObserverOptions(filterText) {
-  const q = filterText.trim().toLowerCase();
-  const hits = (observers || []).filter(o =>
-    !q || o.name.toLowerCase().includes(q) || (o.nip05 || "").toLowerCase().includes(q) ||
-    npub(o.pubkey).startsWith(q) || o.pubkey.startsWith(q));
-  $obsList.innerHTML = "";
-  for (const o of hits.slice(0, 50)) {
-    const li = document.createElement("li");
-    // Name, else nip05, else a short npub. Never the hex.
-    li.textContent = o.name || o.nip05 || shortNpub(o.pubkey);
-    li.title = npub(o.pubkey);
-    li.onclick = () => { setViewingAs(o.pubkey, o.name || o.nip05 || shortNpub(o.pubkey)); };
-    $obsList.appendChild(li);
-  }
-  if (!hits.length) {
-    const li = document.createElement("li");
-    li.className = "muted";
-    li.textContent = observers ? "no observer matches" : "loading observers…";
-    $obsList.appendChild(li);
-  }
-}
-
-/** The lens state and its widget, with no search behind it; a history restore runs its own. */
-function applyViewingAs(pubkey, name) {
-  viewingAs = pubkey;
-  $obsBox.classList.toggle("active", !!pubkey);
-  // "me" only when there is a me; signed out with nobody picked says "nobody".
-  $obsCurrent.textContent = pubkey ? (name || shortNpub(pubkey)) : me() || claimed() ? "me" : "nobody";
-  $obsList.innerHTML = "";
-  $obsFilter.value = "";
-  renderAdvCount();
-}
-
-function setViewingAs(pubkey, name) {
-  applyViewingAs(pubkey, name);
-  rerun();
-}
+// ---- viewing as somebody else is observerpicker.js ----------------------
+const observers = new ObserverPicker({
+  box: document.getElementById("obsbox"),
+  current: document.getElementById("obscurrent"),
+  input: document.getElementById("obsfilter"),
+  list: document.getElementById("obslist"),
+  reset: document.getElementById("obsreset"),
+}, {
+  connect: refConn,
+  reader: () => me() || claimed(),
+  changed: () => renderAdvCount(),
+  picked: () => rerun(),
+});
 
 // ---- the provenance row's own lookup ------------------------------------
 // A search for `kinds:[0]` is answered with kind 0 and nothing else, so the lists, labels and
@@ -277,7 +231,7 @@ function setViewingAs(pubkey, name) {
  * the render.
  */
 const trustedNow = () => {
-  const lens = viewingAs || me();
+  const lens = observers.viewingAs || me();
   return trustedSigners(knownProviders(lens), lens);
 };
 
@@ -307,7 +261,7 @@ function rowSeed(events, mode) {
  * the page gained. Seeded from `[...events, ...pointers]`, since a spliced pointer still counts.
  */
 function enrichProvenance(events) {
-  const lens = viewingAs || me();
+  const lens = observers.viewingAs || me();
   // The epoch this row owns, moved by each half's own write so the second folds on top of the first.
   let mine = provenanceEpoch();
   const carried = [];   // every pointer folded so far, both halves
@@ -350,7 +304,7 @@ async function rankServicesOf(observer) {
  * nothing to say: the search field's chips outlive every search.
  */
 async function paintScores() {
-  const lens = viewingAs || me();
+  const lens = observers.viewingAs || me();
   if (scoreLensKey !== lens) { scores.clear(); scoring = new Set(); scoreLensKey = lens; }
   const chips = [...document.querySelectorAll(".score-chip[data-pk]")];
   if (!chips.length) return;
@@ -408,7 +362,7 @@ function paintChips(chips) {
     if (v == null || Number.isNaN(v)) { c.textContent = ""; c.classList.remove("on"); c.removeAttribute("title"); continue; }
     c.textContent = v;
     c.classList.add("on");
-    c.title = `trust ${v} — as ${viewingAs ? "the observer you are viewing as" : "you"} rank them`;
+    c.title = `trust ${v} — as ${observers.viewingAs ? "the observer you are viewing as" : "you"} rank them`;
   }
 }
 
@@ -417,7 +371,7 @@ function paintChips(chips) {
  * JSON, because the reader is a person or a model.
  */
 function exportText() {
-  const lens = viewingAs || me();
+  const lens = observers.viewingAs || me();
   const nameOf = (k) => displayName(profiles.get(k)) || "";
   const L = [];
   L.push("SEARCH-OVER-TRUST EXPORT");
@@ -571,7 +525,7 @@ $me.addEventListener("click", async () => {
       // The field's pills repaint only on a lookup that learned something, so repaint by hand.
       field.repaint();
       // The render-only half; the finally below reruns the search once.
-      applyViewingAs(null, null);
+      observers.apply(null, null);
       if (relay.ws) relay.ws.close();
       await relay.connect();
     } else {
@@ -591,24 +545,6 @@ $me.addEventListener("click", async () => {
     showFeedPreview();
   }
 });
-const $obsBox = document.getElementById("obsbox");
-const $obsCurrent = document.getElementById("obscurrent");
-const $obsFilter = document.getElementById("obsfilter");
-const $obsList = document.getElementById("obslist");
-const $obsReset = document.getElementById("obsreset");
-
-// Loaded lazily: the observers' profiles are not on the path of a plain search.
-$obsFilter.addEventListener("focus", async () => {
-  renderObserverOptions($obsFilter.value);
-  await loadObservers();
-  renderObserverOptions($obsFilter.value);
-});
-$obsFilter.addEventListener("input", () => renderObserverOptions($obsFilter.value));
-$obsReset.addEventListener("click", () => setViewingAs(null, null));
-// Dismissed like any other popup: it is absolutely positioned over the page.
-document.addEventListener("click", (e) => {
-  if (!e.target.closest("#obsbox")) $obsList.innerHTML = "";
-});
 
 // ---- the advanced filters -------------------------------------------------
 // The <details> element owns the disclosure; this file owns the badge, the one thing that
@@ -623,7 +559,7 @@ const advIdleTitle = $advBtn.title;
 function renderAdvCount() {
   const on = [];
   if ($sort.value) on.push("Sort: " + $sort.options[$sort.selectedIndex].text);
-  if (viewingAs) on.push("Ranking as: " + $obsCurrent.textContent);
+  if (observers.viewingAs) on.push("Ranking as: " + observers.label);
   // The reader's own switch only; a waiver forced by having no lens is not a filter they set.
   if ($spam.checked) on.push("Spam included");
   $advCount.textContent = String(on.length);
@@ -631,9 +567,9 @@ function renderAdvCount() {
   $advBtn.title = on.length ? on.join(" · ") : advIdleTitle;
 }
 
-// Dismissed like the popups beside it. A click in the observer list is inside #adv.
+// Dismissed like the popups beside it. The path, because picking an observer removes the row clicked.
 document.addEventListener("click", (e) => {
-  if ($adv.open && !e.target.closest("#adv")) $adv.open = false;
+  if ($adv.open && !e.composedPath().includes($adv)) $adv.open = false;
 });
 
 // One Escape handler for the things stacked here, innermost first.
@@ -642,7 +578,7 @@ document.addEventListener("keydown", (e) => {
   // The <dialog> closes itself on this press (after dispatch, so `open` still reads true here).
   if ($help.open) return;
   // The list is drawn inside the panel; one key closes one thing.
-  if ($obsList.childElementCount) { $obsList.innerHTML = ""; $obsFilter.blur(); return; }
+  if (observers.close()) return;
   if (!$adv.open) return;
   // Escape also closes the search popup, and must not yank the caret from the field.
   const inside = $adv.contains(document.activeElement);
@@ -792,7 +728,7 @@ function renderWhoami() {
   renderMe();
   $whoami.textContent =
     loginSettled() && !me() && !wantsSignIn()
-      ? viewingAs
+      ? observers.viewingAs
         ? "signed out — ranked through the observer you picked"
         : "signed out — the whole corpus, unranked (include:spam)"
       : "";
@@ -846,6 +782,7 @@ function renderPopup() {
   const head = `<div class="popup-head"><span>Results</span><span class="timing">${meta}</span></div>`;
   const body = statusBody(pop, skelRows(3)) ?? pop.hits.slice(0, POPUP_LIMIT).map(popupRow).join("");
   $popup.innerHTML = head + body;
+  markActive($popup, $q, activeKey); // names land after the rows, and repaint them
   paintScores();
 }
 
@@ -1178,16 +1115,10 @@ function closePopup() {
   }
   activeKey = null;
 }
-const popupItems = () => Array.from($popup.querySelectorAll(".popup-item"));
-function setActive(idx) {
-  const items = popupItems();
-  if (!items.length) return;
-  if (idx < 0) idx = items.length - 1;
-  if (idx >= items.length) idx = 0;
-  items.forEach(el => el.classList.remove("active"));
-  items[idx].classList.add("active");
-  items[idx].scrollIntoView({ block: "nearest" });
-  activeKey = idx;
+/** Move the popup's highlight by [delta]. Counted on screen: a skeleton keeps the last answer's hits behind it. */
+function movePopup(delta) {
+  activeKey = wrapIndex(activeKey, $popup.querySelectorAll('[role="option"]').length, delta);
+  markActive($popup, $q, activeKey, { scroll: true });
 }
 
 // Never over the people picker: a debounced type-ahead can land after the `from:` was started.
@@ -1195,6 +1126,7 @@ function runPopup(text) {
   if (field.picking) return;
   if (pop.loading) { popupQueued = text; return; }
   popupQueued = null;
+  activeKey = null; // a row picked in the last answer is not that row of this one
   openPopup();
   const abort = new AbortController();
   pop.inFlightFor = text;
@@ -1339,9 +1271,9 @@ $q.addEventListener("keydown", (e) => {
     e.preventDefault();
     submitField();
   } else if (e.key === "ArrowDown") {
-    if ($popup.classList.contains("open")) { e.preventDefault(); setActive((activeKey ?? -1) + 1); }
+    if ($popup.classList.contains("open")) { e.preventDefault(); movePopup(1); }
   } else if (e.key === "ArrowUp") {
-    if ($popup.classList.contains("open")) { e.preventDefault(); setActive((activeKey ?? popupItems().length) - 1); }
+    if ($popup.classList.contains("open")) { e.preventDefault(); movePopup(-1); }
   } else if (e.key === "Escape") {
     closePopup();
   }
@@ -1492,7 +1424,7 @@ $spam.addEventListener("change", () => { renderAdvCount(); rerun(); });
  * hashtag chip navigates to. Knows nothing about the feed; "where am I now" is syncUrl's question.
  */
 function currentUrl(text = $q.value.trim(), showing = !$results.hidden, page = s.page) {
-  return searchUrl({ text, showing, page, tab, tabs: KIND_TABS, sort: $sort.value, spam: $spam.checked, viewingAs });
+  return searchUrl({ text, showing, page, tab, tabs: KIND_TABS, sort: $sort.value, spam: $spam.checked, viewingAs: observers.viewingAs });
 }
 
 function syncUrl() {
@@ -1514,16 +1446,6 @@ function openEntity(seg) {
   });
 }
 
-/** Pick [as] in "ranking as", and fill its name in after the fact so the restore never waits on it. */
-function restoreViewingAs(as) {
-  applyViewingAs(as, null);
-  if (!as) return;
-  enrichProfiles([as]).then(() => {
-    const nm = displayName(profiles.get(as));
-    if (nm && viewingAs === as) { $obsCurrent.textContent = nm; renderAdvCount(); }
-  }).catch(() => {});
-}
-
 /**
  * URL to page, the single restore path: initial load, Back and Forward. Returns whether it
  * started a search, so boot knows whether sign-in is already being driven.
@@ -1538,7 +1460,7 @@ function applyUrl() {
       resetPages();
       // The lens is part of a permalink only when the URL carries one: a click keeps the session's
       // observer.
-      if (want.as) restoreViewingAs(want.as);
+      if (want.as) observers.restore(want.as);
       $q.value = "";
       hideFeedPreview();
       document.body.classList.remove("has-query", "feed");
@@ -1560,7 +1482,7 @@ function applyUrl() {
       if (location.search !== feedUrl(tab).slice(1)) history.replaceState(null, "", feedUrl(tab));
       $sort.value = "";
       $spam.checked = false;
-      applyViewingAs(null, null); // last: it recounts the badge, and the two
+      observers.apply(null, null); // last: it recounts the badge, and the two
                                   // above fire no `change` of their own
       $q.value = "";
       document.body.classList.remove("has-query");
@@ -1570,7 +1492,7 @@ function applyUrl() {
     $sort.value = want.sort;
     if ($sort.selectedIndex < 0) $sort.value = ""; // an unknown sort is no sort
     $spam.checked = want.spam;
-    restoreViewingAs(want.as); // recounts the badge for all three: setting the
+    observers.restore(want.as); // recounts the badge for all three: setting the
                                // two above fires no `change` of its own
     $q.value = want.text;
     document.body.classList.toggle("has-query", !!want.text);

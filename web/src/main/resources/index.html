@@ -74,6 +74,7 @@
 <link rel="modulepreload" href="./web/related.js" />
 <link rel="modulepreload" href="./web/searchfield.js" />
 <link rel="modulepreload" href="./web/signin.js" />
+<link rel="modulepreload" href="./web/observerpicker.js" />
 <link rel="modulepreload" href="./web/owngroups.js" />
 <link rel="modulepreload" href="./web/urlstate.js" />
 <link rel="modulepreload" href="./web/shared/avatar.js" />
@@ -86,6 +87,7 @@
 <link rel="modulepreload" href="./web/shared/keynav.js" />
 <link rel="modulepreload" href="./web/shared/kinds.js" />
 <link rel="modulepreload" href="./web/shared/lens.js" />
+<link rel="modulepreload" href="./web/shared/listbox.js" />
 <link rel="modulepreload" href="./web/shared/coverage.js" />
 <link rel="modulepreload" href="./web/shared/nip05.js" />
 <link rel="modulepreload" href="./web/shared/nip19.js" />
@@ -190,9 +192,9 @@
               <span class="adv-label">Ranking as</span>
               <span id="obsbox" class="obsbox">
                 <span id="obscurrent" class="obscurrent">me</span>
-                <input id="obsfilter" class="obsfilter" placeholder="view as…" autocomplete="off" aria-label="View as somebody else" />
+                <input id="obsfilter" class="obsfilter" placeholder="view as…" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="obslist" aria-autocomplete="list" aria-label="View as somebody else" />
                 <button id="obsreset" class="obsreset" type="button" title="Back to your own web of trust">×</button>
-                <ul id="obslist" class="obslist"></ul>
+                <ul id="obslist" class="obslist" role="listbox" aria-label="Observers"></ul>
               </span>
             </div>
             <label class="adv-row" title="NIP-50 include:spam — also show results your web of trust doesn't rank. Signed out with nobody picked, every search sends it anyway: this relay answers no read that names no lens, and the whole corpus is what that asks for.">

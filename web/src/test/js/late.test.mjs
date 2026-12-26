@@ -17,7 +17,7 @@ const frames = [];
 const asked = [];
 const answers = [];
 const env = {
-  viewingAs: null, me: () => pk("f"), scores: new Map(), scoring: new Set(), scoreLensKey: null,
+  observers: { viewingAs: null }, me: () => pk("f"), scores: new Map(), scoring: new Set(), scoreLensKey: null,
   rankServicesOf: async () => [pk("s")],
   refConn: async () => ({
     req: (filter) => {
@@ -86,7 +86,7 @@ assert.strictEqual(renders, 2, "the landing for the current answer is drawn");
   const services = new Map();
   const asks = [];
   const lensEnv = {
-    viewingAs: pk("1"), me: null, scores: new Map(), scoring: new Set(), scoreLensKey: null,
+    observers: { viewingAs: pk("1") }, me: null, scores: new Map(), scoring: new Set(), scoreLensKey: null,
     rankServicesOf: (observer) => new Promise((resolve) => services.set(observer, resolve)),
     refConn: async () => ({
       req: async (filter) => {
@@ -102,7 +102,7 @@ assert.strictEqual(renders, 2, "the landing for the current answer is drawn");
     field: { repaint: () => {} },
   };
   const { paint, setLens } = new Function(...Object.keys(lensEnv),
-    `${src}\nreturn { paint: paintScores, setLens: (v) => { viewingAs = v; } };`)(...Object.values(lensEnv));
+    `${src}\nreturn { paint: paintScores, setLens: (v) => { observers.viewingAs = v; } };`)(...Object.values(lensEnv));
   chips = [chip(pk("a"))];
   const old = paint();
   await flush();
