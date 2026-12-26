@@ -412,7 +412,8 @@ One line each; the evidence is in [docs/traps.md](docs/traps.md).
 - A completeness number needs the denominator the work uses: `RelayStatusReport` joins on the unit's owed asks (`RosterBuilder.UnitAsks.identity`), not on the bands present.
 - `SCAN_PAGE` (10,000) must stay under the deployed `maxHits` / `VESPA_UNBOUNDED_HITS`, or every discovery pass fails with "could not derive".
 - The sync's websocket readers are virtual threads, which `jcmd <pid> Thread.print` does not list; `jcmd <pid> Thread.dump_to_file -format=json <file>` does.
-- A malformed NIP-77 frame wedges the relay's event loop; `NEG_MAX_SESSIONS_PER_CONNECTION=0` is the operator switch, and `jcmd <pid> Thread.print` shows it in `MessageConsumer.decodeVarInt`.
+- A malformed NIP-77 frame wedged the relay until kmp-negentropy 1.3.0; were it back, `jcmd <pid> Thread.print` shows it in `MessageConsumer.decodeVarInt`.
+- Bounds per connection do not bound the process: whatever a client can make the relay hold (answers unread, commands waiting, a pong, a declared length) counts against a process budget too (`ProcessBudget`).
 - A backticked test name with a non-ASCII character crashes the compiler once its body builds a lambda; keep such names ASCII.
 - A JitPack version is a commit hash, and hashes have no order; ancestry is `git merge-base --is-ancestor A B`.
 - Gradle resolves hash conflicts lexicographically and silently: `force(libs.quartz)` in the `vespa-relay.kotlin-module` convention (`build-logic/`), which every module applies, and check `./gradlew :relay:dependencies --configuration runtimeClasspath` for `->` on every bump.
