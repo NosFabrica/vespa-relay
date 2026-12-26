@@ -37,6 +37,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** The glossary checked against the members the two reports actually emit, in both directions. */
@@ -489,6 +490,15 @@ class StatusVocabularyTest {
         }
         walk(document())
         return published
+    }
+
+    /** The bytes the mirror's page reads, member order included; its definitions are the glossary's own business. */
+    @Test
+    fun `the mirror's document is the golden one, byte for byte`() {
+        val golden = javaClass.getResource("/golden/mirror.json")!!.readText().trimEnd()
+        // Stamped off the wall clock by the bands and the negentropy drops.
+        val served = JsonObject(document() - "terms").toString().replace(Regex(""""(fullAt|lastAt)":\d+""")) { "\"${it.groupValues[1]}\":0" }
+        assertEquals(golden, served)
     }
 
     @Test
