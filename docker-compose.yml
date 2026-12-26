@@ -208,6 +208,12 @@ services:
       MCP_TRUSTED_PROXY_HOPS: ${MCP_TRUSTED_PROXY_HOPS:-}
       MCP_BRAINSTORM_URL: ${MCP_BRAINSTORM_URL:-}
       MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
+      # What is held off a Vespa that is reloading or short of memory; on by default.
+      RELAY_WRITE_GATE: ${RELAY_WRITE_GATE:-}
+      RELAY_WRITE_GATE_MEMORY: ${RELAY_WRITE_GATE_MEMORY:-}
+      RELAY_WRITE_GATE_RESUME: ${RELAY_WRITE_GATE_RESUME:-}
+      RELAY_WRITE_GATE_ALARM_MINUTES: ${RELAY_WRITE_GATE_ALARM_MINUTES:-}
+      RELAY_READ_FLOOR_PERCENT: ${RELAY_READ_FLOOR_PERCENT:-}
       # A relay that only reads a store another relay writes; off by default.
       RELAY_READ_ONLY: ${RELAY_READ_ONLY:-}
       # This relay's own public ws url (NIP-42 identity / NIP-62 vanish scope).
@@ -464,6 +470,11 @@ services:
       # in a list published on the relay's socket, which this process's writes
       # never see. Default 60 s.
       TRUST_PROVIDER_REFRESH_SECONDS: ${TRUST_PROVIDER_REFRESH_SECONDS:-}
+      # The relay's gate settings: this process waits where the relay refuses.
+      RELAY_WRITE_GATE: ${RELAY_WRITE_GATE:-}
+      RELAY_WRITE_GATE_MEMORY: ${RELAY_WRITE_GATE_MEMORY:-}
+      RELAY_WRITE_GATE_RESUME: ${RELAY_WRITE_GATE_RESUME:-}
+      RELAY_WRITE_GATE_ALARM_MINUTES: ${RELAY_WRITE_GATE_ALARM_MINUTES:-}
       # The streams to mirror. The profile is the on-switch, so this defaults
       # to the mounted path instead of empty; SYNC_CONFIG_LOCAL (below) picks
       # which local file is mounted there.
@@ -684,6 +695,11 @@ services:
       # accepts NIP-42 for them, the sync and the monitor never dial them.
       RELAY_ALIASES: ${RELAY_ALIASES:-}
       TRUST_PROVIDER_REFRESH_SECONDS: ${TRUST_PROVIDER_REFRESH_SECONDS:-}
+      # The relay's gate settings: this process waits where the relay refuses.
+      RELAY_WRITE_GATE: ${RELAY_WRITE_GATE:-}
+      RELAY_WRITE_GATE_MEMORY: ${RELAY_WRITE_GATE_MEMORY:-}
+      RELAY_WRITE_GATE_RESUME: ${RELAY_WRITE_GATE_RESUME:-}
+      RELAY_WRITE_GATE_ALARM_MINUTES: ${RELAY_WRITE_GATE_ALARM_MINUTES:-}
       # What this deployment MEASURES, in its own file: the relay lists to
       # scan and the clocks the passes run on. Every url it derives becomes a
       # signed public claim about somebody else's relay. `:+` and not `:-`:

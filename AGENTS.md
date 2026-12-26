@@ -209,7 +209,7 @@ relay/…/relay/
   server/                     NostrRelayServer, LensRequiredPolicy (REQUIRE_READ_LENS), MultiAddressAuthPolicy, ProtectedEventPolicy (NIP-70), PublishSlots (PUBLISH_IN_FLIGHT_PER_CONNECTION), TrustNotice,
                               SearchGate (SEARCH_CONCURRENCY_PER_CONNECTION), ReplayGate (REPLAY_CONCURRENCY, REPLAY_LARGE_CONCURRENCY, REPLAY_QUEUE), HttpServer, RelayInfo (RELAY_NAME), RelayIcon
                               (RELAY_ICON), RelayWebSocket, HttpRelayRoutes (quartz's HttpRelayHandler) + HttpRelayGate (HTTP_RELAY*: NIP-FE, a client frame POSTed to /), Nip86Route, OpenRankingRoutes (ORE_ENABLED: ORE-05 POST /search/pubkeys, the backend Brainstorm's server proxies),
-                              BanListFile, BlockedIdsSite (BLOCKED_IDS_PORT: the ban ledger over HTTP, the relay's own key only), ConnectionCountListener (LOG_CONNECTIONS), ReadOnlyPolicy (RELAY_READ_ONLY: every EVENT refused;
+                              BanListFile, BlockedIdsSite (BLOCKED_IDS_PORT: the ban ledger over HTTP, the relay's own key only), ConnectionCountListener (LOG_CONNECTIONS), StoreGatePolicy (RELAY_WRITE_GATE, RELAY_READ_FLOOR_PERCENT: what is refused while Vespa reloads), ReadOnlyPolicy (RELAY_READ_ONLY: every EVENT refused;
                               config/ReadOnlySettings turns off what writes)
   mcp/                        the Relay MCP (MCP_ENABLED; docs/decisions/mcp.md): RelayMcp (JSON-RPC, tools/list, the slot
                               semaphore), McpEras (2026-07-28 per request or the 2025 versions, headers against body), McpRoutes (POST /mcp, /mcp/{npub}, GET /mcp/search, GET /mcp/server-card), McpMetadata (serverInfo and the card, off the root server.json, the MCP Registry entry), EventsTools (events_search,

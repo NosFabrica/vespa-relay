@@ -49,6 +49,12 @@ fun Map<String, String>.strictLong(
         raw.toLongOrNull()?.takeIf { it in range } ?: error("$key='$raw' is not a whole number${bounds(range.first, range.last, Long.MIN_VALUE, Long.MAX_VALUE)}.")
     }
 
+/** [key] as a decimal number within [range]. */
+fun Map<String, String>.strictDecimal(
+    key: String,
+    range: ClosedFloatingPointRange<Double>,
+): Double? = setting(key)?.let { raw -> raw.toDoubleOrNull()?.takeIf { it in range } ?: error("$key='$raw' is not a number in ${range.start}..${range.endInclusive}.") }
+
 /** [key] as a switch: `true`/`1`/`yes`/`on` or `false`/`0`/`no`/`off`, in any case. */
 fun Map<String, String>.strictFlag(key: String): Boolean? =
     setting(key)?.let { raw ->

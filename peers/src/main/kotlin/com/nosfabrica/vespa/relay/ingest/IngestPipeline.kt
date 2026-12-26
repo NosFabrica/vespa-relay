@@ -96,6 +96,14 @@ class IngestPipeline(
     private val probeTimeoutMs: Long = PROBE_TIMEOUT_MS,
     /** Told once per worker whose loop an uncaught throwable ended; nothing restarts it, so its owner decides what follows. */
     private val onWorkerStopped: ((worker: Int, cause: Throwable) -> Unit)? = null,
+    /**
+     * Suspends while the store holds writes; for a pipeline whose events can wait, where the full queue is what
+     * pauses the walks. Such a pipeline also keeps what the relay it writes to refuses for the same reason, and
+     * sends it again: the two watch the store apart, so either may hold first. Null where a publisher awaits its OK.
+     */
+    private val awaitWritable: (suspend () -> Unit)? = null,
+    /** The first pause before a refused batch is sent again; doubled up to [RESEND_MAX_MS]. */
+    private val resendMs: Long = RESEND_MS,
 ) : EventIngest {
     private class Inbound(
         val event: Event,
@@ -327,6 +335,8 @@ class IngestPipeline(
             servingPressure?.backoffMs()?.takeIf { it > 0 }?.let { delay(it) }
             val open = fillTurn?.withLock { fill.fill(source, batch, ::budgetOpen) } ?: fill.fill(source, batch, ::budgetOpen)
             if (!open) break
+            // After the fill, which may have waited on an empty queue since before the hold began.
+            holdOut(batch)
             // Around the whole pass: the only record that a worker is inside a store round trip.
             // Marked before the batch leaves [queued], so hasBacklog() never reads an event that
             // is out of the channel and not yet answered as no backlog at all.
@@ -348,7 +358,7 @@ class IngestPipeline(
                     if (refusals.tracksOrigins) valid.associateTo(HashMap(valid.size)) { batch[it].event.id to batch[it].origin } else emptyMap()
                 // The write tallies every event it is handed, through its own callbacks.
                 untallied = 0
-                insertIsolating(valid, batch, answers, origins)
+                insertIsolating(worker, valid, batch, answers, origins)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -362,6 +372,45 @@ class IngestPipeline(
                 intakeBudget?.let { budget -> budget.release(batch.sumOf { it.weight }) }
                 busySince.set(worker, 0)
             }
+        }
+    }
+
+    /** Waits until the store takes writes, with [batch] still counted as queued; a shutdown meanwhile answers it. */
+    private suspend fun holdOut(batch: List<Inbound>) {
+        val wait = awaitWritable ?: return
+        try {
+            wait()
+        } catch (e: CancellationException) {
+            queued.addAndGet(-batch.size)
+            Answers(batch).rest(SHUTTING_DOWN)
+            intakeBudget?.release(batch.sumOf { it.weight })
+            throw e
+        }
+    }
+
+    /** One write of [events]; where the pipeline can wait, the part the relay refused because its store takes no writes is sent until it does. */
+    private suspend fun writeUntilTaken(
+        worker: Int,
+        events: List<Event>,
+    ): List<IEventStore.InsertOutcome> {
+        suspend fun send(part: List<Event>) = storeCall(StoreCalls.CALLER_INGEST_WRITE, StoreCalls.OP_BATCH_INSERT, StoreCalls.events(part.size)) { writer.batchInsert(part) }
+        val outcomes = send(events)
+        val wait = awaitWritable ?: return outcomes
+        if (outcomes.size != events.size) return outcomes
+        val merged = outcomes.toMutableList()
+        var pause = resendMs
+        while (true) {
+            val refused = merged.indices.filter { (merged[it] as? IEventStore.InsertOutcome.Failed)?.reason == STORE_REFUSING_WRITES.reason }
+            if (refused.isEmpty()) return merged
+            if (pause == resendMs) System.err.println("router: the relay's storage takes no writes; ${refused.size} event(s) are kept and sent again until it does")
+            delay(pause)
+            pause = (pause * 2).coerceAtMost(maxOf(RESEND_MAX_MS, resendMs))
+            wait()
+            // A hold is not a wedge.
+            busySince.set(worker, System.currentTimeMillis())
+            val again = send(refused.map { events[it] })
+            if (again.size != refused.size) return merged
+            refused.forEachIndexed { k, i -> merged[i] = again[k] }
         }
     }
 
@@ -604,6 +653,7 @@ class IngestPipeline(
 
     /** Write a batch through the store's bulk path; if it throws, bisect so one bad event does not cost the batch. */
     private suspend fun insertIsolating(
+        worker: Int,
         valid: List<Int>,
         batch: List<Inbound>,
         answers: Answers,
@@ -617,7 +667,7 @@ class IngestPipeline(
         insertBisecting(
             events = events,
             // Booked apart from the probes: this waits on the writer mutex, they wait on the query path.
-            write = { batch -> storeCall(StoreCalls.CALLER_INGEST_WRITE, StoreCalls.OP_BATCH_INSERT, StoreCalls.events(batch.size)) { writer.batchInsert(batch) } },
+            write = { batch -> writeUntilTaken(worker, batch) },
             onOutcomes = { written, outcomes ->
                 owed = outcomes.size
                 // A misattributed rejection would suppress a wanted id, so only attribution is withheld.
@@ -1113,6 +1163,10 @@ class IngestPipeline(
 
     companion object {
         const val REJECTION_ROWS = 4
+
+        private const val RESEND_MS = 5_000L
+
+        private const val RESEND_MAX_MS = 30_000L
 
         /** What a publisher hears while the store's engine refuses every write (a feed block): try later. */
         val STORE_REFUSING_WRITES = IEventStore.InsertOutcome.Failed("error: the relay's storage is not accepting writes right now; try again later")

@@ -123,6 +123,8 @@ class SyncEngine(
     private val relayAliases: Set<NormalizedRelayUrl> = emptySet(),
     /** The authors the relay blocked and the ids it erased; null when no ledger is shared. */
     private val blockedIds: BlockedLedger? = null,
+    /** Suspends while the store holds writes; ingest takes no batch until it returns. */
+    awaitWritable: suspend () -> Unit = {},
 ) : AutoCloseable {
     /** [configured] with this relay, under every name it answers at, taken out of each stream's `urls`. */
     private val config: RouterConfig = withoutOurselves(configured, OurRelay(setOfNotNull(store.relay) + relayAliases))
@@ -175,7 +177,7 @@ class SyncEngine(
     private val blockedDrops = blockedIds?.let(::BlockedDrops)
     private val refusals =
         RouterRefusalSink(refusedIds, healQueue, refusedIds.enabled, healingPossible, forwarded = writer is RelayWriter, blocked = { blockedDrops?.drops(it) == true })
-    private val ingest = IngestPipeline(store, config.ingestTuning(), audit, servingPressure = null, scope, knownIds, newestVersions, refusals, writer = writer, bootName = "sync: ingest")
+    private val ingest = IngestPipeline(store, config.ingestTuning(), audit, servingPressure = null, scope, knownIds, newestVersions, refusals, writer = writer, bootName = "sync: ingest", awaitWritable = awaitWritable)
     private val healer = Healer(client, store, healQueue, writeCaps, refusedIds, servingPressure)
 
     /** What the upstreams say when they refuse. Attached to the client this engine owns, so released in [close]. */

@@ -211,6 +211,38 @@ at it now, each one connection's socket, and how many `waited` since boot.
 | `RELAY_MIRROR_INGEST_CONCURRENCY` / `RELAY_MIRROR_INGEST_BATCH` / `RELAY_MIRROR_INGEST_QUEUE_MB` | the MIRROR LANE: where the relay queues what a connection signed in (NIP-42) as its own key publishes, which is the sync process: every write it makes. Those events meet the same policies as any client's publish (bans, `ALLOW_PUBKEYS`, the kind lists, the size and tag limits) and fan out to live subscribers like any other; the lane only gives them a pipeline of their own, so a backfill filling its queue never makes a client's publish wait, and it yields to slow client reads (`SERVING_PRESSURE_THRESHOLD_MS`), so the sync's own ingest no longer does. Workers, events per store write and the parsed-event budget, as for `RELAY_INGEST_*`. Needs `RELAY_NSEC`: without an identity there is no lane and no delete hook, and the sync refuses to boot against the relay. Out of range stops the boot | `2` workers of `1000`, `512` MB: the sync's own `SYNC_INGEST_*` defaults |
 | `REJECT_FUTURE_SECONDS` | reject events dated more than N seconds in the future | `0` (off) |
 | `EXPIRATION_SWEEP_SECONDS` | how often to prune NIP-40 expired events | `3600` (0 ⇒ off) |
+| `RELAY_WRITE_GATE` | hold work off a Vespa that is reloading or short of memory; see [below](#while-vespa-reloads). Read by all three processes; give them the same values | `true` |
+| `RELAY_WRITE_GATE_MEMORY` | the share of any content node's memory at which writes hold, kept under Vespa's own feed block; `0` holds none for memory | `0.90` |
+| `RELAY_WRITE_GATE_RESUME` | the share every node must be under before they resume | `0.02` under the line above |
+| `RELAY_WRITE_GATE_ALARM_MINUTES` | how long writes may be held before the log says `ALARM` and the documents say `overdue` | `30` |
+| `RELAY_READ_FLOOR_PERCENT` | the share of the corpus that must be searchable for the relay to answer reads at all; `0` always answers | `50` |
+
+### While Vespa reloads
+
+A content node that restarts replays its transaction log before it serves, for 15 minutes and more on a
+large corpus. Each process asks Vespa one tiny query every few seconds and holds its own work by the answer.
+
+| | a node missing (or back for less than `VESPA_RECOVERY_SETTLE_SECS`) | under `RELAY_READ_FLOOR_PERCENT` searchable | a node over `RELAY_WRITE_GATE_MEMORY`, or the feed blocked |
+|---|---|---|---|
+| `EVENT` | `OK false`, `error: … try again later` | the same | the same |
+| `REQ` | answered with a `partial:` notice | `CLOSED`, `rate-limited: …` | answered |
+| `COUNT`, `NEG-OPEN` | refused by the store | `CLOSED`, `rate-limited: …` | answered |
+| MCP, `/search/pubkeys` | partial, or an error where the answer must be whole | an error that says to retry | answered |
+| the sync | every store read waits; no batch is written | the same | no batch is written; its queue fills and the walks pause. What the relay still refuses is kept and sent again |
+| the monitor | every store read waits | the same | its records are refused and retried |
+| expiry sweep, statistics, ban erases, trust work, reindexing | wait | wait | the ones that free space or only read go on; trust writes and reindexing wait |
+
+Ephemeral events store nothing and always pass. A process that starts while a node is missing waits the same
+way. The state is `storeGate` in `/stats.json` (also in its 503) and in the pulse document, both pages print it,
+and each process logs `store gate WRITES HELD — <reason and node>`, a reminder every five minutes, and `OPEN`.
+`/stats.json` and the errors clients hear give the reason alone; node names, figures and Vespa's own errors are in
+the log and the pulse.
+
+A node that hangs without going away holds everything after three probes in a row with no usable answer (about 25
+seconds). A dead query container does not, while another in `VESPA_QUERY_URLS` answers. When a hold ends, what waited
+resumes over up to a minute, and the statistics, sweeps, ban erases, trust reconcile and reindex over the few minutes
+after. If Vespa's metrics cannot be read for a minute, writes go on with nothing watching the memory, the log says
+`MEMORY UNREADABLE`, and the pulse says so too.
 
 ## Reads before AUTH
 
@@ -1066,6 +1098,11 @@ anything outside the range. "Any" is a whole number of any size; a switch is
 | `SYNC_TOR_MAX_SOCKETS` | sync | `1`–`512` |
 | `SYNC_REFUSED_EPOCH_SECONDS` / `SYNC_REFUSED_EPOCH_CAPACITY` / `SYNC_SWEEP_CURSOR_STALE_AFTER_SECONDS` / `SYNC_STATUS_INTERVAL_SECONDS` | sync | `1` or more |
 | `SERVING_PRESSURE_THRESHOLD_MS` | both | `100` or more |
+| `RELAY_WRITE_GATE` | all three | a switch |
+| `RELAY_WRITE_GATE_MEMORY` | all three | `0` to `1` |
+| `RELAY_WRITE_GATE_RESUME` | all three | above `0`, up to `RELAY_WRITE_GATE_MEMORY` |
+| `RELAY_WRITE_GATE_ALARM_MINUTES` | all three | `1` or more |
+| `RELAY_READ_FLOOR_PERCENT` | relay | `0` to `100` |
 | `PARSE_AUDIT_SAMPLES` | sync | `1`–`100` |
 | `PARSE_AUDIT_INTERVAL_SECONDS` | sync | `5` or more |
 | `SYNC_WIRE_LOG` | sync | `sent` or `full`, in any case |
