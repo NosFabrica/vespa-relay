@@ -11,9 +11,9 @@ import { postedTo } from "./shared/groups.js";
 import { enrichGroupNames } from "./shared/groupnames.js";
 import { watchNip05 } from "./shared/nip05.js";
 import { esc, titleOf, HEX64 } from "./shared/format.js";
-import { answers, idHolds, nip19Parse, shortNpub } from "./shared/nip19.js";
+import { answers, nip19Parse, shortNpub } from "./shared/nip19.js";
 import { njumpFor, tagsWhere, badgeLabel } from "./cards/base.js";
-import { relayAddress } from "./shared/relayurl.js";
+import { normalizeRelay, relayAddress } from "./shared/relayurl.js";
 import { card, namedPubkeys } from "./cards.js";
 import { forgetProvenance } from "./provenance.js";
 import { loadRelated, relatedHtml } from "./related.js";
@@ -50,56 +50,40 @@ async function fetchEntity(conn, p, timeoutMs) {
 }
 
 /**
- * A relay hint reduced to a url this page will dial, or null: ws schemes only, never loopback
- * or private ranges, and never plain ws:// from an https page.
- */
-function normalizeHint(raw) {
-  if (!raw) return null;
-  const t = String(raw).trim();
-  if (!t || /\s/.test(t)) return null;
-  let u;
-  try { u = new URL(/^wss?:\/\//i.test(t) ? t : "wss://" + t); } catch (e) { return null; }
-  if (u.protocol !== "ws:" && u.protocol !== "wss:") return null;
-  if (location.protocol === "https:" && u.protocol === "ws:") return null;
-  if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.|\[::1\]|0\.0\.0\.0)/i.test(u.hostname) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(u.hostname)) return null;
-  const path = u.pathname === "/" ? "" : u.pathname.replace(/\/+$/, "");
-  return `${u.protocol}//${u.host}${path}`;
-}
-
-/**
  * The hint fallback, run only on a miss here: one hint at a time, first hit wins, and the
- * socket is closed whatever happens.
+ * socket is closed whatever happens. Nothing but the hint vouches for its answer, so an event is
+ * a hit only once this page has checked its signature; [forged] names a hint that sent one that
+ * does not hold.
  */
 const HINT_TRIES = 3;
 const HINT_TIMEOUT_MS = 6000;
 async function fetchFromHints(parsed, stage = () => {}) {
-  const urls = [...new Set((parsed.relays || []).map(normalizeHint).filter(Boolean))].slice(0, HINT_TRIES);
+  const urls = [...new Set((parsed.relays || []).map(normalizeRelay).filter(Boolean))].slice(0, HINT_TRIES);
+  let forged = null;
   for (const url of urls) {
     stage(`not here — asking its relay hint ${relayAddress(url)}…`);
     const r = new Relay(url);
     try {
       const ev = await fetchEntity(r, parsed, HINT_TIMEOUT_MS);
-      // A third party's payload: its id must be its own hash. The signature is this relay's to judge.
-      if (ev && (await idHolds(ev)) !== false) return { ev, from: url };
+      if (!ev) continue;
+      const { verifies } = await import("./shared/verify.js");
+      if (verifies(ev)) return { ev, from: url, forged: null };
+      forged = url;
     } catch (e) { /* an unreachable hint is normal; try the next */ }
     finally { try { r.ws && r.ws.close(); } catch (e) {} }
   }
-  return { ev: null, from: null };
+  return { ev: null, from: null, forged };
 }
 
-/**
- * Hand a hint-fetched event to our relay, whose signature check is the judgement on a
- * third-party payload. The verdict is printed either way.
- */
+/** Hand a hint-fetched event to our relay, and say whether it took it; a read-only relay takes none. */
 async function submitForIndexing(ev, host, my) {
   const note = () => document.getElementById("prov");
   try {
     const conn = await refConn();
     await conn.publish(ev);
-    if (my === token && note()) note().textContent = `was not in this relay's index — fetched from ${host}, and indexed here now (signature verified by this relay)`;
+    if (my === token && note()) note().textContent = `was not in this relay's index — fetched from ${host}, signature checked, and indexed here now`;
   } catch (e) {
-    if (my === token && note()) note().textContent = `fetched from ${host} — this relay declined to index it: ${e.message || e}`;
+    if (my === token && note()) note().textContent = `fetched from ${host}, signature checked — this relay did not index it: ${e.message || e}`;
   }
 }
 
@@ -199,7 +183,7 @@ export async function showEntity(seg, { paintScores, ensureLogin, setHits, seedR
     if (el) el.textContent = msg;
   };
 
-  let ev = null, err = null, hint = null, gated = null;
+  let ev = null, err = null, hint = null, forged = null, gated = null;
   try {
     // The anonymous socket opens alongside sign-in; every path below reaches it.
     const warming = refConn().catch(() => null);
@@ -221,7 +205,7 @@ export async function showEntity(seg, { paintScores, ensureLogin, setHits, seedR
       else ev = anon;
     }
     if (!ev && !gated && (parsed.relays || []).length) {
-      ({ ev, from: hint } = await fetchFromHints(parsed, stage));
+      ({ ev, from: hint, forged } = await fetchFromHints(parsed, stage));
       if (my !== token) return;
     }
     if (ev || gated) {
@@ -260,15 +244,17 @@ export async function showEntity(seg, { paintScores, ensureLogin, setHits, seedR
     const what = parsed.type === "npub" || parsed.type === "nprofile"
       ? `No profile event for ${shortNpub(parsed.pubkey)} in this relay's index.`
       : "This event is not in this relay's index.";
-    const also = (parsed.relays || []).length
+    const also = forged
+      ? `Its relay hint ${relayAddress(forged)} answered with something its author did not sign, so it is not shown — `
+      : (parsed.relays || []).length
       ? "Its relay hints did not answer with it either — "
       : "It may exist elsewhere — ";
     $results.innerHTML = headHtml(parsed.raw) + emptyState("Not here", `${what} ${also}try njump above.`);
   } else {
-    // A hint-fetched event renders with its provenance on it, then goes to this relay for indexing.
+    // A hint-fetched event has been checked; it renders with where it came from on it, then goes to this relay for indexing.
     const host = hint ? relayAddress(hint) : null;
     const prov = hint
-      ? `<div class="prov" id="prov">not in this relay's index — fetched from its hint <span class="mono">${esc(host)}</span>, submitting here for indexing…</div>`
+      ? `<div class="prov" id="prov">not in this relay's index — fetched from its hint <span class="mono">${esc(host)}</span>, signature checked; submitting here for indexing…</div>`
       : "";
     $results.innerHTML = headHtml(parsed.raw) + prov + cardSlot(ev);
     setHits && setHits([ev]);
