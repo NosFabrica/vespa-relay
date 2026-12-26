@@ -172,12 +172,17 @@ container carries the large limit because the negentropy id snapshots live
 there; check the machine's total against those three limits when the profile is
 on (Tor's rounds to nothing).
 
-**The JVMs run as uid 10001, not root.** The image owns `/var/lib/vespa-relay`
-for that user, so a named volume works as is; a bind mount over it (compose's
-`${PARSE_AUDIT_LOCAL_DIR:-./.audit}`) must be writable by that uid, once:
-`sudo chown -R 10001:10001 ./.audit`. Until it is, every state file (bands,
-sweeps, the FTS cursor, the ban lists) fails to save and says so on stderr.
-A Kubernetes deployment sets `fsGroup: 10001` on the pod instead.
+**The JVMs run as uid 10001, not root,** with no capability and no way to gain
+one. The image owns `/var/lib/vespa-relay` for that user, so a named volume
+works as is. Compose bind-mounts `${PARSE_AUDIT_LOCAL_DIR:-./.audit}` over it,
+which Docker creates as root, so a one-shot `state-init` container makes it
+writable before the three processes start: what root owns goes to uid 10001,
+a directory of any other owner keeps it and is opened to group 10001. It stops
+the `up` with the command to run when it cannot (a root-squashed NFS mount). Under
+plain `docker run`, `sudo chown -R 10001:10001` the directory once; a Kubernetes
+deployment sets `fsGroup: 10001` on the pod. A directory that uid cannot write
+loses every state file (bands, sweeps, the FTS cursor, the ban lists), each
+failure on stderr.
 
 **Boot.** A restart over a running Vespa (measured on a 4-CPU host, from the
 relay's container start): the relay answers a REQ at ~3 s and the sync stores

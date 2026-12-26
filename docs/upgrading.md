@@ -4,6 +4,33 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## The monitor takes every verdict again, and the mirror's roster is thin until it has (December 2026)
+
+A throttled, half-silent or dropped relay used to be graded, folded or declared without NIP-77 on that
+evidence. The rules changed, so no verdict signed under the old ones is read.
+
+- **At the monitor's first boot every grade is retired in the background and every host is
+  fingerprinted again.** A stream gated on `prime` discovers few relays until the first sweep has gone
+  round; streams with `urls` of their own are untouched. Upgrade the monitor at a quiet hour.
+- **Following another deployment's monitor (`verdictsFrom`), nothing changes until that one upgrades.**
+- **A relay that turns every read down with a bare `error:` stays ungraded**, where it was `restricted`.
+
+## The relay bounds what connections hold of their input, and says when an answer is partial (December 2026)
+
+- **Unfinished messages and waiting commands share an eighth of the heap**, over every connection. Past
+  it a connection holding more than 64 KiB gets a `NOTICE` starting `rate-limited:` and close code
+  1013. A relay taking many large messages at once needs more heap.
+- **MCP and ORE answers read while part of the index is away say so**: `complete` is false, an export
+  ends with a truncation line, and a partial ORE answer is cached for seconds.
+- **An MCP call to an unknown tool is a JSON-RPC error, `-32602`,** not a tool result.
+
+## The sync claims only what the store took (December 2026)
+
+- **A long negentropy sweep keeps its place** when a relay refuses a window or the process restarts,
+  and never skips events that were still queued.
+- **A stream with several `negentropySyncThePastSeconds` bands audits all of them.** The youngest used
+  to be due every time and the older ones never ran, so expect audits of old ranges to appear.
+
 ## Discovered relays are dialled at public addresses only (December 2026)
 
 - **A relay read out of an event that resolves to a private, loopback, link-local, CGNAT or metadata
@@ -16,6 +43,23 @@ about everything else an operator has to do or will see.
   boot; it used to match nothing, silently.
 - **The relay's log gains `relay: publish ingest …` and `relay: mirror lane ingest …` lines, only while
   that lane is in trouble**, and `store call SLOW` lines for its own writes.
+
+## Compose makes the state directory writable, and passes the store's settings (December 2026)
+
+- **A `state-init` container runs before the relay, the sync and the monitor** and exits. On a fresh
+  Linux checkout `./.audit` was created by Docker as root, so nothing the relay saved survived a
+  restart unless you had run `chown` by hand. What root owns there now goes to uid 10001; an existing
+  directory keeps its files and any other owner.
+- **A store setting in `.env` now takes effect.** `VESPA_MATCH_PHASE_MAX_HITS`,
+  `VESPA_FEED_CONNECTIONS` and the other store settings
+  ([configuration.md](configuration.md)) used to stop at compose for some or all of the three
+  processes. Check `.env` for one you set and forgot.
+- **The three JVMs run with no Linux capability** and `no-new-privileges`. A volume of your own needs
+  no more than uid 10001 being able to write it.
+- **The relay has a healthcheck**: `docker compose up -d --wait relay` returns once it answers NIP-11.
+- `SYNC_DIAGNOSE` is gone from compose. Nothing had read it.
+- The images Vespa, Temurin and Alpine come from are pinned by digest; a bump is an edit to
+  `docker-compose.yml` or a Dockerfile.
 
 ## The sync can copy the ban ledger over HTTP (December 2026)
 
@@ -252,7 +296,7 @@ The store pin moves to NosFabrica/vespa-eventstore#233. The application package
 gains a `lean` search chain, and every text-free REQ is sent through it. It skips
 federation and the searchers only a text search needs, so Vespa's query container
 spends about 18% less CPU per REQ, and the relay served 8-11% more REQ/s on one
-4-core box (dependency-pins.md has the numbers). Answers are unchanged.
+4-core box (`git show 48b7dd8:docs/decisions/dependency-pins.md` has the numbers). Answers are unchanged.
 
 ### What you will see
 
@@ -273,7 +317,7 @@ spends about 18% less CPU per REQ, and the relay served 8-11% more REQ/s on one
 ## The store's #229 and #231 (November 2026)
 
 The store pin moves to NosFabrica/vespa-eventstore main at the merge of #231,
-which carries #229 and #228 before it (docs/decisions/dependency-pins.md has the
+which carries #229 and #228 before it (`git show 48b7dd8:docs/decisions/dependency-pins.md` has the
 list). No schema change, and no new setting.
 
 - **The Vespa container's access log is off unless asked for.** With
@@ -384,7 +428,7 @@ Nothing to do before the boot.
 
 The store pin moves to NosFabrica/vespa-eventstore#230, which plans the common
 newest-first reads (a feed, a scroll back, a profile, a home feed) so that each
-is one small Vespa query (dependency-pins.md has the numbers). Nothing to do
+is one small Vespa query (`git show 48b7dd8:docs/decisions/dependency-pins.md` has the numbers). Nothing to do
 before or after the boot: no schema change, no new setting, no reindex.
 
 ### What changes in behaviour
@@ -413,7 +457,7 @@ old window: set `DEFAULT_LIMIT=5000` to keep it.
 ## The store's audit fixes (November 2026)
 
 The store pin moves to NosFabrica/vespa-eventstore#226: an audit's 22 fixes and
-three measured performance changes (dependency-pins.md has the list). Nothing to
+three measured performance changes (`git show 48b7dd8:docs/decisions/dependency-pins.md` has the list). Nothing to
 do before or after the boot: no schema change, no new setting, no reindex.
 
 ### What changes in behaviour

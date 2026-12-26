@@ -67,52 +67,11 @@ it reads, and every reference it makes is document-relative (`./web/…`,
 node web/src/test/js/run.mjs       # the same suite, run directly
 ./gradlew :web:jsLint :web:jsTypes # ESLint (undefined, unused) and tsc --checkJs over the pages; npm installs them at web/package-lock.json's pins
 
-# Browser probes. Chromium only, except the row probe, which needs a Vespa and a corpus (see its header).
-node web/src/test/browser/row.probe.mjs http://localhost:7777 <observer-npub> "<a list title>"
-node web/src/test/browser/syncstatus.probe.mjs   # the per-relay table off a fixture; SHOT=/tmp/sync.png keeps the picture
-node web/src/test/browser/pager.probe.mjs        # the pager against a fake WebSocket
-node web/src/test/browser/listbox.probe.mjs      # the type-ahead and the observer picker from the keyboard
-node web/src/test/browser/csp.probe.mjs          # every public page under the served CSP; fails on a violation
+node web/src/test/browser/csp.probe.mjs   # Chromium; the other browser probes are in docs/probes.md
+tools/contract-it.sh               # the built image on a real Vespa, held to RelayContractIT
 
-# Live probes: off by default, selected by a -D switch, most assert nothing. `--rerun` is load-bearing:
-# a second identical run is up-to-date-checked, skipped, and prints nothing.
-./gradlew :sync:test --tests '*RealRelayDrainProbe*' -DrealRelayProbe=true --rerun -i                       # how the five indexer relays end an empty page
-./gradlew :sync:test --tests '*EnforceRetractionProbe*' -DenforceProbe=true -DenforceProviderRelay=wss://... --rerun -i   # stages a phantom score for the retraction audit
-./gradlew :sync:test --tests '*VisitPoolLiveProbe*' -DvisitPoolProbe=true --rerun -i                        # the pool over a hand-graded roster against real relays
-./gradlew :monitor:test --tests '*VerdictPanelSeedProbe*' -DseedVerdicts=true -DseedVerdictsNsec=nsec1... -DseedVerdictsCount=600 --rerun -i   # seeds a monitor corpus for the verdicts panel; -DseedVerdictsUrl=ws://localhost:7777 -DseedVerdictsLegacy=15
-./gradlew :sync:test --tests '*Seed10040Probe*' -Dseed10040=true -Dseed10040Url=ws://localhost:7777 --rerun -i   # one signed 10040 into a local relay
-./gradlew :monitor:test --tests '*AliasFoldOnionProbe*' -DonionFoldProbe=true -DonionFoldSocks=127.0.0.1:9050 --rerun -i   # can the fold measure a hidden service
-./gradlew :monitor:test --tests '*AliasFoldLiveProbe*' -DliveFoldProbe=true --rerun -i                      # a real fold pass; -DliveFoldGroups='wss://relay.example,wss://relay.example/alpha' (`;` between groups)
-./gradlew :monitor:test --tests '*ConsistencyLivePassProbe*' -DliveConsistency=true --rerun -i              # a whole stability pass; -DliveConsistencyUrls='wss://a,wss://b'
-./gradlew :monitor:test --tests '*RelaySelfConsistencyProbe*' -DselfConsistency=true --rerun -i             # each url walked twice at four anchors; -DselfConsistencyUrls='wss://a,wss://b'
-./gradlew :monitor:test --tests '*RelayComplianceProbe*' -DcomplianceProbe=true --rerun -i                  # does a relay serve what it was asked; -DcomplianceUrls='wss://a,wss://b'
-./gradlew :monitor:test --tests '*RelayShapesProbe*' -DshapesProbe=true --rerun -i                          # which ask shapes a relay serves, refuses or ignores, and the grade; -DshapesUrls='wss://a,wss://b'
-./gradlew :monitor:test --tests '*MonitorReplayProbe*' -DreplayProbe=true -DreplayUrls=urls.txt -DreplayOut=out.tsv -PtestHeap=6g --rerun -i   # fold then fitness over a url list, a TSV of grade + same-as per url; the default 512m heap dies on a full sweep
-./gradlew :monitor:test --tests '*MonitorProfileProbe*' -DprofileProbe=true -DprofileRecords=v30166.jsonl -DprofileOut=out -DprofileHosts=1500 -PtestHeap=6g --rerun -i   # where a sweep's dial permits go, per pass and stage, over 30166 records pulled off a relay; -DprofileCold=true, -DprofileDirect=true where the JVM's proxy cannot carry a websocket
-./gradlew :sync:test --tests '*RelayPagesLiveProbe*' -DpagesProbe=true -DpagesUrl=wss://nos.lol --rerun -i  # does the abort sampler fire; wants a busy relay
-./gradlew :sync:test --tests '*RelayReachLiveProbe*' -DrelayReachProbe=true --rerun -i                      # can we sync each relay; -DreachNsec=nsec1… -DreachUrls='wss://a,wss://b'; -DreachNoAuth=true is the control arm
-./gradlew :sync:test --tests '*LiveFleetProbe*' -DfleetProbe=true -DfleetUrls=prime.txt -PtestHeap=3g --rerun -i   # one live REQ held on every url at once, then sockets broken from below; -DfleetSockets=4096 -DfleetChaos='reset:1.0:3,blackhole:0.25:5' -DfleetPingSeconds=120 -DfleetDirect=true
-./gradlew :relay:test --tests '*RelayContractIT*' -DitRelay=ws://localhost:7777 --rerun -i            # the README + NIP-11 contract on the wire, ~8k checks; WRITES — a disposable relay only (DEFAULT_LIMIT=25 MAX_LIMIT=40 + the admin npub in its KDoc)
-./gradlew :relay:test --tests '*McpLiveProbe*' -DmcpLiveUrl=http://localhost:7778 --rerun -i                # the Relay MCP on the wire against a running relay over a real store, about 70 checks; reads only (never publishes to a writable relay at the base); -DmcpLiveVespa=http://localhost:8080 -DmcpLiveDeep=true -DmcpLiveObserver=<hex> -DmcpLiveWord=bitcoin -DmcpLiveKind=1 -DmcpLiveClientSlots=2
-./gradlew :relay:test --tests '*DeepRerankCostBench*' -DdeepRerankBench=http://localhost:8080 -DdeepRerankObserver=<hex> -DdeepRerankService=<hex> --rerun -i   # a ranked page's cost and order at several rerank depths, engine only
-./gradlew :relay:test --tests '*DeflateSavingsBench*' -DdeflateBench=/tmp/corpus --rerun -i                   # what permessage-deflate saves one client's session, bytes on the wire off and on; any dir of *.jsonl events (fetch-corpus.mjs)
-./gradlew :sync:test --tests '*UnpageableLegLiveProbe*' -DunpageableProbe=true --rerun -i                   # the mirror's catch-up leg through quartz's own pager; -DunpageableLegs='wss://a=<coveredTo>,wss://b=<coveredTo>'
-./gradlew :sync:test --tests '*NegentropyBenchProbe*' -DnegBench=true -DnegBenchUrl=ws://127.0.0.1:7101 -PtestHeap=3g --rerun -i   # our NIP-77 sweep against one relay over a local Vespa: wall, store time, heap; -DnegBenchMode=pager|whole -DnegBenchTarget=100000; .snapshot times one whole-filter snapshot
-./gradlew :monitor:test --tests '*AuthGatedFetchProbe*' -DauthGatedProbe=true --rerun -i                    # pins that the client has a NIP-42 responder; -DauthGatedUrl='wss://relay.example'
-D=$(mktemp -d)                                                                                              # the band file at production scale, charted before and after
-./gradlew :sync:test --tests '*SyncBandsProdScaleProbe*'          -DprodScaleProbe=true -DprodScaleDir=$D --rerun -i
-./gradlew :sync:test --tests '*SyncCoverageReportProdScaleProbe*' -DprodScaleProbe=true -DprodScaleDir=$D --rerun -i
-
-# Probes that need a Vespa. A sandbox ships docker but no daemon; start one and wait for the config server.
+# A sandbox may ship docker with no daemon.
 DOCKER_MIN_API_VERSION=1.24 dockerd > /tmp/dockerd.log 2>&1 &
-VESPA_MEM_LIMIT=6g docker compose up -d vespa
-until curl -sS http://localhost:19071/state/v1/health | grep -q '"code" : "up"'; do sleep 5; done
-ABORT_CENSUS_VESPA=http://localhost:8080 ./gradlew :sync:test --tests '*AbortCensusLiveProbe*' --rerun -i   # #187's relays on every stream; -DabortCensusUrls='wss://a,wss://b' -DabortCensusMinutes=15 -DabortCensusNsec=nsec1…
-WIDTH_RESCUE_VESPA=http://localhost:8080 ./gradlew :sync:test --tests '*WidthRescueLiveProbe*' --rerun -i   # the whole #185 fix running; ~20 minutes
-BENCH_VESPA_URL=http://localhost:8080 ./gradlew :peers:test --tests '*RelayListReadCostBench*' --rerun -i    # what a relay-list read costs; BENCH_LIST_VISIT=0 BENCH_LIST_KIND=10002 BENCH_LIST_TAGS=r BENCH_LIST_INDEX=1
-BENCH_VESPA_URL=http://localhost:8080 BENCH_N=20000 ./gradlew :peers:test --tests '*IngestCostBench*' -PtestHeap=6g --rerun-tasks -i   # what one arriving event costs ingest
-docker run -d --name vespa -p 8080:8080 -p 19071:19071 vespaengine/vespa:8.763.13                           # a bare engine is enough for the next one
-./gradlew :peers:test --tests '*RelayListLiveProbe*' -DliveListProbe=true --rerun -i                        # real 10040s off a live relay through a real Vespa; -DliveListRelay=wss://… -DliveListVespa=http://… -DliveListKind=10002
 
 docker compose up -d --build relay            # the usual dev loop (serving only)
 cp sync.conf.example sync.conf && cp monitor.conf.example monitor.conf
@@ -126,9 +85,14 @@ docker compose logs sync --since 5m
 docker compose logs monitor --since 5m
 ```
 
+The live probes and benches (off by default, one `-D` switch each) are
+[docs/probes.md](docs/probes.md).
+
 Bumping `vespaEventStore` is not done until the store's own integration gate
 has run against the pinned commit; the relay's tests use `InMemoryEventIndex`
-and cannot see a Vespa-only regression:
+and cannot see a Vespa-only regression. A bump also rewrites the checksums in
+`gradle/verification-metadata.xml`; the steps are in
+[docs/decisions/dependency-pins.md](docs/decisions/dependency-pins.md).
 
 ```bash
 git clone https://github.com/NosFabrica/vespa-eventstore && cd vespa-eventstore
@@ -145,13 +109,13 @@ turns that off locally while iterating (the pre-push hook turns it back on).
 
 All modules share the `com.nosfabrica.vespa.relay` package root, and every
 package below it belongs to exactly one module, so a package name says which
-module holds the file. The root package itself holds the two entrypoints and
+module holds the file. The root package itself holds the three entrypoints and
 nothing else. `ModuleBoundariesTest` (in `:common`, beside the other guards that
 read the checkout rather than run it) fails the build on both, on a dependency
 that points the wrong way along the include order, on one nothing imports,
 on Ktor or the store crossing the `/stats.json` seam, and on a main source
-importing the store's `engine` off its list (`ENGINE_ALLOWED`, which only shrinks). The long form, file by
-file with the reasoning, is [docs/layout.md](docs/layout.md).
+importing the store's `engine` off its list (`ENGINE_ALLOWED`, which only shrinks). Which
+decisions file explains which package is [docs/layout.md](docs/layout.md).
 
 ```
 common/…/relay/
@@ -360,8 +324,8 @@ operator page shows and why is
 - Log prefixes: `router:` (the sync; the monitor prints `monitor:`), `store call SLOW`, `visit … aborted`,
   `could not derive <label>` when a discovery source fails. `SYNC_WIRE_LOG`
   (`sent` / `full`; empty still logs `NOTICE` and `CLOSED`), `SYNC_STREAMS` to
-  run one stream alone, `SYNC_DIAGNOSE` for one stream, `QUARTZ_LOG_LEVEL`.
-- The probes above: `RelayReachLiveProbe` before believing "the router cannot
+  run one stream alone, `QUARTZ_LOG_LEVEL`.
+- The probes ([docs/probes.md](docs/probes.md)): `RelayReachLiveProbe` before believing "the router cannot
   read these relays", `AliasFoldLiveProbe` before believing a fold verdict,
   `IngestCostBench` for what an event costs ingest (`SYNC_INGEST_CONCURRENCY`
   and `SYNC_INGEST_BATCH` are the levers; `VESPA_FEED_CONNECTIONS`,
@@ -457,8 +421,8 @@ One line each; the evidence is in [docs/traps.md](docs/traps.md).
 and a client-only Tor, and (`--profile onion`) a second Tor that is the relay's
 own hidden service; one store throughout. The relay deploys the bundled Vespa
 schema at boot when it differs from what Vespa runs (`AUTO_DEPLOY`), and waits for every Vespa service to run it; the sync waits for it and never deploys. Two levers delete data,
-`SWEEP_ORPHAN_SCORES_ON_START` and a stream's `deleteMissing`; both default to
-a dry run. `https://search.brainstorm.world/` runs this code against a
+`SWEEP_ORPHAN_SCORES_ON_START` and a stream's `deleteMissing`; both are off by
+default and both have a dry run. `https://search.brainstorm.world/` runs this code against a
 real corpus with the router on and answers anonymously: reach for it before
 inventing a fixture; read it, never publish to it. An anonymous read there
 carries `observer:<64-hex>` or `include:spam` (a `CLOSED … auth-required:` is

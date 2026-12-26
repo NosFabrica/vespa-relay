@@ -19,7 +19,6 @@ zeros across both slices, so every such id lands in one bucket with one
 fingerprint and they are all hits on each other, which reads as a broken
 filter and is a property of the test data.
 
-**A staleness notice is cleared only by the tier that left it.** Charts had
-been failing for hours beside counters forty seconds old, publishing every
-minute, and every one of those publishes cleared the notice that said so.
-The page then drew a document indistinguishable from a healthy one.
+**A staleness notice is cleared only by a pass that succeeded.** Two schedules
+once shared the notice, and the cheap one's publishes cleared what the failing
+one had left, so the page drew a document indistinguishable from a healthy one.

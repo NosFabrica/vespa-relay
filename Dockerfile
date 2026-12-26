@@ -2,7 +2,7 @@
 # carries them all — same code, same store lib, same schema — so the relay, the
 # sync and the monitor cannot drift apart by tag; docker-compose picks the
 # process with an `entrypoint` override on the sync and monitor services.
-FROM eclipse-temurin:25.0.5.1_2-jdk-noble AS build
+FROM eclipse-temurin:25.0.5.1_2-jdk-noble@sha256:4b8048a40721206a8880e8cd3a6a699fb3d94be4afb5c8ff587bbd8b303149a1 AS build
 WORKDIR /src
 COPY . .
 # The cache mount keeps Gradle's dependency cache across builds — COPY . .

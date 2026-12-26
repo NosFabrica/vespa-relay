@@ -1,10 +1,10 @@
 # Proposal: events we will never store, re-downloaded forever
 
-**Status:** the shape is decided — **both** Fix 2 (push the update back to the
-source) and Fix 3a (a tombstone for when that push is refused). Nothing is
-implemented yet; the sizing, the rejection classification and the epoch
-partitioning are still open. Fix 1 and Fix 3b remain as written: one free, one
-an upgrade nobody has justified yet.
+**Status: closed, implemented.** Fix 2 is `sync/heal/` (`HealQueue`, `Healer`,
+`OkClassifier`, `WriteCapability`) and Fix 3a is `RefusedIds` in `:peers`
+(`ingest/refused/`), fed by `RouterRefusalSink`; `healContent` and
+`healRetractions` in `sync.conf.example` turn it on per stream. Fix 1 and Fix 3b were not built. What follows is the
+argument as it was made; its line numbers and its test plan are of their day.
 
 ## The loop
 
@@ -1048,7 +1048,7 @@ silent, permanent, or on somebody else's server.
 
 ## Test plan
 
-Specifications, not code — nothing here is implemented yet. Names follow the
+Specifications, not code: the tests that shipped are named for their own properties. Names follow the
 house style, where the name states the property and, where one exists, the bug
 it guards. Everything lands in `:sync` unless marked. Per AGENTS.md: **assert the
 property, not the implementation** — several of these describe behaviour that

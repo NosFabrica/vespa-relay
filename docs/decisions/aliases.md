@@ -550,3 +550,29 @@ itself there. The stopping rule is now written once, in `climb`; a pass says wha
 counts as served, which for the gate is a pair it can judge. `CONSISTENCY_EPOCH`
 stands: a pair is judged as before, so every signed verdict still means what it said,
 and a url that had none is measured by the next sweep.
+
+**How little the fold gets wrong.** Fingerprinted end to end over 513 hosts that wore more than one url, 6,730 urls: 4,551
+folds, containment median 1.000, tenth percentile 0.987, first 0.855, minimum 0.500. Paths that look like real endpoints
+(`/relay`, `/outbox`, `/inbox`, `/v1`) folded at 0.997 or above, while `haven.girino.org/inbox` scored 0.003 and all 20 paths
+of `nostr.ac` were kept. Between 20 and 40 urls sat between 0.5 and 0.8, multiplexers and sharded backends, so the bar at half
+is load-bearing. `GROUP BY hostname` over the same file promised 6.6x fewer dials; the fold delivered 4.0x, because some
+hosts never answer and some paths are different relays.
+
+**Near-misses for a further rung, so they are not hunted again.** What about 260 urls said when they refused one bare ask:
+`can't handle empty filters` is the big one, and kind 1 already answers it. `top.testrelay.top` refuses a bare filter by an
+EOSE with no events, so an "empty relay" bucket hides relays the next rung reads. `nwclay.paywithflash.com` names the
+wallet kinds it wants and, asked with them, demands authors or `#p`: it has no unscoped window at all. Pocket's
+anti-scraper refuses a limit above 100, which the fallback page already recovers.
+
+**Whom the shared-name fold fires on.** It was built for `nwc.primal.net`, 100 urls of which none serves anything: of a
+wallet relay's four kinds only 13194 is storable, so there was no stream behind them to lose. Among 45 multi-url hosts it
+fired on three, and one, `filter.nostr.wine`, is a per-user endpoint where the claim is wrong. A wrong fold there costs
+nothing while the relay serves us nothing, and the record says it rests on the name and on no measurement. Size the rule
+only with an authenticated sweep: `support.flotilla.social` reads as empty to an anonymous one and folds by measurement
+to ours.
+
+**The shared-id minimum has never fired on a real host.** Every path measured on a group host served either the identical
+list or nothing. It guards against a multi-tenant host and stays because folding one away is the fold's worst failure.
+
+**A census run warm measures our own rate limit.** Probing the same hosts all session turned a relay that had served 500
+events silent, and another from 21 s and nothing to 1.1 s and a window. Re-run cold before believing a silent column.

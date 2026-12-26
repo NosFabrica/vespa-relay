@@ -350,3 +350,7 @@ be about the event: `invalid: too many tags` retried forever would hold its band
 A NOTICE's `ERROR:` says nothing, because strfry opens every notice with it.
 `OkClassifier` keeps its own table over the same quartz prefixes: it has to tell
 `blocked:`, which closes a relay, from `invalid:`, which is our event's fault.
+
+**Two thirds of a relay-list read is needed, one third is not.** The store's recall returns whole events, and discovery uses
+everything but `content`, `sig` and `owner`: about 200 bytes of a 700-byte list. Dropping them takes a document summary of its
+own in the store's schema, deployed without a reindex. Worth doing when the store is next touched, not worth a pin.

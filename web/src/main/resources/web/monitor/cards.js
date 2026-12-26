@@ -1,4 +1,4 @@
-// The monitor's cards: what this router has decided about each relay url, and the passes
+// The monitor's cards: what this monitor has decided about each relay url, and the passes
 // that decided it. Reads the `monitor` section's processor rows and, on request, the
 // kind-30166 records off the relay's own websocket.
 
@@ -10,7 +10,7 @@ import { storePanel } from "../sync/cards.js";
 
 /**
  * The round-up and the three passes that decide which relays may be dialled. Drawn only
- * when a router has written processor rows: a serve-only relay runs no monitor.
+ * when a monitor has written processor rows: a serve-only relay runs no monitor.
  */
 function monitorCard(section) {
   const d = (section && section.data) || {};

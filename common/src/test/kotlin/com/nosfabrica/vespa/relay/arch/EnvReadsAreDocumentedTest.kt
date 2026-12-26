@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.arch
 
+import com.nosfabrica.vespa.eventstore.EngineTuning
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -27,7 +28,8 @@ import kotlin.test.assertTrue
 /**
  * Every setting the code reads is documented in `.env.example`, which `ComposePassesEnvTest` then
  * forces into compose, and each process's own settings reach its own service. Compose injects only
- * what a service maps, so an unmapped setting is ignored rather than refused.
+ * what a service maps, so an unmapped setting is ignored rather than refused. And the other way
+ * round: what compose passes and docs/configuration.md names is read by something.
  */
 class EnvReadsAreDocumentedTest {
     /** Names the code reads that are not settings an operator sets, each with its reason. */
@@ -61,6 +63,13 @@ class EnvReadsAreDocumentedTest {
 
     /** Settings a process reads that its compose service deliberately leaves unset. */
     private val unpassed = mapOf("VESPA_CONFIG_URL" to "derived from VESPA_URL, which compose sets to the service name")
+
+    /** What compose passes that neither this repo's Kotlin nor the store reads, and who does. */
+    private val readElsewhere =
+        mapOf(
+            "JAVA_TOOL_OPTIONS" to "the JVM",
+            "ONION_HOSTNAME_FILE" to "tor/publish-onion.sh",
+        )
 
     /** Each process's module and the compose service that runs it. */
     private val services = mapOf("relay" to "relay", "sync" to "sync", "monitor" to "monitor")
@@ -100,6 +109,44 @@ class EnvReadsAreDocumentedTest {
         )
     }
 
+    @Test
+    fun `every setting compose passes to a container is read there`() {
+        val inert = (PASSED.findAll(compose()).map { it.groupValues[1] }.toSet() - readByAnything()).sorted()
+        assertTrue(inert.isEmpty(), "passed by docker-compose.yml and read by nothing: $inert — a setting that does nothing is removed, not documented")
+    }
+
+    @Test
+    fun `every setting the store reads reaches all three processes`() {
+        val shared = compose().substringAfter("x-store-tuning: &store-tuning\n").substringBefore("\n\n")
+        val passed = PASSED.findAll(shared).map { it.groupValues[1] }.toSet()
+        val missing = EngineTuning.VARIABLES.filterNot { it in passed }
+        assertTrue(missing.isEmpty(), "read by the store and missing from docker-compose.yml's `x-store-tuning`, so a .env setting it is ignored: $missing")
+        val unmerged = services.values.filterNot { serviceBlocks(compose()).getValue(it).contains("<<: *store-tuning") }
+        assertTrue(unmerged.isEmpty(), "opens a store without `<<: *store-tuning`: $unmerged")
+    }
+
+    @Test
+    fun `configuration md names every setting that is read and none that is not`() {
+        val doc = File(Repo.root, "docs/configuration.md").readText()
+        val read = Repo.modules.flatMap(::readBy).toSet()
+        val missing = (read - NAMED.findAll(doc).map { it.value }.toSet()).filterNot(::isExempt).sorted()
+        assertTrue(missing.isEmpty(), "read by the code and missing from docs/configuration.md: $missing")
+
+        val known = readByAnything() + REFERENCED.findAll(compose()).map { it.groupValues[1] } + unpassed.keys
+        val inert =
+            doc
+                .lines()
+                .filter { it.startsWith("| `") && !it.contains("**removed**") }
+                .flatMap { row -> NAMED.findAll(row.substring(1).substringBefore(" | ")).map { it.value } }
+                .filterNot { it in known }
+                .distinct()
+        assertTrue(inert.isEmpty(), "a row of docs/configuration.md for a setting nothing reads: $inert — delete it, or mark it **removed**")
+    }
+
+    private fun compose() = File(Repo.root, "docker-compose.yml").readText()
+
+    private fun readByAnything(): Set<String> = Repo.modules.flatMap(::readBy).toSet() + EngineTuning.VARIABLES + readElsewhere.keys
+
     /** Each top-level service's text in a compose file, by name. */
     private fun serviceBlocks(compose: String): Map<String, String> {
         val blocks = mutableMapOf<String, StringBuilder>()
@@ -127,6 +174,12 @@ class EnvReadsAreDocumentedTest {
 
         /** `NAME: ${…}` inside a service's `environment:` block. */
         val MAPPED = Regex("""^\s{6}([A-Z][A-Z0-9_]{2,}):""", RegexOption.MULTILINE)
+
+        /** `NAME: value` in a service's `environment:` block or in the store's shared one. */
+        val PASSED = Regex("""^(?: {2}| {6})([A-Z][A-Z0-9_]{2,}): """, RegexOption.MULTILINE)
+
+        /** A setting's name in prose or in a table cell. */
+        val NAMED = Regex("""\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b""")
 
         /** `${NAME` anywhere in the block: a port, a limit, a mounted path. */
         val REFERENCED = Regex("""\$\{([A-Z][A-Z0-9_]{2,})""")

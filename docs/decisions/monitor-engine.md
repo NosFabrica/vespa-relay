@@ -422,11 +422,9 @@ volume the relay read back and re-narrated, ~2,500 lines whose job was to
 re-derive what the writer knew, and a file cannot say whether its writer is
 alive. An HTTP request answers that by whether it answers.
 
-**`/stats.json` is a merge of two tiers, and `stale` is per tier.** Counters
-publish about once a minute and corpus-wide groupings about every fifteen; a
-counters pass that cleared the notice would hide a charts tier failing all
-night. Before the notice, four hours old and four minutes old were the same
-picture.
+**A pass that fails leaves the last document up, marked `stale`,** and the next
+that succeeds clears the notice. Without it, four hours old and four minutes old
+are the same picture.
 
 **`iconOverride` returns null for the service's own icon.** With `RELAY_ICON`
 unset the NIP-11 doc publishes `/favicon.ico`, and treating that as an
