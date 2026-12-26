@@ -549,7 +549,9 @@ class HttpRelayTest {
             assertEquals("1", refused.header("Retry-After"))
             assertTrue(refused.lines.single().startsWith("""["NOTICE","rate-limited:"""), refused.body)
 
+            // The client has its answer before the relay is done with the command.
             stalled.join()
+            awaitInFlight(gate, 0)
             assertEquals(200, post(base, quick).status, "the slot frees when the command ends")
         }
     }
@@ -569,6 +571,7 @@ class HttpRelayTest {
                 val head = generateSequence { readLine(input) }.takeWhile { it.isNotEmpty() }.toList()
                 assertTrue(head.first().contains(" 408 "), head.toString())
             }
+            awaitInFlight(gate, 0)
             assertEquals(200, post(base, req("""{"kinds":[1],"search":"include:spam"}""")).status, "and frees it at the timeout")
         }
     }
@@ -732,8 +735,8 @@ class HttpRelayTest {
         n: Int,
     ) {
         val deadline = System.currentTimeMillis() + 5_000
-        while (gate.inFlight < n) {
-            if (System.currentTimeMillis() > deadline) fail("the stalled command never took its slot")
+        while (gate.inFlight != n) {
+            if (System.currentTimeMillis() > deadline) fail("${gate.inFlight} commands in flight, not $n")
             Thread.sleep(10)
         }
     }
