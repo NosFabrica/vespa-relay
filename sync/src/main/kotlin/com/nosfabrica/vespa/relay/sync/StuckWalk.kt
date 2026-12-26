@@ -32,6 +32,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -56,6 +58,7 @@ internal suspend fun INostrClient.fetchAllPagesOrGiveUp(
         val delivered = AtomicInteger()
         // A hook parked in our own full queue is not the relay getting nowhere.
         val inHook = AtomicInteger()
+        val hook = ClosableHook()
         val lastNewNs = AtomicLong(System.nanoTime())
         var pagesOffTheAsk = 0
         val walk =
@@ -71,9 +74,11 @@ internal suspend fun INostrClient.fetchAllPagesOrGiveUp(
                 ) { event ->
                     inHook.incrementAndGet()
                     try {
-                        onEvent(event)
+                        hook.run {
+                            onEvent(event)
+                            delivered.incrementAndGet()
+                        }
                     } finally {
-                        delivered.incrementAndGet()
                         lastNewNs.set(System.nanoTime())
                         inHook.decrementAndGet()
                     }
@@ -89,10 +94,26 @@ internal suspend fun INostrClient.fetchAllPagesOrGiveUp(
         try {
             select {
                 walk.onAwait { it }
-                gaveUp.onAwait { end -> PagedFetchResult(delivered.get(), end) }
+                gaveUp.onAwait { end ->
+                    hook.close()
+                    PagedFetchResult(delivered.get(), end)
+                }
             }
         } finally {
             walk.cancel()
             clock.cancel()
         }
     }
+
+/**
+ * The hook of a read that may be given up. Quartz runs it on the socket's coroutine, which outlives
+ * the cancelled read: after [close], which waits out a call in flight, it does nothing.
+ */
+internal class ClosableHook {
+    private val turn = Mutex()
+    private var closed = false
+
+    suspend fun run(block: suspend () -> Unit) = turn.withLock { if (!closed) block() }
+
+    suspend fun close() = turn.withLock { closed = true }
+}
