@@ -25,7 +25,7 @@ import com.nosfabrica.vespa.relay.fold.RelayAliases
 /**
  * Does a relay answer the same question the same way twice: one filter, one anchor, asked twice,
  * the answers compared to each other and never to the filter. A failure excludes rather than
- * downgrades; [Verdict.UNMEASURABLE] is the absence of a claim and never excludes. Holds no verdicts: the store does.
+ * downgrades. Holds no verdicts: the store does.
  */
 class RelayConsistency(
     /** The smallest window worth deciding on. */
@@ -38,30 +38,21 @@ class RelayConsistency(
         CONSISTENT,
 
         INCONSISTENT,
-
-        /** Nothing was proved either way: too little came back, or nothing did. */
-        UNMEASURABLE,
     }
 
-    /** Null is a relay that could not be asked, which like an empty answer is no evidence. */
-    fun decide(
-        first: Set<String>?,
-        second: Set<String>?,
-    ): Verdict = judge(first, second)?.verdict ?: Verdict.UNMEASURABLE
-
     /**
-     * A pair of answers that proved something: the two windows, the ids they share, and how much of the
+     * A pair of answers that proved something: how many ids each had, how many they share, and how much of the
      * smaller is inside the larger. Containment, as in [RelayAliases], because a relay may truncate one ask at its own limit.
      */
     data class Decided(
         val verdict: Verdict,
-        val first: Set<String>,
-        val second: Set<String>,
+        val first: Int,
+        val second: Int,
         val shared: Int,
         val score: Double,
     )
 
-    /** [decide], carrying the windows and the counts when it proved something; null is [Verdict.UNMEASURABLE]. */
+    /** Null proves nothing either way, a relay that could not be asked (null ids) or answered too little; it never excludes. */
     fun judge(
         first: Set<String>?,
         second: Set<String>?,
@@ -71,7 +62,7 @@ class RelayConsistency(
         if (smaller < minSample) return null
         val shared = if (first.size <= second.size) first.count { it in second } else second.count { it in first }
         val score = if (smaller == 0) 0.0 else shared.toDouble() / smaller
-        return Decided(if (score >= minOverlap) Verdict.CONSISTENT else Verdict.INCONSISTENT, first, second, shared, score)
+        return Decided(if (score >= minOverlap) Verdict.CONSISTENT else Verdict.INCONSISTENT, first.size, second.size, shared, score)
     }
 
     companion object {

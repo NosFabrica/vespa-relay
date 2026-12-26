@@ -305,6 +305,19 @@ class AliasFoldingTest {
         }
 
     @Test
+    fun `a host refusing for a passing reason is not folded on its name`() =
+        runBlocking {
+            for (words in listOf("rate-limited: slow down", "ERROR: read bandwidth budget exhausted")) {
+                val store = newStore()
+                val probe = AliasProbe(fetch = { _, _, _, _ -> AliasProbe.Page(emptyList(), refusal = words) }, target = 40, page = 40, fallbackPage = 40)
+                val group = listOf(canonical, alias)
+
+                assertEquals(0, AliasFolding(record = RelayVerdictRecord(store, signer), probe = probe).measure(RunKind.SWEEP, group), words)
+                assertEquals(group, applied(store, group).dial, "a throttled answer reads the same from any server")
+            }
+        }
+
+    @Test
     fun `a hundred unreadable urls collapse to one, and the dials are counted`() =
         runBlocking {
             // An empty EOSE cannot end the ladder, so every url costs the whole of it, once.

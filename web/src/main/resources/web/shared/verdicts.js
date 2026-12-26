@@ -79,13 +79,13 @@ const LABEL_MEASURED_AT_INDEX = 4;
 const LABEL_EPOCH_INDEX = 5;
 
 /** Must match `RelayVerdictRecord.FITNESS_EPOCH`; an out-of-epoch grade draws as expired. */
-export const FITNESS_EPOCH = "2";
+export const FITNESS_EPOCH = "4";
 
 /**
- * Must match `RelayAliasRecord.FOLD_EPOCH` and `CONSISTENCY_EPOCH`: the router discards a
+ * Must match `RelayVerdictRecord.FOLD_EPOCH` and `CONSISTENCY_EPOCH`: the router discards a
  * verdict under older rules, and a panel that disagreed would draw a dialled url as folded.
  */
-export const FOLD_EPOCH = "2";
+export const FOLD_EPOCH = "4";
 
 export const CONSISTENCY_EPOCH = "1";
 

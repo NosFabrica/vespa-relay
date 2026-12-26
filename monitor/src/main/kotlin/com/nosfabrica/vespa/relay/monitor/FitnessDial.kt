@@ -31,9 +31,11 @@ import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.STAGE_NIP77
 import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.STAGE_REACHABILITY
 import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.STAGE_TLS_CHECK
 import com.nosfabrica.vespa.relay.peers.Fact
+import com.nosfabrica.vespa.relay.peers.Refusal
 import com.nosfabrica.vespa.relay.peers.Sockets
 import com.nosfabrica.vespa.relay.peers.TorTransport
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.claimed
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropySyncException
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
@@ -139,9 +141,9 @@ internal class FitnessDial(
         slot: DialSlot,
     ) {
         progress.holding(url.url, STAGE_HELD)
-        sockets.claim(url)
         try {
-            val window = probe.window(url, anchor, null).also { slot.downloaded += it.compliance.seen }
+            val window = sockets.claimed(url) { probe.window(url, anchor, null) }
+            slot.downloaded += window.compliance.seen
             val reason = window.reason
             if (window.ids == null && Silence.of(reason) == Silence.UPGRADE) {
                 upgradeRefused(reason) {}?.takeIf { it.verdict == Verdict.DEAD }?.let { slot.result = DialResult.Graded(it) }
@@ -150,8 +152,6 @@ internal class FitnessDial(
             throw e
         } catch (_: Exception) {
             // Our instrument failing on a url that writes nothing either way: it simply goes on waiting.
-        } finally {
-            sockets.release(url)
         }
     }
 
@@ -161,9 +161,8 @@ internal class FitnessDial(
         anchor: Long,
         slot: DialSlot,
     ) {
-        sockets.claim(url)
         try {
-            val outcome = dialVerdict(url, anchor, slot)
+            val outcome = sockets.claimed(url) { dialVerdict(url, anchor, slot) }
             if (outcome != null) {
                 slot.result = DialResult.Graded(outcome)
             } else if (slot.result == null) {
@@ -176,8 +175,6 @@ internal class FitnessDial(
             if (slot.result !is DialResult.Graded && slot.result !is DialResult.Deferred) {
                 slot.result = DialResult.Unmeasured("the dial threw ${e.javaClass.simpleName} before the relay said anything")
             }
-        } finally {
-            sockets.release(url)
         }
     }
 
@@ -243,28 +240,6 @@ internal class FitnessDial(
         }
     }
 
-    /** One rung of the ladder that answered, and the shape it asked. */
-    private class Answered(
-        val window: AliasProbe.Window,
-        val shape: List<Int>?,
-    )
-
-    /** What the ask ladder heard, rung by rung. */
-    private class Ladder(
-        /** The first shape that served events. */
-        val served: Answered?,
-        /** The first shape answered with an empty EOSE. */
-        val empty: Answered?,
-        /** Every shape the relay heard and CLOSED, with its words: a refusal is not an empty answer. */
-        val refusals: List<String>,
-        val authRefused: Boolean,
-        /** The last transport word a silent rung left. */
-        val lastReason: String?,
-    ) {
-        /** The rung the grade reads. */
-        val chosen: Answered? get() = served ?: empty
-    }
-
     /** Page two below where page one ended. */
     private class SecondPage(
         val floor: Long,
@@ -282,11 +257,11 @@ internal class FitnessDial(
     ): FitnessOutcome? {
         // Handed over the moment the ladder has earned it, so the per-url deadline cannot cost it.
         val settled: (FitnessOutcome) -> Unit = { slot.result = DialResult.Graded(it) }
-        val ladder = walkLadder(url, anchor, slot)
-        gradeRefusals(ladder)?.let { return it }
-        val answered = ladder.chosen ?: return gradeSilence(url, ladder, slot)
-        val walked = answered.window.compliance
-        val readMs = answered.window.firstPageMs
+        val ladder = ShapeLadder.climb(probe, url) { shape -> listOf(probe.window(url, anchor, shape).also { slot.downloaded += it.compliance.seen }) }
+        val answered = ladder.served ?: emptyRung(ladder) ?: return gradeUnserved(url, ladder, slot)
+        val window = answered.windows.single()
+        val walked = window.compliance
+        val readMs = window.firstPageMs
         unpageableOnPageOne(walked, readMs)?.let { return it }
         val evidence = evidenceOf(answered)
 
@@ -332,84 +307,52 @@ internal class FitnessDial(
         )
     }
 
-    /** Every shape in [AliasProbe.SHAPES] in turn, until one serves events or the ladder says the url is not there. */
-    private suspend fun walkLadder(
-        url: NormalizedRelayUrl,
-        anchor: Long,
-        slot: DialSlot,
-    ): Ladder {
-        var lastReason: String? = null
-        var served: Answered? = null
-        var empty: Answered? = null
-        val refusals = ArrayList<String>()
-        var silent = 0
-        // A relay may refuse one shape for our key and serve another openly.
-        var authRefused = false
-        for (rung in AliasProbe.SHAPES) {
-            val window = probe.window(url, anchor, rung).also { slot.downloaded += it.compliance.seen }
-            if (window.authRefused && window.ids.isNullOrEmpty()) {
-                authRefused = true
-                refusals += AUTH_REQUIRED + " " + (window.refusal ?: "rejected our key")
-                continue
-            }
-            val ids = window.ids
-            if (ids == null) {
-                lastReason = window.reason ?: lastReason
-                // A relay that refused our key may go quiet on the connection, and each further shape
-                // would wait out the whole idle window.
-                if (authRefused) break
-                silent++
-                // Two silent rungs in a row is a url that is not there.
-                if (rung == AliasProbe.FALLBACK_KINDS && silent == 2) break
-                if (rung == AliasProbe.SHAPES.first() && probe.endsLadder(url, window)) break
-                continue
-            }
-            if (ids.isNotEmpty()) {
-                served = Answered(window, rung)
-                break
-            }
-            // An indexer refuses a bare filter and serves kind 0; a group host serves 39000 alone.
-            val refusal = window.refusal
-            if (refusal != null) {
-                refusals += refusal
-            } else if (empty == null) {
-                empty = Answered(window, rung)
-            }
-        }
-        return Ladder(served, empty, refusals, authRefused, lastReason)
-    }
+    /** The empty answer a grade may rest on: only where every shape was answered, a refusal of policy included. */
+    private fun emptyRung(ladder: ShapeLadder): Rung? = ladder.rungs.firstOrNull { it.heard == Heard.EMPTY }?.takeIf { !ladder.authRefused && !ladder.putOff && !ladder.any(Heard.SILENT) }
 
-    /** The grade refusals alone earn: our key refused with nothing served, or every shape heard and turned down. */
-    private fun gradeRefusals(ladder: Ladder): FitnessOutcome? {
-        // Refused our key on a shape and served nothing anywhere: what it holds is behind the key.
-        if (ladder.served == null && ladder.authRefused) {
-            return FitnessOutcome(Verdict.AUTH_REFUSED, "asked for NIP-42 and rejected our key", authRequired = true)
+    /** The grade for a url that served nothing and is not empty: what its refusals earn, or its silence, or a deferral where a shape is unproven. */
+    private suspend fun gradeUnserved(
+        url: NormalizedRelayUrl,
+        ladder: ShapeLadder,
+        slot: DialSlot,
+    ): FitnessOutcome? =
+        when {
+            // Refused our key on a shape and served nothing anywhere: what it holds is behind the key.
+            ladder.authRefused -> {
+                FitnessOutcome(Verdict.AUTH_REFUSED, "asked for NIP-42 and rejected our key", authRequired = true)
+            }
+
+            ladder.putOff -> {
+                slot.result = DialResult.Deferred(Deferral.PUT_OFF)
+                null
+            }
+
+            !ladder.spoke -> {
+                val lastReason = ladder.rungs.mapNotNull { it.windows.single().reason }.lastOrNull()
+                val retryAfterMs = Silence.retryAfterSeconds(lastReason)?.let { it * 1000 }
+                silenced(url, lastReason, unmeasured = { slot.result = DialResult.Unmeasured(it) }) { slot.result = DialResult.Deferred(it, retryAfterMs) }
+            }
+
+            // It spoke, so it is not silent, and the quiet shapes leave the rest unproven.
+            ladder.any(Heard.SILENT) -> {
+                slot.result = DialResult.Deferred(Deferral.PARTLY_SILENT)
+                null
+            }
+
+            else -> {
+                gradeRefusals(ladder.rungs.mapNotNull { it.refusal })
+            }
         }
-        // It heard every shape and turned each down: nothing we can generally send gets an answer. A
-        // shape that went silent instead leaves it unproven, and the silence path decides.
-        if (ladder.chosen != null || ladder.refusals.size != AliasProbe.SHAPES.size) return null
-        val words = ladder.refusals.first().take(REFUSAL_QUOTE)
-        return if (ladder.refusals.all { it.startsWith(AUTH_REQUIRED, ignoreCase = true) }) {
+
+    /** The grade for a relay that heard every shape and turned each down: nothing we can generally send gets an answer. */
+    private fun gradeRefusals(refusals: List<String>): FitnessOutcome {
+        val words = refusals.first().take(REFUSAL_QUOTE)
+        return if (refusals.all { Refusal.ofAsk(it) == Refusal.AUTH }) {
             // After our AUTH: a members-only relay that does not count us as one.
             FitnessOutcome(Verdict.AUTH_REFUSED, "refused every shape it was asked as auth-required: $words", authRequired = true)
         } else {
             FitnessOutcome(Verdict.RESTRICTED, "refused every shape it was asked (${AliasProbe.SHAPES.joinToString { AliasProbe.shapeOf(it) }}): $words")
         }
-    }
-
-    /** The url answered no shape: a deferral where some shape was refused, else what the last transport word says. */
-    private suspend fun gradeSilence(
-        url: NormalizedRelayUrl,
-        ladder: Ladder,
-        slot: DialSlot,
-    ): FitnessOutcome? {
-        // A relay that CLOSED one shape spoke, so it is not silent, and the quiet shapes keep it unproven.
-        if (ladder.refusals.isNotEmpty()) {
-            slot.result = DialResult.Deferred(Deferral.PARTLY_REFUSED)
-            return null
-        }
-        val retryAfterMs = Silence.retryAfterSeconds(ladder.lastReason)?.let { it * 1000 }
-        return silenced(url, ladder.lastReason, unmeasured = { slot.result = DialResult.Unmeasured(it) }) { slot.result = DialResult.Deferred(it, retryAfterMs) }
     }
 
     /** All-or-nothing: a relay that puts only some events above the cursor still advances it. */
@@ -429,8 +372,11 @@ internal class FitnessDial(
     }
 
     /** What a `prime` says the url answered. */
-    private fun evidenceOf(answered: Answered): String {
-        val seen = answered.window.compliance.seen
+    private fun evidenceOf(answered: Rung): String {
+        val seen =
+            answered.windows
+                .single()
+                .compliance.seen
         return if (seen == 0) {
             "answered every shape it was asked empty, or refused it, at a settled anchor"
         } else {
@@ -456,12 +402,16 @@ internal class FitnessDial(
      */
     private suspend fun secondPage(
         url: NormalizedRelayUrl,
-        answered: Answered,
+        answered: Rung,
         slot: DialSlot,
     ): SecondPage? {
         val shape = answered.shape
         // A group host's metadata is its whole list of groups, whatever the cursor: there is no page two.
-        val floor = answered.window.oldestAt.takeIf { shape != RelayAliases.GROUP_METADATA_KINDS }
+        val floor =
+            answered.windows
+                .single()
+                .oldestAt
+                .takeIf { shape != RelayAliases.GROUP_METADATA_KINDS }
         val asked =
             if (floor == null) {
                 null
@@ -492,10 +442,7 @@ internal class FitnessDial(
             )
         }
 
-    /**
-     * One NEG-OPEN against a sliver of the window: a normal return is NIP-77 spoken, the
-     * dedicated exception is it declined, and anything else writes nothing.
-     */
+    /** One NEG-OPEN against a sliver of the window: a normal return is NIP-77 spoken, and a failure is [unreconciled]'s to read. */
     private suspend fun nip77Fact(
         url: NormalizedRelayUrl,
         anchor: Long,
@@ -513,7 +460,7 @@ internal class FitnessDial(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: NegentropySyncException) {
-                        Fact(false, "declined the NEG-OPEN: ${e.reason}")
+                        unreconciled(e)
                     } catch (_: Exception) {
                         // No fact: the failure was ours or the moment's, not the relay's.
                         null
@@ -522,6 +469,32 @@ internal class FitnessDial(
             }
         if (reconciled == null) slot.negOpenCut = true
         return reconciled?.fact
+    }
+
+    /**
+     * What a failed NEG-OPEN proves: a refusal for a standing reason, or no answer at all from a relay that
+     * had just answered a REQ, is NIP-77 not spoken to us. A lost socket, a throttle or an overflow proves nothing.
+     */
+    private fun unreconciled(e: NegentropySyncException): Fact? {
+        val said = e.detail.take(REFUSAL_QUOTE)
+        return when (e.failure) {
+            NegentropySyncException.Failure.REFUSED -> {
+                val notice = e.detail.removePrefix(NOTICE)
+                val refusal = if (notice != e.detail) Refusal.ofNotice(notice) else Refusal.ofAsk(e.detail.removePrefix(CLOSED))
+                if (refusal == Refusal.TRANSIENT) null else Fact(false, "declined the NEG-OPEN: $said")
+            }
+
+            // A round completed is the verb spoken, so a silence after one is the moment's.
+            NegentropySyncException.Failure.SILENT -> {
+                if ((e.rounds ?: 0) > 0) null else Fact(false, "left the NEG-OPEN unanswered: $said")
+            }
+
+            NegentropySyncException.Failure.DISCONNECTED, NegentropySyncException.Failure.CONNECT_TIMEOUT,
+            NegentropySyncException.Failure.NOT_CONVERGING, NegentropySyncException.Failure.DOWNLOADS_FAILED, null,
+            -> {
+                null
+            }
+        }
     }
 
     /**
@@ -568,10 +541,11 @@ internal class FitnessDial(
         }
 
     private companion object {
-        /** NIP-42's machine-readable prefix on a CLOSED. */
-        const val AUTH_REQUIRED = "auth-required:"
-
         /** How much of a relay's own refusal a verdict quotes. */
         const val REFUSAL_QUOTE = 120
+
+        /** How quartz's `detail` opens for the frame a NEG-OPEN was refused in; a NEG-ERR's reason is bare. */
+        const val NOTICE = "notice: "
+        const val CLOSED = "closed: "
     }
 }

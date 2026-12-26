@@ -44,7 +44,8 @@ internal enum class Deferral(
     TLS_UNCHECKED("the dial failed TLS and no direct handshake could check it", serverAnswered = false),
     RATE_LIMITED("the relay rate limited us", serverAnswered = true, backsOff = true),
     UNRECOGNISED("the dial gave up in words we do not recognise", serverAnswered = false, blind = true, backsOff = true),
-    PARTLY_REFUSED("it refused some shapes and went quiet on the rest", serverAnswered = true, backsOff = true),
+    PARTLY_SILENT("it answered or refused some shapes and went quiet on the rest", serverAnswered = true, backsOff = true),
+    PUT_OFF("it turned some shape down for a passing reason", serverAnswered = true, backsOff = true),
 }
 
 /** One url's outcome, carrying the measured facts that ride the same record edit. */

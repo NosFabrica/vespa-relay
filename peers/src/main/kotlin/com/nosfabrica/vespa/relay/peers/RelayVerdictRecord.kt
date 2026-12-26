@@ -861,7 +861,7 @@ class RelayVerdictRecord(
          * The version of the fold's decision rules. Bump it in the same commit as any change to
          * what a fingerprint concludes; the cost is a full re-fingerprint of the store.
          */
-        const val FOLD_EPOCH = "3"
+        const val FOLD_EPOCH = "4"
 
         /** The same lever for the stability verdict, a separate measurement. */
         const val CONSISTENCY_EPOCH = "1"
@@ -915,7 +915,7 @@ class RelayVerdictRecord(
         const val NIP77_TAG = "nip77"
 
         /** The fitness verdict's rules version; `FitnessRetirement.retireStale` takes back older ones at boot. */
-        const val FITNESS_EPOCH = "3"
+        const val FITNESS_EPOCH = "4"
 
         const val DEFAULT_TTL_SECONDS = 30L * 24 * 60 * 60
 

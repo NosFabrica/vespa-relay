@@ -30,6 +30,7 @@ import com.nosfabrica.vespa.relay.fold.ServerIndex
 import com.nosfabrica.vespa.relay.peers.DialGate
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Sockets
+import com.nosfabrica.vespa.relay.peers.claimed
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.util.fmtDuration
 import com.nosfabrica.vespa.relay.util.nowSeconds
@@ -658,11 +659,9 @@ class AliasFolding(
     ): T? =
         withTimeoutOrNull(probe.deadlineMs(url)) {
             progress?.holding(url.url, STAGE_FINGERPRINT)
-            sockets.claim(url)
             try {
-                walk()
+                sockets.claimed(url) { walk() }
             } finally {
-                sockets.release(url)
                 progress?.released(url.url)
             }
         }
