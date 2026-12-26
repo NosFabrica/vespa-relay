@@ -171,7 +171,7 @@ private suspend fun RelayMcp.search(
     val notices = mutableListOf<String>()
     val asked = TimeSource.Monotonic.markNow()
     val read =
-        inDeepSlot(q) {
+        slots.inDeepSlot(q) {
             reads.req(q.filters, room(q), ctx.left(), readBytes, onNotice = { notices += it }) { json ->
                 val event = Event.fromJsonOrNull(json) ?: return@req
                 if (!ids.add(event.id)) return@req
@@ -193,7 +193,7 @@ private suspend fun RelayMcp.search(
     val summary = EventRows.summary(events, names)
     val export = exportUrl(args, q)
     val notes =
-        listOfNotNull(if (events.isEmpty() && end == ReadEnd.Answered) trustGapNote(q.lens, ctx.left()) else null) +
+        listOfNotNull(if (events.isEmpty() && end == ReadEnd.Answered) trustGap.note(q.lens, ctx.left()) else null) +
             searchNotes(q, events.size, tally, end, notices) + listOfNotNull(slowNote(q, readTook), TOO_LARGE_TO_SHOW.takeIf { head.compacted })
     val took = ctx.took()
 
@@ -328,7 +328,7 @@ private suspend fun RelayMcp.count(
         grouped?.getOrElse { e ->
             return ToolResult.text("The total is $total, but ${plan!!.grouper.failure(e as Exception)}", isError = true)
         }
-    val gap = if (total == 0) trustGapNote(q.lens, ctx.left()) else null
+    val gap = if (total == 0) trustGap.note(q.lens, ctx.left()) else null
     val answer =
         buildJsonObject {
             put("query", q.text)

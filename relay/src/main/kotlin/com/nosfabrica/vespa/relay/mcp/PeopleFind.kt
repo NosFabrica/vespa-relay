@@ -125,7 +125,7 @@ private suspend fun RelayMcp.findPeople(
         if (partly.served || named == ReadEnd.Partial) {
             listOf("Part of the relay's index did not answer, so a better match, or a person's name, may be missing here; try again later.")
         } else if (hits.isEmpty()) {
-            listOf(trustGapNote(lens, ctx.left()) ?: "Nobody this web of trust ranks matches. Try part of the name, another observer, or events_search with kinds [0] and include:spam for every profile, unranked.")
+            listOf(trustGap.note(lens, ctx.left()) ?: "Nobody this web of trust ranks matches. Try part of the name, another observer, or events_search with kinds [0] and include:spam for every profile, unranked.")
         } else {
             emptyList()
         }

@@ -212,7 +212,7 @@ private suspend fun RelayMcp.get(
                     },
                 )
             }
-            if (replies != null && replies.events.isEmpty() && replies.end == ReadEnd.Answered) trustGapNote(replies.lens, ctx.left())?.let { add(it) }
+            if (replies != null && replies.events.isEmpty() && replies.end == ReadEnd.Answered) trustGap.note(replies.lens, ctx.left())?.let { add(it) }
             if (replies?.more == true) add("There may be more replies: raise replies (at most $MAX_REPLIES), or events_search to:<its nevent or naddr>.")
         }
     val took = ctx.took().inWholeMilliseconds

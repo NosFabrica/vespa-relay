@@ -145,15 +145,15 @@ private suspend fun ApplicationCall.answerRpc(
     val body =
         try {
             withTimeout(BODY_WAIT_MILLIS) { receiveBounded(MAX_BODY_BYTES) }
-                ?: return respondJson(HttpStatusCode.PayloadTooLarge, RelayMcp.failure(JsonNull, RelayMcp.INVALID_REQUEST, "The request body is over $MAX_BODY_BYTES bytes."))
+                ?: return respondJson(HttpStatusCode.PayloadTooLarge, McpProtocol.failure(JsonNull, McpProtocol.INVALID_REQUEST, "The request body is over $MAX_BODY_BYTES bytes."))
         } catch (_: TimeoutCancellationException) {
             response.header(HttpHeaders.Connection, "close")
-            return respondJson(HttpStatusCode.RequestTimeout, RelayMcp.failure(JsonNull, RelayMcp.INVALID_REQUEST, "The request body did not arrive."))
+            return respondJson(HttpStatusCode.RequestTimeout, McpProtocol.failure(JsonNull, McpProtocol.INVALID_REQUEST, "The request body did not arrive."))
         }
     val message =
         runCatching { Json.parseToJsonElement(body.decodeToString()) }.getOrNull()
-            ?: return respondJson(HttpStatusCode.BadRequest, RelayMcp.failure(JsonNull, PARSE_ERROR, "The request body is not valid JSON."))
-    val reply = mcp.handle(message, CallContext(pathObserver, headers.protocolVersion, McpClient(clientOf(mcp.config.trustedProxyHops), pathObserver)), headers)
+            ?: return respondJson(HttpStatusCode.BadRequest, McpProtocol.failure(JsonNull, PARSE_ERROR, "The request body is not valid JSON."))
+    val reply = mcp.protocol.handle(message, CallContext(pathObserver, headers.protocolVersion, McpClient(clientOf(mcp.config.trustedProxyHops), pathObserver)), headers)
     val status = HttpStatusCode.fromValue(reply.status)
     when {
         reply.messages.isEmpty() -> respond(status)
@@ -197,11 +197,11 @@ private suspend fun ApplicationCall.export(mcp: RelayMcp) {
     // The link of a call made on an npub URL carries that npub as its observer, so the export counts against the same allowance.
     val npub = request.queryParameters["observer"]?.let { Nip19.observerHex(it) }
     val ran =
-        mcp.inSlot(McpClient(clientOf(mcp.config.trustedProxyHops), npub), export = true) {
-            mcp.inDeepSlot(q) { streamExport(mcp, q) }
+        mcp.slots.inSlot(McpClient(clientOf(mcp.config.trustedProxyHops), npub), export = true) {
+            mcp.slots.inDeepSlot(q) { streamExport(mcp, q) }
         }
     val busy = (ran as? Slotted.Busy) ?: ((ran as? Slotted.Ran)?.value as? Slotted.Busy) ?: return
-    response.header(HttpHeaders.RetryAfter, RelayMcp.RETRY_SECONDS.toString())
+    response.header(HttpHeaders.RetryAfter, CallSlots.RETRY_SECONDS.toString())
     respondPlain(HttpStatusCode.ServiceUnavailable, busy.reason)
 }
 
