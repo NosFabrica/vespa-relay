@@ -30,7 +30,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -120,7 +119,7 @@ private suspend fun RelayMcp.findPeople(
         } ?: return ToolResult.text(refusal(ReadEnd.Deadline), isError = true)
     val hits = found.hits.take(limit)
     if (hits.isEmpty() && partly.served) return ToolResult.text(refusal(ReadEnd.Partial), isError = true)
-    val (profiles, named) = profilesOf(hits.map { it.pubkey }, ctx.left())
+    val (profiles, named) = authors.profilesOf(hits.map { it.pubkey }, ctx.left())
     val notes =
         if (partly.served || named == ReadEnd.Partial) {
             listOf("Part of the relay's index did not answer, so a better match, or a person's name, may be missing here; try again later.")
@@ -143,7 +142,7 @@ private suspend fun RelayMcp.findPeople(
                     }
                 }
             }
-            if (notes.isNotEmpty()) putJsonArray("notes") { notes.forEach { add(JsonPrimitive(it)) } }
+            putNotes(notes)
         },
     )
 }

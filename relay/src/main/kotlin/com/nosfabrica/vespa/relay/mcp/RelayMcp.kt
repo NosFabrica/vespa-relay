@@ -105,7 +105,7 @@ class RelayMcp internal constructor(
     internal val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     internal val reads = SessionReads(relay, background, lingerMax)
     internal val groupings = groupings?.let { EventGroupings(CountedQueries(it), background, minOf(lingerMax, EventGroupings.LINGER)) }
-    internal val authorNames = AuthorNames()
+    internal val authors = AuthorProfiles(reads)
     internal val slots = CallSlots(config, slotWait, background)
     internal val trustGap = TrustGap(trustChain, log)
 
