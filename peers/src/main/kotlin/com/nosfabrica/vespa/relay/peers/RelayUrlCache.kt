@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.peers
 
+import com.nosfabrica.vespa.relay.util.MAX_RELAY_URL_LENGTH
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import java.util.concurrent.ConcurrentHashMap
@@ -50,6 +51,8 @@ internal class RelayUrlCache(
         raw: String,
         allowOnion: Boolean,
     ): NormalizedRelayUrl? {
+        // Before the cache, which would hold a stranger's megabyte as its key.
+        if (raw.length > MAX_RELAY_URL_LENGTH) return null
         val decided =
             cache[raw] ?: decide(raw).also {
                 // Racing writers compute the same value; the size test is why this is not putIfAbsent.
