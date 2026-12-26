@@ -24,4 +24,4 @@ import com.nosfabrica.vespa.relay.config.RouterConfig
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
 
 /** The mirror's pipeline as the router config sizes it; [IngestTuning]'s own defaults for the rest. */
-internal fun RouterConfig.ingestTuning(): IngestTuning = IngestTuning(ingestConcurrency, ingestBatch, ingestDedupChunk)
+internal fun RouterConfig.ingestTuning(): IngestTuning = IngestTuning(ingestConcurrency, ingestBatch, ingestDedupChunk, lingerMs = ingestLingerMs, patient = true)

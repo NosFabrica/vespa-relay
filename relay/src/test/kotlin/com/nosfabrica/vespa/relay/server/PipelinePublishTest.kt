@@ -111,8 +111,12 @@ class PipelinePublishTest {
         assertFailsWith<IllegalStateException> { relayIngestFromEnv(mapOf("RELAY_INGEST_QUEUE_MB" to "8")) }
         assertFailsWith<IllegalStateException> { relayIngestFromEnv(mapOf("RELAY_INGEST_LINGER_MS" to "-1")) }
         assertFailsWith<IllegalStateException> { relayIngestFromEnv(mapOf("RELAY_INGEST" to "queue", "RELAY_INGEST_LINGER_MS" to "soon")) }
-        // The mirror lane's queue is deep, and the sync's forwarding is its own batching: no linger there.
-        assertEquals(0L, mirrorIngestFromEnv(emptyMap()).lingerMs)
+        // The mirror lane waits even for a lone event: the sync holds no walk or socket on its answer.
+        val mirror = mirrorIngestFromEnv(emptyMap())
+        assertEquals(10L, mirror.lingerMs)
+        assertTrue(mirror.patient)
+        assertEquals(0L, mirrorIngestFromEnv(mapOf("RELAY_MIRROR_INGEST_LINGER_MS" to "0")).lingerMs)
+        assertFailsWith<IllegalStateException> { mirrorIngestFromEnv(mapOf("RELAY_MIRROR_INGEST_LINGER_MS" to "-1")) }
         // The store's probe width applies to the relay's pipeline as it does to the mirror's.
         assertEquals(250, relayIngestFromEnv(mapOf("VESPA_DEDUP_CHUNK" to "250")).tuning!!.dedupChunk)
         val queue = relayIngestFromEnv(mapOf("RELAY_INGEST" to "queue"))

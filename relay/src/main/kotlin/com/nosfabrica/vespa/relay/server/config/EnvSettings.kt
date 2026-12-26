@@ -336,6 +336,8 @@ fun mirrorIngestFromEnv(
         dedupChunk = engine.dedupWidth(),
         queue = batch * concurrency,
         queueBytes = queueMb * 1_048_576L,
+        lingerMs = (env.strictInt("RELAY_MIRROR_INGEST_LINGER_MS", 0..MAX_PUBLISH_LINGER_MS) ?: DEFAULT_MIRROR_LINGER_MS).toLong(),
+        patient = true,
         verifyThreads = verifyThreadsFromEnv(env, "RELAY_MIRROR_INGEST_VERIFY_THREADS"),
     )
 }
@@ -378,6 +380,9 @@ private const val DEFAULT_PIPELINE_QUEUE_MB = 512
  * pipeline adds to any publish's OK. Why 20 and not 10 is measured in docs/ingest-benchmark.md.
  */
 private const val DEFAULT_PUBLISH_LINGER_MS = 20
+
+/** The mirror lane's: enough for the frames of one forwarded batch to land in one write. */
+private const val DEFAULT_MIRROR_LINGER_MS = 10
 
 /** A linger past this is a latency no publisher would accept for a wider write. */
 private const val MAX_PUBLISH_LINGER_MS = 1_000

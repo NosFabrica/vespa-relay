@@ -272,3 +272,30 @@ above the last ran with the gate sampling one batch in 64; the waiting publisher
 lost ~10%, most of it the sampled waits, so the shipped gate samples one in 256 (the last row,
 ~4%, inside that load's spread). Two compressed resend arms on that build: 4,049 and 4,285 ev/s,
 184 and 178 µs/ev, 679 and 714 writes.
+
+### The sync under a stress fleet: remembered duplicates and lingering mirror batches
+
+Measured 2026-12-26 on a 4-core box that also ran the fleet, so the rates compare arms and say
+nothing of a production box. Forty fake upstreams on loopback served 173,781 copies of 37,594
+distinct events (kinds 0, 1, 3, 7, 10002; ~4.6 relays an event) to the sync, which forwarded to the
+relay over its websocket. Each arm started from an empty Vespa and ended when every expected id was
+read back from it. Then 100 fresh events a second for 12 s, each event's copies spread over 2 s.
+CPU is seconds; the baseline is `4fd13e7`.
+
+| cold fill | ev/s | relay | sync | Vespa | relay writes |
+|---|---|---|---|---|---|
+| baseline (3) | 999 · 960 · 975 | 22.4 · 22.9 · 22.2 | 20.4 · 19.9 · 19.6 | 78.2 · 83.9 · 78.2 | 290 · 314 · 296 |
+| this change (2) | **1,378 · 1,207** | 16.6 · 18.9 | 17.4 · 19.1 | 59.4 · 69.8 | 115 · 114 |
+
+| live, 100 ev/s | relay | sync | Vespa | seen at the relay p50 / p99 ms |
+|---|---|---|---|---|
+| baseline (2) | 11.7 · 10.8 | 3.8 · 3.6 | 26.9 · 26.9 | 38 / 91 · 31 / 83 |
+| duplicates remembered only (1) | 6.9 | 3.3 | 19.5 | 12 / 52 |
+| this change (3) | **4.1 · 3.8 · 3.7** | 3.1 · 2.7 · 2.7 | **13.1 · 12.3 · 11.8** | 102 / 149 · 102 / 151 · 104 / 152 |
+
+- **A cold fill is about a third faster and costs about a fifth less CPU**, from writes 2.5x wider.
+- **Caught up, the three processes use less than half the CPU**, and a mirrored event is seen
+  ~70 ms later: the sync's 100 ms wait. `SYNC_INGEST_LINGER_MS=0` buys that back.
+- **Nothing was lost**, in the arms or the faults run on this change: events dated into the past
+  and events published while the sync was down came in with the next audit; every upstream socket
+  dropped mid-stream, and the relay restarted mid-stream, each ended complete.

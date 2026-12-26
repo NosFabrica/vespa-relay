@@ -69,6 +69,8 @@ internal class Answers(
     private val refusals: RefusalSink,
     private val tally: IngestTally,
     private val faults: IngestFaults,
+    /** Told every verdict, so a later copy of a held event need not ask. */
+    private val settled: SettledIds? = null,
 ) {
     private val answered = BooleanArray(batch.size)
     private var followers: HashMap<Int, MutableList<Int>>? = null
@@ -95,6 +97,8 @@ internal class Answers(
     ) {
         if (answered[i]) return
         answered[i] = true
+        // Before the submitter hears: a copy sent on the answer's heels is already known.
+        settled?.settle(batch[i].event, outcome)
         deliver(batch[i].onOutcome, outcome, faults)
         followers?.remove(i)?.forEach { answer(it, if (outcome is IEventStore.InsertOutcome.Accepted) DUPLICATE else outcome) }
         beaten?.remove(i)?.let { versions -> if (outcome.storesTheAddress()) reportSuperseded(versions) else unseated(versions) }

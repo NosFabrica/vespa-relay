@@ -30,6 +30,7 @@ import com.nosfabrica.vespa.relay.ingest.DropProbes
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestRates
 import com.nosfabrica.vespa.relay.ingest.ParseAudit
+import com.nosfabrica.vespa.relay.ingest.SettledIds
 import com.nosfabrica.vespa.relay.ingest.StoreWriter
 import com.nosfabrica.vespa.relay.ingest.reading
 import com.nosfabrica.vespa.relay.peers.PeerClient
@@ -181,7 +182,7 @@ class SyncEngine(
     private val blockedDrops = blockedIds?.let(::BlockedDrops)
     private val refusals =
         RouterRefusalSink(refusedIds, healQueue, refusedIds.enabled, healingPossible, forwarded = writer is RelayWriter, blocked = { blockedDrops?.drops(it) == true })
-    private val ingest = IngestPipeline(store, config.ingestTuning(), audit, servingPressure = null, scope, "router", dropProbes, refusals, writer = writer, bootName = "sync: ingest", awaitWritable = awaitWritable)
+    private val ingest = IngestPipeline(store, config.ingestTuning(), audit, servingPressure = null, scope, "router", dropProbes, refusals, writer = writer, bootName = "sync: ingest", awaitWritable = awaitWritable, settled = SettledIds())
     private val healer = Healer(client, store, healQueue, writeCaps, refusedIds, servingPressure)
 
     /** What the upstreams say when they refuse. Attached to the client this engine owns, so released in [close]. */

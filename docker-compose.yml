@@ -411,6 +411,7 @@ services:
       RELAY_MIRROR_INGEST_CONCURRENCY: ${RELAY_MIRROR_INGEST_CONCURRENCY:-}
       RELAY_MIRROR_INGEST_BATCH: ${RELAY_MIRROR_INGEST_BATCH:-}
       RELAY_MIRROR_INGEST_QUEUE_MB: ${RELAY_MIRROR_INGEST_QUEUE_MB:-}
+      RELAY_MIRROR_INGEST_LINGER_MS: ${RELAY_MIRROR_INGEST_LINGER_MS:-}
       # Mean read latency (ms) above which the mirror lane yields; the sync reads it too.
       SERVING_PRESSURE_THRESHOLD_MS: ${SERVING_PRESSURE_THRESHOLD_MS:-}
       RELAY_INGEST_QUEUE_MB: ${RELAY_INGEST_QUEUE_MB:-}
@@ -584,6 +585,8 @@ services:
       # (the store serializes writes). Lower the batch to cut memory.
       SYNC_INGEST_BATCH: ${SYNC_INGEST_BATCH:-1000}
       SYNC_INGEST_CONCURRENCY: ${SYNC_INGEST_CONCURRENCY:-2}
+      # How long a narrow batch waits for more mirrored events before it is written.
+      SYNC_INGEST_LINGER_MS: ${SYNC_INGEST_LINGER_MS:-}
       # Defaults for `relaySource = [...]` streams, whose relay list is read out of
       # the store's own events instead of the config (see the `outbox` and
       # `assertions` streams in sync.conf.example). Per-stream keys override these.

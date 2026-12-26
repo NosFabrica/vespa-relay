@@ -45,9 +45,11 @@ data class IngestTuning(
     /**
      * How long a narrow batch may wait for more while events keep arriving ([BatchFill]); 0 writes
      * whatever is waiting at once. The relay's publishes set it, since a trickle of them otherwise
-     * makes one narrow write each; the mirror's queue is deep enough not to need it.
+     * makes one narrow write each.
      */
     val lingerMs: Long = 0,
+    /** Nobody awaits an answer here, as on the mirror's lanes, so every narrow batch waits out [lingerMs], a lone event too. */
+    val patient: Boolean = false,
     /**
      * Threads a batch's signature checks may spread over, the worker's own among them; 1 checks them on the worker,
      * in turn. Only the first candidate of each contest is checked ahead, so no answer or outcome moves.

@@ -364,6 +364,8 @@ internal class RetractionAudit(
             storeCall(StoreCalls.CALLER_AUDIT_RETRACTION, StoreCalls.OP_DELETE, StoreCalls.ids(chunk.size)) {
                 writer.delete(ownedAsk.copy(ids = chunk, since = null, until = null, limit = null))
             }
+            // Per chunk: a later one that fails must not leave this one's ids known as held.
+            ingest.forgetSettled()
         }
         deleted.addAndGet(diff.haveIds.size.toLong())
         System.err.println(

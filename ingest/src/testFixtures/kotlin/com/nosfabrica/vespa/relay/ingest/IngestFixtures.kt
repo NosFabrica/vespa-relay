@@ -38,4 +38,5 @@ fun pipelineOver(
     tuning: IngestTuning,
     scope: CoroutineScope,
     refusals: RefusalSink = RefusalSink.None,
-): IngestPipeline = IngestPipeline(store, tuning, audit = null, servingPressure = null, scope = scope, logPrefix = "test", refusals = refusals)
+    settled: SettledIds? = null,
+): IngestPipeline = IngestPipeline(store, tuning, audit = null, servingPressure = null, scope = scope, logPrefix = "test", refusals = refusals, settled = settled)
