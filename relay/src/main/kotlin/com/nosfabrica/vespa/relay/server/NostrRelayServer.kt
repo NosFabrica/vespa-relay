@@ -73,7 +73,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -230,9 +229,9 @@ internal fun liveEventStore(
 ) = LiveEventStore(store, ingest, LiveEventStore.DEFAULT_MAX_HELD_BEFORE_EOSE, FilterLocality::writeIsFilterLocal, FilterLocality::searchIsFilterLocal)
 
 /**
- * The session-facing wrapper over [LiveEventStore]. Every read path is delegated, [openSubscription],
- * [queryRaw] and [sealedNegentropyStorage] included, or quartz would fall back to a path this class
- * does not gate. An authenticated read runs in a [StoreQueryContext] carrying the caller's pubkey.
+ * The session-facing wrapper over [LiveEventStore]. A REQ goes through [openSubscription],
+ * a reconcile through the caller's [sealedNegentropyStorage]: a read path left to the interface's default
+ * would not be gated. An authenticated read runs in a [StoreQueryContext] carrying the caller's pubkey.
  */
 internal class ObserverBackend(
     private val inner: LiveEventStore,
@@ -255,7 +254,7 @@ internal class ObserverBackend(
     /** Taken inside the connection's search lane, so a reader waiting on its own lane holds no relay-wide permit. */
     private val replays: ReplayGate = ReplayGate(0),
 ) : LiveSubscriptionBackend {
-    /** Quartz's REQ path: [inner]'s registration, its replay run like [queryRaw]'s and its live events held to the gate. */
+    /** Quartz's REQ path: [inner]'s registration, its replay and its live events both held to the gates. */
     override fun openSubscription(
         ctx: RequestContext,
         filters: List<Filter>,
@@ -282,7 +281,7 @@ internal class ObserverBackend(
         ) = replayGated(onEose) { eose -> registered.replay(onEach, eose) }
 
         /**
-         * The gate is read before the stored rows, in the connection's context, as [gatedLive] reads it. A replay
+         * The gate is read before the stored rows, in the connection's context, so it reads that observer's. A replay
          * that waits for a permit, on its lane or relay-wide, holds its live events to [MAX_HELD_LIVE] meanwhile.
          */
         private suspend fun replayGated(
@@ -433,36 +432,13 @@ internal class ObserverBackend(
         }
     }
 
+    /** Unreached: quartz serves every REQ of a [LiveSubscriptionBackend] through [openSubscription], which holds the gates. */
     override suspend fun query(
         ctx: RequestContext,
         filters: List<Filter>,
         onEach: (Event) -> Unit,
         onEose: () -> Unit,
-    ) = ranked(ctx) {
-        timedEose(onEose) { onReplayed ->
-            gate.through(ctx, filters, onReplayed) { eose ->
-                replays.through(filters, null, eose) { admitted ->
-                    gatedLive(filters) { admit -> partial(ctx, admitted) { told -> inner.query(ctx, filters, { e -> admit(e) { onEach(e) } }, told) } }
-                }
-            }
-        }
-    }
-
-    override suspend fun queryRaw(
-        ctx: RequestContext,
-        filters: List<Filter>,
-        onEachStored: (RawEvent) -> Unit,
-        onEachLive: (Event, String) -> Unit,
-        onEose: () -> Unit,
-    ) = ranked(ctx) {
-        timedEose(onEose) { onReplayed ->
-            gate.through(ctx, filters, onReplayed) { eose ->
-                replays.through(filters, null, eose) { admitted ->
-                    gatedLive(filters) { admit -> partial(ctx, admitted) { told -> inner.queryRaw(ctx, filters, onEachStored, { e, body -> admit(e) { onEachLive(e, body) } }, told) } }
-                }
-            }
-        }
-    }
+    ): Unit = error("a REQ is served by openSubscription; this path is not gated")
 
     override suspend fun count(
         ctx: RequestContext,
@@ -532,27 +508,6 @@ internal class ObserverBackend(
             eose()
         }
         return withContext(AcceptPartial + report) { block(told) }
-    }
-
-    /**
-     * Runs a subscription with its live deliveries held to [LiveGate], built inside [ranked] so the
-     * gate reads the connection's observer. A cold author is judged in a child of this subscription
-     * (see [ColdAuthorChecks]) before delivery, never after: quartz's ingest drain must not wait.
-     */
-    private suspend fun gatedLive(
-        filters: List<Filter>,
-        block: suspend (admit: (Event, () -> Unit) -> Unit) -> Unit,
-    ) {
-        val live = liveGates?.invoke(filters) ?: return block { _, send -> send() }
-        coroutineScope {
-            block { event, send ->
-                when (live.admitsNow(event)) {
-                    true -> send()
-                    false -> Unit
-                    null -> coldChecks.start(this, event.pubKey, { live.admitsNow(event) }, { live.admits(event) }, send)
-                }
-            }
-        }
     }
 
     /** Runs [block] with an EOSE that records the replay span; a read that ends before its EOSE records nothing. */
@@ -670,16 +625,8 @@ internal class ColdAuthorChecks(
         }
     }
 
-    /** A read slot within [queueMillis]; the flag keeps a slot won just as the timeout fires. */
-    private suspend fun takeSlot(): Boolean {
-        if (slots.tryAcquire()) return true
-        var held = false
-        withTimeoutOrNull(queueMillis) {
-            slots.acquire()
-            held = true
-        }
-        return held
-    }
+    /** A read slot within [queueMillis]. */
+    private suspend fun takeSlot(): Boolean = slots.tryAcquire() || slots.acquireWithin(queueMillis)
 
     private fun dropShed() {
         shed.incrementAndGet()

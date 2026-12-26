@@ -35,7 +35,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -100,14 +99,7 @@ internal fun Route.openRanking(ore: OpenRanking) {
                 is SearchAsk.Valid -> parsed
                 is SearchAsk.Invalid -> return@post call.respondError(parsed.status, parsed.reason)
             }
-        // The flag, not the timeout's result: the timeout can land after acquire() returned and before the
-        // block does, and then withTimeoutOrNull answers null while the permit is held — leaked for good.
-        var acquired = false
-        withTimeoutOrNull(ore.slotWaitMillis) {
-            ore.slots.acquire()
-            acquired = true
-        }
-        if (!acquired) return@post call.respondError(HttpStatusCode.ServiceUnavailable, "busy: too many searches running; retry later")
+        if (!ore.slots.acquireWithin(ore.slotWaitMillis)) return@post call.respondError(HttpStatusCode.ServiceUnavailable, "busy: too many searches running; retry later")
         try {
             val read = ore.pressure?.begin()
             val found =
