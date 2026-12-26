@@ -4,6 +4,21 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## Clients take turns at the store, and stalled HTTP connections are closed (December 2026)
+
+Nothing to do before the boot, unless Vespa has many more cores than the relay's machine.
+
+- **`REPLAY_CONCURRENCY` now defaults to 8 per core the relay sees, 32 to 128, where it was 128.** On four cores that
+  was as fast and far fairer. If Vespa runs on larger machines than the relay, set it: `128` is the old value.
+- **Searches have a bound across the relay, `SEARCH_CONCURRENCY`**, half of `REPLAY_CONCURRENCY` unless set. `0` restores
+  the old behaviour. COUNTs now wait for the same permits.
+- **A freed permit goes to the next connection in turn**, not to whoever asked first.
+- **`replays.running` in `/pressure` includes reads whose client has left**, until Vespa finishes them.
+- **`REPLAY_LARGE_CONCURRENCY` counts two sizes apart**, over 500 rows and over 2,000, that many of each.
+- **An HTTP connection that stalls is closed**, on every port: 60 s for a request or the rest of one, 60 s reading none
+  of an answer, 3 minutes idle between requests. Websockets, and answers the relay is still making, are not. A proxy
+  that keeps idle connections to the relay for longer than 3 minutes should be set below that.
+
 ## Large pages no longer hold every REQ replay (December 2026)
 
 Nothing to do before the boot.

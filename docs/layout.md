@@ -40,6 +40,9 @@ common/src/main/kotlin/com/nosfabrica/vespa/relay/
                             exactly the change they exist to catch
 
 web/src/main/kotlin/com/nosfabrica/vespa/relay/web/
+  HttpEngine.kt             listenOn: the Netty settings every HTTP server
+                            here shares, and the handler that closes a
+                            connection whose client stalls (HttpPatience)
   StatusSite.kt             installPageDefaults (compression + CORS, on the terms
                             measured in HttpServer), statsDocument, and
                             serveStatusSite — one page + its document + its
@@ -261,12 +264,15 @@ relay/src/main/kotlin/com/nosfabrica/vespa/relay/
                         live tail. docs/search-latency.md has the whole
                         measurement, including what the page and the store
                         changed beside it
-    ReplayGate.kt       SO MANY PLAIN REPLAYS AT ONCE, RELAY-WIDE — every REQ
-                        that ranks nothing waits for one of
-                        `REPLAY_CONCURRENCY` permits, in arrival order, taken
-                        inside the connection's search lane and held to EOSE.
-                        One that could return over 500 rows first takes one of
-                        `REPLAY_LARGE_CONCURRENCY`, so large pages leave room;
+    ReplayGate.kt       SO MANY REPLAYS AT ONCE, RELAY-WIDE — every REQ or
+                        COUNT waits for one of `REPLAY_CONCURRENCY` permits, or
+                        of `SEARCH_CONCURRENCY` when it ranks, in its
+                        connection's turn (Turns.kt), taken inside the
+                        connection's search lane and held to EOSE, or until
+                        Vespa is done for a client that left. One that could
+                        return over 500 rows, or over 2,000, first takes one of
+                        `REPLAY_LARGE_CONCURRENCY` for its size, so large pages
+                        leave room;
                         past `REPLAY_QUEUE` waiting its policy refuses a new
                         REQ `rate-limited:`. A reconnect wave is that many
                         replays at once

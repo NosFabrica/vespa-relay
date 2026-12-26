@@ -63,8 +63,21 @@ pages arrived empty with a `200` until a restart. Pooled, the same run recovers.
 Ktor works on 32 pipelined requests per connection at once, and 4,000 clients
 pipelining 60 filled a 700 MB heap, which `ExitOnOutOfMemoryError` turns into a
 dead relay; at two, the relay kept answering. One is too few: Ktor then never
-reads a body that arrives after its headers, and every such POST is a 408. Browsers do not pipeline. HTTP
-connections still have no idle timeout: `RELAY_NOFILE` is what bounds them.
+reads a body that arrives after its headers, and every such POST is a 408. Browsers do not pipeline.
+
+**An HTTP connection whose client stalls is closed, on every port.** 4,000 that
+sent nothing, half a request, or read none of their answers stayed until the
+clients let go. `StalledConnection` (`:web`, `HttpEngine.kt`) sits behind Ktor's
+HTTP/1.1 codec, so it counts whole heads and pieces of body: a head sent a byte
+at a time is no request. Ktor's own read timeout is not used, for it cannot tell
+a client that is silent from one waiting for an export the relay is still making.
+It gives 60 s for a request and the rest of one, 60 s for the client to read any
+more of what was written, and 3 minutes between requests, past the 60 to 120 s
+common proxies keep a connection for reuse. An answer in the making is never
+bounded, and a `101` takes the handler out, so no websocket meets it on either
+transport. Ktor's response write timeout is off: it wants each write gone in 10 s,
+not progress, and cut a reader taking 40 KB/s after 107 s. The four servers share
+`listenOn`, or the pulse, status and blocked-ids ports would keep Ktor's defaults.
 
 **The NIP-11 doc is the kind 0's source.** A NIP-86 rename republishes the
 relay's profile through the same `RelayProfile` instance that published at
@@ -195,28 +208,27 @@ silently would break the REQ, so past `MAX_HELD_LIVE` the queued REQ ends with a
 `CLOSED` that says so. Only a read that queues races the bound; the rest run
 as before.
 
-**Plain replays take a relay-wide permit; ranked ones do not.** Nothing bounded
+**Replays take a relay-wide permit, ranked ones their own.** Nothing bounded
 how many REQ replays reached the store at once, and a reconnect wave is all of
 them: at a few thousand REQs a second EOSE took 15-60 s, and against production
 at 4,000 sockets Vespa answered `searched only 50%` and the relay closed those
 REQs, which came back as retries (live-feeds.md). `ReplayGate` admits
-`REPLAY_CONCURRENCY` plain replays at a time, FIFO, each held from the store
+`REPLAY_CONCURRENCY` plain replays at a time, each held from the store
 call to EOSE; a queued REQ costs a coroutine and its held live events. It
 queues rather than refuses, because a refusal is a retry and a retry is the
 storm; only past `REPLAY_QUEUE` waiting is a new REQ refused, as policy, so the
 client hears `rate-limited:` with a retry-after rather than an `error:` from a
-failed replay. Ranked reads stay per connection for the reason above: a
-relay-wide permit would put one reader's slow word in front of everyone's feed.
+failed replay. Ranked reads never share these permits, for the reason above: one
+reader's slow word would stand in front of everyone's feed (theirs are below).
 The permit is taken inside the connection's search lane, never before it, or a
 REQ waiting on its own lane would hold a permit the lane's holder needs. A
 replay that finds a permit free takes it before anything else and pays nothing
-more; only one that waits races `MAX_HELD_LIVE`. NEG-OPEN and COUNT are not
-held: a reconcile has its own snapshot cache and single flight, and COUNT is
-bounded per connection by quartz. Coalescing identical replays was left out: a
+more; only one that waits races `MAX_HELD_LIVE`. NEG-OPEN is not held: a
+reconcile has its own snapshot cache and single flight. A COUNT is, as a small
+read, for the clients that leave (below). Coalescing identical replays was left out: a
 joiner must register before the leader's query starts or an event committed
 between them is missed by both, and every joiner must share the observer and
-`AcceptPartial`; that wants the measurement first. The defaults (128, 8,192)
-are not measured.
+`AcceptPartial`; that wants the measurement first. The queue's default (8,192) is not measured.
 
 **Large pages have their own, smaller share of the replay permits.** First come,
 first served let whoever asked for the most rows hold every permit: on a private
@@ -248,12 +260,64 @@ unmeasured. The cap also bounds the heap: with 3 KB events, 100 clients without
 it ended the relay (`-Xmx700m`) or, given a larger heap, Vespa's container
 (1,536 MB), each with an `OutOfMemoryError`; at 8 both stayed up.
 
-What it does not do is share turns between clients. 50 sockets opening, sending
-five REQs and leaving, over and over, still hold another client's one-id REQ for
-5-9 s when each asks for 500 rows, as before; when each asks for 5,000 it was
-8 s to over 30 s and is now 0.3-0.7 s. Vespa finishes a search whose caller has
-gone, and the permit is already free. Keeping it until the search ends was tried
-and was worse: the other client was not answered within 30 s.
+**There are two larger sizes, so an ordinary client's filters are not a large page.**
+One bound of 500 rows made any REQ of two filters naming no limit large, and it
+queued behind 5,000-row pages: beside 32 connections keeping four such pages
+open it took 2.1 and 5.7 s at the median. One bound of 2,000 let it through and
+let floods of 2,000-row pages, or of four filters of 500, through with it: a
+50-row feed then took 1.1-1.8 s and 6-10 s. So over 500 and over 2,000 have a cap
+each, `REPLAY_LARGE_CONCURRENCY`: the two-filter REQ takes 0.1-0.3 s beside the
+5,000-row pages and 1.0-2.5 s beside floods of its own size, and the feed 0.6 s
+at most beside any of them. The bounds follow `DEFAULT_LIMIT` from 500
+to 1,000: above that a limitless REQ is a larger page, whoever calls it ordinary.
+
+**A client that leaves keeps its permit until Vespa is done.** 50 sockets opening,
+sending five REQs and leaving, over and over, held another client's one-id REQ
+for 3 to 14 s in most runs (0.3-0.6 s with the machine to itself), and for seconds
+after they stopped, while the relay's queue was
+empty and a second relay on the same Vespa answered in 0.1-0.3 s. The time went
+in the store's one HTTP/2 connection: every cancelled read reset its stream, and
+Vespa's Jetty takes a connection's frames in order on one thread, handing each
+reset on before it reads the next request. The resets saved nothing, since Vespa
+finishes a search whose caller has gone. So a replay runs under the store's
+`AbandonedReads`: the client's coroutine ends at once, the request is left to be
+answered and dropped, and the permit is freed when it has been (10 s at most).
+Holding the permit alone, with the reset still sent, had been tried and was worse.
+COUNT takes a permit for the same reason: abandoned COUNTs held others for up to 22 s.
+With it, every one of these runs is under 0.7 s.
+
+**Permits go to connections in turn, and there are fewer.** With 10 sockets keeping
+20 REQs of 500 rows open each, a one-id REQ and a 50-row feed on another socket
+took (medians, two runs, four cores):
+
+| permits | first come | one id | 50 rows |
+|---|---|---|---|
+| 128 | first served | 1.5, 1.2 s | 3.8, 3.2 s |
+| 128 | in turns | 0.45, 0.73 s | 4.0, 2.7 s |
+| 64 | in turns | 0.67, 0.30 s | 1.5, 1.0 s |
+| 32 | first served | 1.8, 3.3 s | 2.2, 3.8 s |
+| **32** | **in turns** | **0.16, 0.20 s** | **0.44, 0.49 s** |
+| 16 | in turns | 0.20, 0.25 s | 0.34, 0.36 s |
+
+Neither does it alone: with 128 the wait is inside Vespa, where nobody takes
+turns, and with 32 first come, first served it is in the relay's queue. 32
+answered about as much: a wave of 2,000 sockets each asking for a feed finished
+in 3.6 and 6.9 s against 4.3 and 6.2 s at 128, and one socket keeping 20 open got
+as many answers. The right number
+follows Vespa's cores, which the relay does not know, so the default takes its
+own machine's, 8 each, within 32 and the old 128. Turns go by connection, not by
+address: behind a proxy every client has one address, and with 50 such sockets
+the other client's REQ still took 0.5-1.0 s, against 7-10 s. What is left is an abuser with many
+hundreds of sockets, who gets that many turns.
+
+**Ranked reads have a relay-wide bound of their own.** One per connection let 32
+connections asking for 5,000 ranked rows hold a 50-row feed for 7-15 s and another
+client's 20-row search for 4-10 s. `SEARCH_CONCURRENCY`, half the plain permits
+unless set, with a quarter for replays over a default page and a quarter for
+those over 100 rows, brings both to 0.2 s and answers the flood no more slowly.
+With 500-row searches counted small the 20-row search waited 9-14 s behind 100
+connections asking for 500 rows. A search still waits behind others of its size:
+100 connections keeping four 50-row searches open cost another 3.3 s, 2.9 s before.
 
 **A REQ's stored rows are served partial while a Vespa node is down.** With one
 content node offline every engine answer is `non-ideal-state` below 100%, and

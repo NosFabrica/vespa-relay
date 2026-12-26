@@ -188,6 +188,8 @@ services:
       REPLAY_CONCURRENCY: ${REPLAY_CONCURRENCY:-}
       REPLAY_LARGE_CONCURRENCY: ${REPLAY_LARGE_CONCURRENCY:-}
       REPLAY_QUEUE: ${REPLAY_QUEUE:-}
+      # Ranked reads (searches) run against the store at once, across the relay.
+      SEARCH_CONCURRENCY: ${SEARCH_CONCURRENCY:-}
       # Ranked reads per connection, the read-lens gate, and what a search brings with it.
       SEARCH_CONCURRENCY_PER_CONNECTION: ${SEARCH_CONCURRENCY_PER_CONNECTION:-}
       # Publishes one connection may have unanswered before its socket waits.
