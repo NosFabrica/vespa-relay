@@ -147,8 +147,8 @@ peers/…/relay/
                               RelayUrlCache, TorTransport (SYNC_TOR_SOCKS, SYNC_TOR_CONNECT_TIMEOUT_SECONDS),
                               RelayWriter, IngestTarget (the relay dial and its NIP-11 key check, for both client processes),
                               BlockedIdsPoller (SYNC_BLOCKED_IDS_URL: the sync's copy of the ban ledger)
-  config/                     RouterConfig, RelaySourceConfig, RouterConfigLoader (HOCON `streams { }`; monitorFromEnv
-                              reads monitor.conf for the monitor process)
+  config/                     RouterConfig, RelaySourceConfig, RouterConfigLoader (`sync.conf`, HOCON: StreamParser, RelaySourceParser, FilterParser),
+                              MonitorConfigLoader (monitor.conf, the monitor process's)
   fold/                       FoldReading, RelayAliases, ServerIndex, StoredFold: the duplicate-url fold as 30166
                               records state it, read by the mirror's roster and the monitor's passes alike
   progress/                   Processors, StatusVocabulary (resources/glossary/{shared,mirror,monitor}.json: the glossary per plane)
@@ -262,7 +262,7 @@ is [docs/router-internals.md](docs/router-internals.md); the config format is
   `MONITOR_CONFIG_FILE`, `monitor.conf`; a `MONITOR_*` variable or a
   `monitor { }` block aimed at the sync stops the sync's boot). It names the
   relay lists it scans and nothing else, because every derived url becomes a
-  signed public claim; `RouterConfigLoader.monitorFromEnv` reads it, refuses one
+  signed public claim; `MonitorConfigLoader.fromEnv` reads it, refuses one
   with no `sources`, and `sources = []` is how you measure nothing on purpose. With
   no config at all the process says so and exits 0. `unwatched` on the mirror's
   `/stats.json` counts the pairs the two files have drifted apart on.

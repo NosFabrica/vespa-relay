@@ -1,7 +1,7 @@
 # Router config decisions
 
-The history behind `peers/.../config/RouterConfig.kt`, `RouterConfigLoader.kt`
-and `RelaySourceConfig.kt`, moved out of the source so the code reads on its
+The history behind `peers/.../config/RouterConfig.kt`, `RelaySourceConfig.kt`,
+the two loaders and their parsers, moved out of the source so the code reads on its
 own. One paragraph per decision; `git log -L` on the declaration finds the
 commit.
 

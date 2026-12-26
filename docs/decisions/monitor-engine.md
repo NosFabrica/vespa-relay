@@ -47,7 +47,7 @@ of their sources and now measures nothing, and both are legitimate deployments.
 The refusal names the streams and where the declaration goes, per the rule that
 a configured component must never be silently inert; `sources = []` is how an
 operator says "measure nothing" as a declaration rather than an omission. It
-sits at boot (`RouterConfigLoader.refuseUndeclaredMonitor`) rather than in
+sits at boot (`MonitorConfigLoader.refuseUndeclaredSources`) rather than in
 `parse`, because a config with no monitor is well formed — it is the process
 that would run doing nothing.
 

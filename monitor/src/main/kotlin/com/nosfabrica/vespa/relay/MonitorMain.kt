@@ -23,8 +23,8 @@ package com.nosfabrica.vespa.relay
 import com.nosfabrica.vespa.eventstore.EngineTuning
 import com.nosfabrica.vespa.eventstore.VespaEventStore
 import com.nosfabrica.vespa.relay.config.MonitorConfig
+import com.nosfabrica.vespa.relay.config.MonitorConfigLoader
 import com.nosfabrica.vespa.relay.config.RelayDiscoveryConfig
-import com.nosfabrica.vespa.relay.config.RouterConfigLoader
 import com.nosfabrica.vespa.relay.identity.RelayIdentity
 import com.nosfabrica.vespa.relay.monitor.MonitorEngine
 import com.nosfabrica.vespa.relay.peers.PeerClient
@@ -97,7 +97,7 @@ fun main() {
     exitOnBootFailure()
     StatusVocabulary.load()
     val env = System.getenv()
-    RouterConfigLoader.refuseSyncEnv(env)
+    MonitorConfigLoader.refuseSyncEnv(env)
     exitIfUnconfigured(env)
     val boot = readSettings(env)
     BootClock.mark("monitor: settings read")
@@ -201,7 +201,7 @@ private fun readSettings(env: Map<String, String>): MonitorSettings {
 
     applyQuartzLogLevel(env)
     val storeTuning = EngineTuning.fromEnv(env)
-    val config = RouterConfigLoader.monitorFromEnv(env)
+    val config = MonitorConfigLoader.fromEnv(env)
     val torSettings = TorSettings.fromEnv(env)
     // Parsed before the schema wait, so a bad value refuses the boot at once.
     providerRefreshSeconds(env)
