@@ -51,6 +51,7 @@ import com.nosfabrica.vespa.relay.util.relayAliasesFromEnv
 import com.nosfabrica.vespa.relay.util.removedSettingsNote
 import com.nosfabrica.vespa.relay.util.repeatEvery
 import com.nosfabrica.vespa.relay.util.shutdownStep
+import com.nosfabrica.vespa.relay.util.stopPageStep
 import com.nosfabrica.vespa.relay.util.strictChoice
 import com.nosfabrica.vespa.relay.util.strictInt
 import com.nosfabrica.vespa.relay.util.strictLong
@@ -291,7 +292,7 @@ private fun installShutdownHook(
     Runtime.getRuntime().addShutdownHook(
         Thread {
             shutdownStep("stop the status rollup", LOG) { rollup?.close() }
-            shutdownStep("stop the status page", LOG) { stopPage() }
+            stopPageStep("stop the status page", LOG) { stopPage() }
             shutdownStep("cancel the passes", LOG) { scope.cancel() }
             shutdownStep("close the peer client", LOG) { peers.close() }
             // After the passes: a verdict mid-write may still be on its way to the relay.

@@ -66,6 +66,7 @@ import com.nosfabrica.vespa.relay.util.loadTimeZoneRules
 import com.nosfabrica.vespa.relay.util.relayAliasesFromEnv
 import com.nosfabrica.vespa.relay.util.removedSettingsNote
 import com.nosfabrica.vespa.relay.util.shutdownStep
+import com.nosfabrica.vespa.relay.util.stopPageStep
 import com.nosfabrica.vespa.relay.util.strictChoice
 import com.nosfabrica.vespa.relay.util.strictFlag
 import com.nosfabrica.vespa.relay.util.strictInt
@@ -354,10 +355,10 @@ fun main() {
         Thread {
             // Each step guarded: one that throws must not keep the state files from their last write.
             // Pages before the engine: they read state the engine is about to stop updating.
-            shutdownStep("stop the pulse page") { pulseSite?.stop(0, 0) }
+            stopPageStep("stop the pulse page") { pulseSite?.stop(0, 0) }
             statusSite?.let { (rollup, server) ->
                 shutdownStep("stop the status rollup") { rollup.close() }
-                shutdownStep("stop the status page") { server.stop(1_000, 2_000) }
+                stopPageStep("stop the status page") { server.stop(1_000, 2_000) }
             }
             // Engine before the store it writes to; the audit after the engine, so its final
             // report includes the last batch.

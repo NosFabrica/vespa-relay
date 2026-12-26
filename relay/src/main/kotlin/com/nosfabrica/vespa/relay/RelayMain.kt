@@ -127,6 +127,7 @@ import com.nosfabrica.vespa.relay.util.cacheDnsBriefly
 import com.nosfabrica.vespa.relay.util.exitOnBootFailure
 import com.nosfabrica.vespa.relay.util.loadTimeZoneRules
 import com.nosfabrica.vespa.relay.util.removedSettingsNote
+import com.nosfabrica.vespa.relay.util.stopPageStep
 import com.nosfabrica.vespa.relay.util.strictFlag
 import com.nosfabrica.vespa.relay.util.strictInt
 import com.nosfabrica.vespa.relay.util.strictLong
@@ -197,8 +198,8 @@ fun main() {
             // Cancelled and not waited for: an unfinished reconcile costs what it costs anyway.
             maintenance.cancel()
             // Before the store: the page reads counters the store is about to stop keeping.
-            pulseSite?.stop(0, 0)
-            blockedIdsSite?.stop(0, 0)
+            pulseSite?.let { stopPageStep("stop the pulse page", "relay") { it.stop(0, 0) } }
+            blockedIdsSite?.let { stopPageStep("stop the ban ledger site", "relay") { it.stop(0, 0) } }
             sweeper.close()
             banSweeper?.close()
             relay.close()
