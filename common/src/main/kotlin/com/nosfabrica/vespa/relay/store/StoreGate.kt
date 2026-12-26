@@ -79,17 +79,22 @@ fun storeGateFromEnv(
 /** `RELAY_WRITE_GATE_ALARM_MINUTES`: how long writes may be held before the log and the pages call it an alarm. */
 fun gateAlarmMillis(env: Map<String, String>): Long = (env.strictInt(ALARM, 1..Int.MAX_VALUE) ?: DEFAULT_ALARM_MINUTES) * 60_000L
 
-/** The gate as `/stats.json` and the pulse carry it: `heldSince` rather than a duration, so an unchanged hold is an unchanged document. */
+/**
+ * The gate as `/stats.json` and the pulse carry it: `heldSince` rather than a duration, so an unchanged hold is an
+ * unchanged document. [forOperator] adds what names hosts and quotes errors, which the public page must not.
+ */
 fun gateDocument(
     state: StoreGateState,
     alarmAfterMillis: Long,
     nowMillis: Long = System.currentTimeMillis(),
+    forOperator: Boolean = false,
 ): JsonObject =
     buildJsonObject {
         put("reachablePercent", state.reachable)
         put("contentNodes", state.nodes)
-        putHold("writes", state.writes, alarmAfterMillis, nowMillis)
-        putHold("reads", state.reads, alarmAfterMillis, nowMillis)
+        putHold("writes", state.writes, alarmAfterMillis, nowMillis, forOperator)
+        putHold("reads", state.reads, alarmAfterMillis, nowMillis, forOperator)
+        if (forOperator) put("memoryUnread", state.memoryUnread)
     }
 
 private fun JsonObjectBuilder.putHold(
@@ -97,13 +102,14 @@ private fun JsonObjectBuilder.putHold(
     hold: StoreHold?,
     alarmAfterMillis: Long,
     nowMillis: Long,
+    forOperator: Boolean,
 ) = put(
     name,
     buildJsonObject {
         put("held", hold != null)
         if (hold != null) {
             put("reason", hold.reason.name.lowercase())
-            put("detail", hold.detail)
+            put("detail", if (forOperator) hold.detail else hold.reason.words)
             put("heldSince", hold.sinceMillis / 1000)
             put("overdue", nowMillis - hold.sinceMillis >= alarmAfterMillis)
         }
@@ -119,6 +125,8 @@ internal class GateLines(
     private var writes: StoreHold? = null
     private var reads: StoreHold? = null
     private var saidAt = 0L
+    private var unread = false
+    private var unreadSaidAt = 0L
 
     fun lines(
         state: StoreGateState,
@@ -143,6 +151,14 @@ internal class GateLines(
                 saidAt = nowMillis
             }
         }
+        if (state.memoryUnread != unread) {
+            unread = state.memoryUnread
+            out += if (unread) MEMORY_UNREAD else "the content nodes' memory is read again"
+            unreadSaidAt = nowMillis
+        } else if (unread && nowMillis - unreadSaidAt >= remindMillis) {
+            out += MEMORY_UNREAD
+            unreadSaidAt = nowMillis
+        }
         val closed = state.reads
         if (closed != null && reads == null) out += "READS HELD — ${closed.detail}"
         reads?.let { if (closed == null) out += "reads resume after ${spent(it, nowMillis)} (${state.reachable}% of the corpus searchable)" }
@@ -158,6 +174,8 @@ internal class GateLines(
 
     private companion object {
         const val REMIND_MS = 5 * 60_000L
+
+        const val MEMORY_UNREAD = "MEMORY UNREADABLE — Vespa's /metrics/v2/values gives no recent memory reading, so writes are not held for memory"
     }
 }
 
@@ -199,11 +217,6 @@ fun awaitWholeCorpus(
     if (withTimeoutOrNull(FIRST_LOOK_MS) { store.awaitCorpus() } != null) return@runBlocking
     BootClock.mark("$process: Vespa is not whole yet; the engine starts when it is")
     store.awaitCorpus()
-}
-
-/** Suspends until [store] takes writes; at once for a store opened without a gate. */
-suspend fun awaitWritable(store: VespaEventStore) {
-    store.gate?.first { it.writes == null }
 }
 
 private const val LOOK_MS = 1_000L

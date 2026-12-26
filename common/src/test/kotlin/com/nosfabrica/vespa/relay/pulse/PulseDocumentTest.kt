@@ -376,7 +376,7 @@ class PulseDocumentTest {
                 clientDerived = false,
                 nowMillis = 1_060_000L,
                 headroom = headroom,
-                gate = gateDocument(gate, Long.MAX_VALUE),
+                gate = gateDocument(gate, Long.MAX_VALUE, forOperator = true),
                 held = held,
                 stages = stages,
                 blocked = blocked,

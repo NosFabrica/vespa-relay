@@ -11,6 +11,9 @@ assert.deepEqual(gateNotes(undefined), [], "a service with no gate prints nothin
 assert.deepEqual(gateNotes({ writes: { held: false }, reads: { held: false } }), []);
 ok("an open gate is silent");
 
+assert.match(gateNotes({ writes: { held: false }, reads: { held: false }, memoryUnread: true })[0].text, /no recent memory reading/);
+ok("memory nobody reads is said");
+
 {
   const [note, ...more] = gateNotes({ writes: held(), reads: { held: false } });
   assert.equal(more.length, 0);

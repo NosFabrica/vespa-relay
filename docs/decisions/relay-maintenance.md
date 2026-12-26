@@ -340,4 +340,9 @@ and restarting the relay and the sync against nodes at 0.90 of memory lost three
   already served with a `partial:` notice. Refusing it would turn every node loss into an outage.
 - **Coverage 100 over 0 nodes is nothing.** With every content node killed, Vespa 8.763.13 answers 503 with
   `coverage: 100, full: true, nodes: 0, documents: 0`. The gate reads the node count first.
-- **Two lines for memory**, so a node hovering at one does not open and close the gate on every reading.
+- **Two lines for memory**, so a node hovering at one does not open and close the gate on every reading. The store
+  remembers it per node, so a node that died over the line is still held to the lower one when it returns.
+- **Each process judges alone**, so the sync can open before the relay does. Its ingest therefore keeps what the relay
+  refuses for its storage and sends it again, instead of counting the batch as failed.
+- **Nothing resumes at once.** A hold leaves every periodic job overdue in three processes, and a node that has just
+  come back has cold caches.

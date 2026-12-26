@@ -29,6 +29,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -106,5 +107,22 @@ class StoreGateTest {
         assertEquals("5", writes["heldSince"]!!.jsonPrimitive.content)
         assertTrue(writes["overdue"]!!.jsonPrimitive.boolean)
         assertEquals("""{"held":false}""", doc["reads"].toString())
+    }
+
+    @Test
+    fun `only the operator's document names a node or quotes an error`() {
+        val held = state(writes = hold(EngineGate.Reason.MEMORY), reads = hold(EngineGate.Reason.UNREACHABLE))
+        assertFalse("c3" in gateDocument(held, 60_000, 1).toString())
+        assertTrue("c3" in gateDocument(held, 60_000, 1, forOperator = true).toString())
+    }
+
+    @Test
+    fun `memory nobody can read is said once, reminded of, and said to be back`() {
+        val lines = GateLines("relay", 600_000, remindMillis = 300_000)
+        val blind = state().copy(memoryUnread = true)
+        assertTrue("MEMORY UNREADABLE" in lines.lines(blind, 0).single())
+        assertEquals(emptyList(), lines.lines(blind, 299_999))
+        assertEquals(1, lines.lines(blind, 300_000).size)
+        assertTrue("read again" in lines.lines(state(), 300_001).single())
     }
 }

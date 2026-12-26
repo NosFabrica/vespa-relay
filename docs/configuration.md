@@ -228,13 +228,21 @@ large corpus. Each process asks Vespa one tiny query every few seconds and holds
 | `REQ` | answered with a `partial:` notice | `CLOSED`, `rate-limited: …` | answered |
 | `COUNT`, `NEG-OPEN` | refused by the store | `CLOSED`, `rate-limited: …` | answered |
 | MCP, `/search/pubkeys` | partial, or an error where the answer must be whole | an error that says to retry | answered |
-| the sync | every store read waits; no batch is written | the same | no batch is written; its queue fills and the walks pause |
+| the sync | every store read waits; no batch is written | the same | no batch is written; its queue fills and the walks pause. What the relay still refuses is kept and sent again |
 | the monitor | every store read waits | the same | its records are refused and retried |
-| expiry sweep, statistics, ban erases, trust work, reindexing | wait | wait | the ones that free space or only read go on |
+| expiry sweep, statistics, ban erases, trust work, reindexing | wait | wait | the ones that free space or only read go on; trust writes and reindexing wait |
 
 Ephemeral events store nothing and always pass. A process that starts while a node is missing waits the same
 way. The state is `storeGate` in `/stats.json` (also in its 503) and in the pulse document, both pages print it,
 and each process logs `store gate WRITES HELD — <reason and node>`, a reminder every five minutes, and `OPEN`.
+`/stats.json` and the errors clients hear give the reason alone; node names, figures and Vespa's own errors are in
+the log and the pulse.
+
+A node that hangs without going away holds everything after three probes in a row with no usable answer (about 25
+seconds). A dead query container does not, while another in `VESPA_QUERY_URLS` answers. When a hold ends, what waited
+resumes over up to a minute, and the statistics, sweeps, ban erases, trust reconcile and reindex over the few minutes
+after. If Vespa's metrics cannot be read for a minute, writes go on with nothing watching the memory, the log says
+`MEMORY UNREADABLE`, and the pulse says so too.
 
 ## Reads before AUTH
 

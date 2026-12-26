@@ -119,7 +119,6 @@ import com.nosfabrica.vespa.relay.server.serveRelay
 import com.nosfabrica.vespa.relay.store.STORE_WRITERS
 import com.nosfabrica.vespa.relay.store.VespaEndpoints
 import com.nosfabrica.vespa.relay.store.awaitFirstLook
-import com.nosfabrica.vespa.relay.store.awaitWritable
 import com.nosfabrica.vespa.relay.store.deployBundledSchema
 import com.nosfabrica.vespa.relay.store.gateAlarmMillis
 import com.nosfabrica.vespa.relay.store.gateDocument
@@ -195,7 +194,7 @@ fun main() {
     val relay = buildRelay(boot, store, servingPressure, TrustNotice(store, maintenance), ingest, mirror)
     // The retraction audit's deletes, from a sync that forwards here; see MirrorDelete.
     if (!boot.readOnly) boot.identity?.let { relay.eventCommandHandler = MirrorDeleteHandler(it.pubKey, purge = { filter -> store.delete(filter) }) }
-    val sweeper = ExpirationSweeper(store, boot.expirationSweepSeconds, ready = store::awaitCorpus).start()
+    val sweeper = ExpirationSweeper(store, boot.expirationSweepSeconds, ready = { store.awaitCorpus(heavy = true) }).start()
     val banSweeper = startBanSweeper(boot, store)
     val blockedIdsSite = startBlockedIdsSite(boot)
     applyQuartzLogLevel(env)
@@ -491,8 +490,8 @@ private fun startMaintenance(
     scope: CoroutineScope,
 ) {
     scope.launch {
-        store.awaitCorpus()
-        if (boot.switches.reindexFts) launchFtsReindex(scope, store, boot.files.ftsCursor.path, boot.reindexKinds)
+        store.awaitCorpus(heavy = true)
+        if (boot.switches.reindexFts) launchFtsReindex(scope, store, boot.files.ftsCursor.path, boot.reindexKinds, ready = { store.awaitWritable(heavy = true) })
         boot.orphanSweepDryRun?.let { dryRun -> launchOrphanScoreSweep(scope, store, dryRun) }
     }
     // On by default: the page is gated, these counters are not, and a diagnostic nobody enables is missing.
@@ -500,7 +499,7 @@ private fun startMaintenance(
     val verifyRepair = boot.trustVerifyRepair
     if (boot.switches.trustReconcile || verifyRepair != null) {
         scope.launch {
-            store.awaitCorpus()
+            store.awaitWritable(heavy = true)
             if (boot.switches.trustReconcile) {
                 println("trust: reconciling in the background — ranked search may return less until this finishes")
                 val startedMs = System.currentTimeMillis()
@@ -532,7 +531,7 @@ private fun startStats(
     }
     val snapshot = StatsSnapshot(gateNow = gate)
     val rollup = StatsRollup(StatsVespa(store.engine), relayUrl = boot.endpoint.ws.url)
-    launchStatsRollup(scope, rollup, snapshot, charts, ready = store::awaitCorpus)
+    launchStatsRollup(scope, rollup, snapshot, charts, ready = { store.awaitCorpus(heavy = true) })
     return snapshot
 }
 
@@ -562,7 +561,7 @@ private fun startProfile(
 ): Profile =
     Profile(boot.nip11) { source ->
         // A read-only relay publishes nothing, its own profile included: the writing relay's is the one.
-        boot.identity?.takeUnless { boot.readOnly }?.let { RelayProfilePublisher(scope, RelayProfile(store, it, boot.endpoint.ws), source, ready = { awaitWritable(store) }) }
+        boot.identity?.takeUnless { boot.readOnly }?.let { RelayProfilePublisher(scope, RelayProfile(store, it, boot.endpoint.ws), source, ready = { store.awaitWritable() }) }
     }.also { it.publish() }
 
 private fun buildRelay(
@@ -705,7 +704,7 @@ private fun startBanSweeper(
     return BanSweeper(
         banned = { bans.listBannedPubkeys().mapTo(HashSet()) { it.first } },
         erase = { author, onErased ->
-            store.awaitCorpus()
+            store.awaitCorpus(heavy = true)
             store.eraseAuthor(author, onErased)
         },
         ledger = boot.blockedIds,

@@ -79,7 +79,7 @@ object PulseDocument {
             held = telemetry.held,
             stages = telemetry.stages,
             blocked = telemetry.blocked,
-            gate = telemetry.gate?.let { gateDocument(it, gateAlarmMillis, telemetry.atMillis) },
+            gate = telemetry.gate?.let { gateDocument(it, gateAlarmMillis, telemetry.atMillis, forOperator = true) },
         )
 
     /**

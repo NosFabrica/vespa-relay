@@ -50,7 +50,6 @@ import com.nosfabrica.vespa.relay.status.SyncProgress
 import com.nosfabrica.vespa.relay.status.SyncStatus
 import com.nosfabrica.vespa.relay.store.ReadOnlyStore
 import com.nosfabrica.vespa.relay.store.awaitWholeCorpus
-import com.nosfabrica.vespa.relay.store.awaitWritable
 import com.nosfabrica.vespa.relay.store.gateAlarmMillis
 import com.nosfabrica.vespa.relay.store.logStoreGate
 import com.nosfabrica.vespa.relay.store.providerRefreshSeconds
@@ -295,7 +294,7 @@ fun main() {
             writer = writer,
             relayAliases = relayAliases,
             blockedIds = blockedIds,
-            awaitWritable = { awaitWritable(store) },
+            awaitWritable = { store.awaitWritable() },
         )
     coverage.set(AuthorCoverage(bands, engine::primeUnitsFor, here = OurRelay(setOf(relayUrl) + relayAliases)))
     // Not started yet: the pages get their first documents, and are bound, first, so a boot that
