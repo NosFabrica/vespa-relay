@@ -24,8 +24,8 @@ import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.refused.IngestOrigin
 import com.nosfabrica.vespa.relay.peers.Sockets
 import com.nosfabrica.vespa.relay.sync.VisitPool.VisitKey
-import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.ConcurrentHashMap
@@ -52,6 +52,7 @@ internal class TailBook(
     private val onArrived: () -> Unit,
     /** The set of tails changed, so the phase rows are stale. */
     private val onChange: () -> Unit,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     /** One held live subscription and the socket claim that rides with it. */
     class Tail(
@@ -60,7 +61,7 @@ internal class TailBook(
         val wantsAtOpen: Set<String>,
         /** The kind cap the tail was opened at; a newly learned cap re-opens the tail. */
         val capAtOpen: Int? = null,
-        val openedMs: Long = System.currentTimeMillis(),
+        val openedMs: Long,
         /** The live permit, held for the tail's life and released by [drop]. */
         val hold: PoolLimits.Hold,
         /** Its share of the relay's Tor socket, released with [hold]. */
@@ -85,22 +86,22 @@ internal class TailBook(
     private val tailSeq = AtomicInteger()
 
     /**
-     * What a relay has delivered lately: a score that halves every [VisitPool.YIELD_HALF_LIFE_MS].
+     * What a relay has delivered lately: a score that halves every [YIELD_HALF_LIFE_MS].
      * Decides which relays keep tails when the budget is short and how soon a relay is revisited.
      */
-    private class Yield {
+    private class Yield(
+        @Volatile var foldedAtMs: Long,
+    ) {
         val arrived = AtomicLong()
 
         @Volatile var score: Double = 0.0
-
-        @Volatile var foldedAtMs: Long = System.currentTimeMillis()
 
         /** Folds what arrived into the decayed score and returns it. Racy by design: a priority hint. */
         fun foldedScore(nowMs: Long): Double {
             val fresh = arrived.getAndSet(0)
             val dtMs = (nowMs - foldedAtMs).coerceAtLeast(0)
-            if (fresh > 0 || dtMs > VisitPool.YIELD_HALF_LIFE_MS / 8) {
-                score = score * Math.pow(0.5, dtMs.toDouble() / VisitPool.YIELD_HALF_LIFE_MS) + fresh
+            if (fresh > 0 || dtMs > YIELD_HALF_LIFE_MS / 8) {
+                score = score * Math.pow(0.5, dtMs.toDouble() / YIELD_HALF_LIFE_MS) + fresh
                 foldedAtMs = nowMs
             }
             return score
@@ -109,7 +110,7 @@ internal class TailBook(
 
     private val yields = ConcurrentHashMap<NormalizedRelayUrl, Yield>()
 
-    private fun yieldOf(url: NormalizedRelayUrl): Yield = yields.getOrPut(url) { Yield() }
+    private fun yieldOf(url: NormalizedRelayUrl): Yield = yields.getOrPut(url) { Yield(nowMs()) }
 
     /** Units whose tail the book just closed and requeued: the prompt visit catches up and does not evict in turn. */
     private val requeued = ConcurrentHashMap.newKeySet<VisitKey>()
@@ -117,7 +118,7 @@ internal class TailBook(
     /** Tails closed to hand their permit to a unit with more yield, since boot. */
     val evictions = AtomicLong()
 
-    /** Tails closed after [VisitPool.TAIL_SILENCE_CLOSE_MS] without an event, since boot. */
+    /** Tails closed after [SILENCE_CLOSE_MS] without an event, since boot. */
     val silenced = AtomicLong()
 
     val size: Int get() = tails.size
@@ -133,10 +134,7 @@ internal class TailBook(
     }
 
     /** [url]'s decayed yield, or null for a relay with none. Never creates one, so a pruned yield stays pruned. */
-    fun yieldScore(
-        url: NormalizedRelayUrl,
-        nowMs: Long,
-    ): Double? = yields[url]?.foldedScore(nowMs)
+    fun yieldScore(url: NormalizedRelayUrl): Double? = yields[url]?.foldedScore(nowMs())
 
     /** Whether [key]'s tail was just closed and requeued, consuming the mark: its prompt visit must not evict in turn. */
     fun takeRequeued(key: VisitKey): Boolean = requeued.remove(key)
@@ -153,18 +151,20 @@ internal class TailBook(
     }
 
     /**
-     * Opens this unit's live tail, `since` [VisitPool.TAIL_OVERLAP_SECONDS] behind now so the seam
-     * with the catch-up cannot drop an event. A sitting tail whose asks or kind cap changed is
-     * re-opened. Without [mayEvict] it takes only a spare permit: a unit just evicted would evict back.
+     * Opens this unit's live tail from [OVERLAP_SECONDS] before [walkedFrom], the
+     * second its visit began, so what was published while a long visit walked arrives here. A
+     * sitting tail whose asks or kind cap changed is re-opened. Without [mayEvict] it takes only a
+     * spare permit: a unit just evicted would evict back.
      */
     suspend fun open(
         key: VisitKey,
         mayEvict: Boolean,
+        walkedFrom: Long,
     ) {
         val url = key.url
         val unit = roster().asks[url]?.get(key.stream) ?: return
         if (unit.asks.isEmpty()) return
-        val since = nowSeconds() - VisitPool.TAIL_OVERLAP_SECONDS
+        val since = walkedFrom - OVERLAP_SECONDS
         // An ask bounded in the past matches nothing live, and an unreadable one is refused; a tail of only those holds a permit for nothing.
         val live = unit.asks.filter { ask -> ask.filter.until.let { it == null || it >= since } && !unreadable(key, ask) }
         if (live.isEmpty()) {
@@ -190,7 +190,7 @@ internal class TailBook(
             }
         val subId = "visit-tail-${tailSeq.incrementAndGet()}"
         // Built before the listener closes over it, so the first burst lands on the counters.
-        val tail = Tail(subId, wantsNow, capAtOpen = capNow, hold = hold, slot = slot, asks = live, sinceAsked = since)
+        val tail = Tail(subId, wantsNow, capAtOpen = capNow, openedMs = nowMs(), hold = hold, slot = slot, asks = live, sinceAsked = since)
 
         // Every way out before the publish hands back exactly what was taken.
         fun abandon(untail: Boolean = false) {
@@ -202,12 +202,12 @@ internal class TailBook(
         // Claim and subscribe before publishing, so a concurrent drop meets a fully formed tail.
         sockets.claim(url)
         try {
-            val filters = VisitPool.tailFilters(live, since)
+            val filters = filtersFor(live, since)
             val deliver: suspend (Event) -> Unit = { event ->
                 onArrived()
                 credit(url)
                 tail.events.incrementAndGet()
-                tail.lastEventMs = System.currentTimeMillis()
+                tail.lastEventMs = nowMs()
                 // Scope is re-checked per event against the live roster, so a relay cannot widen ingest.
                 var any = false
                 var allTrusted = true
@@ -254,11 +254,11 @@ internal class TailBook(
         for ((key, tail) in tails) {
             val deliver = tail.deliver ?: continue
             if (tail.events.get() == 0L) continue
-            val since = tail.lastEventMs / 1000 - VisitPool.TAIL_OVERLAP_SECONDS
+            val since = tail.lastEventMs / 1000 - OVERLAP_SECONDS
             if (since <= tail.sinceAsked) continue
             // A changed cap re-opens the tail at its next visit; the old chunking stays until then.
             if (widths.capFor(key.url) != tail.capAtOpen) continue
-            reads.tail(tail.subId, key.url, widths.chunkAll(key.url, VisitPool.tailFilters(tail.asks, since)), deliver)
+            reads.tail(tail.subId, key.url, widths.chunkAll(key.url, filtersFor(tail.asks, since)), deliver)
             tail.sinceAsked = since
             advances.incrementAndGet()
             // Dropped while re-stored: the drop's unsubscribe may have run first, so run it again.
@@ -272,14 +272,14 @@ internal class TailBook(
      * tail's permit is handed over, never released, so no other worker can take it between.
      */
     private fun earn(candidate: VisitKey): PoolLimits.Hold? {
-        val nowMs = System.currentTimeMillis()
-        val mine = yieldOf(candidate.url).foldedScore(nowMs)
+        val now = nowMs()
+        val mine = yieldOf(candidate.url).foldedScore(now)
         // One fold per tail: `foldedScore` drains what arrived, so a second read differs.
         var weakest: VisitKey? = null
         var weakestScore = Double.MAX_VALUE
         for (key in tails.keys) {
             if (key == candidate || key.stream != candidate.stream) continue
-            val score = yieldOf(key.url).foldedScore(nowMs)
+            val score = yieldOf(key.url).foldedScore(now)
             if (score < weakestScore) {
                 weakest = key
                 weakestScore = score
@@ -294,13 +294,14 @@ internal class TailBook(
     }
 
     /**
-     * Closes every tail that has delivered nothing for [VisitPool.TAIL_SILENCE_CLOSE_MS], so a relay
+     * Closes every tail that has delivered nothing for [SILENCE_CLOSE_MS], so a relay
      * that keeps the socket up and sends nothing cannot hold a live permit for hours. Each unit is
      * requeued: its visit pages over the silence, in case the subscription died, and opens a fresh tail.
      */
-    fun closeSilent(nowMs: Long = System.currentTimeMillis()) {
+    fun closeSilent() {
+        val now = nowMs()
         for ((key, tail) in tails) {
-            if (nowMs - tail.lastEventMs < VisitPool.TAIL_SILENCE_CLOSE_MS) continue
+            if (now - tail.lastEventMs < SILENCE_CLOSE_MS) continue
             // Our own full ingest queue silences the socket; that tail is backpressure, not a quiet relay.
             if (ingest.parkedOn(key.url) > 0) continue
             // Only this tail: one re-opened since the read is fresh.
@@ -343,4 +344,32 @@ internal class TailBook(
     }
 
     private fun wanted(key: VisitKey): Boolean = roster().asks[key.url]?.containsKey(key.stream) == true
+
+    companion object {
+        /**
+         * The tail's filters: the asks merged by shape, single-author asks folded into one
+         * filter naming all their authors. Safe for the tail alone, because trust and heal are
+         * re-derived per event.
+         */
+        fun filtersFor(
+            asks: List<RosterBuilder.Ask>,
+            since: Long,
+        ): List<Filter> {
+            val byShape = LinkedHashMap<String, MutableList<Filter>>()
+            for (ask in asks) byShape.getOrPut(ask.filter.copy(authors = null).toJson()) { mutableListOf() } += ask.filter
+            return byShape.values.map { group ->
+                val unbound = group.firstOrNull { it.authors.isNullOrEmpty() }
+                val authors = if (unbound != null) null else group.flatMap { it.authors.orEmpty() }.distinct().sorted()
+                (unbound ?: group.first()).copy(authors = authors, since = since)
+            }
+        }
+
+        const val YIELD_HALF_LIFE_MS = 60L * 60 * 1000
+
+        /** Events land at a relay after their `created_at`, so a tail opened at `now` would miss some. */
+        const val OVERLAP_SECONDS = 60L
+
+        /** A tail with no event for this long is closed and its unit revisited, whether or not the socket is up. */
+        const val SILENCE_CLOSE_MS = 15L * 60 * 1000
+    }
 }

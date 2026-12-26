@@ -22,7 +22,7 @@ package com.nosfabrica.vespa.relay.sync
 
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
-import com.nosfabrica.vespa.relay.progress.StoreCalls
+import com.nosfabrica.vespa.relay.store.StoreCalls
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import kotlinx.coroutines.runBlocking
@@ -46,7 +46,7 @@ class StoreWindowIndexTest {
                 object : IEventStore by base {
                     override suspend fun count(filter: Filter): Int = throw IOException("store down")
                 }
-            val calls = StoreCalls()
+            val calls = StoreCalls("router")
             val counted = withContext(calls) { StoreWindowIndex(down).count(window) }
             assertNull(counted, "a failed count must leave the pre-split to the relay, not abort the sweep")
             assertEquals(1L, booked(calls).failed)
@@ -56,7 +56,7 @@ class StoreWindowIndexTest {
     @Test
     fun `an answered count and an id read are each booked as answered`(): Unit =
         runBlocking {
-            val calls = StoreCalls()
+            val calls = StoreCalls("router")
             val index = StoreWindowIndex(NostrSemanticsStore(InMemoryEventIndex()))
             withContext(calls) {
                 assertEquals(0, index.count(window))

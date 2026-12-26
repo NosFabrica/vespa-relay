@@ -31,8 +31,8 @@ const many = (n, word) => `${fmt(n)} ${word}${n === 1 ? "" : "s"}`;
 let checkedFor = null;   // the pubkey this page has already checked
 
 /**
- * Which check is current, bumped by every start and clear, so a run whose reason has gone paints
- * nothing.
+ * Who owns the panel: bumped by every check, fetch, dismissal and clear, so whatever was still
+ * working for an older one paints nothing.
  */
 let generation = 0;
 
@@ -152,11 +152,6 @@ async function probe(anon) {
   return { authed: authed.length, anon: control.length };
 }
 
-/**
- * The reader's own events here, against the write relay holding most of them: one filter
- * scoped to the mirrored kinds, sent to both sides. The newest-event reads stand in where a
- * relay answers no COUNT.
- */
 /** One question to somebody else's relay, on a socket opened and closed for it. */
 async function askRemote(url, ask) {
   let conn = null;
@@ -505,10 +500,9 @@ async function fetchFrom(url, me, say) {
   }
   say({ tone: "working", state: "copying", spin: true, headline: "Copying them to this relay…" });
   // Together, on one socket: NIP-01 never required a client to wait for one OK before the next.
-  const results = new Map(
-    await Promise.all([...newest].map(([kind, ev]) =>
-      relay.publish(ev).then(() => [kind, null], (e) => [kind, e.message || "refused"]))),
-  );
+  const results = new Map();
+  await Promise.all([...newest].map(([kind, ev]) =>
+    relay.publish(ev).then(() => results.set(kind, null), (e) => results.set(kind, e.message || "refused"))));
 
   const failed = [...results.values()].filter(Boolean);
   const copied = results.size - failed.length;
@@ -550,6 +544,9 @@ function publishedHtml(newest, results) {
   }).join("")}</ul>`;
 }
 
+/** The relay field under [el], when the panel has one. */
+const fieldOf = (el) => /** @type {HTMLInputElement | null} */ (el.querySelector(".rdy-field"));
+
 /** The panel during the fetch: the same card, different contents. */
 function sayFetch(me, s) {
   if (!$panel) return;
@@ -567,7 +564,7 @@ function sayFetch(me, s) {
     </div>`;
   $panel.hidden = false;
   if (s.form) {
-    const field = $panel.querySelector(".rdy-field");
+    const field = fieldOf($panel);
     if (field) field.value = s.value || "";
   }
   wire(me);
@@ -579,10 +576,14 @@ function wire(me, state) {
   const el = $panel.querySelector(".rdy");
   if (!el) return;
   // A fetch panel has no verdict to dismiss; the x only puts it away.
-  el.querySelector(".rdy-x")?.addEventListener("click", () => { if (state) dismiss(me, state); hide(); });
+  el.querySelector(".rdy-x")?.addEventListener("click", () => {
+    generation++;
+    if (state) dismiss(me, state);
+    hide();
+  });
 
   const more = el.querySelector(".rdy-more");
-  const chain = el.querySelector(".rdy-chain");
+  const chain = /** @type {HTMLElement} */ (el.querySelector(".rdy-chain"));
   more?.addEventListener("click", () => {
     const open = chain.hidden;
     chain.hidden = !open;
@@ -590,16 +591,19 @@ function wire(me, state) {
     more.textContent = open ? "What we checked ▴" : "What we checked ▾";
   });
 
-  const field = el.querySelector(".rdy-field");
-  const go = () => fetchFrom(field.value, me, (s) => sayFetch(me, s)).catch(() => {});
-  el.querySelectorAll("[data-act]").forEach((b) => {
+  const field = fieldOf(el);
+  const go = () => {
+    const gen = ++generation;
+    fetchFrom(field.value, me, (s) => { if (gen === generation) sayFetch(me, s); }).catch(() => {});
+  };
+  for (const b of /** @type {NodeListOf<HTMLElement>} */ (el.querySelectorAll("[data-act]"))) {
     b.addEventListener("click", () => {
       const act = b.dataset.act;
       if (act === "fetch") go();
       else if (act === "recheck") checkReadiness(me, { force: true });
       else if (act === "signout") document.getElementById("me")?.click();
     });
-  });
+  }
   // Enter in the field is the button beside it.
   field?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
   if (field) field.value = field.value || lastRelay();

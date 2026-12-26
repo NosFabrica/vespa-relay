@@ -1,5 +1,6 @@
 // Sign-in: the remembered choice, the AUTH event, the remembered face, and that a reader who
 // chose to stay signed out is never prompted by the extension.
+import "./clock.mjs";
 import assert from "node:assert/strict";
 
 globalThis.location = { protocol: "https:", host: "relay.test" };

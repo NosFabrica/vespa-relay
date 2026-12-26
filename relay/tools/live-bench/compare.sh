@@ -4,10 +4,10 @@
 #
 #   name | VAR=value | VAR=value ...
 #
-#   baseline   | NATIVE_WEBSOCKET=true
-#   parallelgc | NATIVE_WEBSOCKET=true | JAVA_TOOL_OPTIONS=-Xms4g -Xmx4g -XX:+UseParallelGC
-#   jdk25      | NATIVE_WEBSOCKET=true | JAVA_HOME=/opt/jdk-25
-#   other-build| RELAY_HOME=/path/to/another/install | NATIVE_WEBSOCKET=true
+#   baseline   |
+#   parallelgc | JAVA_TOOL_OPTIONS=-Xms4g -Xmx4g -XX:+UseParallelGC
+#   jdk25      | JAVA_HOME=/opt/jdk-25
+#   other-build| RELAY_HOME=/path/to/another/install
 #
 #   compare.sh VARIANTS_FILE [ROUNDS=2]
 #

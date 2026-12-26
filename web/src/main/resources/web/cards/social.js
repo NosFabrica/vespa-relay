@@ -3,21 +3,18 @@
 // the relation and links the target.
 
 import { esc, clip, summaryOf, titleOf, imageOf, HEX64 } from "../shared/format.js";
-import { shortNote, shortAddr } from "../shared/nip19.js";
 import {
-  register, registerRow, shell, titleHtml, bodyHtml, replyLine, personLink, faceStrip, noteHref, addrHref,
-  chipRow, markHref, hashtagHref, topicsOf, relayRows, satCount, tagOf, tagsOf, tagsWhere,
-  jsonContent, oneLine, fmtTs, extLink, plural, satsOf,
+  register, registerRow, shell, titleHtml, bodyHtml, replyLine, personLink, faceStrip, chipRow,
+  markHref, hashtagHref, topicsOf, relayRows, satCount, tagOf, tagsOf, tagsWhere, jsonContent,
+  oneLine, fmtTs, extLink, plural, satsOf, addrLink, coverBanner, monoText, noteLink,
 } from "./base.js";
 
 /** The event a reactive kind points at: `e` by id, `a` by address, in that order. */
 function targetLink(ev) {
   const e = tagsOf(ev, "e").map((t) => t[1]).filter((v) => HEX64.test(v)).pop();
-  if (e) return `<a class="mono" href="${noteHref(e)}">${esc(shortNote(e))}</a>`;
+  if (e) return noteLink(e);
   const a = tagOf(ev, "a");
-  if (!a) return null;
-  const href = addrHref(a);
-  return href ? `<a href="${href}">${esc(shortAddr(a))}</a>` : esc(shortAddr(a));
+  return a ? addrLink(a) : null;
 }
 
 /** The target as a noun for a row, in targetLink's precedence. An `a` is "an entry", never "a note". */
@@ -95,7 +92,7 @@ function zapCard(ev, opts) {
     (sats ? `<div class="price-line">${esc(sats)} sats</div>` : "") +
     bodyHtml(opts, comment, 300);
   // A BOLT12 zap is paid against an offer rather than an invoice, so the offer is what it cites.
-  return shell(ev, opts, inner, [["offer", monoValue(tagOf(ev, "offer"))]]);
+  return shell(ev, opts, inner, [["offer", monoText(tagOf(ev, "offer"), 40)]]);
 }
 
 /** 9734 / 9737 — the ask before the payment: NIP-57 calls it a request, NIP-B1 a signed intent. */
@@ -106,11 +103,10 @@ function zapRequestCard(ev, opts) {
     `<div class="result-body">${ev.kind === 9737 ? "intends to zap" : "asks to zap"}${to && HEX64.test(to) ? ` ${personLink(to)}` : ""}</div>` +
     (sats ? `<div class="price-line">${esc(sats)} sats</div>` : "") +
     bodyHtml(opts, ev.content, 300);
-  return shell(ev, opts, inner, [["offer", monoValue(tagOf(ev, "offer"))]]);
+  return shell(ev, opts, inner, [["offer", monoText(tagOf(ev, "offer"), 40)]]);
 }
 
 /** A long opaque value — an offer, a txid, a hash — as something a reader can see is there. */
-const monoValue = (v) => (v ? `<span class="mono">${esc(clip(String(v), 40))}</span>` : null);
 
 /**
  * A nutzap's value: the `amount` of every cashu proof it carries, since the kind has no amount
@@ -156,17 +152,15 @@ function paymentCard(ev, opts) {
     bodyHtml(opts, ev.content, 300);
   return shell(ev, opts, inner, ev.kind === 8333
     // The sender's own claim until someone checks the chain, which is why the txid is on the card.
-    ? [["txid", monoValue(tagOf(ev, "i"))], ["block", tagOf(ev, "block") ? esc(clip(tagOf(ev, "block"), 40)) : null]]
+    ? [["txid", monoText(tagOf(ev, "i"), 40)], ["block", tagOf(ev, "block") ? esc(clip(tagOf(ev, "block"), 40)) : null]]
     : [["mint", extLink(tagOf(ev, "u"))], ["proofs", tagsOf(ev, "proof").length ? String(tagsOf(ev, "proof").length) : null]]);
 }
 
 /** 1111 — a NIP-22 comment. The parent leads as a person; the root is a row only when it differs. */
 function commentCard(ev, opts) {
   const ref = (id, addr) => {
-    if (id && HEX64.test(id)) return `<a class="mono" href="${noteHref(id)}">${esc(shortNote(id))}</a>`;
-    if (!addr) return null;
-    const href = addrHref(addr);
-    return href ? `<a href="${href}">${esc(shortAddr(addr))}</a>` : esc(shortAddr(addr));
+    if (id && HEX64.test(id)) return noteLink(id);
+    return addr ? addrLink(addr) : null;
   };
   const root = ref(tagOf(ev, "E"), tagOf(ev, "A")) || (tagOf(ev, "I") ? esc(tagOf(ev, "I")) : null);
   const parent = ref(tagOf(ev, "e"), tagOf(ev, "a"));
@@ -253,10 +247,9 @@ const winnersOf = (ev) => tagsOf(ev, "p").map((t) => t[1]).filter((pk) => HEX64.
 /** 8 — a badge award. */
 function badgeAwardCard(ev, opts) {
   const badge = tagOf(ev, "a");
-  const href = badge ? addrHref(badge) : null;
   const winners = winnersOf(ev);
   const inner =
-    `<div class="result-body">awards ${badge ? (href ? `<a href="${href}">${esc(shortAddr(badge))}</a>` : esc(shortAddr(badge))) : "a badge"} to ${plural(winners.length, "recipient")}</div>` +
+    `<div class="result-body">awards ${badge ? addrLink(badge) : "a badge"} to ${plural(winners.length, "recipient")}</div>` +
     faceStrip(winners, opts && opts.full ? 24 : 12);
   return shell(ev, opts, inner);
 }
@@ -264,10 +257,9 @@ function badgeAwardCard(ev, opts) {
 /** 4550 — a moderator approving a post into a NIP-72 community. */
 function approvalCard(ev, opts) {
   const community = tagOf(ev, "a");
-  const href = community ? addrHref(community) : null;
   const quoted = quotedText(ev);
   const inner =
-    `<div class="result-body">approved a post${community ? ` in ${href ? `<a href="${href}">${esc(shortAddr(community))}</a>` : esc(shortAddr(community))}` : ""}</div>` +
+    `<div class="result-body">approved a post${community ? ` in ${addrLink(community)}` : ""}</div>` +
     (quoted ? `<blockquote class="quote">${esc(opts && opts.full ? quoted.trim() : clip(quoted, 300))}</blockquote>` : "");
   return shell(ev, opts, inner);
 }
@@ -279,7 +271,7 @@ function communityCard(ev, opts) {
   const mods = tagsOf(ev, "p").map((t) => t[1]).filter((pk) => HEX64.test(pk));
   const full = opts && opts.full;
   const inner =
-    (full && img ? `<div class="embed"><img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-broken="frame" /></div>` : "") +
+    (full ? coverBanner(img) : "") +
     titleHtml(opts, titleOf(ev), 140) +
     bodyHtml(opts, summaryOf(ev) || ev.content, 400) +
     (mods.length ? `<div class="result-body">${mods.length} moderator${mods.length === 1 ? "" : "s"}</div>` + faceStrip(mods, full ? 24 : 12) : "");

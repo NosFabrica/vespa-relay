@@ -30,8 +30,11 @@ enum class PushVerdict {
     /** Refused on policy: the relay is closed for writes and the stale id suppressed now. */
     CLOSED,
 
-    /** Refused transiently. Suppresses nothing and closes nothing. */
+    /** Refused transiently. Suppresses nothing and closes nothing; the repair is tried again on a later pass. */
     RETRY,
+
+    /** [RETRY], and the relay wants fewer pushes: ends the pass. */
+    THROTTLED,
 
     /**
      * Asked for NIP-42 first. Ends the pass and closes nothing: the client answers the
@@ -49,7 +52,7 @@ enum class PushVerdict {
 /**
  * Reads NIP-01's `OK` prefix for one question: has this relay said it will not take our
  * repairs? A transient refusal read as policy would suppress ids the relay was about to
- * accept, so `rate-limited:` and `error:` are [PushVerdict.RETRY] and an unknown prefix is ignored.
+ * accept, so `rate-limited:` and `error:` are retried and an unknown prefix is ignored.
  */
 object OkClassifier {
     fun classify(
@@ -64,7 +67,9 @@ object OkClassifier {
 
             MachineReadablePrefix.AUTH_REQUIRED -> PushVerdict.AUTH
 
-            MachineReadablePrefix.RATE_LIMITED, MachineReadablePrefix.ERROR -> PushVerdict.RETRY
+            MachineReadablePrefix.RATE_LIMITED -> PushVerdict.THROTTLED
+
+            MachineReadablePrefix.ERROR -> PushVerdict.RETRY
 
             MachineReadablePrefix.INVALID, MachineReadablePrefix.POW, MachineReadablePrefix.DUPLICATE,
             MachineReadablePrefix.UNSUPPORTED,

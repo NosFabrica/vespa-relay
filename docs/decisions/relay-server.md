@@ -1,8 +1,8 @@
 # Relay server decisions
 
-The history behind `relay/.../RelayMain.kt`, the `server/` package (HttpServer,
+The history behind `relay/.../RelayMain.kt`, the `boot/` steps, the `server/` package (HttpServer,
 NostrRelayServer, the NIP-42 and lens policies, TrustNotice, SearchGate,
-BanListFile, RelayIcon, Nip86Route, RelayWebSocket, HttpRelayRoutes, HttpRelayGate, OpenRankingRoutes) and `config/`
+BanListFile, RelayIcon, Nip86Route, NativeWebSocket, HttpRelayRoutes, HttpRelayGate, OpenRankingRoutes) and `config/`
 (RelayAddresses, EnvSettings, PubKeys), moved out of the source so the code
 reads on its own. One paragraph per decision; `git log -L` on the function
 finds the commit.
@@ -24,14 +24,9 @@ measured at over twelve minutes. The shutdown hook cancels the scope and does
 not wait: an unfinished reconcile costs a less complete ranking until the next
 start, which is what it costs anyway.
 
-**The stats rollup has two intervals.** The corpus-wide groupings and the cheap
-counters (totals, freshness, trust health, the sync heartbeat) are not within an
-order of magnitude of each other in cost, and the counters were being served
-fifteen minutes stale for no reason. One rollup, two timers, because the tiers
-write disjoint halves of the document. A stats interval that does not parse
-stops the boot: `=0s` and `=off` are the obvious spellings of "turn this off",
-and `?: default` accepted both by running the rollup on the schedule the
-operator was trying to change.
+**A stats interval that does not parse stops the boot.** `=0s` and `=off` are the
+obvious spellings of "turn this off", and `?: default` accepted both by running
+the rollup on the schedule the operator was trying to change.
 
 **The totals and the trust chain moved to the charts pass.** The per-minute
 tier assumed a `count()` was cheap because it materialises nothing, and that
@@ -123,7 +118,7 @@ same hook because quartz builds a `ReqCmd` out of a NEG-OPEN's filters;
 `NegentropyGatedTest` pins it, because the day that stops is the day a
 reconcile becomes the one unguarded read of the corpus's id space. The cost is
 that an anonymous peer must send `include:spam` to mirror from here; our own
-router reads the refusal as `VisitPool.refusedOutright`.
+router reads the refusal as `WalkEnding.refusedOutright`.
 
 **`observer:` must be 64 hex to count as declared.** The store drops anything
 else, so `observer:npub1…` would pass the gate and rank nothing, the silent
@@ -176,7 +171,7 @@ over a parked `queryRaw` when, and only when, the backend implements it, so an
 `ObserverBackend` still implementing plain `SessionBackend` would have kept one
 parked coroutine per open REQ. It implements it now and wraps both things it
 hands back: the subscription (the replay runs under the connection's lens
-context, the search lane and the pressure sample, exactly as `queryRaw` does)
+context, the search lane and the pressure sample)
 and the listener (live events wait until the replay has read the `LiveGate`,
 then go through it). An event accepted between registration and replay is held,
 never sent ungated, and the cold-author checks run in a scope the
@@ -396,16 +391,15 @@ many: on a 700 MB heap (2026-12-26, `-Xmx700m`) 60 clients sending commands
 and never reading the answers killed the relay in 40 s, each under its 16M
 characters, 150 publishers of 130 KB events in under 11 s, each inbox under its
 own, and 1,500 uploads of 700 KB, none finished, in seconds. Each direction now
-has a budget of an eighth of the heap in characters. Over the outbound one
+has a budget of an eighth of the heap. Over the outbound one
 (`PROCESS_OUTBOUND`) a connection with 64K characters unread has its next
 command wait, which stops what it can add at once, and one that reads nothing
 for 5 s is a slow consumer whatever it holds, as is one that in 30 s has not
 read half of what it held: a client reading a trickle never stalls, and a few
 of them would keep the process short for as long as they liked. Over the inbound one
-(`PROCESS_INBOUND`, commands waiting and messages arriving) a connection is read
-only when it has nothing waiting, and a message is held 5 s instead of two
-minutes; at twice it, a message that needs more room is refused 1013, since 5 s
-of loopback uploads was still a heap. Under its budgets the relay behaves as it
+(`NativeInbound.budget`, commands waiting and messages arriving) a connection holding
+over 64 KiB of commands is not read, and a message growing past that is refused 1013.
+Under its budgets the relay behaves as it
 did. The same three runs then ended with the relay up and answering.
 
 **A client that pings and never reads is owed one pong.** The native transport
@@ -425,10 +419,8 @@ peaked at 7.2 MB of buffers (the cumulation, doubled past 4 MiB, plus its copy)
 before the decoded string, and a fragmented message held just under the cap
 with a ping every 30 s stayed pinned for good. So `InboundFrameDecoder`
 replaces Netty's decoder and aggregator: it makes the same checks with the same
-close codes, copies a frame's payload as it arrives into a buffer that doubles
-up to its exact size (reserving the declared size from the header let 600
-sockets of 14 bytes each kill a 700 MB relay), and once a message passes the
-engine's length in bytes (past which quartz
+close codes, copies a frame's payload as it arrives into a buffer that grows with what has
+arrived, and once a message passes the engine's length in bytes (past which quartz
 would refuse it whatever its characters) it stops holding it and scans it a
 byte at a time for the top-level event id, as quartz's `eventIdOfFrame` reads
 it, keeping only the first 64 KiB. Quartz then gets that head padded past its
@@ -453,8 +445,27 @@ held the frame two or three times over (the cumulation, past 4 MiB grown to
 double, and its copy) before the same string: an operator who raises
 `MAX_MESSAGE_LENGTH` buys that per connection.
 
-**`MAX_FRAME_BYTES` is a bound on reading, not on memory.** On the native
-transport it ends a message that passes it (16 MiB by default, past every real
+**What every connection holds of its input is one budget, and a header buys
+nothing.** The decoder reserved a frame's declared length when its header came,
+so a few bytes held up to the engine's length: at 45 MiB a message, 22 sockets
+sending only a header exhausted a 1 GB heap. A held message now at most doubles
+as its bytes arrive. That leaves sockets that do send their bytes, each within
+its own limits, so `ProcessBudget` counts every native connection's open
+message (fragments and inflated bytes alike) and its waiting commands, against
+an eighth of the heap or two messages of the engine's length, whichever is
+more. It is the inbound twin of the outbound budget, and like it is derived
+rather than set: an operator who needs more gives the process more heap. Over
+it, a connection may still hold 64 KiB, so ordinary traffic goes on; past that,
+one with commands waiting is paused, which loses nothing, and one whose message
+must grow gets a `rate-limited:` NOTICE and a 1013 once what it sent before is
+answered. Pausing a half-read message instead would hold its bytes while
+waiting for others to give up theirs, and could leave every holder waiting. The
+cost is that senders filling the budget with unfinished messages turn away
+other clients' large ones until the two-minute deadline ends theirs.
+`InboundBudgetTest` drives it.
+
+**`MAX_FRAME_BYTES` is a bound on reading, not on memory.** It
+ends a message that passes it (16 MiB by default, past every real
 event), with a NOTICE and 1009, judged from the header of the frame that
 passes it; before that a message costs a scan, not a buffer. Its floor is the
 engine's length in bytes, so a message the engine may take is never cut short.
@@ -474,7 +485,7 @@ batch long after the command has run (an inbox merely drained let OKs 2.5 s
 late find the connection closed). Then the output
 side shuts, so the client gets a FIN behind the close; the socket closes on its
 EOF, or five seconds later. A client that breaks the protocol gets its close
-code at once, still half-closed. Ktor closes on its own terms.
+code at once, still half-closed.
 
 **The native inbox pauses reads on characters as well as commands.** A
 connection's reads paused at 64 queued commands, which bounded it only while a
@@ -483,42 +494,14 @@ pauses at 16M queued characters (64 messages at the default engine length) and
 resumes under a quarter of that, so ordinary traffic still meets the count
 first and a run of large frames holds at most the budget and one frame.
 
-**On Ktor, a message is bounded by the engine's length, and the route reads
-its own frames.** Ktor 3 queues incoming frames without bound by default, so a
-publisher outrunning its commands had every frame read into memory (60 EVENTs
-of 600 KB all taken within two seconds while one ran every 100 ms). Bounding
-Ktor's queues to one frame fixed that and starved pongs: its session hands a
-pong to its pinger only after the frames ahead of it, which wait on the
-command running, so a backlog longer than the 60 s timeout closed a healthy
-publisher 1011 "Ping timeout" (130 EVENTs at 1 s each: closed at 90 s, 89
-answered). So the Ktor route is raw: one coroutine reads every frame as it
-comes, answers pings, hears pongs and joins messages into an inbox with the
-native transport's budgets, suspending while over them; the route pings and
-reaps silence itself, a paused connection counting as heard from, and Ktor's
-pinger is off. Ktor's reader allocates a frame's declared length from its
-header and keeps that buffer for the connection, and it cannot stream, so its
-`maxFrameSize` stays the engine's length in bytes: a message past it closes
-the connection with 1009, as before 2026-11-24, and its in-flight EVENTs go
-unanswered; the native transport, the default, answers it by id. A Ktor
-connection then holds its inbox and about five messages of up to the engine's
-length (one in each of Ktor's two raw queues, the frame its reader collects,
-the one its forwarder holds, the one the route joins). Ktor is the fallback
-transport (`NATIVE_WEBSOCKET=false`); it has no held-message deadline.
-
-**On Ktor, live events leave the ingest thread too.** The Ktor route declared no
-`liveExecutor`, so quartz delivered every Ktor subscription inline on the thread
-that accepted the event: the one publish worker, which spent about 3 µs per
-matching feed (live-feeds.md) before it could commit its next batch. The
-native transport's event loops never had this. `KtorFanout` gives the route the
-same shape: one single-threaded executor per core, started on first use so a
-relay that serves no Ktor socket starts none, each connection taking one in
-turn at connect and keeping it, so its live frames stay in order and quartz
-keeps one partition per thread (it warns at 256). Their queues are unbounded,
-as an event loop's are. Each subscriber's frame is still its own string
-encoded once per socket; sharing the body's bytes per thread, as the native
-loops do, was left out of a fallback path. Not measured: the native transport
-is the default, and `live-bench/compare.sh` with `NATIVE_WEBSOCKET=false`
-while `ingest-bench/bench.sh` publishes is the run that would size it.
+**The websocket has one transport.** Ktor's plugin served it first and stayed
+behind `NATIVE_WEBSOCKET=false` as a fallback once the native path was the
+default. Every bound had to be written and tested twice, and Ktor's could not
+match: it holds a message whole, closes on one past the engine's length instead
+of answering by id, hears a pong only behind the commands ahead of it, and
+accepts a handshake with no `Sec-WebSocket-Key`. The native path answers that
+one 400. The relay can no longer be mounted as a route of another Ktor server;
+`serveRelay` binds a port of its own.
 
 **The native websocket answers permessage-deflate.** Browsers, OkHttp and most
 Nostr clients offer it (RFC 7692), and a Nostr frame is hex ids, keys,
@@ -527,10 +510,7 @@ signatures and repeated field names that zlib halves. On 8,000 events read off
 reads and a live feed went from 2,241 KiB on the wire to 1,070 KiB, 52% less:
 the reads 50–64%, the live feed 39%. Chromium and Firefox, run once each
 through the same session, measured 52.4% and read every frame byte for byte as
-the uncompressed relay sent it. Only the native path serves it: Ktor's
-extension holds a deflater per socket from the handshake on, and
-`WEBSOCKET_COMPRESSION` with `NATIVE_WEBSOCKET=false` says at boot that it does
-nothing.
+the uncompressed relay sent it.
 
 **Answers share a window per socket, held only while it is busy.** A sliding
 window lets a frame point back at the ones before it, the same author and the
@@ -835,7 +815,7 @@ negatives, and `RELAY_HTTP_URL` read twice with different fallbacks: the raw
 `RELAY_URL` for NIP-98's `u`, the normalized one for the icon. The reads now
 live in tested `…FromEnv` functions (`RelaySettings.kt`, `EnvSettings.kt`),
 `readSettings` runs them all, and the ban file and the pulse guard among them,
-before the schema deploy, and `main()` is a list of named boot steps.
+before the schema deploy (`boot/BootSettings.kt`), and `main()` is a list of named boot steps.
 `relayEndpointFromEnv` reads `RELAY_HTTP_URL` once; unset, the origin is
 `RELAY_URL` as the operator wrote it rather than the normalizer's spelling
 (which adds a trailing slash), because a NIP-98 `u` is compared as text and
@@ -867,6 +847,13 @@ Observer (`/.well-known/nostr.json`) can never be bound to one answer, and a
 consumer keeping the answer as evidence needs to say whose view it was. They
 are unsigned, like the rest of an HTTPS answer, and Brainstorm's server
 forwards the body as is, so they reach its clients.
+
+**An ORE answer from part of the index says `"partial": true`.** The search takes
+what the reachable nodes hold (`AcceptPartial`), and the answer was returned with
+nothing said. The store reports it on the `PartialServed` the route installs. An
+observer whose rank service was not found in such a read is a `503`, not the
+`422` that says they published no 10040: it may be on the part not read. Its `ttl`
+is 10 s, not 300, so a proxy does not hold an outage past its end.
 
 **The relay's heap starts at half its ceiling.** With only `MaxRAMPercentage`, G1 starts small
 and grows the heap only when collection passes its time target, which a serving relay never
@@ -957,7 +944,9 @@ each publish it lets through and the clients' lane claims the mark. The mark is 
 instance, not its id: `RelaySession.handleEvent` submits the very event its policy stack screened. Keyed
 by id, two connections publishing one event at once crossed: the first claimed the second's slots (and
 waited behind its flood) and the second went through unbounded. A policy that rebuilt the command's
-event would leave every mark unclaimed and the bound open, which `PublishSlotsTest` would show. A mark
+event would leave every mark unclaimed and the bound open, which `PublishSlotsTest` would show. The mirror
+lane's tag is keyed the same way: by id, a client publishing what the sync was forwarding could take the
+sync's tag, sending the client's copy down the mirror lane and the sync's down the clients'. A mark
 nothing claims (the mirror lane took its event) stays behind, and quartz's policies hear no disconnect, so
 every 1,024 marks those older than 60 s are swept, counted as strays. The mirror lane's publishes are
 left unmarked, since the sync's `RelayWriter` window bounds them already. 128 is twice the 64 relay-bench

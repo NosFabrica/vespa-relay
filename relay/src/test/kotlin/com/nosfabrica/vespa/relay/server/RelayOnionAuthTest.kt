@@ -36,7 +36,6 @@ import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /**
  * NIP-42 when the same relay answers at a clearnet url and a hidden service: a Tor client signs
@@ -284,16 +283,4 @@ class RelayOnionAuthTest {
             policy.authorize(other.sign(RelayAuthEvent.build(clearnet, policy.challenge)))
             assertEquals(listOf(signer.pubKey, other.pubKey), seen.toList())
         }
-
-    private fun awaitMessage(
-        out: List<String>,
-        match: (String) -> Boolean,
-    ): String {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            synchronized(out) { out.firstOrNull(match) }?.let { return it }
-            Thread.sleep(20)
-        }
-        fail("timed out waiting for a matching relay message; got: $out")
-    }
 }

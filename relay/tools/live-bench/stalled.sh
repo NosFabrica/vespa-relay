@@ -3,7 +3,7 @@
 # reap near 60 s), then the same under a flood of large events (expect it gone within 60 s whichever rule fires
 # first), each timed from the relay's own LOG_CONNECTIONS lines, under paranoid Netty leak detection.
 #
-#   stalled.sh [VAR=value ...]       e.g.  stalled.sh NATIVE_WEBSOCKET=true
+#   stalled.sh [VAR=value ...]       e.g.  stalled.sh
 source "$(dirname "$0")/lib.sh"
 ensure_vespa || exit 1
 relay_start LOG_CONNECTIONS=true "JAVA_TOOL_OPTIONS=-Xms1g -Xmx2g -Dio.netty.leakDetection.level=paranoid" "$@" || exit 1

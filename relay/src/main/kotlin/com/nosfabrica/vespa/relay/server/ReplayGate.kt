@@ -97,7 +97,7 @@ class ReplayGate(
         return true
     }
 
-    /** A permit taken at once, or null when [filters] are not gated or none is free: then [through] waits for one. */
+    /** A permit taken at once, or null when [filters] are not gated or none is free: then [enter] waits for one. */
     fun tryEnter(filters: List<Filter>): Permit? {
         val slots = slots ?: return null
         if (!gates(filters)) return null
@@ -110,34 +110,12 @@ class ReplayGate(
         return Permit(slots, large)
     }
 
-    /**
-     * Runs [block] holding a permit: [held] if [tryEnter] took one, else one waited for here. Released at the
-     * first of the wrapped [onEose] firing or [block] leaving; a cancel while waiting leaves nothing held.
-     */
-    suspend fun <T> through(
-        filters: List<Filter>,
-        held: Permit?,
-        onEose: () -> Unit,
-        block: suspend (onEose: () -> Unit) -> T,
-    ): T {
-        val slots = slots
-        if (slots == null || !gates(filters)) return block(onEose)
-        val permit = held ?: waitFor(slots, largeSlotsFor(filters))
-        try {
-            return block {
-                permit.release()
-                onEose()
-            }
-        } finally {
-            permit.release()
-        }
-    }
-
-    /** The [large] permit first: taken second, a large replay would hold a relay-wide one while it waits. */
-    private suspend fun waitFor(
-        slots: Semaphore,
-        large: Semaphore?,
-    ): Permit {
+    /** A permit waited for in turn, or null when [filters] are not gated; a cancel while waiting leaves nothing held. */
+    suspend fun enter(filters: List<Filter>): Permit? {
+        val slots = slots ?: return null
+        if (!gates(filters)) return null
+        // The large permit first: taken second, a large replay would hold a relay-wide one while it waits.
+        val large = largeSlotsFor(filters)
         val queued = if (large == null) waitingNow else largeWaitingNow
         queued.incrementAndGet()
         waitedTotal.incrementAndGet()

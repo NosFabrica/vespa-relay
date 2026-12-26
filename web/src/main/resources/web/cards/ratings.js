@@ -7,7 +7,7 @@ import { esc, clip, HEX64 } from "../shared/format.js";
 import { shortAddr, shortNote } from "../shared/nip19.js";
 import {
   register, registerRow, registerNamedPeople, shell, titleHtml, bodyHtml, chipRow, personLink,
-  noteHref, addrHref, relayAddress, tagOf, tagsOf, oneLine, plural,
+  noteHref, addrHref, relayAddress, tagOf, tagsOf, oneLine, plural, monoText,
 } from "./base.js";
 
 /** Every scale here is out of five; the published 0..1 fraction is `stars / 5`. */
@@ -55,7 +55,7 @@ function relayReviewCard(ev, opts) {
     `<div class="result-body">${starsHtml(overallOf(ev))}</div>` +
     bodyHtml(opts, ev.content, 400) +
     chipRow(aspects.map((s) => `${s.category} ${starsText(s.value * MAX_STARS)}`), opts);
-  return shell(ev, opts, inner, [["relay", url ? `<span class="mono">${esc(clip(url, 80))}</span>` : null]]);
+  return shell(ev, opts, inner, [["relay", monoText(url, 80)]]);
 }
 
 // ---- 34259, a rating of anything -------------------------------------------
@@ -118,11 +118,9 @@ const ratedAuthor = (ev) => (tagsOf(ev, "p").map((t) => t[1]).find((pk) => HEX64
 /** 34259 — a rating of anything: a book, a relay, a hashtag, an event. */
 function entityRatingCard(ev, opts) {
   const mark = markOf(ev);
-  const { href, label } = subjectLink(ev);
   const author = ratedAuthor(ev);
-  const subject = label
-    ? (href ? `<a href="${href}">${esc(clip(label, 60))}</a>` : `<span class="mono">${esc(clip(label, 60))}</span>`)
-    : `a ${esc(mark)}`;
+  const { href, label } = subjectLink(ev);
+  const subject = (href ? `<a href="${href}">${esc(clip(label, 60))}</a>` : monoText(label, 60)) || `a ${esc(mark)}`;
   const inner =
     `<div class="result-body">${starsHtml(ratedStars(ev))} rated ${subject}${author ? ` by ${personLink(author)}` : ""}</div>` +
     bodyHtml(opts, ev.content, 400) +

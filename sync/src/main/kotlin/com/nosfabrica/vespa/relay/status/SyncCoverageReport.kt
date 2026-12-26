@@ -30,7 +30,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -61,8 +60,7 @@ internal object SyncCoverageReport {
 
     /** One group of the card. [marks] sits beside [rows] because a sweep can exist before a band does. */
     private class Group(
-        /** The stream the router wrote, or null for a pre-stream group. */
-        val name: String?,
+        val name: String,
     ) {
         val rows = LinkedHashMap<String, Row>()
         val marks = LinkedHashMap<String, JsonObject>()
@@ -203,8 +201,7 @@ internal object SyncCoverageReport {
         val sweeps = sweepsDoc ?: JsonObject(emptyMap())
         if (bands.isEmpty() && sweeps.isEmpty()) return null
 
-        // Insertion-ordered so the report diffs between rollups; the prefix keeps stream and
-        // shape ids from colliding.
+        // Insertion-ordered so the report diffs between rollups.
         val groups = LinkedHashMap<String, Group>()
 
         val lastParsed = parsedFilters
@@ -212,33 +209,9 @@ internal object SyncCoverageReport {
 
         fun parseFilter(json: String): JsonObject? = parsed.getOrPut(json) { if (lastParsed.containsKey(json)) lastParsed[json] else parse(json) }
 
-        /** The group a flat, pre-stream key belongs to, by the filter's shape; null is cached too. */
-        val shapeCache = HashMap<String, String?>()
-
-        fun preStream(filterJson: String): Group? {
-            if (shapeCache.containsKey(filterJson)) {
-                val shape = shapeCache[filterJson] ?: return null
-                return groups.getOrPut("shape:$shape") { Group(null) }
-            }
-            val filter = parseFilter(filterJson)
-            val shape = filter?.let { shapeOf(it) }
-            shapeCache[filterJson] = shape
-            if (shape == null) return null
-            val group = groups.getOrPut("shape:$shape") { Group(null) }
-            // Folded on the miss only: a plain stream repeats one filter per relay.
-            group.fold(filter)
-            return group
-        }
-
-        for ((streamOrFlatKey, value) in bands) {
+        for ((stream, value) in bands) {
             val o = value as? JsonObject ?: continue
-            // A pre-stream entry is the band itself; a filter can never be named `min`.
-            if (o["min"] != null) {
-                val (rawRelay, filterJson) = split(streamOrFlatKey, ' ') ?: continue
-                preStream(filterJson)?.band(canonicalRelay(rawRelay), o, kindsOf(parseFilter(filterJson)))
-                continue
-            }
-            val group = groups.getOrPut("stream:$streamOrFlatKey") { Group(streamOrFlatKey) }
+            val group = groups.getOrPut(stream) { Group(stream) }
             for ((filterJson, byRelay) in o) {
                 val relays = byRelay as? JsonObject ?: continue
                 if (relays.isEmpty()) continue
@@ -255,15 +228,9 @@ internal object SyncCoverageReport {
         val peers =
             (sweeps["peers"] as? JsonObject ?: JsonObject(emptyMap()))
                 .mapKeys { canonicalRelay(it.key) }
-        for ((streamOrFlatKey, value) in (sweeps["sweeps"] as? JsonObject ?: JsonObject(emptyMap()))) {
+        for ((stream, value) in (sweeps["sweeps"] as? JsonObject ?: JsonObject(emptyMap()))) {
             val o = value as? JsonObject ?: continue
-            // A filter can never be named `downTo` either.
-            if (o["downTo"] != null) {
-                val (rawRelay, filterJson) = split(streamOrFlatKey, '|') ?: continue
-                preStream(filterJson)?.mark(canonicalRelay(rawRelay), o)
-                continue
-            }
-            val group = groups.getOrPut("stream:$streamOrFlatKey") { Group(streamOrFlatKey) }
+            val group = groups.getOrPut(stream) { Group(stream) }
             for ((filterJson, byRelay) in o) {
                 val relays = byRelay as? JsonObject ?: continue
                 if (relays.isEmpty()) continue
@@ -350,9 +317,7 @@ internal object SyncCoverageReport {
         // Beside `relays`, not instead of it: the gap is the url inflation the fold has not decided.
         val hosts = relays.mapNotNull { it.substringAfter("://").substringBefore("/").ifEmpty { null } }.distinct().size
         return buildJsonObject {
-            group.name?.let { put("name", it) }
-            // Said rather than left to be inferred from a missing member.
-            if (group.name == null) put("unnamed", true)
+            put("name", group.name)
             // Varying members are dropped even when every leg agrees on them: a discovery
             // filter's `authors` runs to thousands of keys.
             group.filter?.let { put("filter", JsonObject(it.filterKeys { m -> !varies(m) })) }
@@ -457,36 +422,6 @@ internal object SyncCoverageReport {
 
     /** A leg filter's kinds as the band file keys its spans, or null when it names none. */
     private fun kindsOf(filter: JsonObject?): Set<String>? = (filter?.get("kinds") as? JsonArray)?.mapNotNullTo(HashSet()) { (it as? JsonPrimitive)?.longOrNull?.toString() }
-
-    /**
-     * A filter reduced to the key a pre-stream group is gathered under: time bounds dropped,
-     * members ordered, and a varying member keeping its name but not its value.
-     */
-    private fun shapeOf(filter: JsonObject): String =
-        filter
-            .filterKeys { it != "since" && it != "until" && it != "limit" }
-            .toSortedMap()
-            .entries
-            .joinToString(",") { (k, v) -> if (varies(k)) "$k=*" else "$k=${canon(v)}" }
-
-    /** Arrays ordered too: `[0,10002]` and `[10002,0]` are one filter. */
-    private fun canon(v: JsonElement): String =
-        runCatching {
-            v.jsonArray
-                .map { it.toString() }
-                .sorted()
-                .joinToString(",", "[", "]")
-        }.getOrElse { v.toString() }
-
-    /** Split a key at its first separator; a normalized relay url contains neither. */
-    private fun split(
-        key: String,
-        sep: Char,
-    ): Pair<String, String>? {
-        val at = key.indexOf(sep)
-        if (at <= 0 || at == key.length - 1) return null
-        return key.substring(0, at) to key.substring(at + 1)
-    }
 
     /**
      * A corrupt input costs this card, not the rollup. `Exception`, not `Throwable`: an

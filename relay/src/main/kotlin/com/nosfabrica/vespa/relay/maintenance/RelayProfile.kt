@@ -34,10 +34,10 @@ import com.vitorpamplona.quartz.nip65RelayList.tags.AdvertisedRelayType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlin.time.TimeSource
 
 /**
@@ -51,9 +51,6 @@ class RelayProfile(
     val relayUrl: NormalizedRelayUrl,
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
-    /** Each publish is a read-modify-write; two callers must not interleave them. */
-    private val writing = Mutex()
-
     val pubKey: String get() = signer.pubKey
 
     /** [PUBLISHED] wrote an event; [UNCHANGED] found the store already saying it. */
@@ -76,12 +73,10 @@ class RelayProfile(
 
     /**
      * Bring both events up to date against [info], skipping what the store already says. Throws
-     * whatever the store throws: a failed read must never be taken as "nothing stored".
+     * whatever the store throws: a failed read must never be taken as "nothing stored". Each is a
+     * read-modify-write, so one caller at a time: [RelayProfilePublisher]'s job.
      */
-    suspend fun publish(info: Nip11Info): Report =
-        writing.withLock {
-            Report(metadata = publishMetadata(info), relayList = publishRelayList())
-        }
+    suspend fun publish(info: Nip11Info): Report = Report(metadata = publishMetadata(info), relayList = publishRelayList())
 
     private suspend fun publishMetadata(info: Nip11Info): Outcome {
         val held = newest(MetadataEvent.KIND)?.let { it as? MetadataEvent ?: MetadataEvent(it.id, it.pubKey, it.createdAt, it.tags, it.content, it.sig) }
@@ -195,9 +190,9 @@ class RelayProfilePublisher(
         try {
             ready()
             publishWaitingOutTheEngine()
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
+            // Shutdown rethrows here; a stray CancellationException while still active is one failed publish.
+            currentCoroutineContext().ensureActive()
             alarm("profile: publish failed (${e::class.simpleName}: ${e.message?.take(120)}); the next request tries again")
         }
     }
@@ -212,9 +207,8 @@ class RelayProfilePublisher(
                 try {
                     say(profile.publish(doc), doc)
                     return
-                } catch (e: CancellationException) {
-                    throw e
                 } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
                     e
                 }
             if (started.elapsedNow().inWholeMilliseconds >= maxWaitMs) {

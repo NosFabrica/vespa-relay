@@ -1,8 +1,8 @@
-// The monitor's cards: what this router has decided about each relay url, and the passes
+// The monitor's cards: what this monitor has decided about each relay url, and the passes
 // that decided it. Reads the `monitor` section's processor rows and, on request, the
 // kind-30166 records off the relay's own websocket.
 
-import { ago, cardHead, el, fmt, isoOf, short, shownOf } from "../shared/page.js";
+import { ago, cardHead, el, fmt, isoOf } from "../shared/page.js";
 import { backgroundPanel, setTerms } from "../shared/processors.js";
 import { Relay } from "../shared/relay.js";
 import { MONITOR_KIND, PRIME, groupByHost, summarise, walkRecords } from "../shared/verdicts.js";
@@ -10,7 +10,7 @@ import { storePanel } from "../sync/cards.js";
 
 /**
  * The round-up and the three passes that decide which relays may be dialled. Drawn only
- * when a router has written processor rows: a serve-only relay runs no monitor.
+ * when a monitor has written processor rows: a serve-only relay runs no monitor.
  */
 function monitorCard(section) {
   const d = (section && section.data) || {};
@@ -118,8 +118,8 @@ function verdictsCard(relayUrl) {
       const { events, complete, self, others } = await readVerdicts((n) => { status.textContent = `${fmt(n)} record(s)…`; }, relayUrl);
       const nowSec = Math.floor(Date.now() / 1000);
       const byHost = groupByHost(events, nowSec);
-      const sum = summarise(byHost, nowSec);
-      groups = drawVerdicts(scroll, byHost, nowSec);
+      const sum = summarise(byHost);
+      groups = drawVerdicts(scroll, byHost);
       // `replaceChildren`, not `fill`: this box holds no filter text or scroll position.
       sumBox.replaceChildren(tally([
         ["urls", sum.urls],
@@ -220,7 +220,7 @@ async function relayIdentity(relayUrl) {
   }
 }
 /** Draw the host groups into [box] and return the filterable groups. A url is drawn as its path under its host. */
-function drawVerdicts(box, groups, nowSec) {
+function drawVerdicts(box, groups) {
   box.replaceChildren();
   const out = [];
   for (const group of groups) {

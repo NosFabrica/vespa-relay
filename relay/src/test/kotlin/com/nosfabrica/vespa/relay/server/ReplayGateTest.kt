@@ -117,8 +117,7 @@ class ReplayGateTest {
         val server = server(gate)
         val sockets = List(4) { server.open() }
         sockets.forEachIndexed { i, s -> s.req("r$i") }
-        awaitTrue { started.size == 2 }
-        settle()
+        awaitTrue { started.size == 2 && gate.waiting == 2 }
         assertEquals(listOf("r0", "r1"), started.toList(), "two permits, so two replays reach the store, the first two sent")
         assertEquals(2, gate.running)
         assertEquals(2, gate.waiting, "the other two connections wait, though each sent only one REQ")
@@ -249,7 +248,8 @@ class ReplayGateTest {
         sockets[3].req("small0")
         sockets[4].req("small1")
         awaitTrue { started.size == 3 }
-        settle()
+        // Long enough for a replay that was going to reach the store to have reached it.
+        Thread.sleep(200)
         assertEquals(listOf("big0", "small0", "small1"), started.toList().sorted(), "one page and both small reads, with two pages waiting")
         assertEquals(3, gate.running)
 
@@ -349,7 +349,7 @@ class ReplayGateTest {
     @Test
     fun `the pressure endpoint reports the replay gate`() {
         val relay = NostrRelayServer(store, relayUrl, replays = ReplayGate(permits = 3))
-        val http = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), pressure = ServingPressure(), wait = false)
+        val http = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), reports = RelayReports(pressure = ServingPressure()), wait = false)
         try {
             val port =
                 runBlocking {
@@ -372,7 +372,7 @@ class ReplayGateTest {
             assertEquals(setOf("running", "waiting", "waited", "refused"), replays.keys)
             assertTrue(replays.values.all { it.jsonPrimitive.long == 0L }, body)
         } finally {
-            http.stop(0, 0)
+            http.stopNow()
             relay.close()
         }
     }
@@ -384,27 +384,12 @@ class ReplayGateTest {
             override val authenticatedUsers = emptySet<String>()
         }
 
-    /** Long enough for a replay that was going to reach the store to have reached it. */
-    private fun settle() = Thread.sleep(200)
-
     private fun awaitTrue(condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 10_000
         while (!condition()) {
             if (System.currentTimeMillis() > deadline) fail("timed out; started $started")
             Thread.sleep(10)
         }
-    }
-
-    private fun awaitMessage(
-        out: List<String>,
-        match: (String) -> Boolean,
-    ): String {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            synchronized(out) { out.firstOrNull(match) }?.let { return it }
-            Thread.sleep(20)
-        }
-        fail("timed out waiting for a matching relay message; got: $out")
     }
 
     private companion object {

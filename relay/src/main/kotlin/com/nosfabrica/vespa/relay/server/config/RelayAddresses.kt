@@ -21,6 +21,7 @@
 package com.nosfabrica.vespa.relay.server.config
 
 import com.nosfabrica.vespa.relay.util.relayAliasesFromEnv
+import com.nosfabrica.vespa.relay.util.setting
 import com.nosfabrica.vespa.relay.util.strictFlag
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -145,9 +146,8 @@ private const val LOOK_INTERVAL_MS = 1_000L
  */
 fun relayAddressesFromEnv(env: Map<String, String>): RelayAddresses {
     val onion =
-        env["RELAY_ONION_URL"]
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
+        env
+            .setting("RELAY_ONION_URL")
             ?.let {
                 setOf(
                     RelayUrlNormalizer.normalizeOrNull(it)
@@ -158,9 +158,8 @@ fun relayAddressesFromEnv(env: Map<String, String>): RelayAddresses {
     val declared = onion + relayAliasesFromEnv(env)
 
     val hostnameFile =
-        env["RELAY_ONION_HOSTNAME_FILE"]
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
+        env
+            .setting("RELAY_ONION_HOSTNAME_FILE")
             ?.let { Paths.get(it) }
 
     return RelayAddresses(

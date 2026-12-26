@@ -33,15 +33,19 @@ import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.relay.sockets.okhttp.BasicOkHttpWebSocket
 import com.vitorpamplona.quartz.nip01Core.store.IdAndTime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -372,4 +376,37 @@ class UpstreamPushTest {
         assertEquals(300_000L, config.uploadDeadlineMs, "one slow upstream may hold its siblings back by one interval at most")
         assertTrue(config.uploadWindow > 0, "a relay that stops answering stalls the push once, not once per event")
     }
+
+    @Test
+    fun `a stray cancellation costs one url its turn, never the loop`() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            try {
+                val urls = listOf("wss://a.example", "wss://b.example").map { up.copy(url = RelayUrlNormalizer.normalize(it)) }
+                val second = CompletableDeferred<Unit>()
+                val tried = CopyOnWriteArrayList<SyncUpstream>()
+                val push =
+                    UpstreamPush(
+                        client = NostrClient(BasicOkHttpWebSocket.Builder { okhttp3.OkHttpClient() }, scope),
+                        store = NostrSemanticsStore(InMemoryEventIndex()),
+                        intervalSec = 1,
+                        streamGate = Semaphore(1),
+                        scope = scope,
+                        peerHeld = { _, local -> local.size },
+                        pushGroup = { target, _ ->
+                            tried += target
+                            if (tried.size == 1) throw CancellationException("the client's own")
+                            if (target == urls.last()) second.complete(Unit)
+                            pushed(target, uploaded = 1)
+                        },
+                    )
+                val loop = scope.launch { push.loop(urls) }
+                withTimeout(5_000) { second.await() }
+                assertEquals(urls, tried.take(2), "the url behind it is pushed in the same pass")
+                withTimeout(10_000) { while (push.pushed.get() < 3) delay(20) }
+                assertTrue(loop.isActive, "the next pass pushed both")
+            } finally {
+                scope.cancel()
+            }
+        }
 }

@@ -94,9 +94,9 @@ class NegentropyDropsSocketTest {
         runBlocking {
             val server = closingRelay(1009, "too big")
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val peers = PeerClient(scope)
+            val url = RelayUrlNormalizer.normalize("ws://127.0.0.1:${server.localPort}/")
+            val peers = PeerClient(scope, configured = setOf(url))
             try {
-                val url = RelayUrlNormalizer.normalize("ws://127.0.0.1:${server.localPort}/")
                 val drops = NegentropyDrops()
                 val pager =
                     NegentropyPager(

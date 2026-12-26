@@ -20,13 +20,14 @@
  */
 package com.nosfabrica.vespa.relay.monitor
 
+import com.nosfabrica.vespa.relay.config.MonitorConfig
 import com.nosfabrica.vespa.relay.fold.FoldReading
 import com.nosfabrica.vespa.relay.fold.RelayAliases
 import com.nosfabrica.vespa.relay.fold.ServerIndex
-import com.nosfabrica.vespa.relay.peers.DialGate
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Sockets
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.claimed
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.util.fmtDuration
 import com.nosfabrica.vespa.relay.util.nowSeconds
@@ -46,7 +47,7 @@ class ConsistencyPass(
     private val record: RelayVerdictRecord,
     private val probe: AliasProbe,
     /** The monitor's one dial gate, shared with every other pass. */
-    private val gate: DialGate = DialGate(DEFAULT_DIAL_CONCURRENCY),
+    private val gate: DialGate = DialGate(MonitorConfig.DEFAULT_DIAL_CONCURRENCY),
     /** Where each pass reports how far it got. Null for every caller but the monitor. */
     override val progress: Processors.Handle? = null,
     /** The wall clock on one verdict write, which runs after the dial and outside its deadline. */
@@ -361,54 +362,25 @@ class ConsistencyPass(
         )
     }
 
-    /** One url's pair of answers through one filter. */
-    private data class Answers(
-        val first: AliasProbe.Window,
-        val second: AliasProbe.Window,
-    ) {
-        val authRefused: Boolean get() = first.authRefused || second.authRefused
+    /** What the transport said when it gave up; every rung's message describes the same socket. */
+    private fun saidWhat(ladder: ShapeLadder): String? = ladder.rungs.firstNotNullOfOrNull { rung -> rung.windows.firstNotNullOfOrNull { it.reason } }
 
-        /**
-         * How much this attempt proved, more ranking higher: total silence, then one side
-         * answering, then the thinner window.
-         */
-        val depth: Int get() =
-            when {
-                first.ids == null && second.ids == null -> -2
-                first.ids == null || second.ids == null -> -1
-                else -> minOf(first.ids.size, second.ids.size)
-            }
+    /**
+     * Why a url ended undecided, off the rung that got furthest. Auth first and across every rung: a
+     * refusal explains every thin window under it.
+     */
+    private fun whyUndecided(ladder: ShapeLadder): Unmeasured {
+        if (ladder.authRefused) return Unmeasured.AUTH_REFUSED
+        if (!ladder.spoke) return Unmeasured.SILENT
+        val answeredTwice = ladder.rungs.filter { rung -> rung.windows.all { it.ids != null } }
+        return when (answeredTwice.maxOfOrNull { rung -> rung.windows.minOf { it.ids.orEmpty().size } }) {
+            null -> Unmeasured.ONE_SIDED
+            0 -> Unmeasured.FILTER_REFUSED
+            else -> Unmeasured.TOO_THIN
+        }
     }
 
-    /** Both rungs of the filter ladder, which of them the verdict is read from, and what it decided. */
-    private data class Ladder(
-        val bare: Answers,
-        val fallback: Answers?,
-        val decided: RelayConsistency.Decided?,
-    ) {
-        /** The attempt that got furthest. */
-        val best: Answers get() = if (fallback != null && fallback.depth > bare.depth) fallback else bare
-
-        /** What the transport said when it gave up; either rung's message describes the same socket. */
-        fun saidWhat(): String? =
-            bare.first.reason
-                ?: bare.second.reason
-                ?: fallback?.first?.reason
-                ?: fallback?.second?.reason
-
-        /**
-         * Why this url ended undecided. Auth first and across both rungs: a refusal explains every
-         * thin window under it.
-         */
-        fun why(): Unmeasured =
-            when {
-                bare.authRefused || fallback?.authRefused == true -> Unmeasured.AUTH_REFUSED
-                best.depth == -2 -> Unmeasured.SILENT
-                best.depth == -1 -> Unmeasured.ONE_SIDED
-                best.depth == 0 -> Unmeasured.FILTER_REFUSED
-                else -> Unmeasured.TOO_THIN
-            }
-    }
+    private fun judge(pair: List<AliasProbe.Window>): RelayConsistency.Decided? = consistency.judge(pair[0].ids, pair[1].ids)
 
     /** The pre-probe, before any dial permit: null when the url is walked, else what it ends as. */
     private suspend fun declined(url: NormalizedRelayUrl): Outcome? {
@@ -431,53 +403,32 @@ class ConsistencyPass(
         anchor: Long,
     ): Outcome {
         progress?.holding(url.url, STAGE_LADDER)
-        sockets.claim(url)
-        val attempt =
+        val ladder =
             try {
-                ladder(url, anchor)
+                // A pair on each rung, decided by the first one that can be judged.
+                sockets.claimed(url) { ShapeLadder.climb(probe, url, serves = { judge(it) != null }) { shape -> walkPair(url, anchor, shape) } }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // A walk that threw is our instrument failing, never a verdict about the relay.
-                null
-            } finally {
-                sockets.release(url)
+                return Outcome.Unproven(Finding(Unmeasured.FAILED), walked = true)
             }
-        if (attempt == null) return Outcome.Unproven(Finding(Unmeasured.FAILED), walked = true)
-        val answer = attempt.decided
+        val answer = ladder.served?.let { judge(it.windows) }
         if (answer == null) {
-            val why = attempt.why()
+            val why = whyUndecided(ladder)
             // The transport's words only under the one reason they explain.
-            val cause = if (why == Unmeasured.SILENT) Silence.of(attempt.saidWhat()) else null
-            return Outcome.Unproven(Finding(why, cause), walked = true, unplaced = attempt.saidWhat().takeIf { cause == Silence.UNKNOWN })
+            val said = if (why == Unmeasured.SILENT) saidWhat(ladder) else null
+            val cause = if (why == Unmeasured.SILENT) Silence.of(said) else null
+            return Outcome.Unproven(Finding(why, cause), walked = true, unplaced = said.takeIf { cause == Silence.UNKNOWN })
         }
         // Learned only once the write lands, in [measure].
         return Outcome.Earned(
             consistent = answer.verdict == RelayConsistency.Verdict.CONSISTENT,
-            first = answer.first.size,
-            second = answer.second.size,
+            first = answer.first,
+            second = answer.second,
             shared = answer.shared,
             score = answer.score,
         )
-    }
-
-    /**
-     * The bare filter, then the kinds fallback only when the first proved nothing. An auth
-     * refusal ends the ladder: every later ask on that connection waits out the idle window,
-     * as a dial that ran out of time does on the next one ([AliasProbe.endsLadder]).
-     */
-    private suspend fun ladder(
-        url: NormalizedRelayUrl,
-        anchor: Long,
-    ): Ladder {
-        val bare = walkPair(url, anchor, null)
-        consistency.judge(bare.first.ids, bare.second.ids)?.let { return Ladder(bare, null, it) }
-        val timedOut = probe.endsLadder(url, bare.first) && probe.endsLadder(url, bare.second)
-        if (bare.authRefused || timedOut) return Ladder(bare, null, null)
-        val fallback = walkPair(url, anchor, AliasProbe.FALLBACK_KINDS)
-        // The verdict is read from the deeper rung, and an undecided bare pair decides nothing.
-        val decided = if (fallback.depth > bare.depth) consistency.judge(fallback.first.ids, fallback.second.ids) else null
-        return Ladder(bare, fallback, decided)
     }
 
     /**
@@ -488,27 +439,23 @@ class ConsistencyPass(
         url: NormalizedRelayUrl,
         anchor: Long,
         kinds: List<Int>?,
-    ): Answers =
+    ): List<AliasProbe.Window> =
         coroutineScope {
-            val walks =
-                List(2) {
-                    async {
-                        // Not runCatching: it would turn a cancellation into a silent walk.
-                        try {
-                            probe.window(url, anchor, kinds)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            AliasProbe.Window(null)
-                        }
+            List(2) {
+                async {
+                    // Not runCatching: it would turn a cancellation into a silent walk.
+                    try {
+                        probe.window(url, anchor, kinds)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        AliasProbe.Window(null)
                     }
-                }.awaitAll()
-            Answers(walks[0], walks[1])
+                }
+            }.awaitAll()
         }
 
     companion object {
-        const val DEFAULT_DIAL_CONCURRENCY = AliasFolding.DEFAULT_DIAL_CONCURRENCY
-
         /** Distinct unclassified terminal reasons sampled per pass; the count is published in full. */
         const val MAX_UNPLACED_SAMPLES = 3
 

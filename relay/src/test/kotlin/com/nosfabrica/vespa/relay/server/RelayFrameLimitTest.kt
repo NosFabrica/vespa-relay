@@ -63,7 +63,7 @@ class RelayFrameLimitTest {
         val big = followList(14_000)
         val after = note("after")
         assertTrue(eventFrame(big).size in 1_000_000..2_000_000, "a 1 MB follow list: ${eventFrame(big).size}")
-        withRawRelay(native = true) { ws ->
+        withRawRelay { ws ->
             for (e in listOf(before, big, after)) ws.send(eventFrame(e))
             val oks = ws.oks(setOf(before.id, big.id, after.id))
             assertTrue(",true," in oks.getValue(before.id), oks.getValue(before.id))
@@ -77,7 +77,7 @@ class RelayFrameLimitTest {
     fun `a fragmented EVENT over the engine's length is answered by id like a whole one`() {
         val big = followList(14_000)
         val after = note("after")
-        withRawRelay(native = true) { ws ->
+        withRawRelay { ws ->
             ws.fragmented(eventFrame(big), chunk = 200_000)
             ws.send(eventFrame(after))
             val oks = ws.oks(setOf(big.id, after.id))
@@ -91,7 +91,7 @@ class RelayFrameLimitTest {
     fun `a fragmented message past the frame cap closes with 1009 after a NOTICE`() {
         val limits = relayLimitsFromEnv(emptyMap())
         val cap = messageBytes(limits).toInt() * 2
-        withRawRelay(native = true, limits = limits, maxFrameBytes = cap) { ws ->
+        withRawRelay(limits = limits, maxFrameBytes = cap) { ws ->
             // Fragments each under the cap, together over it: the message is bounded, not just each frame.
             ws.send("[\"EVENT\",{\"content\":\"".toByteArray(), fin = false)
             repeat(cap / 100_000 + 1) { ws.send(ByteArray(100_000) { 'a'.code.toByte() }, opcode = 0x0, fin = false) }
@@ -120,7 +120,7 @@ class RelayFrameLimitTest {
     fun `a frame declaring more than the cap is refused from its header`() {
         val limits = relayLimitsFromEnv(emptyMap())
         val cap = defaultMaxFrameBytes(limits)
-        bothTransports(limits, cap) { ws, _ ->
+        withRawRelay(limits, cap) { ws ->
             // One byte over the cap, a handful sent: a server without the cap would sit waiting for the
             // rest, so a timeout is the failure.
             ws.send("[\"REQ\"".toByteArray(), declared = cap + 1L)
@@ -139,7 +139,7 @@ class RelayFrameLimitTest {
     fun `a message at the engine's length in three-byte characters is still read`() {
         val subId = "€".repeat(200)
         val req = """["REQ","$subId",{"ids":["${"0".repeat(64)}"],"#t":["${"€".repeat(250)}"],"search":"include:spam"}]"""
-        bothTransports(relayLimitsFromEnv(mapOf("MAX_MESSAGE_LENGTH" to req.length.toString()))) { ws, _ ->
+        withRawRelay(relayLimitsFromEnv(mapOf("MAX_MESSAGE_LENGTH" to req.length.toString()))) { ws ->
             ws.text(req)
             ws.textsUntil { seen -> seen.any { subId in it } }
         }

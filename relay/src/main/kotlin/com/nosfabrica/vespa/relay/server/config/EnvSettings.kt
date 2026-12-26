@@ -34,7 +34,6 @@ import com.nosfabrica.vespa.relay.server.SearchGate
 import com.nosfabrica.vespa.relay.util.MAX_SECONDS
 import com.nosfabrica.vespa.relay.util.strictChoice
 import com.nosfabrica.vespa.relay.util.strictFlag
-import com.nosfabrica.vespa.relay.util.strictHttpUrl
 import com.nosfabrica.vespa.relay.util.strictInt
 import com.nosfabrica.vespa.relay.util.strictLong
 import com.vitorpamplona.quartz.nip01Core.relay.server.backend.IngestQueue
@@ -148,7 +147,7 @@ fun maxFrameBytesFromEnv(
 
 /**
  * Past every real event, and a bound on what one message may make the relay read: past the engine's length
- * the native transport streams a message without holding it, Ktor holds it whole (docs/decisions/relay-server.md).
+ * a message is streamed without being held (docs/decisions/relay-server.md).
  */
 const val DEFAULT_MAX_FRAME_BYTES = 16 * 1_048_576
 
@@ -434,8 +433,8 @@ fun mcpFromEnv(
         clientConcurrency = env.strictInt("MCP_CLIENT_CONCURRENCY", 1..concurrency) ?: minOf(McpConfig.DEFAULT_CLIENT_CONCURRENCY, concurrency),
         exportConcurrency = env.strictInt("MCP_EXPORT_CONCURRENCY", 1..concurrency) ?: minOf(McpConfig.DEFAULT_EXPORT_CONCURRENCY, concurrency),
         trustedProxyHops = env.strictInt("MCP_TRUSTED_PROXY_HOPS", 0..MAX_PROXY_HOPS) ?: 0,
-        brainstormUrl = env.strictHttpUrl("MCP_BRAINSTORM_URL")?.trimEnd('/') ?: McpConfig.DEFAULT_BRAINSTORM_URL,
-        publicUrl = env.strictHttpUrl("MCP_PUBLIC_URL")?.trimEnd('/') ?: (relayHttpUrl.trimEnd('/') + "/mcp"),
+        brainstormUrl = env.httpUrl("MCP_BRAINSTORM_URL", "the Brainstorm site, e.g. https://brainstorm.example.com") ?: McpConfig.DEFAULT_BRAINSTORM_URL,
+        publicUrl = env.httpUrl("MCP_PUBLIC_URL", "the MCP endpoint clients dial, e.g. https://search.example.com/mcp") ?: (relayHttpUrl.trimEnd('/') + "/mcp"),
     )
 }
 

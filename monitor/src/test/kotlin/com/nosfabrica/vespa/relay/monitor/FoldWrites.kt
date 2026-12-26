@@ -24,7 +24,7 @@ import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 
-/** A containment fold, signed through [FoldEvidence] as [AliasFolding] signs one. */
+/** A containment fold, signed through [FoldEvidence] as [FoldWriter] signs one. */
 internal suspend fun RelayVerdictRecord.publish(
     alias: NormalizedRelayUrl,
     canonical: NormalizedRelayUrl,

@@ -102,6 +102,17 @@ class InboundFrameDecoderTest {
         }
     }
 
+    /** A connection costs its sender nothing to open, so what a header declares must cost the relay nothing. */
+    @Test
+    fun `a frame's declared length allocates nothing until its bytes arrive`() {
+        val text = """["EVENT",{"content":"${"y".repeat(700_000)}"}]""".toByteArray()
+        for (opened in listOf(clientFrame(text), clientFrame(text, fin = false))) {
+            val fed = feed(opened.writerIndex(200))
+            assertTrue(fed.out.isEmpty())
+            assertTrue(fed.peak <= 4_096, "held ${fed.peak} bytes for 200 received")
+        }
+    }
+
     @Test
     fun `a declared length reserves nothing until its bytes arrive`() {
         val whole = clientFrame(ByteArray(700_000) { ' '.code.toByte() })

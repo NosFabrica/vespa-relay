@@ -6,6 +6,9 @@ title line below is its `title` tag; everything after it is its content verbatim
 absolute, as of the version with created_at 1790532216 (2026-09-27). Update it when the event moves.
 -->
 
+> **Status in this repository: implemented**, on by default (`HTTP_RELAY`, [configuration.md](../configuration.md)).
+> The rest of this file is the spec's own text.
+
 # NIP-FE: Nostr over HTTP
 
 Relay Commands over HTTP

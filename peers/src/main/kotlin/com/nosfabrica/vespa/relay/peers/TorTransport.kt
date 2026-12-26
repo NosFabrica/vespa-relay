@@ -101,8 +101,7 @@ fun probeIdleMs(
 
 /**
  * The websocket client whose connections go through Tor. OkHttp hands a SOCKS proxy the
- * hostname unresolved, so resolution happens inside Tor; never give this client a `Dns`,
- * which is the one change that would move resolution back out here.
+ * hostname unresolved, so resolution happens inside Tor and [direct]'s `Dns`, inherited here, is never asked.
  */
 class TorTransport(
     val settings: TorSettings,

@@ -1,6 +1,7 @@
 // The reply-parent lookup: which `e` tag (NIP-10: markers first, position
 // last), whose pubkey, and that "this relay does not hold the parent" is
 // cached only when the relay finished answering.
+import "./clock.mjs";
 import assert from 'assert';
 
 globalThis.location = { protocol: "http:", host: "localhost:7787" };

@@ -1,8 +1,8 @@
 # Fitness pass decisions
 
 The history behind `monitor/.../FitnessPass.kt` (with `FitnessDial.kt`,
-`FitnessBatch.kt`, `FitnessWrites.kt`, `DeferralBackoff.kt`, `FitnessReport.kt`
-and `FitnessRetirement.kt`), `ConsistencyPass.kt`,
+`NegOpen.kt`, `FitnessGrades.kt`, `FitnessBatch.kt`, `FitnessWrites.kt`,
+`DeferralBackoff.kt`, `FitnessReport.kt` and `FitnessRetirement.kt`), `ConsistencyPass.kt`,
 `RelayConsistency.kt`, `RelayCompliance.kt`, `ReachabilityProbe.kt`,
 `Silence.kt`, `HostStrikes.kt` and `Unreachability.kt`, moved out of the
 source so the code reads on its own. One paragraph per decision; `git log -L`
@@ -58,7 +58,7 @@ their verdict to the budget every sweep. `FitnessBudgetLiveProbe` refuted it
 against real relays: the whole job ran 1.1-11.9s against a 240s budget, the
 NEG-OPEN's share never exceeding its own 10s idle window (59ms to 10.1s across
 nine relays). #172 was the write loop. The cut-late hole was real and is
-shut, and `NIP77_DEADLINE_MS` exists because the idle window is re-armed by
+shut, and `NegOpen.DEADLINE_MS` exists because the idle window is re-armed by
 every round and so bounds nothing on a relay that keeps answering slowly.
 
 **Every verdict write has a wall clock (#165).** The store's HTTP client
@@ -310,8 +310,8 @@ now reads a temporary resolver failure and an unreachable network as our side,
 and the batch withholds its pre-probe `dead` when no dial reached a server (at
 any size, so the fast lane too) or when the pre-probe failed more than
 `DEAD_GUARD_SHARE` of a batch past `GUARD_FLOOR`. Three quarters sits well
-above the near-half share of name and refusal failures a real sweep has shown
-(the funnel in router-internals.md). Only the `dead` verdicts are withheld: a
+above the near-half share of name and refusal failures a real sweep has shown.
+Only the `dead` verdicts are withheld: a
 false trip costs those urls a cheap re-probe, not every grade in the batch.
 
 **Fitness grades `alias` off every stored fold, not off the batch's collapse.**
@@ -668,7 +668,7 @@ resolve" is missing from both) and walks the cause chain for our own side,
 so an OkHttp dial wrapper around `Network is unreachable` stays quiet.
 `RelayFacts` writes through quartz's NIP-66 tag codecs and `RelayDocument`
 maps NIP-11 limits through `RequirementTag.fromNip11`, each key still read
-on its own; `RelayVerdictRecord.edit` is `RelayDiscoveryEvent.edit`.
+on its own; `RecordEdits.edit` is `RelayDiscoveryEvent.edit`.
 
 **The boot retirement is one walk.** `retireStaleEpochs` walked our graded
 records through `#l` and `retireLegacyGrades` our records through `#s`, and a
@@ -692,22 +692,22 @@ deadline is a constructor parameter, so `RetirementWalkDeadlineTest` runs in a s
 **The second page and the NEG-OPEN stay in sequence.** Both go to the url on
 the same client socket. Run together, a relay that caps the subscriptions one
 connection may hold, or rate-limits them, can refuse one of the two because of
-the other. A refused second page is a CLOSED with no events, which `pageBelow`
-reads as a page that drained, so `pageable` would be published `true` on a walk
-that never happened; a refused NEG-OPEN is a `NegentropySyncException`, published
-as `nip77 = false`, a signed negative claim about a relay that does speak NIP-77.
+the other: a second page refused that way leaves `pageable` unmeasured, and a
+NEG-OPEN refused in words `Refusal` does not know as load is published as
+`nip77 = false`, a signed negative claim about a relay that does speak NIP-77.
 The order also decides which facts a per-url deadline cut leaves on the record.
 
 **`rtt-open` is the document call's first connect, and a redirect stays on the
-url's host.** The NIP-11 client follows redirects, and one call's listener sees
-every connect it makes, so a 301 from `http://` to `https://` overwrote `openMs`
+url's host.** One document's listener sees every connect its requests make, so a 301 from `http://` to `https://` overwrote `openMs`
 with the TLS connect to `:443`, an address the `ws://` dial never opens.
 `ConnectTimer` now keeps the first completed connect, the one to the url's own
 address. Redirects are still followed for the document on the url's own host,
 since an `http`→`https` or trailing-slash 301 is that server answering for the
 address the websocket shares; a document served by another host is dropped, since
-its software and NIPs would describe another server under this url's signature,
-and the websocket dial does not follow a redirect there either.
+its software and NIPs would describe another server under this url's signature.
+The other host is not asked at all: `RelayDocument` follows each redirect itself,
+since OkHttp's own following connects to whatever address a stranger's `Location`
+names. The websocket dial follows no redirect, on any host.
 `ConnectTimerRedirectTest` and `RelayDocumentTest` hold both.
 
 **A document's clock starts when its call leaves the queue.** The ten-second
@@ -715,7 +715,7 @@ wall clock covered the wait for one of the dispatcher's slots, four per host, so
 documents queued behind slow ones on a many-path host expired without being
 asked, and the record lost the software, the NIPs and `rtt-open` (never a
 verdict). The clock is now OkHttp's `callTimeout`, which starts when the call is
-dispatched, and the wall clock over queue and call together is a looser
+dispatched and again for each same-host redirect, and the wall clock over queue and call together is a looser
 `OUTER_FACTOR` of it, there only so a slot that never frees cannot hang the
 batch, which joins every document. `RelayDocumentTest` queues a document behind
 one that holds its slot for a whole clock.
@@ -729,3 +729,36 @@ publish the verdicts the rest earned. `FitnessBatch.abandoned` now counts a
 non-held slot with no result, as `ConsistencyPass` files a missing outcome
 `ABANDONED`; a held url still writes nothing either way and stays outside the
 count. `FitnessBatchUnfiledTest` holds both.
+
+**A grade needs every shape answered.** With nothing served, one empty EOSE beside
+silent shapes was `prime` on "answered every shape it was asked empty", and a relay
+throttling us on every shape was `restricted`. A shape that went silent
+(`PARTLY_SILENT`) or was turned down for a passing reason (`PUT_OFF`, read by
+`Refusal`) now defers the url with its backoff. A refusal of our key still outranks
+both, since it is the relay's answer about us. The cost is a relay that words a
+standing refusal as a bare `error:`: it stays ungraded rather than `restricted`.
+
+**`nip77 = false` needs a refusal or an unanswered ask.** Every
+`NegentropySyncException` was signed as a decline, quoting quartz's `UNAVAILABLE`, so
+a socket lost mid-reconcile said a relay does not speak NIP-77 and the sync skipped its
+audits. Quartz's typed `failure` decides now: `REFUSED` for a standing reason, in the
+relay's own words, or `SILENT` before any round completed. Silence counts because the
+same relay had just answered a REQ, and a relay may ignore a verb it does not know;
+the evidence says "left unanswered", not "declined". A disconnect, a connect timeout, a
+throttle, an overflow (which a relay that speaks NIP-77 answers) or no type at all signs
+nothing, and the sync still tries an unmeasured relay.
+
+**A refused second page is not a drain.** `pageBelow` read a CLOSED as an empty page
+and signed `pageable = true` on a walk that never happened. It is now no answer.
+`FITNESS_EPOCH` went to 4 for these three rules.
+
+**The slow `rtt-read` on stale verdicts (#172) was a confound.** The round trip and the verdict's stamp are written by one
+edit, so a record not re-taken carries an old reading. Binned by the verdict's age, the actual symptom, the median was flat:
+664 ms fresh, 675 at 11 h, 680 at 29 h. Neither raising a stream's `maxAgeSeconds` nor widening the per-url deadline was a
+fix: no bound short of "never expire" holds a verdict nothing re-takes, and a cadence that depends on the deadline is the bug.
+
+**What `unpageable` aborts on staging turned out to be.** #187 read 137 `prime` relays aborting visits as relays that ignore
+the cursor. Six ask shapes against the named relays, the mirror's own legs through quartz's own pager included, all drained,
+and a twenty-minute run of the real pool over all 137 aborted none that way. The mirror's own full ingest queue was silencing
+the sockets (visit-pool.md, "A walk stalled by our own ingest queue"). The second page stayed, because one page is no
+evidence of paging whoever was at fault.

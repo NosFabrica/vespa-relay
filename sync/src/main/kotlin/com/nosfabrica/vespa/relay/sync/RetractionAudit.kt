@@ -23,15 +23,14 @@ package com.nosfabrica.vespa.relay.sync
 import com.nosfabrica.vespa.relay.blocked.BlockedLedger
 import com.nosfabrica.vespa.relay.config.DeleteMissing
 import com.nosfabrica.vespa.relay.config.SyncStream
-import com.nosfabrica.vespa.relay.ingest.IngestAcks
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.StoreWriter
 import com.nosfabrica.vespa.relay.ingest.refused.IngestOrigin
-import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
 import com.nosfabrica.vespa.relay.peers.TorTransport
 import com.nosfabrica.vespa.relay.peers.probeIdleMs
-import com.nosfabrica.vespa.relay.progress.StoreCalls
-import com.nosfabrica.vespa.relay.progress.storeCall
+import com.nosfabrica.vespa.relay.store.StoreCalls
+import com.nosfabrica.vespa.relay.store.storeCall
+import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
@@ -154,22 +153,20 @@ internal class RetractionAudit(
         url: NormalizedRelayUrl,
         ask: Filter,
         negentropySyncThePastSeconds: Long,
-        band: String = "",
     ): AuditClock {
         val ownedAsk = ownedAskOf(stream, ask) ?: return AuditClock.NOT_SCHEDULED
-        return AuditClock.of(bands.auditDueAt(stream.name, url, ownedAsk, negentropySyncThePastSeconds, band))
+        return AuditClock.of(bands.asks.auditDueAt(stream.name, url, ownedAsk, negentropySyncThePastSeconds))
     }
 
-    /** [SyncBands.claimAudit] on the owned ask. True commits the caller to running the reconcile. */
+    /** [AskLedger.claimAudit] on the owned ask. True commits the caller to running the reconcile. */
     fun claimAudit(
         stream: SyncStream,
         url: NormalizedRelayUrl,
         ask: Filter,
         negentropySyncThePastSeconds: Long,
-        band: String = "",
     ): Boolean {
         val ownedAsk = ownedAskOf(stream, ask) ?: return false
-        return bands.claimAudit(stream.name, url, ownedAsk, negentropySyncThePastSeconds, band = band)
+        return bands.asks.claimAudit(stream.name, url, ownedAsk, negentropySyncThePastSeconds)
     }
 
     /**
@@ -219,7 +216,6 @@ internal class RetractionAudit(
             }
         onActivity()
 
-        // The one licence both the band and the delete run on.
         val compared = diff.windows >= 1
 
         val observed = mirrorNeeded(stream, url, ownedAsk, diff.needIds, onEvent)
@@ -245,7 +241,11 @@ internal class RetractionAudit(
                     "the band stays unverified and the next audit fetches them again",
             )
         }
-        if (compared && observed.drained && stored) {
+        // The one licence both the band and the delete run on. Fail closed: a peer reading us through a
+        // trust lens answers next to nothing and refuses nothing, so its answer verifies no band either.
+        val peerHeld = mine.size - diff.haveIds.size + diff.needIds.size
+        val believed = compared && shrink.mayDelete(ShrinkGuard.Key(stream.name, url, ownedAsk), mine.size, peerHeld)
+        if (believed && observed.drained && stored) {
             bands.record(
                 stream.name,
                 url,
@@ -259,33 +259,31 @@ internal class RetractionAudit(
         }
         if (compared && !observed.drained) {
             // The clock stays put, so without a backoff the whole audit would re-run at every attempt spacing.
-            val inARow = bands.noteIncompleteAudit(stream.name, url, ownedAsk)
+            val inARow = bands.asks.noteIncompleteAudit(stream.name, url, ownedAsk)
             System.err.println(
                 "router: ${stream.name} ${url.url} did not answer every by-id ask in full — the band stays unverified" +
                     " ($inARow audit(s) in a row; the next waits longer)",
             )
         }
-        val peerHeld = mine.size - diff.haveIds.size + diff.needIds.size
-        val shrinkKey = ShrinkGuard.Key(stream.name, url, ownedAsk)
-        if (diff.haveIds.isEmpty()) {
-            if (compared) shrink.mayDelete(shrinkKey, mine.size, peerHeld)
-            return
-        }
         if (!compared) {
-            System.err.println(
-                "router: ${stream.name} ${url.url} reconciled 0 window(s) — nothing was compared, deleting nothing",
-            )
+            if (diff.haveIds.isNotEmpty()) {
+                System.err.println(
+                    "router: ${stream.name} ${url.url} reconciled 0 window(s) — nothing was compared, deleting nothing",
+                )
+            }
             return
         }
-        // Fail closed: a peer reading us through a trust lens answers exactly this, and refuses nothing.
-        if (!shrink.mayDelete(shrinkKey, mine.size, peerHeld)) {
-            withheld.incrementAndGet()
+        if (!believed) {
+            // One backoff per audit: a short download above has already counted this one.
+            if (observed.drained) bands.asks.noteIncompleteAudit(stream.name, url, ownedAsk)
+            if (diff.haveIds.isNotEmpty()) withheld.incrementAndGet()
             System.err.println(
                 "router: ${stream.name} ${url.url} answered $peerHeld of the ${mine.size} record(s) we hold — too few to believe; " +
-                    "deleting none of the ${diff.haveIds.size} it lacks (retractionsWithheld)",
+                    "the band stays unverified and none of the ${diff.haveIds.size} it lacks is deleted (retractionsWithheld)",
             )
             return
         }
+        if (diff.haveIds.isEmpty()) return
         deleteRetracted(stream, url, ask, ownedAsk, mine.size, diff)
     }
 

@@ -23,8 +23,8 @@ package com.nosfabrica.vespa.relay.sync
 import com.nosfabrica.vespa.relay.config.SyncUpstream
 import com.nosfabrica.vespa.relay.peers.TorTransport
 import com.nosfabrica.vespa.relay.peers.probeIdleMs
-import com.nosfabrica.vespa.relay.progress.StoreCalls
-import com.nosfabrica.vespa.relay.progress.storeCall
+import com.nosfabrica.vespa.relay.store.StoreCalls
+import com.nosfabrica.vespa.relay.store.storeCall
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropyStoreSync
@@ -32,9 +32,10 @@ import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.negentropyRec
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import com.vitorpamplona.quartz.nip01Core.store.IdAndTime
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -68,9 +69,8 @@ internal class UpstreamPush(
         try {
             val wire = waivers.onWire(up.url, up.filter)
             client.boundedNegentropy(up.url, wire) { client.negentropyReconcileIds(up.url, wire, local, idleTimeoutMs = probeIdleMs(up.url, tor, NEG_IDLE_MS)) }.let { local.size - it.haveIds.size + it.needIds.size }
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             System.err.println("router: up ${up.url.url} could not be reconciled to size it: ${e.message}")
             null
         }
@@ -103,10 +103,9 @@ internal class UpstreamPush(
         while (scope.isActive) {
             try {
                 pass(urls)
-            } catch (e: CancellationException) {
-                // Shutdown, not a failed push.
-                throw e
             } catch (e: Exception) {
+                // Shutdown rethrows here; a stray CancellationException while still active is one failed pass.
+                currentCoroutineContext().ensureActive()
                 System.err.println("router: up ${urls.first().streamName} failed: ${e.message}")
             }
             delay(intervalSec * 1000)
@@ -153,9 +152,8 @@ internal class UpstreamPush(
                 outcomes[up] = result
                 val left = if (result.uploadsLeft > 0) ", ${result.uploadsLeft} left for the next pass" else ""
                 System.err.println("router: up ${up.url.url} pushed ${result.uploaded} event(s) upstream (${result.have} it lacked$left)")
-            } catch (e: CancellationException) {
-                throw e
             } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
                 // One url failing still leaves the stream's other urls their turn.
                 System.err.println("router: up ${up.url.url} failed: ${e.message}")
             } finally {

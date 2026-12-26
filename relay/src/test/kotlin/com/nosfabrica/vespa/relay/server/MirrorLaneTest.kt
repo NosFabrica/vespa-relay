@@ -23,9 +23,12 @@ package com.nosfabrica.vespa.relay.server
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.relay.commands.toRelay.EventCmd
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.relay.server.RelaySession
 import com.vitorpamplona.quartz.nip01Core.relay.server.backend.EventIngest
+import com.vitorpamplona.quartz.nip01Core.relay.server.backend.RequestContext
+import com.vitorpamplona.quartz.nip01Core.relay.server.policies.IRelayPolicy
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import com.vitorpamplona.quartz.nip42RelayAuth.RelayAuthEvent
@@ -147,6 +150,23 @@ class MirrorLaneTest {
     }
 
     @Test
+    fun `a client's copy of an event the sync is publishing keeps to the clients' lane`() {
+        val policy = lane.policy()
+        policy.onConnect(
+            object : RequestContext {
+                override val connectionId = 1L
+                override val policy: IRelayPolicy = policy
+                override val authenticatedUsers = setOf(relayKey.pubKey)
+            },
+        ) {}
+        val synced = note(someone, "both ways at once")
+        val published = Event.fromJson(synced.toJson())
+        policy.accept(EventCmd(synced))
+        assertFalse(lane.carries(published) || lane.claim(published), "the client's copy took the sync's tag")
+        assertTrue(lane.claim(synced), "the sync's own event still goes to its lane")
+    }
+
+    @Test
     fun `an event the mirror lane writes reaches a live subscriber`() {
         // An anonymous unranked read, so the subscriber needs no lens of its own.
         val server = server(requireReadLens = false)
@@ -227,17 +247,5 @@ class MirrorLaneTest {
             if (System.currentTimeMillis() > deadline) fail("the lane was never handed the event")
             Thread.sleep(10)
         }
-    }
-
-    private fun awaitMessage(
-        out: List<String>,
-        match: (String) -> Boolean,
-    ): String {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            synchronized(out) { out.firstOrNull(match) }?.let { return it }
-            Thread.sleep(20)
-        }
-        fail("timed out waiting for a matching relay message; got: $out")
     }
 }

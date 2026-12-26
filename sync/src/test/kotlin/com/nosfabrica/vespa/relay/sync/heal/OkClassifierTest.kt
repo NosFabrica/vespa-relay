@@ -38,7 +38,7 @@ class OkClassifierTest {
 
     @Test
     fun `rate-limited earns no tombstone and no write-closed mark`() {
-        assertEquals(PushVerdict.RETRY, classify(false, "rate-limited: slow down"))
+        assertEquals(PushVerdict.THROTTLED, classify(false, "rate-limited: slow down"))
         assertEquals(PushVerdict.RETRY, classify(false, "error: could not connect to backend"))
     }
 

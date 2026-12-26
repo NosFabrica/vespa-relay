@@ -78,14 +78,14 @@ const LABEL_MEASURED_AT_INDEX = 4;
 
 const LABEL_EPOCH_INDEX = 5;
 
-/** Must match `RelayVerdictRecord.FITNESS_EPOCH`; an out-of-epoch grade draws as expired. */
-export const FITNESS_EPOCH = "2";
+/** Must match `VerdictCodec.FITNESS_EPOCH`; an out-of-epoch grade draws as expired. */
+export const FITNESS_EPOCH = "4";
 
 /**
- * Must match `RelayAliasRecord.FOLD_EPOCH` and `CONSISTENCY_EPOCH`: the router discards a
+ * Must match `VerdictCodec.FOLD_EPOCH` and `CONSISTENCY_EPOCH`: the router discards a
  * verdict under older rules, and a panel that disagreed would draw a dialled url as folded.
  */
-export const FOLD_EPOCH = "2";
+export const FOLD_EPOCH = "4";
 
 export const CONSISTENCY_EPOCH = "1";
 
@@ -270,7 +270,7 @@ export async function walkRecords({
   maxPage = 500,
   maxRecords = 40000,
   maxPages = 120,
-  onProgress = () => {},
+  onProgress = (_count) => {},
 }) {
   const seen = new Map();
   let until = null;
@@ -324,7 +324,7 @@ function oneSecond(events) {
 }
 
 /** The totals above the rows. `silent` is a url no pass has reached, which is not "not folded". */
-export function summarise(groups, nowSec) {
+export function summarise(groups) {
   let urls = 0;
   let folded = 0;
   let cleared = 0;

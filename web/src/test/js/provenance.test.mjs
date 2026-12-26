@@ -435,7 +435,7 @@ assert.strictEqual(provenanceOf([{ kind: 1 }, null, { id: "nope", kind: 1985, ta
 
 // seedProvenance replaces rather than merges.
 {
-  const { seedProvenance, forgetProvenance, provenance, attribution, provenanceEpoch } = P;
+  const { seedProvenance, forgetProvenance, provenance, attribution } = P;
   const page = [profile("1", READER), ev("2", LISTER, 30392, [["d", "x"], ["title", "VH"], ["p", READER]])];
   assert.strictEqual(seedProvenance(page, TRUSTED), 1, "one card gained a row");
   assert.strictEqual(provenance.size, 1);

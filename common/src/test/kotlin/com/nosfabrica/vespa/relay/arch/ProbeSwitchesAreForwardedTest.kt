@@ -24,20 +24,18 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * Every `-D` switch a module's probes read is forwarded by that module's `tasks.test`: an
+ * Every `-D` switch a module's probes read is forwarded by that module's `tasks.probe`: an
  * unforwarded switch reaches the Gradle daemon, not the test JVM, and the probe skips itself.
  */
 class ProbeSwitchesAreForwardedTest {
     @Test
-    fun `every property a module's probes read is forwarded by that module's test task`() {
+    fun `every property a module's probes read is forwarded by that module's probe task`() {
         val missing = mutableListOf<String>()
 
         for (module in Repo.modules) {
             val read =
                 Repo
-                    .sources(module, "test")
-                    // This file spells the pattern it scans for and is not a probe.
-                    .filter { it.name != "ProbeSwitchesAreForwardedTest.kt" }
+                    .sources(module, "probe")
                     .flatMap { PROPERTY.findAll(it.readText()).map { m -> m.groupValues[1] } }
                     .toSortedSet()
             if (read.isEmpty()) continue
@@ -48,7 +46,7 @@ class ProbeSwitchesAreForwardedTest {
                     .map { it.groupValues[1] }
                     .toSet()
             read.filterNot { it in forwarded }.forEach {
-                missing += ":$module reads -D$it in a test and never forwards it"
+                missing += ":$module reads -D$it in a probe and never forwards it"
             }
         }
 
@@ -59,7 +57,23 @@ class ProbeSwitchesAreForwardedTest {
         )
     }
 
+    @Test
+    fun `a file named for a probe sits in the probe source set`() {
+        // In `test` it runs with every build, skips itself, and adds a case that checked nothing.
+        val misplaced =
+            Repo.modules.flatMap { module ->
+                Repo
+                    .sources(module, "test")
+                    .filter { PROBE_FILE.containsMatchIn(it.name) }
+                    .map { "$module: ${it.name}" }
+            }
+
+        assertTrue(misplaced.isEmpty(), "move these to src/probe:\n" + misplaced.joinToString("\n"))
+    }
+
     private companion object {
+        val PROBE_FILE = Regex("""(Probe|Bench|IT)\.kt$""")
+
         /** `System.getProperty("name")`, how every probe reads its switch. */
         val PROPERTY = Regex("""System\.getProperty\("([A-Za-z0-9_]+)"\)""")
 

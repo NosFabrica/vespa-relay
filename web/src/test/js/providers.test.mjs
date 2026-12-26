@@ -1,5 +1,6 @@
 // Whose word a reader took: the kind-10040 parse and the caching rule. A bare `30392` tag (no
 // `:` dimension) is a delegation too.
+import "./clock.mjs";
 import assert from 'assert';
 
 globalThis.location = { protocol: "http:", host: "localhost:7787" };

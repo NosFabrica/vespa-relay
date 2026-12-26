@@ -21,7 +21,6 @@
 package com.nosfabrica.vespa.relay.config
 
 import com.nosfabrica.vespa.eventstore.EngineTuning
-import com.nosfabrica.vespa.relay.ingest.IngestTuning
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 
@@ -71,14 +70,14 @@ data class RouterConfig(
     /** The signers whose verdicts the mirror follows: [verdictsFrom], or [self] when it is unset. */
     fun verdictSigners(self: String?): List<String> = verdictsFrom ?: listOfNotNull(self)
 
-    /** The ingest pipeline's boot-time sizing. */
-    fun ingestTuning(): IngestTuning = IngestTuning(ingestConcurrency, ingestBatch, ingestDedupChunk)
-
     /** Every (stream, url) pair whose direction pulls events down into our store. */
     fun downUpstreams(): List<SyncUpstream> = upstreamsFor(SyncDirection.DOWN)
 
     /** Every (stream, url) pair whose direction pushes our events up to the upstream. */
     fun upUpstreams(): List<SyncUpstream> = upstreamsFor(SyncDirection.UP)
+
+    /** Every relay the operator wrote down, in a stream's `urls` or a `peers` entry, as opposed to one read out of an event. */
+    fun namedUrls(): Set<NormalizedRelayUrl> = streams.flatMapTo(HashSet()) { it.urls } + peers.keys
 
     /** The streams whose relay list is discovered from the store, not configured. */
     fun discoveryStreams(): List<SyncStream> = streams.filter { it.discovery != null }
@@ -122,6 +121,8 @@ data class MonitorConfig(
     val dialConcurrency: Int = DEFAULT_DIAL_CONCURRENCY,
     /** A probe's dial budget, before Tor's own slack; `sync.conf` has its own for the mirror. */
     val connectionTimeoutSec: Long = DEFAULT_CONNECTION_TIMEOUT_SECONDS,
+    /** Relays measured wherever they resolve; any other is measured at public addresses only. */
+    val privateRelays: Set<NormalizedRelayUrl> = emptySet(),
 ) {
     /** This block's own sources as a discovery config; the cadence fields carry the sweep. */
     fun asDiscovery(): RelayDiscoveryConfig? =

@@ -53,7 +53,7 @@ class StalledReadersTest {
                 making()
                 large
             }
-        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), trustJson = document, wait = false)
+        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), reports = RelayReports(trust = document), wait = false)
         try {
             val port =
                 runBlocking {
@@ -73,7 +73,7 @@ class StalledReadersTest {
                 block()
             }
         } finally {
-            server.stop(0, 0)
+            server.stopNow()
             relay.close()
         }
     }

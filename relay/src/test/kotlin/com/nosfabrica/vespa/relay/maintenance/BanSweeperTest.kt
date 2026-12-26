@@ -33,6 +33,7 @@ import com.vitorpamplona.quartz.nip11RelayInfo.Nip11RelayInformation
 import com.vitorpamplona.quartz.nip86RelayManagement.rpc.Nip86Request
 import com.vitorpamplona.quartz.nip86RelayManagement.server.BanStore
 import com.vitorpamplona.quartz.nip86RelayManagement.server.Nip86Server
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -58,6 +59,9 @@ class BanSweeperTest {
 
     @Volatile private var banned: Set<HexKey> = emptySet()
 
+    /** How often [sweeper]'s poll has read the ban list. */
+    private val polls = AtomicInteger()
+
     private fun note(
         signer: NostrSignerSync,
         n: Int,
@@ -66,7 +70,13 @@ class BanSweeperTest {
     private fun sweeper(
         ledger: BlockedLedger? = this.ledger,
         erase: suspend (HexKey, suspend (List<ErasedEvent>) -> Unit) -> Long = store::eraseAuthor,
-    ) = BanSweeper({ banned }, erase, ledger, pollMs = 10, settleMs = 10)
+    ) = BanSweeper({ banned.also { polls.incrementAndGet() } }, erase, ledger, pollMs = 10, settleMs = 10)
+
+    /** Until the sweeper has polled a few times more, so one that was going to act has. */
+    private suspend fun pollsAgain() {
+        val from = polls.get()
+        until { polls.get() >= from + 4 }
+    }
 
     private suspend fun until(condition: suspend () -> Boolean) = withTimeout(10_000) { while (!condition()) delay(5) }
 
@@ -180,13 +190,48 @@ class BanSweeperTest {
         }
 
     @Test
-    fun `nothing is erased while the ledger cannot be written`() =
+    fun `an erase cancelled from within is tried again, and an unban still ends it`() =
+        runBlocking {
+            store.batchInsert((1..5).map { note(spammer, it) })
+            val tries = AtomicInteger()
+            banned = setOf(spammer.pubKey)
+            sweeper(erase = { author, onErasing ->
+                if (tries.incrementAndGet() < 3 || store.count(theirs) == 0) throw CancellationException("a request the engine client gave up on")
+                store.eraseAuthor(author, onErasing)
+            }).start().use {
+                until { store.count(theirs) == 0 }
+                banned = emptySet()
+                until { ledger.blocked().isEmpty() }
+                val ended = tries.get()
+                delay(100)
+                assertTrue(tries.get() <= ended + 1, "a lifted ban's sweep goes on")
+            }
+        }
+
+    @Test
+    fun `a ban list that could not be read is read again`() =
+        runBlocking {
+            store.batchInsert(listOf(note(spammer, 1)))
+            val reads = AtomicInteger()
+            BanSweeper({ if (reads.incrementAndGet() == 1) error("half written") else setOf(spammer.pubKey) }, store::eraseAuthor, ledger, pollMs = 10, settleMs = 10)
+                .start()
+                .use { until { store.count(theirs) == 0 } }
+        }
+
+    @Test
+    fun `nothing is erased while the ledger cannot be written, and all of it once it can`() =
         runBlocking {
             store.batchInsert(listOf(note(spammer, 1)))
             val file = File(root, "a-file").apply { writeText("") }
+            val late = BlockedLedger(file, "relay", refreshMs = 0)
             banned = setOf(spammer.pubKey)
-            sweeper(ledger = BlockedLedger(file, "relay", refreshMs = 0)).start().use { delay(200) }
-            assertEquals(1, store.count(theirs))
+            sweeper(ledger = late).start().use {
+                pollsAgain()
+                assertEquals(1, store.count(theirs))
+                assertTrue(file.delete())
+                until { store.count(theirs) == 0 }
+            }
+            assertEquals(1, late.count(theirs))
         }
 
     @Test
@@ -209,7 +254,7 @@ class BanSweeperTest {
                 banned = emptySet()
                 until { ledger.blocked().isEmpty() }
                 store.insert(note(spammer, 2))
-                delay(100)
+                pollsAgain()
             }
             assertEquals(1, store.count(theirs), "a lifted ban erases nothing more")
         }
@@ -231,7 +276,7 @@ class BanSweeperTest {
             sweeper().start().use { until { store.count(theirs) == 0 } }
             banned = emptySet()
             sweeper().start().use {
-                delay(100)
+                pollsAgain()
                 assertEquals(spam.map { it.id }.toSet(), ledger.entries(theirs).map { it.id }.toSet())
                 // Banned again and then unbanned here, it is forgotten as any other.
                 banned = setOf(spammer.pubKey)

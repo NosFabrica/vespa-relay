@@ -7,6 +7,7 @@ dependencies {
     // implementation, not api: this module is a process, nothing compiles against it. Never :sync:
     // the mirror reads the verdicts from the store, and the monitor knows no mirror type.
     implementation(project(":common"))
+    implementation(project(":ingest"))
     implementation(project(":peers"))
     implementation(project(":web"))
     implementation(libs.quartz)
@@ -17,6 +18,7 @@ dependencies {
     // api, so the graph says where the dependency is used.
     implementation(libs.okhttp)
     testImplementation(libs.ktor.server.test.host)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.kotlinx.serialization.json)
     testImplementation(libs.okhttp)
 }
@@ -29,7 +31,7 @@ application {
     applicationName = "vespa-monitor"
 }
 
-tasks.test {
+tasks.probe {
     // ProbeSwitchesAreForwardedTest checks this list; it runs under `:common:archTest`.
     forwardProbeSwitches(
         "authGatedProbe",

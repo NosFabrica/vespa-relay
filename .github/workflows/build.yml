@@ -1,12 +1,12 @@
 name: build
 
+# Run by docker.yml: on every push, before the image, and on a pull request from a fork. Its own
+# triggers would run the same commit twice.
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
-  # docker.yml calls this, so no image is pushed from a commit whose tests fail.
   workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   lint:
@@ -46,15 +46,39 @@ jobs:
       # disappears the day the image changes — and it would disappear as a
       # BUILD FAILURE naming a missing binary, or worse, silently if the task
       # were ever made lenient. Pinned here so the version is a decision.
+      # `:web:jsLint` and `:web:jsTypes` run on it too, at web/package-lock.json's versions.
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - name: Build and test
         run: ./gradlew build
-      # The Docker image runs these two dist trees by exact path
-      # (/app/relay/bin/vespa-relay, /app/sync/bin/vespa-sync); `build` alone
-      # never assembles them, so a renamed applicationName would stay green
-      # here and die at `docker compose up`.
-      - name: Assemble both distributions
-        run: ./gradlew :relay:installDist :sync:installDist
+      # The image runs these three trees by exact path (/app/<module>/bin/vespa-<module>), and
+      # `build` alone never assembles them.
+      - name: Assemble the distributions
+        run: ./gradlew :relay:installDist :sync:installDist :monitor:installDist
+
+  # The pages in a real Chromium: what the plain-node suite cannot see.
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Install Chromium
+        run: |
+          npm install --global playwright@1.63.0
+          playwright install --with-deps chromium
+      - name: The served content security policy
+        run: node web/src/test/browser/csp.probe.mjs
+      - name: The pager
+        run: node web/src/test/browser/pager.probe.mjs
+      - name: The type-ahead and the observer picker
+        run: node web/src/test/browser/listbox.probe.mjs
+      - name: The mirror's per-relay table
+        run: node web/src/test/browser/syncstatus.probe.mjs

@@ -108,9 +108,9 @@ class SyncTierBandsTest {
 
         c.record(mirror, relay, profiles, null, null, paged = false, reconciledThrough = now, band = ids[0])
 
-        assertEquals(now + week, c.auditDueAt(mirror, relay, profiles, week, ids[0]), "the walked band waits its own period")
-        assertNull(c.auditDueAt(mirror, relay, profiles, month, ids[1]), "the year band is untouched and still due")
-        assertNull(c.auditDueAt(mirror, relay, profiles, year, ids[2]), "so is the tail")
+        assertEquals(now + week, c.asks.auditDueAt(mirror, relay, profiles, week, ids[0]), "the walked band waits its own period")
+        assertNull(c.asks.auditDueAt(mirror, relay, profiles, month, ids[1]), "the year band is untouched and still due")
+        assertNull(c.asks.auditDueAt(mirror, relay, profiles, year, ids[2]), "so is the tail")
     }
 
     @Test
@@ -123,9 +123,9 @@ class SyncTierBandsTest {
         }
 
         val aWeekOn = now + week + 1
-        assertTrue(c.auditDueAt(mirror, relay, profiles, week, ids[0])!! <= aWeekOn, "the last month is re-checked weekly")
-        assertTrue(c.auditDueAt(mirror, relay, profiles, month, ids[1])!! > aWeekOn, "the year band is not")
-        assertTrue(c.auditDueAt(mirror, relay, profiles, year, ids[2])!! > aWeekOn, "and the tail is left alone")
+        assertTrue(c.asks.auditDueAt(mirror, relay, profiles, week, ids[0])!! <= aWeekOn, "the last month is re-checked weekly")
+        assertTrue(c.asks.auditDueAt(mirror, relay, profiles, month, ids[1])!! > aWeekOn, "the year band is not")
+        assertTrue(c.asks.auditDueAt(mirror, relay, profiles, year, ids[2])!! > aWeekOn, "and the tail is left alone")
     }
 
     @Test
@@ -134,10 +134,10 @@ class SyncTierBandsTest {
         val now = 1_800_000_000L
         val band = SyncTier.bandIdOf(tiers, tiers[2])
 
-        assertTrue(c.claimAudit(mirror, relay, profiles, year, now, band), "never walked, so due")
-        assertFalse(c.claimAudit(mirror, relay, profiles, year, now + 60, band), "and not re-claimed inside the attempt spacing")
+        assertTrue(c.asks.claimAudit(mirror, relay, profiles, year, now, band), "never walked, so due")
+        assertFalse(c.asks.claimAudit(mirror, relay, profiles, year, now + 60, band), "and not re-claimed inside the attempt spacing")
         assertTrue(
-            c.claimAudit(mirror, relay, profiles, week, now, SyncTier.bandIdOf(tiers, tiers[0])),
+            c.asks.claimAudit(mirror, relay, profiles, week, now, SyncTier.bandIdOf(tiers, tiers[0])),
             "a different band's attempt clock is its own",
         )
     }
@@ -157,9 +157,9 @@ class SyncTierBandsTest {
         }
 
         val reopened = SyncBands(f)
-        assertEquals(now, reopened.verifiedAt(mirror, relay, profiles, band), "the tail's clock came back")
-        assertEquals(now + year, reopened.auditDueAt(mirror, relay, profiles, year, band))
-        assertNull(reopened.verifiedAt(mirror, relay, profiles, SyncTier.bandIdOf(tiers, tiers[0])), "and only that band's")
+        assertEquals(now, reopened.asks.verifiedAt(mirror, relay, profiles, band), "the tail's clock came back")
+        assertEquals(now + year, reopened.asks.auditDueAt(mirror, relay, profiles, year, band))
+        assertNull(reopened.asks.verifiedAt(mirror, relay, profiles, SyncTier.bandIdOf(tiers, tiers[0])), "and only that band's")
         f.delete()
     }
 
@@ -177,7 +177,7 @@ class SyncTierBandsTest {
             record(mirror, relay, profiles, null, null, paged = false, reconciledThrough = now)
             flush()
         }
-        assertEquals(now, SyncBands(f).verifiedAt(mirror, relay, profiles), "read back on the unqualified key")
+        assertEquals(now, SyncBands(f).asks.verifiedAt(mirror, relay, profiles), "read back on the unqualified key")
         f.delete()
     }
 

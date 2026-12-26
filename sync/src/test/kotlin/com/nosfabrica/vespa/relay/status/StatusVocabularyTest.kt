@@ -20,11 +20,10 @@
  */
 package com.nosfabrica.vespa.relay.status
 
-import com.nosfabrica.vespa.relay.progress.InFlight
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.progress.StatusPlane
 import com.nosfabrica.vespa.relay.progress.StatusVocabulary
-import com.nosfabrica.vespa.relay.progress.StoreCalls
+import com.nosfabrica.vespa.relay.store.StoreCalls
 import com.nosfabrica.vespa.relay.sync.NegentropyDrops
 import com.nosfabrica.vespa.relay.sync.SweepState
 import com.nosfabrica.vespa.relay.sync.SyncBands
@@ -38,6 +37,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** The glossary checked against the members the two reports actually emit, in both directions. */
@@ -222,7 +222,7 @@ class StatusVocabularyTest {
 
     /**
      * One snapshot per processor shape the mirror publishes, built as the type rather than as
-     * JSON: every structural member below comes from `Processors.published`, so one renamed
+     * JSON: every structural member below comes from `Processors.Snapshot.document`, so one renamed
      * there stops appearing here. The COUNT NAMES are still a list — they are spelled by the
      * jobs that raise them ([FitnessPass], [VisitPool], the ingest loop), and listing them is
      * the same judgement the abort names already carry: a name that moves on one side is noticed.
@@ -492,6 +492,15 @@ class StatusVocabularyTest {
         return published
     }
 
+    /** The bytes the mirror's page reads, member order included; its definitions are the glossary's own business. */
+    @Test
+    fun `the mirror's document is the golden one, byte for byte`() {
+        val golden = javaClass.getResource("/golden/mirror.json")!!.readText().trimEnd()
+        // Stamped off the wall clock by the bands and the negentropy drops.
+        val served = JsonObject(document() - "terms").toString().replace(Regex(""""(fullAt|lastAt)":\d+""")) { "\"${it.groupValues[1]}\":0" }
+        assertEquals(golden, served)
+    }
+
     @Test
     fun `every number the sync section publishes has a term`() {
         val undefined = publishedMembers() - selfDescribing - StatusVocabulary.TERMS.keys
@@ -529,7 +538,6 @@ class StatusVocabularyTest {
                 // terminal outcomes, which is what makes the partition add up mid-cycle.
                 "corpus",
                 "frame",
-                "unnamed",
                 "accountedFor",
                 "pending",
                 // A phase's own word, published as the VALUE of `phase` and never as a member.

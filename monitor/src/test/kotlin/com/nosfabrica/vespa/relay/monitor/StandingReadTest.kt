@@ -26,7 +26,6 @@ import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
-import com.vitorpamplona.quartz.nip01Core.relay.client.EmptyNostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
@@ -149,9 +148,8 @@ class StandingReadTest {
                 FitnessPass(
                     record = RelayVerdictRecord(Unreadable(store), signer),
                     probe = probe(),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(reconcile = { _, _ -> }),
                     progress = Processors().of("fitness"),
-                    reconcile = { _, _ -> },
                 )
 
             assertFailsWith<StandingUnread> { pass.measure(RunKind.SWEEP, urls) }
@@ -190,9 +188,8 @@ class StandingReadTest {
             FitnessPass(
                 record = silentRecord(store),
                 probe = probe(),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen(reconcile = { _, _ -> }),
                 progress = Processors().of("fitness"),
-                reconcile = { _, _ -> },
             )
 
         val said =

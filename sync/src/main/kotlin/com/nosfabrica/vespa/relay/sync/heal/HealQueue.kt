@@ -77,6 +77,8 @@ data class HealKey(
 data class StaleRef(
     val id: String,
     val createdAt: Long,
+    /** Passes that tried this repair and got no verdict on it. */
+    val tries: Int = 0,
 )
 
 /**
@@ -111,14 +113,32 @@ class HealQueue(
         // Overwriting an existing key costs no room. Atomic, not check-then-act: a drain
         // removing the key in between would re-insert an entry [total] never counted.
         if (slot.computeIfPresent(key) { _, _ -> stale } != null) return true
+        if (!add(slot, key, stale)) return false
+        enqueued.incrementAndGet()
+        return true
+    }
+
+    /** Puts back a repair a pass took and did not settle. A copy of [key] queued meanwhile is newer, and stays. */
+    fun giveBack(
+        url: NormalizedRelayUrl,
+        key: HealKey,
+        stale: StaleRef,
+    ) {
+        add(byRelay.computeIfAbsent(url) { ConcurrentHashMap() }, key, stale)
+    }
+
+    /** False when there was no room. A key already held keeps what it holds. */
+    private fun add(
+        slot: ConcurrentHashMap<HealKey, StaleRef>,
+        key: HealKey,
+        stale: StaleRef,
+    ): Boolean {
+        if (slot.containsKey(key)) return true
         if (slot.size >= perRelayLimit || total.get() >= totalLimit) {
             dropped.incrementAndGet()
             return false
         }
-        if (slot.putIfAbsent(key, stale) == null) {
-            total.incrementAndGet()
-            enqueued.incrementAndGet()
-        }
+        if (slot.putIfAbsent(key, stale) == null) total.incrementAndGet()
         return true
     }
 

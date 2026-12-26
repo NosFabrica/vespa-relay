@@ -3,7 +3,7 @@
 # them with one publishing step, then measures the second: the relay's user and kernel CPU over 30 s of it, and
 # the step's delivery (median, p99, share delivered).
 #
-#   cpu.sh [VAR=value ...]          e.g.  cpu.sh NATIVE_WEBSOCKET=true "JAVA_TOOL_OPTIONS=-XX:+UseParallelGC"
+#   cpu.sh [VAR=value ...]          e.g.  cpu.sh "JAVA_TOOL_OPTIONS=-XX:+UseParallelGC"
 #
 # FEEDS (12000), RATE events/s (5), PER_SOCKET (1) and LENS (include:spam) shape the load (live-feeds.mjs).
 # One line out: "user U cores, kernel K cores | p50 P p99 Q got% G".

@@ -60,7 +60,7 @@ fun pulsePublicUrl(
     env: Map<String, String>,
     key: String,
     port: Int,
-): String = env.strictHttpUrl(key)?.trimEnd('/') ?: "http://localhost:$port"
+): String = env.strictHttpUrl(key, "the address a browser opens the pulse at, e.g. https://pulse.example.com")?.trimEnd('/') ?: "http://localhost:$port"
 
 /**
  * Whether this pulse is served to anyone, from [key] — and the interlock that makes that safe.

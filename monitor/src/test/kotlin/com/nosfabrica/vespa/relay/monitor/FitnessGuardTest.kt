@@ -26,6 +26,7 @@ import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.TorSettings
 import com.nosfabrica.vespa.relay.peers.TorTransport
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -85,11 +86,9 @@ class FitnessGuardTest {
                         fallbackPage = 40,
                         idleMs = { 20L },
                     ),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen.over(EmptyNostrClient()),
                 progress = Processors().of("fitness"),
-                tor = tor,
-                tlsCheck = { tlsCheck(it) },
-                reach = { reach(it) },
+                route = DialRoute(tor = tor, reach = { reach(it) }, tlsCheck = { tlsCheck(it) }),
             ).measure(RunKind.SWEEP, urls)
             urls.associateWith { gradeOf(store, it) }
         }
@@ -258,6 +257,6 @@ class FitnessGuardTest {
             .query<Event>(
                 Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey), tags = mapOf("d" to listOf(url.url))),
             ).flatMap { it.tags.toList() }
-            .firstOrNull { it.size >= 3 && it[0] == "l" && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE }
+            .firstOrNull { it.size >= 3 && it[0] == "l" && it[2] == VerdictCodec.FITNESS_NAMESPACE }
             ?.get(1)
 }

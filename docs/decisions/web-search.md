@@ -42,7 +42,8 @@ otherwise answer Enter with somebody no longer offered.
 **Highlights are class flips, not renders.** The people list re-rendered
 whole per arrow press, rebuilding every row's `<img>` to change one class,
 and told a screen reader nothing because nothing wrote
-`aria-activedescendant`. `markActive` and the calendar's `markDay` flip
+`aria-activedescendant`. `markActive` (shared/listbox.js, for the
+type-ahead and the observer picker too) and the calendar's `markDay` flip
 classes on nodes that exist, and `scrollIntoView` runs only when the
 keyboard moved the highlight.
 

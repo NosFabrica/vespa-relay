@@ -22,36 +22,14 @@ package com.nosfabrica.vespa.relay.sync
 
 import com.nosfabrica.vespa.relay.config.IncludeSpam
 import com.nosfabrica.vespa.relay.config.SyncStream
-import com.nosfabrica.vespa.relay.progress.InFlight
 import com.nosfabrica.vespa.relay.progress.Processors
+import com.nosfabrica.vespa.relay.status.InFlight
 import com.nosfabrica.vespa.relay.status.RelayStatusReport
 import com.nosfabrica.vespa.relay.status.StreamPhases
 import com.nosfabrica.vespa.relay.sync.VisitPool.VisitKey
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import java.util.concurrent.atomic.AtomicLong
-
-/** What a row is doing: the pool word the page groups by, and the sentence it prints. */
-internal class Stage(
-    /** One of the `POOL_` constants, or null for a visit between jobs. */
-    val pool: String?,
-    val word: String,
-)
-
-/** One visit in progress, for the in-flight list; tails are listed separately. */
-internal class OngoingVisit(
-    val startedMs: Long,
-) {
-    @Volatile var stage: Stage = VisitPool.CLAIMING
-
-    /** The `created_at` second the walk or audit window has reached. */
-    @Volatile var pagingUntil: Long? = null
-
-    val events = AtomicLong()
-
-    /** Any sign of life: an event, an answered ask, a negentropy frame, a window opening. */
-    @Volatile var lastActivityMs: Long = startedMs
-}
 
 /** The pool's running totals since boot, published on its progress row. */
 internal class PoolCounters {
@@ -175,8 +153,8 @@ internal class PoolStatus(
 
     /** What the report reads about every unit, each built in one pass: asked per row, it would scan its map once per row. */
     private inner class UnitLookups {
-        val cannotReconcile = bands.cannotReconcileByUnit()
-        val unreadable = bands.unreadableByUnit()
+        val cannotReconcile = bands.asks.cannotReconcileByUnit()
+        val unreadable = bands.asks.unreadableByUnit()
         val coverageKeys = streams.associate { it.name to SyncBands.coverageKeys(it) }
 
         // Only an audit with no catch-up band of its own window still files under the bare name.
@@ -259,8 +237,8 @@ internal class PoolStatus(
                         transferringForSec = heldForSec,
                         events = tail.events.get(),
                         quietForSec = ((nowMs - tail.lastEventMs) / 1000).coerceAtLeast(0),
-                        stage = VisitPool.TAILING.word,
-                        pool = VisitPool.TAILING.pool,
+                        stage = Stage.TAILING.word,
+                        pool = Stage.TAILING.pool,
                     )
                 }.sortedWith(QUIETEST_FIRST)
         return InFlight(relays = rows, omitted = 0)
@@ -285,11 +263,11 @@ internal class PoolStatus(
     @Volatile
     private var scheduleCache: ScheduleCache? = null
 
-    /** When one stream's scheduled re-reads come due, cached for [VisitPool.SCHEDULE_CACHE_MS]. */
+    /** When one stream's scheduled re-reads come due, cached for [SCHEDULE_CACHE_MS]. */
     fun scheduleFor(stream: String): List<StreamPhases.Scheduled> {
         val nowMs = System.currentTimeMillis()
         val cached = scheduleCache
-        if (cached != null && nowMs - cached.atMs < VisitPool.SCHEDULE_CACHE_MS) return cached.rows[stream].orEmpty()
+        if (cached != null && nowMs - cached.atMs < SCHEDULE_CACHE_MS) return cached.rows[stream].orEmpty()
         val fresh = schedule.rows(roster().asks, nowSeconds())
         scheduleCache = ScheduleCache(nowMs, fresh)
         return fresh[stream].orEmpty()
@@ -363,11 +341,19 @@ internal class PoolStatus(
             Processors.Count("waiverAlways", waivers.forced(IncludeSpam.ALWAYS).toLong()),
             Processors.Count("waiverNever", waivers.forced(IncludeSpam.NEVER).toLong()),
             // A gauge, like `narrowedRelays`: a verdict lapses, so a count since boot would only grow.
-            Processors.Count("unreadableUnits", bands.unreadableByUnit().size.toLong()),
+            Processors.Count(
+                "unreadableUnits",
+                bands.asks
+                    .unreadableByUnit()
+                    .size
+                    .toLong(),
+            ),
         ) + aborts.counts()
     }
 
     companion object {
+        private const val SCHEDULE_CACHE_MS = 60_000L
+
         /** Quietest first, then longest held, then url. The front end applies the same order. */
         private val QUIETEST_FIRST =
             compareByDescending<InFlight.Relay> { it.quietForSec }

@@ -1,6 +1,6 @@
 # Visit pool decisions
 
-The history behind `sync/.../VisitPool.kt`, moved out of the source so the
+The history behind `sync/.../VisitPool.kt` and the classes it runs a visit with, moved out of the source so the
 code reads on its own. One paragraph per decision; `git log -L` on the
 function finds the commit.
 
@@ -88,7 +88,7 @@ by hand inside two seconds. Those two endings are now re-read at the instant
 the walk returns against `IngestPipeline.parkedOn`, and filed as
 `abortedBackpressured`, which never writes the relay's row. `CLOSED`,
 `AUTH_REQUIRED` and `CANNOT_CONNECT` came through the same consumer, so it was
-not parked when they were said. See `docs/router-internals.md`.
+not parked when they were said.
 
 **A walk our queue stalled pauses instead of ending.** The pager's idle window
 counts the time a hook of ours sits parked in the full queue as the relay's
@@ -130,7 +130,7 @@ the same `LEG_QUIET_GIVE_UP_MS` silence a visit gives a relay, and the row reads
 `walk read, waiting for the store's verdicts on its events` while it waits. A
 walk cut there records no band and ends the visit as `abortedUnstored`, ours,
 never on the relay's row; the revisit starts at the same ask rather than the
-next, since the relay refused nothing. A late verdict is still counted and
+next, since the relay refused nothing (`VisitAborts.Reason.ours` decides it). A late verdict is still counted and
 changes nothing. The ingest pipeline bounds its own share of that wait too: a
 drop-probe is cut at `PROBE_TIMEOUT_MS` (60 s, against a measured
 `versions.pre` mean of 737 ms and max of 10.3 s) and the batch goes on
@@ -176,7 +176,7 @@ queue. Both returned, and the unit then waited out a revisit timer sized for a
 relay that had just been visited: five minutes at no yield. Live, a roster
 admitting 76 units at once was refused 103 visits in its first ten minutes, and
 49 of the 76 ended the run with no band. Nothing was dialled, so nothing is owed
-a wait: the unit retries after `TURNED_AWAY_RETRY_MS`, and a timer standing from
+a wait: the unit retries after `VisitTiming.turnedAwayRetryMs`, and a timer standing from
 an earlier visit is disarmed so it cannot hold the unit to the longer one. Each
 try counts in `deferred` or `visitsHeldByIngest`, so both now count tries rather
 than units. The next live run with both fixes ended with 13 of 65 units
@@ -198,8 +198,13 @@ itself, the live tails with their yield-scored eviction and permit hand-over,
 and everything the status page reads. `TailBook` now owns the tails, their
 yields and the eviction marks; `PoolStatus` owns the in-flight and live rows,
 the per-relay table, each stream's limits, schedule and phase, and the
-progress counters, reading the pool's state and writing none of it. The pool
-keeps the visit, the roster and the workers.
+progress counters, reading the pool's state and writing none of it.
+
+**So do the walk and the audit.** `CatchUp`, `StallPager`, `AuditRunner`,
+`VisitIntake` and `RosterFeed` each own a decision that could only be tested
+through a whole pool, by making its members visible or by sleeping. The clock
+and the waits are one group, `VisitTiming`, which a test replaces. The pool words
+(`POOL_*`, `JOB_VISITING`) stay in `VisitPool.kt`, where the page's test reads them.
 
 **The band bounds the legs, never the key.** Coverage is quartz's, keyed by
 `(relay, filter)`, so a filter carrying the band's window took a new key every
@@ -249,7 +254,7 @@ matches nothing above its bound and quartz's newer leg is inclusive at `max`. An
 `until`) is unchanged: its forward edge stays the newest event, because late arrivals land below
 the present. Quartz itself is not changed, so this needs no bump. `ClosedWindowBandTest` pins it.
 
-**A past-only ask holds no live tail.** A tail opens at `now - TAIL_OVERLAP_SECONDS`, so an ask
+**A past-only ask holds no live tail.** A tail opens `OVERLAP_SECONDS` before its visit, so an ask
 whose `until` is below that is an inverted window that matches nothing. With
 `maxLiveConcurrency = 1` the stream's one live permit sat on such a tail; one visit was measured
 in `draining queued heals, then the tail` for 508 s. `TailBook.open` drops these asks, and opens
@@ -265,7 +270,7 @@ serves kinds …`, `blocked: kinds 10000 not allowed`, `invalid-filter: only wal
 allowed`, `blocked: … must have 'h', 'e' or 'a' tag`, or a NIP-42 gate that will not take our
 identity. Each revisit asked again, logged an abort, and left the pair in `neverRun`, so a past-only
 stream's counter had a floor it could not get below. `StandingRefusal` reads the ending and the
-relay's sentence: NIP-01's refusal prefixes and a "kind not allowed" phrase count; anything about
+relay's sentence, through `Refusal` (`peers.md`): NIP-01's refusal prefixes and a "kind not allowed" phrase count; anything about
 our load (`rate-limited:`, `blocked: already 50 subscriptions`, "too many") never does, and width
 refusals still go to `FilterWidths` first. Two such refusals make the ask unreadable. Other endings
 neither add a strike nor reset the count, because mostro-p2p.tech was measured alternating its
@@ -279,7 +284,7 @@ next standing refusal restores it, since the strikes are kept until a clean read
 
 **A tail's stored `since` follows its deliveries.** quartz replays a
 subscription's stored filters on every reconnect, so a tail opened at
-`now - TAIL_OVERLAP_SECONDS` and left alone re-asked everything since its
+`now - OVERLAP_SECONDS` and left alone re-asked everything since its
 open each time its socket came back, hours of events for a tail held hours,
 on the relays that drop us every minute most of all. Once a minute
 (`TAIL_ADVANCE_MS`) `TailBook.advance` re-stores each tail's filters at its
@@ -298,7 +303,7 @@ stopped sending without disconnecting held a live permit and read as `tailed`
 for hours, while the gap it hid waited for a revisit sized for a working feed
 (`REVISIT_TAILED_MS`). Once a minute (`TAIL_SILENCE_CHECK_MS`)
 `TailBook.closeSilent` closes every tail with no event in
-`TAIL_SILENCE_CLOSE_MS` and requeues its unit the way an eviction does: the
+`SILENCE_CLOSE_MS` and requeues its unit the way an eviction does: the
 visit pages over the silence and opens a fresh subscription, and, like an
 evicted unit's, takes only a spare permit. A tail our own full ingest queue
 has parked is skipped, since that silence is ours. A merely quiet relay pays
@@ -401,3 +406,19 @@ withheld or failed pass, or when `LensWaivers.stance` changed since (signed in,
 or a waiver learned), which is how a lens would arrive. What it gives up is a
 collapse that arrives between passes unannounced: that pass pushes into it, and
 the next is held back. The first pass still fails closed.
+
+**A tail reaches back to where the visit began, not to where it opened.** Its
+`since` was a minute before the tail's own open. A visit that walks many asks for
+longer than that left a gap: events published after the first ask was walked and
+before the last minute were in neither the walk nor the tail.
+
+**A width refusal is judged against the ask, not against the cap.** Two streams
+visiting one relay can both have a wide ask out when the first refusal arrives.
+The second refusal taught nothing new, so its visit was abandoned although the
+cap it needed was already held. The leg is walked again whenever the held cap is
+narrower than the width it asked.
+
+**A stray `CancellationException` is a failed pass, not a shutdown.** The roster
+and push loops rethrew every one, so a cancellation from inside a client or store
+call ended the loop in silence. They now ask whether their own coroutine is
+still active, and log and go on if it is.

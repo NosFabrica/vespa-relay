@@ -20,8 +20,6 @@
  */
 package com.nosfabrica.vespa.relay.monitor
 
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.DEFERRED_SWEEPS
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.MAX_RETRY_AFTER_MS
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
 import com.nosfabrica.vespa.relay.util.nowSeconds
@@ -83,5 +81,13 @@ internal class DeferralBackoff(
             standing?.value == Verdict.PRIME.value &&
                 ((deferredSweeps[url] ?: 0) >= DEFERRED_SWEEPS || (standing.measuredAt?.let { it < floor } == true))
         }
+    }
+
+    companion object {
+        /** Sweeps a url may defer in a row, or periods its `prime` may age while deferring, before it is withdrawn. */
+        const val DEFERRED_SWEEPS = 2
+
+        /** The longest wait a relay's own `Retry-After` may buy it, past the sweep's own backoff. */
+        const val MAX_RETRY_AFTER_MS = 24L * 60 * 60 * 1000
     }
 }

@@ -20,8 +20,6 @@
  */
 package com.nosfabrica.vespa.relay.mcp
 
-import com.vitorpamplona.quartz.nip19Bech32.bech32.Bech32
-import com.vitorpamplona.quartz.utils.Hex
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -123,7 +121,7 @@ internal object SearchBox {
         if (q.addrs.isNotEmpty()) base["#a"] = q.addrs
         q.since?.let { base["since"] = it }
         q.until?.let { base["until"] = it }
-        val scoped = q.scopes.flatMap { (field, value) -> scopeIds(field, value) }.distinct()
+        val scoped = q.scopes.flatMap { (field, value) -> Spellings.scopeIds(field, value) }.distinct()
         if (q.hashtags.isEmpty() && scoped.isEmpty() && q.groups.isEmpty() && q.labels.isEmpty()) return listOf(filter(base, "limit" to limit))
 
         val side = sideLimit(limit)
@@ -192,53 +190,6 @@ internal object SearchBox {
         return if (field != "until") start else at.plusDays(1).atStartOfDay(ZoneOffset.UTC).toEpochSecond() - 1
     }
 
-    /** Every spelling of [tag] worth asking a tag filter for, best first. */
-    fun tagValues(tag: String): List<String> {
-        if (tag.isEmpty()) return emptyList()
-        val lower = tag.lowercase()
-        return listOf(tag, lower, lower.take(1).uppercase() + lower.drop(1), tag.uppercase()).distinct()
-    }
-
-    /** Every spelling of one NIP-73 scope worth a tag filter's while, canonical first. */
-    fun scopeIds(
-        field: String,
-        value: String,
-    ): List<String> {
-        if (value.isEmpty()) return emptyList()
-        return when {
-            field == "site" -> {
-                siteIds(value)
-            }
-
-            field == "isbn" -> {
-                listOf("isbn:${value.replace("-", "")}", "isbn:$value").distinct()
-            }
-
-            field == "geo" || field == "doi" -> {
-                listOf("$field:${value.lowercase()}", "$field:$value").distinct()
-            }
-
-            field == "isan" -> {
-                val parts = value.split("-")
-                val root = if (parts.size == 8) parts.take(5).joinToString("-") else value
-                listOf("isan:${root.uppercase()}", "isan:$root", "isan:${value.uppercase()}", "isan:$value").distinct()
-            }
-
-            field == "podcast:publisher" && !value.startsWith("guid:", ignoreCase = true) -> {
-                listOf(
-                    "podcast:publisher:guid:$value",
-                    "podcast:publisher:guid:${value.lowercase()}",
-                    "podcast:publisher:$value",
-                    "podcast:publisher:${value.lowercase()}",
-                ).distinct()
-            }
-
-            else -> {
-                listOf("$field:$value", "$field:${value.lowercase()}").distinct()
-            }
-        }
-    }
-
     private sealed interface Segment {
         data class Text(
             val text: String,
@@ -289,12 +240,12 @@ internal object SearchBox {
             val seg: Segment =
                 when {
                     m.group("key") != null -> {
-                        val pubkey = npubHex(m.group("key")) ?: continue
+                        val pubkey = Nip19.npubHex(m.group("key")) ?: continue
                         Segment.Key(raw, m.group("who")?.dropLast(1)?.lowercase(), pubkey)
                     }
 
                     m.group("ptr") != null -> {
-                        pointerAsk(m.group("ptr")) ?: continue
+                        Nip19.pointer(m.group("ptr"))?.let { (tag, value) -> Segment.Pointer(tag, value) } ?: continue
                     }
 
                     m.group("lbl") != null -> {
@@ -303,7 +254,7 @@ internal object SearchBox {
 
                     m.group("ext") != null -> {
                         val field = m.group("ext").dropLast(1).lowercase()
-                        if (scopeIds(field, m.group("sid")).isEmpty()) continue
+                        if (Spellings.scopeIds(field, m.group("sid")).isEmpty()) continue
                         Segment.Scope(field, m.group("sid"))
                     }
 
@@ -343,96 +294,7 @@ internal object SearchBox {
         if (at < chunk.length) out += Segment.Text(chunk.substring(at))
     }
 
-    /** What a note, nevent or naddr points at, as the tag that cites it: `e` and an id, or `a` and a `kind:pubkey:d`; null for anything else. */
-    fun pointer(raw: String): Pair<String, String>? = pointerAsk(raw)?.let { it.tag to it.value }
-
-    /** `#e` for a note or nevent, `#a` for an naddr's coordinate; null for anything that does not decode to one. */
-    private fun pointerAsk(raw: String): Segment.Pointer? {
-        val (hrp, bytes) = bech32(raw.lowercase()) ?: return null
-        return when (hrp) {
-            "note" -> {
-                bytes.takeIf { it.size == 32 }?.let { Segment.Pointer("e", it.hex()) }
-            }
-
-            "nevent" -> {
-                tlv(bytes)
-                    ?.firstOrNull { it.first == 0 }
-                    ?.second
-                    ?.takeIf { it.size == 32 }
-                    ?.let { Segment.Pointer("e", it.hex()) }
-            }
-
-            "naddr" -> {
-                val entries = tlv(bytes) ?: return null
-                val author = entries.firstOrNull { it.first == 2 }?.second?.takeIf { it.size == 32 } ?: return null
-                val kind = entries.firstOrNull { it.first == 3 }?.second?.takeIf { it.size == 4 } ?: return null
-                val d = entries.firstOrNull { it.first == 0 }?.second ?: ByteArray(0)
-                Segment.Pointer("a", "${kind.uint32()}:${author.hex()}:${d.decodeToString()}")
-            }
-
-            else -> {
-                null
-            }
-        }
-    }
-
-    /** An npub's key as hex, or null when its checksum or length is wrong. */
-    fun npubHex(raw: String): String? = bech32(raw.lowercase())?.takeIf { (hrp, bytes) -> hrp == "npub" && bytes.size == 32 }?.second?.hex()
-
-    /** A person given as an npub or as a hex key, as hex; null when it is neither. */
-    fun observerHex(raw: String): String? = raw.lowercase().takeIf(Hex::isHexKey) ?: npubHex(raw)
-
-    /** An nprofile's key as hex, or null when it does not decode to one. */
-    fun nprofileHex(raw: String): String? {
-        val (hrp, bytes) = bech32(raw.lowercase()) ?: return null
-        if (hrp != "nprofile") return null
-        return tlv(bytes)
-            ?.firstOrNull { it.first == 0 }
-            ?.second
-            ?.takeIf { it.size == 32 }
-            ?.hex()
-    }
-
-    /** A checksummed bech32 string's prefix and bytes; null for anything malformed. */
-    private fun bech32(text: String): Pair<String, ByteArray>? {
-        val decoded = runCatching { Bech32.decodeBytes(text, false) }.getOrNull() ?: return null
-        if (decoded.third != Bech32.Encoding.Bech32) return null
-        return decoded.first to decoded.second
-    }
-
-    /** Type-length-value entries, or null when an entry runs past the end. */
-    private fun tlv(bytes: ByteArray): List<Pair<Int, ByteArray>>? {
-        val out = mutableListOf<Pair<Int, ByteArray>>()
-        var i = 0
-        while (i < bytes.size) {
-            if (i + 1 >= bytes.size) return null
-            val type = bytes[i].toInt() and 0xff
-            val length = bytes[i + 1].toInt() and 0xff
-            if (i + 2 + length > bytes.size) return null
-            out += type to bytes.copyOfRange(i + 2, i + 2 + length)
-            i += 2 + length
-        }
-        return out
-    }
-
-    private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
-
-    private fun ByteArray.uint32(): Long = fold(0L) { acc, b -> (acc shl 8) or (b.toLong() and 0xff) }
-
-    /** The NIP-73 web ids a `site:` value may be written as, canonical first. */
-    private fun siteIds(value: String): List<String> {
-        val bare = value.replace(FRAGMENT, "")
-        if (bare.isEmpty()) return emptyList()
-        val typed = if (HAS_SCHEME.containsMatchIn(bare)) listOf(bare) else listOf("https://$bare", "http://$bare")
-        val cased =
-            typed.flatMap { u ->
-                val m = URL_PARTS.matchEntire(u) ?: return@flatMap listOf(u)
-                listOf(m.groupValues[1].lowercase() + m.groupValues[2].lowercase() + m.groupValues[3], u)
-            }
-        return cased.flatMap { u -> listOf(u, if (u.endsWith("/")) u.dropLast(1) else "$u/") }.distinct()
-    }
-
-    private fun tagAsks(tags: List<String>): List<String> = tags.flatMap(::tagValues).distinct()
+    private fun tagAsks(tags: List<String>): List<String> = tags.flatMap(Spellings::tagValues).distinct()
 
     private fun sideLimit(limit: Int): Int = maxOf(4, Math.round(limit / 4.0).toInt())
 
@@ -502,7 +364,4 @@ internal object SearchBox {
     private val WHITESPACE_RUN = Regex("[$WS]+")
     private val EDGE_WHITESPACE = Regex("^[$WS]+|[$WS]+\\z")
     private val DAY_ONLY = Regex("^(\\d{4})-(\\d{2})-(\\d{2})\\z")
-    private val FRAGMENT = Regex("#.*\\z", RegexOption.DOT_MATCHES_ALL)
-    private val HAS_SCHEME = Regex("^[a-z][a-z0-9+.-]*://", RegexOption.IGNORE_CASE)
-    private val URL_PARTS = Regex("^([a-z][a-z0-9+.-]*://)([^/]*)(.*)\\z", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 }

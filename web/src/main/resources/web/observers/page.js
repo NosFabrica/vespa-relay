@@ -25,7 +25,7 @@ const SUSPICIOUS = new Set([100, 500, 1000, 5000]);
 const rowsEl = document.getElementById("rows");
 const statusEl = document.getElementById("status");
 const footEl = document.getElementById("foot");
-const runEl = document.getElementById("run");
+const runEl = /** @type {HTMLButtonElement} */ (document.getElementById("run"));
 const fmt = (n) => n.toLocaleString();
 
 /** `display_name` first, `name` as the fallback, whitespace-only meaning blank. Same rule as the search page. */
@@ -79,6 +79,7 @@ function client(url, { lensless = false } = {}) {
     return { ...f, search: search ? search + " include:spam" : "include:spam" };
   };
   return new Promise((resolve, reject) => {
+    /** @type {WebSocket & { count?: Function, req?: Function }} */
     let ws;
     try { ws = new WebSocket(url); } catch (e) { return reject(e); }
     // subscription id -> { take(msg) -> done?, abort(reason) }
@@ -276,8 +277,8 @@ async function run() {
     const t = String(raw).trim();
     if (!t || /\s/.test(t)) return null;
     // A foreign scheme is refused before the fallback below: `wss://` +
-    // `http://localhost:7778` parses, with host "http".
-    if (/^[a-z][a-z0-9+.-]*:/i.test(t) && !/^wss?:\/\//i.test(t)) return null;
+    // `http://localhost:7778` parses, with host "http". A host's own port is not a scheme.
+    if (/^[a-z][a-z0-9+.-]*:(?!\d{1,5}(?:[/?#]|$))/i.test(t) && !/^wss?:\/\//i.test(t)) return null;
     let u;
     try { u = new URL(/^wss?:\/\//i.test(t) ? t : "wss://" + t); } catch { return null; }
     if (u.protocol !== "ws:" && u.protocol !== "wss:") return null;

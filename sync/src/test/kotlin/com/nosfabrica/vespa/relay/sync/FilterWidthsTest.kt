@@ -74,12 +74,12 @@ class FilterWidthsTest {
     }
 
     @Test
-    fun `a cap already held is not news, and a wider one never replaces it`() {
-        // `learn` returning true re-walks the leg, so a repeat answering true would loop.
+    fun `an ask wider than a cap already held is walked again, and a wider cap never replaces it`() {
         val widths = FilterWidths()
         assertTrue(widths.learn(url, "invalid: too many kinds (max 100)", kindsAsked = 139))
-        assertFalse(widths.learn(url, "invalid: too many kinds (max 100)", kindsAsked = 139), "the same cap again is not news")
-        assertFalse(widths.learn(url, "invalid: too many kinds (max 120)", kindsAsked = 139), "a wider cap never widens what we learned")
+        assertTrue(widths.learn(url, "invalid: too many kinds (max 100)", kindsAsked = 139), "another visit's ask, out before the cap was learned")
+        assertTrue(widths.learn(url, "invalid: too many kinds (max 120)", kindsAsked = 139), "still too wide for the cap held")
+        assertEquals(100, widths.capFor(url), "a wider cap never widens what we learned")
         assertTrue(widths.learn(url, "invalid: too many kinds (max 20)", kindsAsked = 100), "…and a narrower one does")
         assertEquals(20, widths.capFor(url))
     }

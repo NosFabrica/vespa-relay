@@ -37,6 +37,5 @@ test with one store cannot show it.
 **The doubling-store case moved with the expansion.** That the expansion
 refuses to emit a row twice even when the store hands the same row back twice
 is stated in vespa-eventstore's `SearchExpansionTest` against a doubling index.
-`a row the store hands back twice still goes out once` is left in the relay as
-a seed-only body because no wrapper remains between the relay and its store to
-state it from here.
+No wrapper remains between the relay and its store to state it from here, so the
+relay's test of that name, which had come to assert nothing, is deleted.

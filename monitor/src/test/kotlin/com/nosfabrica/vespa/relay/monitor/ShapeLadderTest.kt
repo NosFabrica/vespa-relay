@@ -25,11 +25,14 @@ import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.fold.RelayAliases
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
-import com.vitorpamplona.quartz.nip01Core.relay.client.EmptyNostrClient
+import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropySyncException
+import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropySyncException.Failure
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
@@ -68,7 +71,7 @@ class ShapeLadderTest {
     /** Forty events of [kind]; a kinds ask is served only events of that kind. */
     private fun corpus(kind: Int): List<Event> = (0 until 40).map { events.sign(1_700_000_000L - it, kind, emptyArray(), "k$kind#$it") }
 
-    private fun fetchFor(answers: (List<Int>?) -> Answer): suspend (com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl, Int, Long?, List<Int>?) -> AliasProbe.Page =
+    private fun fetchFor(answers: (List<Int>?) -> Answer): suspend (NormalizedRelayUrl, Int, Long?, List<Int>?) -> AliasProbe.Page =
         { _, want, until, kinds ->
             when (val a = answers(kinds)) {
                 Answer.Serves -> AliasProbe.Page(corpus(kinds?.first() ?: 1).filter { until == null || it.createdAt <= until }.take(want))
@@ -80,23 +83,38 @@ class ShapeLadderTest {
         }
 
     /** The fitness grade and its evidence after one pass over [url]. */
-    private fun grade(answers: (List<Int>?) -> Answer): Pair<String?, String?> =
+    private fun grade(answers: (List<Int>?) -> Answer): Pair<String?, String?> {
+        val label = signed(fetchFor(answers)).firstOrNull { it.size > 3 && it[0] == "l" && it[2] == VerdictCodec.FITNESS_NAMESPACE }
+        return label?.get(1) to label?.get(VerdictCodec.LABEL_EVIDENCE_INDEX)
+    }
+
+    /** Every tag signed about [url] after one pass over it. */
+    private fun signed(
+        fetch: suspend (NormalizedRelayUrl, Int, Long?, List<Int>?) -> AliasProbe.Page,
+        reconcile: suspend () -> Unit = {},
+    ): List<Array<String>> =
         runBlocking {
             val store = NostrSemanticsStore(InMemoryEventIndex(), relay = null)
             FitnessPass(
                 record = RelayVerdictRecord(store, signer),
-                probe = AliasProbe(fetch = fetchFor(answers), target = 20, page = 20, fallbackPage = 10),
-                client = EmptyNostrClient(),
+                probe = AliasProbe(fetch = fetch, target = 20, page = 20, fallbackPage = 10),
+                negOpen = NegOpen(reconcile = { _, _ -> reconcile() }),
                 progress = Processors().of("fitness"),
-                reconcile = { _, _ -> },
             ).measure(RunKind.SWEEP, listOf(url))
-            val label =
-                store
-                    .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey)))
-                    .flatMap { it.tags.toList() }
-                    .firstOrNull { it.size > 3 && it[0] == "l" && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE }
-            label?.get(1) to label?.get(RelayVerdictRecord.LABEL_EVIDENCE_INDEX)
+            store
+                .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey)))
+                .flatMap { it.tags.toList() }
         }
+
+    /** The `nip77` fact signed about a relay that serves everything and whose NEG-OPEN ends in [failure]. */
+    private fun nip77After(failure: Exception): Array<String>? = signed(fetchFor { Answer.Serves }) { throw failure }.firstOrNull { it[0] == VerdictCodec.NIP77_TAG }
+
+    private fun negFailure(
+        failure: Failure?,
+        detail: String,
+        reason: NegentropySyncException.Reason = NegentropySyncException.Reason.UNAVAILABLE,
+        rounds: Int? = null,
+    ) = NegentropySyncException(url, Filter(), reason, detail, failure = failure, rounds = rounds)
 
     @Test
     fun `a relay that refuses the bare filter and serves notes is graded on the notes`() {
@@ -140,21 +158,20 @@ class ShapeLadderTest {
         val (grade, _) =
             runBlocking {
                 val store = NostrSemanticsStore(InMemoryEventIndex(), relay = null)
-                val fetch: suspend (com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl, Int, Long?, List<Int>?) -> AliasProbe.Page =
+                val fetch: suspend (NormalizedRelayUrl, Int, Long?, List<Int>?) -> AliasProbe.Page =
                     { _, want, _, kinds ->
                         if (kinds == RelayAliases.GROUP_METADATA_KINDS) AliasProbe.Page(metadata.take(want)) else AliasProbe.Page(emptyList(), refusal = "blocked: must have 'h' tag")
                     }
                 FitnessPass(
                     record = RelayVerdictRecord(store, signer),
                     probe = AliasProbe(fetch = fetch, target = 20, page = 20, fallbackPage = 10),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(reconcile = { _, _ -> }),
                     progress = Processors().of("fitness"),
-                    reconcile = { _, _ -> },
                 ).measure(RunKind.SWEEP, listOf(url))
                 store
                     .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND)))
                     .flatMap { it.tags.toList() }
-                    .firstOrNull { it.size > 3 && it[0] == "l" && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE }
+                    .firstOrNull { it.size > 3 && it[0] == "l" && it[2] == VerdictCodec.FITNESS_NAMESPACE }
                     ?.let { it[1] to it[3] } ?: (null to null)
             }
 
@@ -213,6 +230,76 @@ class ShapeLadderTest {
     }
 
     @Test
+    fun `a relay that refuses every shape for a passing reason is not graded`() {
+        for (words in listOf("rate-limited: slow down there chief", "ERROR: read bandwidth budget exhausted", "blocked: too many concurrent requests")) {
+            assertNull(grade { Answer.Refuses(words) }.first, words)
+        }
+    }
+
+    @Test
+    fun `a kind refused under the error prefix is still a refusal`() {
+        val (grade, _) = grade { Answer.Refuses("error: bad req: filter validation failed: kind not allowed: 1") }
+
+        assertEquals(Verdict.RESTRICTED.value, grade)
+    }
+
+    @Test
+    fun `an empty shape beside one refused for a passing reason is not graded`() {
+        val (grade, _) = grade { if (it == null) Answer.Refuses("rate-limited: slow down") else Answer.Empty }
+
+        assertNull(grade, "the shape it put off may be the one it serves")
+    }
+
+    @Test
+    fun `an empty shape beside silent ones is not graded`() {
+        val (grade, evidence) = grade { if (it == null) Answer.Empty else Answer.Silent }
+
+        assertNull(grade, "signed on evidence no rung gave: $evidence")
+    }
+
+    @Test
+    fun `a second page the relay refused is not a walk that drained`() {
+        val serving = fetchFor { Answer.Serves }
+        val tags =
+            signed({ at, want, until, kinds ->
+                // The page below the first is the only ask of this size.
+                if (want == AliasProbe.COMPLIANCE_LIMIT) AliasProbe.Page(emptyList(), refusal = "rate-limited: slow down") else serving(at, want, until, kinds)
+            })
+
+        assertTrue(tags.any { it[0] == "l" && it[1] == Verdict.PRIME.value })
+        assertNull(tags.firstOrNull { it[0] == VerdictCodec.PAGEABLE_TAG }?.toList())
+    }
+
+    @Test
+    fun `a NEG-OPEN that failed on the way is no claim about NIP-77`() {
+        val unproven =
+            listOf(
+                negFailure(Failure.DISCONNECTED, "closed: relay disconnected"),
+                negFailure(Failure.CONNECT_TIMEOUT, "could not connect within 10000ms"),
+                negFailure(Failure.NOT_CONVERGING, "split without converging"),
+                negFailure(Failure.DOWNLOADS_FAILED, "0 of 10 ids came back"),
+                negFailure(Failure.REFUSED, "closed: rate-limited: slow down"),
+                negFailure(Failure.REFUSED, "notice: ERROR: read bandwidth budget exhausted"),
+                negFailure(Failure.SILENT, "relay went silent for 10000ms mid-reconcile", rounds = 2),
+                negFailure(null, "still exceeds the relay's max_sync_events", NegentropySyncException.Reason.OVER_MAX_SYNC_EVENTS),
+                negFailure(null, "something else"),
+            )
+        for (failure in unproven) assertNull(nip77After(failure)?.toList(), failure.detail)
+    }
+
+    @Test
+    fun `a refused or unanswered NEG-OPEN is signed in the relay's own words`() {
+        for (words in listOf("notice: ERROR: bad msg: negentropy disabled", "closed: blocked: negentropy is not available", "auth-required: log in first")) {
+            val fact = nip77After(negFailure(Failure.REFUSED, words))
+            assertEquals("false", fact?.get(1), words)
+            assertTrue(fact!![2].contains(words), fact[2])
+        }
+        val silent = nip77After(negFailure(Failure.SILENT, "relay went silent for 10000ms mid-reconcile"))
+        assertEquals("false", silent?.get(1), "NIP-01 lets a relay ignore a verb it does not know")
+        assertTrue("declined" !in silent!![2], silent[2])
+    }
+
+    @Test
     fun `a relay that refuses one shape and goes quiet on the rest is not graded silent`() {
         // It spoke, so it is not silent, and the quiet shapes leave a refusal of everything unproven.
         val (grade, _) = grade { if (it == null) Answer.Refuses("blocked: filter must name kinds") else Answer.Silent }
@@ -233,7 +320,7 @@ class ShapeLadderTest {
     fun `a refusal that is about the page size is not a refusal of the shape`() =
         runBlocking {
             // The humbler page exists for `blocked: limit too high`; a relay that takes it still serves.
-            val fetch: suspend (com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl, Int, Long?, List<Int>?) -> AliasProbe.Page =
+            val fetch: suspend (NormalizedRelayUrl, Int, Long?, List<Int>?) -> AliasProbe.Page =
                 { _, want, until, kinds ->
                     if (want > 10) {
                         AliasProbe.Page(emptyList(), refusal = "blocked: limit too high")

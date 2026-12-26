@@ -25,11 +25,11 @@ import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.config.RouterConfigLoader
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
-import com.vitorpamplona.quartz.nip01Core.relay.client.EmptyNostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -78,9 +78,8 @@ class DeferralBackoffTest {
                 fallbackPage = 40,
                 idleMs = { 20L },
             ),
-        client = EmptyNostrClient(),
+        negOpen = NegOpen(reconcile = { _, _ -> }),
         progress = Processors().of("fitness"),
-        reconcile = { _, _ -> },
         sweepMs = sweepMs,
     )
 
@@ -182,7 +181,7 @@ class DeferralBackoffTest {
         runBlocking {
             val store = newStore()
             val sweepMs = AliasMonitor.DEFAULT_INTERVAL_MS
-            val measuredAt = nowSeconds() - (FitnessPass.DEFERRED_SWEEPS + 1) * sweepMs / 1000
+            val measuredAt = nowSeconds() - (DeferralBackoff.DEFERRED_SWEEPS + 1) * sweepMs / 1000
             RelayVerdictRecord(store, signer).publishFitness(busy, Verdict.PRIME.value, "answered 20 events", pageable = null, nip77 = null, measuredAt = measuredAt)
             assertEquals(Verdict.PRIME.value, gradeOf(store, busy), "the fixture needs the old grade to stand")
 
@@ -267,7 +266,7 @@ class DeferralBackoffTest {
             .query<Event>(
                 Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey), tags = mapOf("d" to listOf(url.url))),
             ).flatMap { it.tags.toList() }
-            .firstOrNull { it.size >= 3 && it[0] == "l" && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE }
+            .firstOrNull { it.size >= 3 && it[0] == "l" && it[2] == VerdictCodec.FITNESS_NAMESPACE }
             ?.get(1)
 
     private companion object {
