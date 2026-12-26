@@ -255,26 +255,32 @@ internal fun withheldTlsDead(
 }
 
 /**
- * The dark-network guard: a failure is believed only beside proof that our network reaches
- * others, so a batch where too few did withholds every verdict no server spoke for. Returns what it withholds.
+ * The dark-network guard: a failure is believed only beside proof that our network reaches others, so
+ * where too few dials did, every verdict no server spoke for is withheld. Tor and clearnet are judged
+ * apart, since one working proves nothing of the other. Returns what it withholds.
  */
 internal fun withheldUnspoken(
     label: String,
     toDial: List<NormalizedRelayUrl>,
     outcomes: Map<NormalizedRelayUrl, FitnessOutcome>,
     batch: FitnessBatch,
+    tor: TorTransport?,
 ): Set<NormalizedRelayUrl> {
-    val provedGone = toDial.count { outcomes[it]?.preProbe == true }
-    val reached = toDial.count { outcomes[it]?.reachedServer == true } + batch.deferred.values.count { it.serverAnswered }
-    if (!looksDark(toDial.size, provedGone, reached)) return emptySet()
-    val unspoken = toDial.filterTo(LinkedHashSet()) { url -> outcomes[url]?.let { it.tested && !it.reachedServer } == true }
-    if (unspoken.isEmpty()) return emptySet()
-    System.err.println(
-        "monitor: fitness [$label] — WITHHOLDING ${unspoken.size} `dead`/`silent` verdict(s): $provedGone of " +
-            "${toDial.size} dial(s) failed the pre-probe and $reached reached a server. A network does not go dark " +
-            "at once — this is more likely our resolver or egress. They are measured again next pass.",
-    )
-    return unspoken
+    val withheld = LinkedHashSet<NormalizedRelayUrl>()
+    for ((overTor, dialled) in toDial.groupBy { tor?.routes(it) == true }) {
+        val provedGone = dialled.count { outcomes[it]?.preProbe == true }
+        val reached = dialled.count { outcomes[it]?.reachedServer == true || batch.deferred[it]?.serverAnswered == true }
+        if (!looksDark(dialled.size, provedGone, reached)) continue
+        val unspoken = dialled.filter { url -> outcomes[url]?.let { it.tested && !it.reachedServer } == true }
+        if (unspoken.isEmpty()) continue
+        withheld += unspoken
+        System.err.println(
+            "monitor: fitness [$label] — WITHHOLDING ${unspoken.size} `dead`/`silent` verdict(s): $provedGone of " +
+                "${dialled.size} ${if (overTor) "Tor " else ""}dial(s) failed the pre-probe and $reached reached a server. A network does not go dark " +
+                "at once — this is more likely ${if (overTor) "our Tor proxy or its circuits" else "our resolver or egress"}. They are measured again next pass.",
+        )
+    }
+    return withheld
 }
 
 /**
