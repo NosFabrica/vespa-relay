@@ -40,6 +40,7 @@ class StopServerTest {
     @Test
     fun `a call still answering ends while its event loop runs`() {
         val loop = CompletableFuture<EventLoop>()
+        val waiting = CompletableFuture<Unit>()
         val endedOnALiveLoop = CompletableFuture<Boolean>()
         val server =
             embeddedServer(Netty, configure = {
@@ -52,6 +53,7 @@ class StopServerTest {
                             write("first")
                             flush()
                             try {
+                                waiting.complete(Unit)
                                 awaitCancellation()
                             } finally {
                                 endedOnALiveLoop.complete(!loop.get().isShuttingDown)
@@ -69,7 +71,8 @@ class StopServerTest {
             }
         Socket("127.0.0.1", port).use { socket ->
             socket.getOutputStream().write("GET / HTTP/1.1\r\nHost: x\r\n\r\n".encodeToByteArray())
-            socket.getInputStream().read()
+            // Not the first byte of the answer: the body can still be in its flush, which a cancel makes throw before the try.
+            waiting.get(5, TimeUnit.SECONDS)
             server.stopNow()
         }
         assertTrue(endedOnALiveLoop.get(5, TimeUnit.SECONDS))
