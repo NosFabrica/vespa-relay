@@ -21,6 +21,10 @@
 package com.nosfabrica.vespa.relay.pulse
 
 import com.nosfabrica.vespa.relay.util.strictFlag
+import com.nosfabrica.vespa.relay.util.strictHttpUrl
+
+/** A day, far past any read, and small enough to survive the store's conversion to nanoseconds. */
+private const val MAX_SLOW_READ_MS = 86_400_000L
 
 /**
  * The store's slow-read threshold in milliseconds, or null for none. Honoured only where the
@@ -35,7 +39,7 @@ fun pulseSlowReadMs(
 ): Long? {
     val set =
         env[key]?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            it.toLongOrNull() ?: error("$key='$it' is not a number of milliseconds. Unset it to keep no slow-read log.")
+            it.toLongOrNull()?.takeIf { ms -> ms <= MAX_SLOW_READ_MS } ?: error("$key='$it' is not a number of milliseconds up to a day. Unset it to keep no slow-read log.")
         } ?: return null
     if (set <= 0) return null
     if (!clientDetail) {
@@ -56,7 +60,7 @@ fun pulsePublicUrl(
     env: Map<String, String>,
     key: String,
     port: Int,
-): String = env[key]?.trim()?.takeIf { it.isNotEmpty() }?.trimEnd('/') ?: "http://localhost:$port"
+): String = env.strictHttpUrl(key)?.trimEnd('/') ?: "http://localhost:$port"
 
 /**
  * Whether this pulse is served to anyone, from [key] — and the interlock that makes that safe.

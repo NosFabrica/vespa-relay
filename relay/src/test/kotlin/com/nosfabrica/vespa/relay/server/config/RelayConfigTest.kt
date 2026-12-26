@@ -271,6 +271,8 @@ class RelayConfigTest {
     fun `expiration sweep interval defaults to an hour`() {
         assertEquals(3_600L, expirationSweepSecondsFromEnv(emptyMap()))
         assertEquals(60L, expirationSweepSecondsFromEnv(mapOf("EXPIRATION_SWEEP_SECONDS" to "60")))
+        // The loop waits in milliseconds, so a period that overflows them would never wait at all.
+        assertFailsWith<IllegalStateException> { expirationSweepSecondsFromEnv(mapOf("EXPIRATION_SWEEP_SECONDS" to "${Long.MAX_VALUE}")) }
     }
 
     @Test

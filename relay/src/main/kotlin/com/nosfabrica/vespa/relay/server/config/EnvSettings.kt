@@ -33,12 +33,12 @@ import com.nosfabrica.vespa.relay.server.ReplayGate
 import com.nosfabrica.vespa.relay.server.SearchGate
 import com.nosfabrica.vespa.relay.util.strictChoice
 import com.nosfabrica.vespa.relay.util.strictFlag
+import com.nosfabrica.vespa.relay.util.strictHttpUrl
 import com.nosfabrica.vespa.relay.util.strictInt
 import com.nosfabrica.vespa.relay.util.strictLong
 import com.vitorpamplona.quartz.nip01Core.relay.server.backend.IngestQueue
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.RelayLimits
 import com.vitorpamplona.quartz.nip77Negentropy.NegentropySettings
-import java.net.URI
 
 /**
  * What one connection may ask for. The engine enforces these and NIP-11 `limitation` is rendered from them.
@@ -425,26 +425,13 @@ fun mcpFromEnv(
         clientConcurrency = env.strictInt("MCP_CLIENT_CONCURRENCY", 1..concurrency) ?: minOf(McpConfig.DEFAULT_CLIENT_CONCURRENCY, concurrency),
         exportConcurrency = env.strictInt("MCP_EXPORT_CONCURRENCY", 1..concurrency) ?: minOf(McpConfig.DEFAULT_EXPORT_CONCURRENCY, concurrency),
         trustedProxyHops = env.strictInt("MCP_TRUSTED_PROXY_HOPS", 0..MAX_PROXY_HOPS) ?: 0,
-        brainstormUrl = httpUrlFromEnv(env, "MCP_BRAINSTORM_URL") ?: McpConfig.DEFAULT_BRAINSTORM_URL,
-        publicUrl = httpUrlFromEnv(env, "MCP_PUBLIC_URL") ?: (relayHttpUrl.trimEnd('/') + "/mcp"),
+        brainstormUrl = env.strictHttpUrl("MCP_BRAINSTORM_URL")?.trimEnd('/') ?: McpConfig.DEFAULT_BRAINSTORM_URL,
+        publicUrl = env.strictHttpUrl("MCP_PUBLIC_URL")?.trimEnd('/') ?: (relayHttpUrl.trimEnd('/') + "/mcp"),
     )
 }
 
 /** More proxies than any deployment stacks in front of a relay. */
 private const val MAX_PROXY_HOPS = 8
-
-/** An `http(s)` url with a host and no query or fragment, trailing slash dropped; anything else stops the boot. */
-private fun httpUrlFromEnv(
-    env: Map<String, String>,
-    key: String,
-): String? {
-    val raw = env[key]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    val uri = runCatching { URI(raw) }.getOrNull()
-    check(uri != null && (uri.scheme == "https" || uri.scheme == "http") && !uri.host.isNullOrEmpty() && uri.query == null && uri.fragment == null) {
-        "$key=$raw is not an http(s) url with a host and no query, e.g. https://search.example.com/mcp"
-    }
-    return raw.trimEnd('/')
-}
 
 /** An hour: an answer still running past that is a stuck one, not a slow one. */
 private const val MAX_DEADLINE_SECONDS = 3_600
@@ -453,7 +440,7 @@ private const val MAX_DEADLINE_SECONDS = 3_600
 fun rejectFutureSecondsFromEnv(env: Map<String, String>): Int = env.strictInt("REJECT_FUTURE_SECONDS", 0..Int.MAX_VALUE) ?: 0
 
 /** `EXPIRATION_SWEEP_SECONDS`, the NIP-40 sweep period. 0 or negative disables it. */
-fun expirationSweepSecondsFromEnv(env: Map<String, String>): Long = env.strictLong("EXPIRATION_SWEEP_SECONDS") ?: 3_600L
+fun expirationSweepSecondsFromEnv(env: Map<String, String>): Long = env.strictLong("EXPIRATION_SWEEP_SECONDS", Long.MIN_VALUE..Int.MAX_VALUE) ?: 3_600L
 
 /** A comma/space/newline list of ints. A non-numeric entry throws, as [PubKeys] does for keys. */
 private fun parseIntSet(

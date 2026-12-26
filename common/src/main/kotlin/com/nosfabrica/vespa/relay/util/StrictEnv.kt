@@ -20,6 +20,8 @@
  */
 package com.nosfabrica.vespa.relay.util
 
+import java.net.URI
+
 /*
  * The one way both processes read a number or a switch from the environment. Unset or blank
  * is null, for the caller's default; anything else either parses inside its range or stops the
@@ -61,6 +63,16 @@ fun Map<String, String>.strictChoice(
 ): String? =
     setting(key)?.lowercase()?.also { value ->
         if (value !in choices) error("$key='$value' is not one of ${choices.sorted().joinToString()}.")
+    }
+
+/** [key] as an `http(s)` url with a host and no query or fragment, in the operator's own spelling. */
+fun Map<String, String>.strictHttpUrl(key: String): String? =
+    setting(key)?.also { raw ->
+        val uri = runCatching { URI(raw) }.getOrNull()
+        // The authority, not `host`: java.net.URI finds no host in a name with an underscore.
+        check(uri != null && (uri.scheme == "https" || uri.scheme == "http") && !uri.rawAuthority.isNullOrEmpty() && uri.query == null && uri.fragment == null) {
+            "$key=$raw is not an http(s) url with a host and no query, e.g. https://relay.example.com"
+        }
     }
 
 private fun Map<String, String>.setting(key: String): String? = this[key]?.trim()?.takeIf { it.isNotEmpty() }
