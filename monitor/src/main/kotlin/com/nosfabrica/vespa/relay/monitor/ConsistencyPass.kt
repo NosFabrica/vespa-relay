@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.monitor
 
+import com.nosfabrica.vespa.relay.config.MonitorConfig
 import com.nosfabrica.vespa.relay.fold.FoldReading
 import com.nosfabrica.vespa.relay.fold.RelayAliases
 import com.nosfabrica.vespa.relay.fold.ServerIndex
@@ -47,7 +48,7 @@ class ConsistencyPass(
     private val record: RelayVerdictRecord,
     private val probe: AliasProbe,
     /** The monitor's one dial gate, shared with every other pass. */
-    private val gate: DialGate = DialGate(DEFAULT_DIAL_CONCURRENCY),
+    private val gate: DialGate = DialGate(MonitorConfig.DEFAULT_DIAL_CONCURRENCY),
     /** Where each pass reports how far it got. Null for every caller but the monitor. */
     override val progress: Processors.Handle? = null,
     /** The wall clock on one verdict write, which runs after the dial and outside its deadline. */
@@ -456,8 +457,6 @@ class ConsistencyPass(
         }
 
     companion object {
-        const val DEFAULT_DIAL_CONCURRENCY = AliasFolding.DEFAULT_DIAL_CONCURRENCY
-
         /** Distinct unclassified terminal reasons sampled per pass; the count is published in full. */
         const val MAX_UNPLACED_SAMPLES = 3
 

@@ -182,7 +182,7 @@ class DeferralBackoffTest {
         runBlocking {
             val store = newStore()
             val sweepMs = AliasMonitor.DEFAULT_INTERVAL_MS
-            val measuredAt = nowSeconds() - (FitnessPass.DEFERRED_SWEEPS + 1) * sweepMs / 1000
+            val measuredAt = nowSeconds() - (DeferralBackoff.DEFERRED_SWEEPS + 1) * sweepMs / 1000
             RelayVerdictRecord(store, signer).publishFitness(busy, Verdict.PRIME.value, "answered 20 events", pageable = null, nip77 = null, measuredAt = measuredAt)
             assertEquals(Verdict.PRIME.value, gradeOf(store, busy), "the fixture needs the old grade to stand")
 

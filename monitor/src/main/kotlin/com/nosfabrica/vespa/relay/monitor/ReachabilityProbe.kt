@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.monitor
 
+import com.nosfabrica.vespa.relay.config.MonitorConfig
 import com.nosfabrica.vespa.relay.fold.RelayAliases
 import com.nosfabrica.vespa.relay.peers.TorTransport
 import com.nosfabrica.vespa.relay.util.fmtDuration
@@ -120,7 +121,7 @@ enum class TlsAnswer {
 internal class ReachabilityProbe(
     private val tor: TorTransport?,
     /** Its own threads, sized to the dials it guards, so blocking connects never queue on the shared IO pool. */
-    threads: Int = AliasFolding.DEFAULT_DIAL_CONCURRENCY,
+    threads: Int = MonitorConfig.DEFAULT_DIAL_CONCURRENCY,
     private val resolve: (String) -> Array<InetAddress> = InetAddress::getAllByName,
     /** Opens a socket to one address within the timeout, or throws why not. */
     private val connect: (InetSocketAddress, Int) -> Socket = ::openSocket,

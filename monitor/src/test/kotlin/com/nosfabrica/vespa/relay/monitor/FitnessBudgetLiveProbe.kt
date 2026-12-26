@@ -117,7 +117,7 @@ class FitnessBudgetLiveProbe {
                     val sliver =
                         Filter(
                             kinds = null,
-                            since = anchor - FitnessPass.NIP77_WINDOW_SECONDS,
+                            since = anchor - FitnessDial.NIP77_WINDOW_SECONDS,
                             until = anchor,
                         )
                     leg.negOpenMs =

@@ -492,7 +492,7 @@ class ProbeDeadlineTest {
 
             val named = seen.firstOrNull { it.relay == wedged.url }
             assertNotNull(named, "a held url must be nameable from the snapshot; that is the whole point of the set")
-            assertEquals(FitnessPass.STAGE_LADDER, named.stage, "…and it must say which step it is on")
+            assertEquals(FitnessDial.STAGE_LADDER, named.stage, "…and it must say which step it is on")
             assertNull(processors.snapshot().single().inFlight)
         }
 

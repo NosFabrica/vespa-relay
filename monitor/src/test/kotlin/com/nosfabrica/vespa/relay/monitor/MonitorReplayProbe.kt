@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.monitor
 
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
+import com.nosfabrica.vespa.relay.config.MonitorConfig
 import com.nosfabrica.vespa.relay.fold.RelayAliases
 import com.nosfabrica.vespa.relay.fold.ServerIndex
 import com.nosfabrica.vespa.relay.peers.DialGate
@@ -132,6 +133,6 @@ class MonitorReplayProbe {
         /** The deployment's `connectionTimeout`, which is also the probes' idle window. */
         private const val CONNECT_SEC = 20L
 
-        private const val CONCURRENCY = AliasFolding.DEFAULT_DIAL_CONCURRENCY
+        private const val CONCURRENCY = MonitorConfig.DEFAULT_DIAL_CONCURRENCY
     }
 }

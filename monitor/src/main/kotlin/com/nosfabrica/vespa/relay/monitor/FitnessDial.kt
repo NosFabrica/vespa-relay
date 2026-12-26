@@ -21,15 +21,6 @@
 package com.nosfabrica.vespa.relay.monitor
 
 import com.nosfabrica.vespa.relay.fold.RelayAliases
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.COMPLIANCE_BUDGET_DIVISOR
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.NIP77_WINDOW_SECONDS
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.NONCOMPLIANT_EVIDENCE
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.STAGE_COMPLIANCE
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.STAGE_HELD
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.STAGE_LADDER
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.STAGE_NIP77
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.STAGE_REACHABILITY
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.STAGE_TLS_CHECK
 import com.nosfabrica.vespa.relay.peers.Fact
 import com.nosfabrica.vespa.relay.peers.Refusal
 import com.nosfabrica.vespa.relay.peers.Sockets
@@ -540,12 +531,37 @@ internal class FitnessDial(
             }
         }
 
-    private companion object {
+    companion object {
+        /** The `noncompliant` grade's evidence, one sentence whichever page decided it. */
+        const val NONCOMPLIANT_EVIDENCE = "answered with events the filter did not ask for"
+
+        /** The share of a url's budget the second page may spend, scaling with the transport. */
+        const val COMPLIANCE_BUDGET_DIVISOR = 4
+
+        /** The NEG-OPEN sliver; enough to prove the verb. */
+        const val NIP77_WINDOW_SECONDS = 3600L
+
+        /** A held leg's `stage`, in the pass's own words. */
+        const val STAGE_REACHABILITY = "pre-probe"
+
+        const val STAGE_LADDER = "ask ladder"
+
+        /** The one ask a url waiting on the fold gets. */
+        const val STAGE_HELD = "held for the fold"
+
+        const val STAGE_NIP77 = "neg-open"
+
+        /** Our own handshake, checking a dial's TLS failure. */
+        const val STAGE_TLS_CHECK = "tls check"
+
+        /** The one ask below the ladder's window, a REQ and not a rung of it. */
+        const val STAGE_COMPLIANCE = "second page"
+
         /** How much of a relay's own refusal a verdict quotes. */
-        const val REFUSAL_QUOTE = 120
+        private const val REFUSAL_QUOTE = 120
 
         /** How quartz's `detail` opens for the frame a NEG-OPEN was refused in; a NEG-ERR's reason is bare. */
-        const val NOTICE = "notice: "
-        const val CLOSED = "closed: "
+        private const val NOTICE = "notice: "
+        private const val CLOSED = "closed: "
     }
 }
