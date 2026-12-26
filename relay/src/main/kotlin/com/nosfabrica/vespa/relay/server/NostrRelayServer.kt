@@ -56,6 +56,7 @@ import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import com.vitorpamplona.quartz.nip01Core.store.IdAndTime
 import com.vitorpamplona.quartz.nip01Core.store.RawEvent
 import com.vitorpamplona.quartz.nip01Core.store.StoreQueryContext
+import com.vitorpamplona.quartz.nip42RelayAuth.RelayAuthEvent
 import com.vitorpamplona.quartz.nip77Negentropy.NegentropySettings
 import com.vitorpamplona.quartz.nip86RelayManagement.server.BanListPolicy
 import com.vitorpamplona.quartz.nip86RelayManagement.server.BanStore
@@ -130,7 +131,8 @@ class NostrRelayServer(
                     if (readOnly) ReadOnlyPolicy() else null,
                     banStore?.let(::BanListPolicy),
                     if (pubkeyAllow.isNotEmpty() || pubkeyDeny.isNotEmpty()) PubkeyAllowDenyPolicy(pubkeyAllow, pubkeyDeny) else null,
-                    if (kindAllow.isNotEmpty() || kindDeny.isNotEmpty()) KindAllowDenyPolicy(kindAllow, kindDeny) else null,
+                    // An AUTH event sent as an EVENT is ephemeral, and NIP-42 has no relay broadcast one: always denied.
+                    KindAllowDenyPolicy(kindAllow, kindDeny + RelayAuthEvent.KIND),
                     if (rejectFutureSeconds > 0) RejectFutureEventsPolicy(rejectFutureSeconds) else null,
                     // After the final refusals, so `auth-required:` is heard only where signing in changes the answer.
                     ProtectedEventPolicy(),
