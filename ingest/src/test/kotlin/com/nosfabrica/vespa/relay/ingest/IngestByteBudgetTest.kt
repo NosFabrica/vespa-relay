@@ -49,8 +49,6 @@ import kotlin.test.assertTrue
 class IngestByteBudgetTest {
     private val signer = NostrSignerSync()
 
-    private fun note(n: Int): Event = signer.sign(1_700_000_000L + n, 1, emptyArray(), "note $n")
-
     @Test
     fun `a budget admits while under its limit, and wakes a waiter on release`() =
         runBlocking {
@@ -97,15 +95,15 @@ class IngestByteBudgetTest {
                     }
                 }
             val scope = CoroutineScope(Job())
-            val first = note(1)
+            val first = signer.note(1)
             // A queue far from half full by count, and a budget the first event alone spends.
-            val pipeline = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1, queue = 1_024, queueBytes = approxHeapBytes(first)), null, null, scope, "router")
+            val pipeline = pipelineOver(store, IngestTuning(concurrency = 1, batch = 1, queue = 1_024, queueBytes = approxHeapBytes(first)), scope)
             pipeline.start()
             pipeline.submit(first, skipVerify = true, origin = IngestOrigin(relay))
             withTimeout(5_000) { writing.await() }
 
             assertTrue(!pipeline.hasHeadroom(), "one event of 1,024 queued, but no byte of the budget left")
-            val waiter = scope.async { pipeline.submit(note(2), skipVerify = true, origin = IngestOrigin(relay)) }
+            val waiter = scope.async { pipeline.submit(signer.note(2), skipVerify = true, origin = IngestOrigin(relay)) }
             withTimeout(5_000) { while (pipeline.parkedOn(relay) < 1) delay(10) }
             assertEquals(1, pipeline.parkedOn(relay), "waiting on the budget is parked, like waiting on the channel")
 
@@ -134,19 +132,19 @@ class IngestByteBudgetTest {
                     }
                 }
             val scope = CoroutineScope(Job())
-            val first = note(1)
+            val first = signer.note(1)
             // A budget the first event alone fills.
-            val pipeline = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1, queue = 16, queueBytes = approxHeapBytes(first)), null, null, scope, "router")
+            val pipeline = pipelineOver(store, IngestTuning(concurrency = 1, batch = 1, queue = 16, queueBytes = approxHeapBytes(first)), scope)
             pipeline.start()
             val heard = mutableListOf<IEventStore.InsertOutcome>()
             pipeline.submit(first, skipVerify = false) { synchronized(heard) { heard.add(it) } }
             withTimeout(5_000) { writing.await() }
 
             // The first event's pass is inside the store write and holds the whole budget.
-            assertNull(withTimeoutOrNull(200) { pipeline.submit(note(2), skipVerify = false) { synchronized(heard) { heard.add(it) } } }, "admitted past a spent budget")
+            assertNull(withTimeoutOrNull(200) { pipeline.submit(signer.note(2), skipVerify = false) { synchronized(heard) { heard.add(it) } } }, "admitted past a spent budget")
 
             gate.complete(Unit)
-            withTimeout(5_000) { pipeline.submit(note(3), skipVerify = false) { synchronized(heard) { heard.add(it) } } }
+            withTimeout(5_000) { pipeline.submit(signer.note(3), skipVerify = false) { synchronized(heard) { heard.add(it) } } }
             withTimeout(5_000) {
                 while (synchronized(heard) { heard.size } < 2) delay(10)
             }

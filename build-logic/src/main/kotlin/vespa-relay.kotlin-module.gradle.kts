@@ -38,6 +38,35 @@ kotlin {
     }
 }
 
+// `src/probe`: the probes, benches and integration runs that need a switch, a corpus or a live service.
+// `check` compiles them and only `./gradlew :<module>:probe --tests '…'` runs them.
+if (layout.projectDirectory.dir("src/probe").asFile.isDirectory) {
+    val main = sourceSets["main"]
+    val test = sourceSets["test"]
+    val probe =
+        sourceSets.create("probe") {
+            compileClasspath += main.output + test.output
+            runtimeClasspath += main.output + test.output
+        }
+    configurations[probe.implementationConfigurationName].extendsFrom(configurations[test.implementationConfigurationName])
+    configurations[probe.runtimeOnlyConfigurationName].extendsFrom(configurations[test.runtimeOnlyConfigurationName])
+    // A probe reaches the internals and the fixtures a test of its module does.
+    kotlin.target.compilations.named("probe") {
+        associateWith(kotlin.target.compilations["main"])
+        associateWith(kotlin.target.compilations["test"])
+    }
+    tasks.register<Test>("probe") {
+        group = "verification"
+        description = "Runs the probes and benches picked with --tests; one without its switch says so and is skipped."
+        testClassesDirs = probe.output.classesDirs
+        classpath = probe.runtimeClasspath
+        // What a probe measures is no input Gradle can see, so no earlier run stands for this one.
+        doNotTrackState("a probe measures something outside the build")
+        reportSkippedProbes()
+    }
+    tasks.named("check") { dependsOn(probe.classesTaskName) }
+}
+
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
     // The benches need a few GB of heap; unit tests must not. Opt in with -PtestHeap=6g.

@@ -15,6 +15,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.typesafe.config)
+    testImplementation(testFixtures(project(":ingest")))
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.kotlinx.serialization.json)
     testImplementation(libs.ktor.server.test.host)
 }
@@ -27,7 +29,7 @@ application {
     applicationName = "vespa-sync"
 }
 
-tasks.test {
+tasks.probe {
     // ProbeSwitchesAreForwardedTest checks this list; it runs under `:common:archTest`.
     forwardProbeSwitches(
         "abortCensusMinutes",

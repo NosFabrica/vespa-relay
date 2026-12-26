@@ -148,7 +148,7 @@ internal class VisitPool(
     /** Where a unit's next visit starts, after one cut short; absent starts at the first ask. */
     private val resumeAt = ConcurrentHashMap<VisitKey, Int>()
 
-    /** Units turned away before dialling: they retry after [TURNED_AWAY_RETRY_MS], not a revisit's wait. */
+    /** Units turned away before dialling: they retry after [VisitTiming.turnedAwayRetryMs], not a revisit's wait. */
     private val turnedAway = ConcurrentHashMap.newKeySet<VisitKey>()
 
     /** Every (relay, stream) unit on the roster, for the status page's per-relay table. */
@@ -208,7 +208,7 @@ internal class VisitPool(
                     // Read, never getOrPut: a finishing visit must not resurrect a pruned yield.
                     revisitDelayMs = { key ->
                         if (turnedAway.remove(key)) {
-                            TURNED_AWAY_RETRY_MS
+                            timing.turnedAwayRetryMs
                         } else {
                             timing.revisitDelayMs(tails.yieldScore(key.url) ?: 0.0, tails.has(key))
                         }
@@ -480,9 +480,6 @@ internal class VisitPool(
         const val REVISIT_TAILED_MS = 30L * 60 * 1000
         const val REVISIT_UNTAILED_MS = 5L * 60 * 1000
         const val REVISIT_FLOOR_MS = 60_000L
-
-        /** A visit turned away before dialling retries this soon; it cost nothing, so it earns no wait. */
-        const val TURNED_AWAY_RETRY_MS = 5_000L
 
         const val YIELD_HALVES_THE_WAIT = 50.0
 

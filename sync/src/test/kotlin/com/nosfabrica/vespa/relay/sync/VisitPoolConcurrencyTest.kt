@@ -24,8 +24,8 @@ import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.config.SyncDirection
 import com.nosfabrica.vespa.relay.config.SyncStream
-import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
+import com.nosfabrica.vespa.relay.ingest.pipelineOver
 import com.nosfabrica.vespa.relay.peers.Sockets
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.sync.heal.HealQueue
@@ -133,7 +133,7 @@ class VisitPoolConcurrencyTest {
             val client = NostrClient(BasicOkHttpWebSocket.Builder { okhttp3.OkHttpClient() }, scope)
             val bands = SyncBands(null)
             val streams = listOf(streamNamed("content", 1), streamNamed("indexers", 7))
-            val ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router")
+            val ingest = pipelineOver(store, IngestTuning(concurrency = 1, batch = 16), scope)
             ingest.start()
             val pool =
                 VisitPool(

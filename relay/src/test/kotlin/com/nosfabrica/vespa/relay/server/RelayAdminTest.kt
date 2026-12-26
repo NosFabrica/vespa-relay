@@ -32,7 +32,6 @@ import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /** A pubkey banned in the [BanStore] the NIP-86 endpoint mutates is refused before ingest. */
 class RelayAdminTest {
@@ -66,16 +65,4 @@ class RelayAdminTest {
                 session.close()
             }
         }
-
-    private fun awaitMessage(
-        out: List<String>,
-        match: (String) -> Boolean,
-    ): String {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            synchronized(out) { out.firstOrNull(match) }?.let { return it }
-            Thread.sleep(20)
-        }
-        fail("timed out waiting for a matching relay message; got: $out")
-    }
 }

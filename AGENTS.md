@@ -89,7 +89,8 @@ docker compose logs sync --since 5m
 docker compose logs monitor --since 5m
 ```
 
-The live probes and benches (off by default, one `-D` switch each) are
+The live probes and benches (`src/probe`, compiled by `check`, run only by
+`./gradlew :<module>:probe --tests '…'` with a `-D` switch each) are
 [docs/probes.md](docs/probes.md).
 
 Bumping `vespaEventStore` is not done until the store's own integration gate
@@ -360,6 +361,9 @@ paragraph per decision, and to commit messages; `git log -L` finds the rest.
 **Tests assert the property, not the implementation.** A test that names the
 property survives a wholesale replacement of the mechanism; one that encodes
 the implementation's own opinion of itself passes while shipping the bug.
+Wait for a condition, or run on an injected clock (`runTest`), never for a sleep
+to have been long enough. What several modules' tests build on is a test fixture
+(`ingest/src/testFixtures`); what one module's do is a file beside them.
 
 **A period knob says what it repeats and over which ground, and names the
 transport only where the transport is the distinction.** `refreshSeconds`,
@@ -400,7 +404,7 @@ One line each; the evidence is in [docs/traps.md](docs/traps.md).
 - JitPack's build-status API lies; only the artifact file proves a build.
 - JitPack caches builds per group-spelling (`com.github.NosFabrica` vs `com.github.nosfabrica`).
 - An integration run that skips still prints `BUILD SUCCESSFUL`: start `DOCKER_MIN_API_VERSION=1.24 dockerd`, and read `skipped="…"` in `build/test-results/test/*.xml`.
-- Env vars on the `./gradlew` line never reach a forked test JVM under a reused daemon, and a bench is `UP-TO-DATE` the second time: `--no-daemon`, `--rerun-tasks` (or `--rerun`), and `-PtestHeap` at six figures.
+- Env vars on the `./gradlew` line never reach a forked test JVM under a reused daemon, and a test task is `UP-TO-DATE` the second time (a `probe` task never is): `--no-daemon`, `--rerun`, and `-PtestHeap` at six figures.
 - A deploy activates the package and restarts nothing: read `configChangeActions.restart` in the response and `docker compose restart vespa`; a `restart`-flagged field in `proton.def` is the quiet case.
 - A deploy adds a derived column and does not populate it, and neither does `REINDEX_FTS_ON_START`; `POST /reindex` alone sits `pending`. See [docs/migrations.md](docs/migrations.md).
 - Two KDoc blocks in a row fail ktlint (`standard:kdoc`); each doc needs its own declaration.

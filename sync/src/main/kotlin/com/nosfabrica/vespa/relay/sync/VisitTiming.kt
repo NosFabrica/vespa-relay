@@ -28,5 +28,7 @@ internal class VisitTiming(
     val pauseLimitMs: Long = LEG_QUIET_GIVE_UP_MS,
     /** When a visited unit is due again, off its relay's yield and whether it holds a tail. */
     val revisitDelayMs: (yieldScore: Double, tailed: Boolean) -> Long = VisitPool::revisitDelayMs,
+    /** A visit turned away before dialling retries this soon; it cost nothing, so it earns no wait. */
+    val turnedAwayRetryMs: Long = 5_000L,
     val nowMs: () -> Long = System::currentTimeMillis,
 )

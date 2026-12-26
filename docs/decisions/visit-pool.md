@@ -176,7 +176,7 @@ queue. Both returned, and the unit then waited out a revisit timer sized for a
 relay that had just been visited: five minutes at no yield. Live, a roster
 admitting 76 units at once was refused 103 visits in its first ten minutes, and
 49 of the 76 ended the run with no band. Nothing was dialled, so nothing is owed
-a wait: the unit retries after `TURNED_AWAY_RETRY_MS`, and a timer standing from
+a wait: the unit retries after `VisitTiming.turnedAwayRetryMs`, and a timer standing from
 an earlier visit is disarmed so it cannot hold the unit to the longer one. Each
 try counts in `deferred` or `visitsHeldByIngest`, so both now count tries rather
 than units. The next live run with both fixes ended with 13 of 65 units

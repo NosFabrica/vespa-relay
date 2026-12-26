@@ -45,8 +45,6 @@ import kotlin.test.assertTrue
 class IngestHandoffTest {
     private val signer = NostrSignerSync()
 
-    private fun note(n: Int): Event = signer.sign(1_700_000_000L + n, 1, emptyArray(), "note $n")
-
     /** Runs a coroutine only when told, so a cancel can land between its resume and its next step. */
     private class ByHand : CoroutineDispatcher() {
         val waiting = ConcurrentLinkedQueue<Runnable>()
@@ -85,10 +83,10 @@ class IngestHandoffTest {
         outcomes: MutableList<IEventStore.InsertOutcome>,
     ): Job {
         pipeline.start()
-        pipeline.submit(note(1), skipVerify = true) { outcomes += it }
+        pipeline.submit(signer.note(1), skipVerify = true) { outcomes += it }
         store.writing.await()
-        pipeline.submit(note(2), skipVerify = true) { outcomes += it }
-        val submitter = CoroutineScope(hand).launch { pipeline.submit(note(3), skipVerify = true) { outcomes += it } }
+        pipeline.submit(signer.note(2), skipVerify = true) { outcomes += it }
+        val submitter = CoroutineScope(hand).launch { pipeline.submit(signer.note(3), skipVerify = true) { outcomes += it } }
         hand.runWaiting()
         assertEquals(2, pipeline.queued.get(), "one in the queue and one parked in front of it")
         return submitter
@@ -99,7 +97,7 @@ class IngestHandoffTest {
         runBlocking {
             val scope = CoroutineScope(Job())
             val store = GatedStore(NostrSemanticsStore(InMemoryEventIndex()))
-            val pipeline = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1, queue = 1), null, null, scope, "router")
+            val pipeline = pipelineOver(store, IngestTuning(concurrency = 1, batch = 1, queue = 1), scope)
             val hand = ByHand()
             val outcomes = Collections.synchronizedList(ArrayList<IEventStore.InsertOutcome>())
             val submitter = parked(pipeline, store, hand, outcomes)
@@ -123,7 +121,7 @@ class IngestHandoffTest {
         runBlocking {
             val scope = CoroutineScope(Job())
             val store = GatedStore(NostrSemanticsStore(InMemoryEventIndex()))
-            val pipeline = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1, queue = 1), null, null, scope, "router")
+            val pipeline = pipelineOver(store, IngestTuning(concurrency = 1, batch = 1, queue = 1), scope)
             val hand = ByHand()
             val outcomes = Collections.synchronizedList(ArrayList<IEventStore.InsertOutcome>())
             val submitter = parked(pipeline, store, hand, outcomes)

@@ -59,6 +59,9 @@ class BanSweeperTest {
 
     @Volatile private var banned: Set<HexKey> = emptySet()
 
+    /** How often [sweeper]'s poll has read the ban list. */
+    private val polls = AtomicInteger()
+
     private fun note(
         signer: NostrSignerSync,
         n: Int,
@@ -67,7 +70,13 @@ class BanSweeperTest {
     private fun sweeper(
         ledger: BlockedLedger? = this.ledger,
         erase: suspend (HexKey, suspend (List<ErasedEvent>) -> Unit) -> Long = store::eraseAuthor,
-    ) = BanSweeper({ banned }, erase, ledger, pollMs = 10, settleMs = 10)
+    ) = BanSweeper({ banned.also { polls.incrementAndGet() } }, erase, ledger, pollMs = 10, settleMs = 10)
+
+    /** Until the sweeper has polled a few times more, so one that was going to act has. */
+    private suspend fun pollsAgain() {
+        val from = polls.get()
+        until { polls.get() >= from + 4 }
+    }
 
     private suspend fun until(condition: suspend () -> Boolean) = withTimeout(10_000) { while (!condition()) delay(5) }
 
@@ -217,7 +226,7 @@ class BanSweeperTest {
             val late = BlockedLedger(file, "relay", refreshMs = 0)
             banned = setOf(spammer.pubKey)
             sweeper(ledger = late).start().use {
-                delay(200)
+                pollsAgain()
                 assertEquals(1, store.count(theirs))
                 assertTrue(file.delete())
                 until { store.count(theirs) == 0 }
@@ -245,7 +254,7 @@ class BanSweeperTest {
                 banned = emptySet()
                 until { ledger.blocked().isEmpty() }
                 store.insert(note(spammer, 2))
-                delay(100)
+                pollsAgain()
             }
             assertEquals(1, store.count(theirs), "a lifted ban erases nothing more")
         }
@@ -267,7 +276,7 @@ class BanSweeperTest {
             sweeper().start().use { until { store.count(theirs) == 0 } }
             banned = emptySet()
             sweeper().start().use {
-                delay(100)
+                pollsAgain()
                 assertEquals(spam.map { it.id }.toSet(), ledger.entries(theirs).map { it.id }.toSet())
                 // Banned again and then unbanned here, it is forgotten as any other.
                 banned = setOf(spammer.pubKey)

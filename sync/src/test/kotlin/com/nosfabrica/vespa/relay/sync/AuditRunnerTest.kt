@@ -27,8 +27,8 @@ import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.config.DeleteMissing
 import com.nosfabrica.vespa.relay.config.SyncStream
 import com.nosfabrica.vespa.relay.config.SyncTier
-import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
+import com.nosfabrica.vespa.relay.ingest.pipelineOver
 import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropyIdDiff
@@ -105,7 +105,7 @@ class AuditRunnerTest {
             val scope = CoroutineScope(SupervisorJob())
             try {
                 val store = NostrSemanticsStore(index)
-                val ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router")
+                val ingest = pipelineOver(store, IngestTuning(concurrency = 1, batch = 16), scope)
                 ingest.start()
                 val counters = PoolCounters()
                 val timing = VisitTiming()

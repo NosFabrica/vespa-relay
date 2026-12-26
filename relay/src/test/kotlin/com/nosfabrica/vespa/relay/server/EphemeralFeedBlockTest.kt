@@ -40,7 +40,6 @@ import kotlinx.coroutines.withTimeout
 import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /**
  * The whole publish path (session, policies, LiveEventStore, the relay's default ingest pipeline,
@@ -117,17 +116,4 @@ class EphemeralFeedBlockTest {
                 pipeline.close()
             }
         }
-
-    private fun awaitMessage(
-        out: List<String>,
-        timeoutMs: Long = 10_000,
-        match: (String) -> Boolean,
-    ): String {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            synchronized(out) { out.firstOrNull(match) }?.let { return it }
-            Thread.sleep(20)
-        }
-        fail("timed out waiting for a matching relay message; got: $out")
-    }
 }

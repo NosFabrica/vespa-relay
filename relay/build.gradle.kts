@@ -20,6 +20,7 @@ dependencies {
     implementation(libs.ktor.server.netty)
     // The sync's writer and ban-ledger poller, run against this relay's own server.
     testImplementation(project(":peers"))
+    testImplementation(testFixtures(project(":ingest")))
     testImplementation(libs.kotlinx.serialization.json)
     testImplementation(libs.ktor.server.test.host)
     // McpMetadataTest: server.json against the MCP Registry's schema, the server card against the extension's.
@@ -79,6 +80,9 @@ tasks.test {
         .file(rootProject.file("web/src/test/js/fixtures/query-parity.json"))
         .withPropertyName("searchLanguageFixture")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
+tasks.probe {
     // ProbeSwitchesAreForwardedTest checks this list; it runs under `:common:archTest`.
     forwardProbeSwitches(
         "deepRerankBench",
@@ -100,8 +104,6 @@ tasks.test {
         "mcpLiveUrl",
         "mcpLiveVespa",
         "mcpLiveWord",
-        "prodScaleDir",
-        "prodScaleProbe",
         "searchExpansionBench",
     )
 }

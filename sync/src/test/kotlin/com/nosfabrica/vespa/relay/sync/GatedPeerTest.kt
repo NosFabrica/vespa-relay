@@ -26,8 +26,8 @@ import com.nosfabrica.vespa.relay.config.DeleteMissing
 import com.nosfabrica.vespa.relay.config.SyncDirection
 import com.nosfabrica.vespa.relay.config.SyncStream
 import com.nosfabrica.vespa.relay.config.SyncUpstream
-import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
+import com.nosfabrica.vespa.relay.ingest.pipelineOver
 import com.nosfabrica.vespa.relay.peers.GatedResponder
 import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.nosfabrica.vespa.relay.util.nowSeconds
@@ -193,7 +193,7 @@ class GatedPeerTest {
                 ClientRetractionReads(router.client, router.waivers),
                 store,
                 SyncBands(null),
-                IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router").also { it.start() },
+                pipelineOver(store, IngestTuning(concurrency = 1, batch = 16), scope).also { it.start() },
                 RefusedIds.disabled(),
             )
         router.client.keepConnected(url)

@@ -57,7 +57,7 @@ class VisitPoolSchedulingTest {
     )
 
     @Test
-    fun `a unit refused a visit permit is retried within seconds, not after a revisit's wait`() =
+    fun `a unit refused a visit permit is retried on its own short wait, not after a revisit's wait`() =
         runBlocking {
             val scope = CoroutineScope(SupervisorJob())
             val streams = listOf(stream(visitConcurrency = 1))
@@ -73,12 +73,13 @@ class VisitPoolSchedulingTest {
                     PagedFetchResult(0, PagedFetchResult.End.DRAINED)
                 })
             try {
-                fixture.pool(limits = limits, workers = 2).start()
+                // The revisit itself stays minutes away.
+                fixture.pool(limits = limits, workers = 2, timing = VisitTiming(turnedAwayRetryMs = 50)).start()
                 withTimeout(10_000) {
                     while (limits.deferred("content", VisitPool.JOB_VISITING) == 0L) delay(10)
                 }
                 gate.complete(Unit)
-                withTimeout(VisitPool.TURNED_AWAY_RETRY_MS + 10_000) {
+                withTimeout(10_000) {
                     while (paged.size < 2) delay(20)
                 }
                 assertEquals(setOf(a, b), paged.toSet())

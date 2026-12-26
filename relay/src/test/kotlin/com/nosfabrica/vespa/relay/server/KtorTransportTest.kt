@@ -41,7 +41,8 @@ class KtorTransportTest {
     @Test
     fun `a publisher whose commands back up still has its pongs heard`() {
         val events = (0 until 40).map { signer.sign<Event>(1_700_000_000L + it, 1, emptyArray(), "$it".padEnd(5_000, 'k')) }
-        for (native in listOf(false, true)) {
+        // Side by side: each transport is held for the whole twelve seconds.
+        listOf(false, true).parallelStream().forEach { native ->
             // Twelve seconds of commands against a three-second silence timeout, the client answering every ping.
             withRawRelay(native, ingest = SlowIngest(300), keepalive = Keepalive(pingPeriodMs = 1_000, silenceTimeoutMs = 3_000), soTimeoutMs = 30_000) { ws ->
                 for (e in events) ws.text("""["EVENT",${e.toJson()}]""")

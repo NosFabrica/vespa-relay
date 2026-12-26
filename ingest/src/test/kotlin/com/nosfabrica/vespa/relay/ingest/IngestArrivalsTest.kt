@@ -65,7 +65,7 @@ class IngestArrivalsTest {
     fun `submitted counts what entered the queue and not what the filter turned away`() =
         runBlocking {
             val scope = CoroutineScope(SupervisorJob())
-            val pipeline = IngestPipeline(store(), IngestTuning(concurrency = 1, batch = 8), null, null, scope, "router", refusals = OddsSuppressed())
+            val pipeline = pipelineOver(store(), IngestTuning(concurrency = 1, batch = 8), scope, OddsSuppressed())
             try {
                 pipeline.start()
                 repeat(20) { pipeline.submit(event(it), skipVerify = true, IngestOrigin.Local) }

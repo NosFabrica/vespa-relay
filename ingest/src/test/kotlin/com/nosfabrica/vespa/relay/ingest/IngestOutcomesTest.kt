@@ -52,8 +52,6 @@ class IngestOutcomesTest {
     private val relayUrl = RelayUrlNormalizer.normalize("wss://here.example")
     private val signer = NostrSignerSync()
 
-    private fun note(n: Int): Event = signer.sign(1_700_000_000L + n, 1, emptyArray(), "note $n")
-
     private fun profile(
         author: NostrSignerSync,
         at: Long,
@@ -119,10 +117,10 @@ class IngestOutcomesTest {
     fun `a publish racing shutdown is answered once, as quartz's queue answers it`() =
         runBlocking {
             val scope = CoroutineScope(Job())
-            val pipeline = IngestPipeline(NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl), IngestTuning(concurrency = 1, batch = 8), null, null, scope, "router")
+            val pipeline = pipelineOver(NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl), IngestTuning(concurrency = 1, batch = 8), scope)
             pipeline.closeIntake()
             val heard = mutableListOf<IEventStore.InsertOutcome>()
-            pipeline.submit(note(1), skipVerify = false) { heard.add(it) }
+            pipeline.submit(signer.note(1), skipVerify = false) { heard.add(it) }
             scope.cancel()
             pipeline.close()
             assertEquals(listOf<IEventStore.InsertOutcome>(IEventStore.InsertOutcome.Failed("error: relay shutting down")), heard)
@@ -143,7 +141,7 @@ class IngestOutcomesTest {
      */
     @Test
     fun `a write refused whole answers what landed before the block as stored`() {
-        val offer = (0 until 40).map { note(it) }
+        val offer = (0 until 40).map { signer.note(it) }
         val landed = Collections.synchronizedSet(HashSet<String>())
         val heard =
             outcomes(emptyList(), offer, store = { index ->
@@ -167,7 +165,7 @@ class IngestOutcomesTest {
 
     @Test
     fun `fresh events are each accepted once`() {
-        val offer = (0 until 300).map { note(it) }
+        val offer = (0 until 300).map { signer.note(it) }
         val heard = outcomes(emptyList(), offer)
         assertEquals(offer.indices.toSet(), heard.keys)
         heard.values.forEach { assertEquals(listOf<IEventStore.InsertOutcome>(IEventStore.InsertOutcome.Accepted), it) }
@@ -175,16 +173,16 @@ class IngestOutcomesTest {
 
     @Test
     fun `what the pipeline drops before the store is answered in the store's words`() {
-        val held = (0 until 200).map { note(it) }
+        val held = (0 until 200).map { signer.note(it) }
         val author = NostrSignerSync()
         val stored = profile(author, 2_000)
-        val fresh = note(1_000)
+        val fresh = signer.note(1_000)
         val offer =
             held + // 0..199 stored already: the id probe drops them
                 listOf(
                     fresh, // 200 accepted
                     fresh, // 201 a second copy in the batch
-                    forge(note(1_001)), // 202 never verifies
+                    forge(signer.note(1_001)), // 202 never verifies
                     profile(author, 1_000), // 203 older than the stored version
                     profile(author, 3_000), // 204 newer: wins
                     profile(author, 2_500), // 205 newer than stored, but beaten in the batch
@@ -254,7 +252,7 @@ class IngestOutcomesTest {
     @Test
     fun `a store that cannot write answers every submission as failed`() {
         // The last is a second copy of the first: it must not hear `duplicate` for an event never stored.
-        val offer = (0 until 40).map { note(it) }.let { it + it.first() }
+        val offer = (0 until 40).map { signer.note(it) }.let { it + it.first() }
         val broken: (InMemoryEventIndex) -> IEventStore = { index ->
             object : IEventStore by NostrSemanticsStore(index, relay = relayUrl) {
                 override suspend fun batchInsert(events: List<Event>): List<IEventStore.InsertOutcome> = error("engine down")

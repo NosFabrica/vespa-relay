@@ -1041,18 +1041,6 @@ class SearchReferenceExpansionTest {
         return ids
     }
 
-    private fun awaitMessage(
-        out: List<String>,
-        match: (String) -> Boolean,
-    ): String {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            synchronized(out) { out.firstOrNull(match) }?.let { return it }
-            Thread.sleep(20)
-        }
-        fail("timed out waiting for a matching relay message; got: $out")
-    }
-
     private companion object {
         /** The `id` of the event object inside an EVENT frame: the first `"id":"…"` in it. */
         val ID = Regex("\"id\":\"([0-9a-f]{64})\"")

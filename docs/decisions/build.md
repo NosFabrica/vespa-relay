@@ -25,11 +25,20 @@ excludes the package and turns on this module's own sources alone.
 
 **Probe switches are forwarded by hand and the list is tested.** A system
 property on the Gradle command line reaches the daemon, not the forked test
-JVM. A probe whose switch is not forwarded prints its own "[skip]" line, which
+JVM. A probe whose switch is not forwarded skips itself, which
 reads exactly like a probe nobody asked for; that happened on the first run of
 `RelayListLiveProbe`. `ProbeSwitchesAreForwardedTest` holds the list, in
 `:common` with the other guards that read the checkout rather than run it; the
 module graph and the package map are `docs/decisions/module-boundaries.md`.
+
+**The probes are a source set, not tests that skip.** They sat in `src/test`, where
+each printed a line, returned and counted as a passed case: some fifty of them on
+every run, so neither a report nor a test count said what had been checked. In
+`src/probe` the `test` task never loads them, `check` still compiles them, and one
+run without its switch aborts through a JUnit assumption, so the report says
+skipped. A tag on the `test` task would have kept them in its inputs. The `probe`
+task tracks no state: what it measures is outside the build, and "up to date" was
+the first run's numbers read as the second's.
 
 **Module conventions live in `build-logic/`.** The Kotlin plugin, the toolchain, JUnit,
 `kotlin("test")`, the `-PtestHeap` opt-in and the quartz force were copied into
