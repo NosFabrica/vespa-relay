@@ -11,10 +11,10 @@
 // Not NIP-51: there is no people grid here, because an item names its person once, as a face.
 
 import { esc, clip, HEX64 } from "../shared/format.js";
-import { shortNote, shortAddr } from "../shared/nip19.js";
+import { shortAddr } from "../shared/nip19.js";
 import {
-  register, registerRow, shell, titleHtml, bodyHtml, chipRow, refRows, faceStrip, noteHref, addrHref,
-  tagsOf, tagOf, oneLine, plural, uniquePubkeys,
+  register, registerRow, shell, titleHtml, bodyHtml, chipRow, refRows, faceStrip, addrHref, tagsOf,
+  tagOf, oneLine, uniquePubkeys, noteLink,
 } from "./base.js";
 
 /** A `["names" | "titles", <singular>, <plural>]` pair, or null when either form is missing. */
@@ -34,8 +34,8 @@ const RULES = ["required", "recommended", "allowed", "disallowed"];
 
 /** `required: t, comments` — the tag names a header constrains, per rule. */
 const rulesOf = (ev) => RULES
-  .map((rule) => [rule, [...new Set(tagsOf(ev, rule).map((t) => oneLine(t[1])).filter(Boolean))]])
-  .filter(([, names]) => names.length);
+  .map((rule) => ({ rule, tags: [...new Set(tagsOf(ev, rule).map((t) => oneLine(t[1])).filter(Boolean))] }))
+  .filter(({ tags }) => tags.length);
 
 /** 9998 / 39998 — a list header: what the list is of, and what an item must look like. */
 function headerCard(ev, opts) {
@@ -46,7 +46,7 @@ function headerCard(ev, opts) {
     (names ? `<div class="result-body muted">a list anyone can add ${esc(clip(names.many, 60))} to</div>` : "") +
     bodyHtml(opts, tagOf(ev, "description"), 400);
   return shell(ev, opts, inner, [
-    ...rulesOf(ev).map(([rule, tags]) => [rule, esc(clip(tags.join(", "), 120))]),
+    ...rulesOf(ev).map(({ rule, tags }) => [rule, esc(clip(tags.join(", "), 120))]),
     ["item kinds", kinds.length ? esc(kinds.join(", ")) : null],
   ]);
 }
@@ -65,7 +65,7 @@ function parentsOf(ev) {
 
 /** One parent, linked when it is an id or an address, named when it is a word. */
 const parentLink = (v) => {
-  if (HEX64.test(v)) return `<a class="mono" href="${noteHref(v)}">${esc(shortNote(v))}</a>`;
+  if (HEX64.test(v)) return noteLink(v);
   const href = /^\d+:[0-9a-f]{64}:/.test(v) ? addrHref(v) : null;
   return href ? `<a href="${href}">${esc(shortAddr(v))}</a>` : `<b>${esc(clip(v, 60))}</b>`;
 };
@@ -99,7 +99,7 @@ function itemCard(ev, opts) {
     chipRow(stringsOf(ev).filter((v) => v !== title), opts) +
     faceStrip(people, full ? 24 : 12) +
     refRows(refs, opts);
-  return shell(ev, opts, inner, declares ? rulesOf(ev).map(([rule, tags]) => [rule, esc(clip(tags.join(", "), 120))]) : []);
+  return shell(ev, opts, inner, declares ? rulesOf(ev).map(({ rule, tags }) => [rule, esc(clip(tags.join(", "), 120))]) : []);
 }
 
 register([9998, 39998], headerCard);

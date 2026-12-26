@@ -3,32 +3,38 @@
 // list owngroups.js, and the url urlstate.js, each owning its state; the shared/ modules
 // underneath are the stateless client, codec and caches.
 
-import { RELAY_URL, relay, refConn } from "./shared/conn.js";
-import { npub, noteId, shortNpub, pubkeyParam } from "./shared/nip19.js";
+import { relay, refConn } from "./shared/conn.js";
+import { shortNpub, pubkeyParam } from "./shared/nip19.js";
 import { esc } from "./shared/format.js";
 import { avatarHtml } from "./shared/avatar.js";
 import { watchBrokenMedia } from "./shared/broken.js";
-import { profiles, displayName, seedProfiles, enrichProfiles } from "./shared/profiles.js";
+import { profiles, seedProfiles, enrichProfiles } from "./shared/profiles.js";
 import { watchNip05 } from "./shared/nip05.js";
-import { parseQuery, buildFilters as filtersFor, effectiveSort } from "./shared/query.js";
+import { parseQuery, buildFilters as filtersFor } from "./shared/query.js";
 import { SPAM_TOKEN } from "./shared/lens.js";
 import { metaGroup, postedTo, rank as rankGroups } from "./shared/groups.js";
 import { seedGroupNames, seedGroupEvents, enrichGroupNames, forgetPrivateGroupNames } from "./shared/groupnames.js";
+import { markActive, wrapIndex } from "./shared/listbox.js";
 import { isTyping, navKey, stepIndex } from "./shared/keynav.js";
 import { replyPerson, seedParentAuthors, unknownParents, loadParentAuthors } from "./shared/parents.js";
 import { selfHref } from "./cards/base.js";
 import { seedProvenance, forgetProvenance, provenance, provenanceEpoch } from "./provenance.js";
 import { fetchPointers, trustedSigners } from "./shared/pointers.js";
 import { providersFor, knownProviders } from "./shared/providers.js";
+import { forget, KEEP, noAnswer, repaintWith, REPLACE, run } from "./answers.js";
 import { card, popupRow, namedPubkeys } from "./cards.js";
 import { showEntity, cancelEntity } from "./entity.js";
 import { feedKinds, PREVIEW_CARDS, PAGE_CARDS, askFor, pickFeed } from "./feed.js";
-import { PAGE_SIZE, MAX_ASK, firstAsk, askLimit, pageOf, pageCount, covered, canGrow, lastPage, mergePages, drained } from "./paging.js";
+import { PAGE_SIZE, firstAsk, askLimit, pageOf } from "./paging.js";
 import { mountSearchField, softKeyboard } from "./searchfield.js";
 import { AskCache } from "./shared/asks.js";
 import { checkReadiness, clearReadiness } from "./readiness.js";
 import { assumeRememberedFace, claimed, ensureLogin, faceOf, forgetConnection, loginSettled, me, onSignIn, rememberedFace, signIn, signInFailed, signOut, wantsSignIn } from "./signin.js";
+import { ObserverPicker } from "./observerpicker.js";
+import { exportText } from "./export.js";
 import { OwnGroups } from "./owngroups.js";
+import { noPages, Pager } from "./pager.js";
+import { TrustScores } from "./scores.js";
 import { entitySegOf, feedUrl, goTo, linkTarget, pushUrl, readSearch, searchUrl, whileRestoring } from "./urlstate.js";
 
 // Before anything renders: a picture that fails while no one listens keeps its broken box.
@@ -59,7 +65,7 @@ onSignIn({
   face: () => renderMe(),
   // The picker stays live: it is a signed-out reader's only way to a ranked answer.
   unproved: (e) => {
-    applyViewingAs(viewingAs, $obsCurrent.textContent);
+    observers.refresh();
     if (e) $whoami.innerHTML = `<span class="err">${esc(e.message || String(e))} — showing the whole corpus, unranked</span>`;
     else renderWhoami();
   },
@@ -74,10 +80,9 @@ window.addEventListener("pageshow", (ev) => {
   // A normal load connects on its own path.
   if (!ev.persisted) return;
   forgetConnection();
-  scores.clear();
-  scoreLensKey = null;
+  scores.forget();
   renderWhoami();
-  ensureLogin().then(paintScores).catch(() => {});
+  ensureLogin().then(scores.paint).catch(() => {});
 });
 
 // ---- search over NIP-50 ---------------------------------------------------
@@ -87,7 +92,7 @@ let tab = KIND_TABS[0];
  * Whether this page has a web of trust to read through at all. `me`, not `claimed`: an unproved
  * pubkey is not a lens.
  */
-const lensless = () => !me() && !viewingAs;
+const lensless = () => !me() && !observers.viewingAs;
 
 /** Whether this read waives a lens: the reader's switch, or having none. */
 const spamOn = () => $spam.checked || lensless();
@@ -99,7 +104,7 @@ const spamOn = () => $spam.checked || lensless();
 function askString(words) {
   if (me()) return words || "";
   const parts = words ? [words] : [];
-  parts.push(viewingAs ? "observer:" + viewingAs : SPAM_TOKEN);
+  parts.push(observers.viewingAs ? "observer:" + observers.viewingAs : SPAM_TOKEN);
   return parts.join(" ");
 }
 
@@ -108,7 +113,7 @@ function searchString(text) {
   const parts = text ? [text] : [];
   if (sort) parts.push("sort:" + sort);
   // Whose web of trust ranks this. Sent signed out too: the store resolves `observer:` anonymously.
-  if (viewingAs) parts.push("observer:" + viewingAs);
+  if (observers.viewingAs) parts.push("observer:" + observers.viewingAs);
   // Last, so the exported string reads lens then waiver. Never both.
   if (spamOn()) parts.push("include:spam");
   return parts.join(" ");
@@ -205,67 +210,21 @@ async function replyParents(events) {
   return learned + await enrichProfiles(events.map(replyPerson).filter(Boolean));
 }
 
-// ---- viewing as somebody else -------------------------------------------
-// Only a pubkey with a kind 10040 is a usable observer. The set is small, so it is fetched
-// once and filtered by name here.
-let viewingAs = null;         // hex pubkey, or null for "as me"
-let observers = null;         // [{pubkey, name}] once loaded
+// ---- viewing as somebody else is observerpicker.js ----------------------
+const observers = new ObserverPicker({
+  box: document.getElementById("obsbox"),
+  current: document.getElementById("obscurrent"),
+  input: document.getElementById("obsfilter"),
+  list: document.getElementById("obslist"),
+  reset: document.getElementById("obsreset"),
+}, {
+  connect: refConn,
+  reader: () => me() || claimed(),
+  changed: () => renderAdvCount(),
+  picked: () => rerun(),
+});
 
-async function loadObservers() {
-  if (observers) return observers;
-  // Anonymous on purpose: the list of lenses you could switch to must not be personalised.
-  const anon = await refConn();
-  const lists = await anon.req({ kinds: [10040], limit: 2000 });
-  const ks = [...new Set(lists.map((e) => e.pubkey))];
-  // The chunks are one question, so they go out together.
-  const chunks = [];
-  for (let i = 0; i < ks.length; i += 200) chunks.push(ks.slice(i, i + 200));
-  const answers = await Promise.all(chunks.map((c) => anon.req({ kinds: [0], authors: c, limit: c.length })));
-  seedProfiles(answers.flat());
-  observers = ks.map(pubkey => {
-    const p = profiles.get(pubkey);
-    return { pubkey, name: displayName(p), nip05: (p?.nip05 || "").trim() };
-  }).sort((a, b) => (a.name || "\uffff").localeCompare(b.name || "\uffff"));
-  return observers;
-}
-
-function renderObserverOptions(filterText) {
-  const q = filterText.trim().toLowerCase();
-  const hits = (observers || []).filter(o =>
-    !q || o.name.toLowerCase().includes(q) || (o.nip05 || "").toLowerCase().includes(q) ||
-    npub(o.pubkey).startsWith(q) || o.pubkey.startsWith(q));
-  $obsList.innerHTML = "";
-  for (const o of hits.slice(0, 50)) {
-    const li = document.createElement("li");
-    // Name, else nip05, else a short npub. Never the hex.
-    li.textContent = o.name || o.nip05 || shortNpub(o.pubkey);
-    li.title = npub(o.pubkey);
-    li.onclick = () => { setViewingAs(o.pubkey, o.name || o.nip05 || shortNpub(o.pubkey)); };
-    $obsList.appendChild(li);
-  }
-  if (!hits.length) {
-    const li = document.createElement("li");
-    li.className = "muted";
-    li.textContent = observers ? "no observer matches" : "loading observers…";
-    $obsList.appendChild(li);
-  }
-}
-
-/** The lens state and its widget, with no search behind it; a history restore runs its own. */
-function applyViewingAs(pubkey, name) {
-  viewingAs = pubkey;
-  $obsBox.classList.toggle("active", !!pubkey);
-  // "me" only when there is a me; signed out with nobody picked says "nobody".
-  $obsCurrent.textContent = pubkey ? (name || shortNpub(pubkey)) : me() || claimed() ? "me" : "nobody";
-  $obsList.innerHTML = "";
-  $obsFilter.value = "";
-  renderAdvCount();
-}
-
-function setViewingAs(pubkey, name) {
-  applyViewingAs(pubkey, name);
-  rerun();
-}
+const scores = new TrustScores({ lens: () => observers.viewingAs || me(), borrowed: () => !!observers.viewingAs });
 
 // ---- the provenance row's own lookup ------------------------------------
 // A search for `kinds:[0]` is answered with kind 0 and nothing else, so the lists, labels and
@@ -277,7 +236,7 @@ function setViewingAs(pubkey, name) {
  * the render.
  */
 const trustedNow = () => {
-  const lens = viewingAs || me();
+  const lens = observers.viewingAs || me();
   return trustedSigners(knownProviders(lens), lens);
 };
 
@@ -307,7 +266,7 @@ function rowSeed(events, mode) {
  * the page gained. Seeded from `[...events, ...pointers]`, since a spliced pointer still counts.
  */
 function enrichProvenance(events) {
-  const lens = viewingAs || me();
+  const lens = observers.viewingAs || me();
   // The epoch this row owns, moved by each half's own write so the second folds on top of the first.
   let mine = provenanceEpoch();
   const carried = [];   // every pointer folded so far, both halves
@@ -329,193 +288,16 @@ function enrichProvenance(events) {
   return [fold({ labels: false }), fold({ declarations: false })];
 }
 
-// ---- trust scores, as the active lens sees them -------------------------
-// The chip on a face reads through the same key that ranks the results. Read anonymously: a
-// score is a fact about a subject, and the authenticated socket is gated.
-const scores = new Map();          // pubkey -> number | null (null = no score)
-let scoreLensKey = null;           // whose lens `scores` was built for
-let scoring = new Set();           // pubkeys whose rank read is in flight under that lens
-
-/**
- * The `30382:rank` services an observer trusts, all of them in the reader's order; a `followers`
- * service cannot rank.
- */
-async function rankServicesOf(observer) {
-  return (await providersFor(observer)).get("30382:rank") || [];
-}
-
-/**
- * Fill in any score chips currently on the page. The provenance row makes the same kind 30382
- * read; docs/decisions/web-app.md says why the two stay apart. Every exit paints, even with
- * nothing to say: the search field's chips outlive every search.
- */
-async function paintScores() {
-  const lens = viewingAs || me();
-  if (scoreLensKey !== lens) { scores.clear(); scoring = new Set(); scoreLensKey = lens; }
-  const chips = [...document.querySelectorAll(".score-chip[data-pk]")];
-  if (!chips.length) return;
-  const svc = lens ? await rankServicesOf(lens) : [];
-  // A lens change while the services were read belongs to the newer call, which paints the chips.
-  if (scoreLensKey !== lens) return;
-  // Nobody to rank by, or a lens that ranks nothing: answered, with no number.
-  if (!svc.length) { paintChips(chips); return; }
-  // A pubkey another call is already reading is painted when that read lands.
-  const pending = scoring;
-  const need = [...new Set(chips.map(c => c.dataset.pk))].filter(pk => !scores.has(pk) && !pending.has(pk));
-  for (const pk of need) pending.add(pk);
-  try { await readScores(lens, svc, need); } finally { for (const pk of need) pending.delete(pk); }
-  if (scoreLensKey !== lens) return;
-  // The chips on the page now, which a re-render while the read was out has replaced.
-  paintChips([...document.querySelectorAll(".score-chip[data-pk]")]);
-}
-
-/** Read the rank cards for [need] under [lens] into `scores`. */
-async function readScores(lens, svc, need) {
-  const batches = [];
-  for (let i = 0; i < need.length; i += 100) batches.push(need.slice(i, i + 100));
-  const conn = batches.length ? await refConn().catch(() => null) : null;
-  const reads = await Promise.all(batches.map((batch) =>
-    // A failed read leaves this batch unknown: an empty array is not complete.
-    (conn ? conn.req({ kinds: [30382], authors: svc, "#d": batch, limit: batch.length * svc.length }) : Promise.resolve([]))
-      .catch(() => [])));
-  // The lens changed while these were in flight; filing them under the new lens would be permanent.
-  if (scoreLensKey !== lens) return;
-  // By service priority, not arrival: `authors` is an OR, so two services' cards interleave.
-  const priority = new Map(svc.map((pk, i) => [pk, i]));
-  for (let i = 0; i < batches.length; i++) {
-    const batch = batches[i], evs = reads[i];
-    const seen = new Set();
-    const from = new Map();                       // d -> the rank of the service that supplied it
-    for (const ev of evs) {
-      const d = (ev.tags || []).find(t => t?.[0] === "d")?.[1];
-      const rank = (ev.tags || []).find(t => t?.[0] === "rank")?.[1];
-      if (!d) continue;
-      seen.add(d);
-      const pri = priority.has(ev.pubkey) ? priority.get(ev.pubkey) : Number.MAX_SAFE_INTEGER;
-      if (from.has(d) && from.get(d) <= pri) continue;
-      from.set(d, pri);
-      scores.set(d, rank == null ? null : Number(rank));
-    }
-    // "No card for this pubkey" is a fact only after EOSE; a null cached here is permanent for the lens.
-    if (evs.complete === true) for (const pk of batch) if (!seen.has(pk)) scores.set(pk, null);
-  }
-}
-
-/** The chips themselves, from whatever `scores` now knows. */
-function paintChips(chips) {
-  for (const c of chips) {
-    const v = scores.get(c.dataset.pk);
-    if (v == null || Number.isNaN(v)) { c.textContent = ""; c.classList.remove("on"); c.removeAttribute("title"); continue; }
-    c.textContent = v;
-    c.classList.add("on");
-    c.title = `trust ${v} — as ${viewingAs ? "the observer you are viewing as" : "you"} rank them`;
-  }
-}
-
-/**
- * The whole search, written out so somebody else can argue with the order. Text rather than
- * JSON, because the reader is a person or a model.
- */
-function exportText() {
-  const lens = viewingAs || me();
-  const nameOf = (k) => displayName(profiles.get(k)) || "";
-  const L = [];
-  L.push("SEARCH-OVER-TRUST EXPORT");
-  L.push(`taken           ${new Date().toISOString()}`);
-  L.push(`relay           ${RELAY_URL}`);
-  L.push("");
-  const typed = $q.value.trim();
-  const q = parseQuery(typed);
-  const full = buildFilters(typed, s.asked || PAGE_SIZE);
-  // The order the store applies, which is not always the menu's: a typed `sort:` rides through untouched.
-  const sort = effectiveSort(full[0].search ?? "");
-  const people = (keys) => keys.map((k) => `${npub(k)}${nameOf(k) ? `  (${nameOf(k)})` : ""}`).join(", ");
-  L.push("QUERY AS CONFIGURED");
-  L.push(`  typed         ${JSON.stringify(typed)}`);
-  L.push(`  terms         ${JSON.stringify(q.terms)}`);
-  if (q.authors.length) L.push(`  from          ${people(q.authors)}`);
-  if (q.mentions.length) L.push(`  to            ${people(q.mentions)}`);
-  // The other half of `to:`: an event by id, an addressable one by its coordinate.
-  const cited = [...q.cites.map((id) => noteId(id)), ...q.addrs];
-  if (cited.length) L.push(`  cites         ${cited.join(", ")}`);
-  // A hashtag search is a union of three claims: a `t` tag, a NIP-22 comment, a NIP-32 label.
-  if (q.hashtags.length) L.push(`  hashtags      ${q.hashtags.map((t) => `#${t}`).join(", ")}`);
-  // The labels themselves, at their own kind: this line is not about what they name.
-  if (q.labels.length) L.push(`  labels        ${q.labels.map((l) => `label:${l}`).join(", ")}  (the kind 1985 records carrying the mark)`);
-  // As typed; the ids the filter carries are in the full filter lines below.
-  if (q.scopes.length) L.push(`  scopes        ${q.scopes.map((s) => `${s.field}:${s.value}`).join(", ")}`);
-  // An `h` tag holds only the id, so the host is not recoverable from the events.
-  if (q.groups.length) L.push(`  groups        ${q.groups.map((g) => `group:${g}`).join(", ")}  (matched by id alone — any host's group with this id)`);
-  const when = (at) => `${at}  (${new Date(at * 1000).toISOString()})`;
-  if (q.since != null) L.push(`  since         ${when(q.since)}`);
-  if (q.until != null) L.push(`  until         ${when(q.until)}`);
-  L.push(`  tab           ${tab.label}${tab.kinds ? ` (kinds ${tab.kinds.join(", ")})` : " (all kinds)"}`);
-  L.push(`  sort          ${sort || "(relevance — NIP-50 default)"}${sort && sort !== $sort.value ? "  (from the search box, not the Filters menu)" : ""}`);
-  L.push(
-    `  include spam  ${
-      $spam.checked
-        ? "yes — unranked authors included"
-        : lensless()
-          ? "yes — nothing signed in and nobody picked, so this read waives a lens (the relay answers no other kind)"
-          : "no — trust floor applied"
-    }`,
-  );
-  L.push(`  signed in as  ${me() ? `${nameOf(me()) || "(no name)"}  ${npub(me())}` : "(anonymous — no web of trust applied)"}`);
-  L.push(`  ranking as    ${lens ? `${nameOf(lens) || "(no name)"}  ${npub(lens)}` : "(nobody)"}`);
-  L.push(`  search string ${full[0].search == null ? "(none — no words and no sort/spam/lens to carry, so this is a plain NIP-01 read)" : JSON.stringify(full[0].search)}`);
-  // Every filter of the REQ, one per line; the label stays singular for one.
-  L.push(`  full filter${full.length > 1 ? "s " : "  "} ${JSON.stringify(full[0])}`);
-  for (const f of full.slice(1)) L.push(`                ${JSON.stringify(f)}`);
-  L.push("");
-  // Scores listed once, and kept out of the events, which stay verbatim.
-  const authors = [...new Set(s.hits.map((e) => e.pubkey))];
-  if (lens) {
-    L.push("AUTHOR SCORES UNDER THIS LENS");
-    for (const a of authors) {
-      const sc = scores.get(a);
-      L.push(`  ${npub(a)}  ${sc == null ? "(no score)" : sc}  ${nameOf(a) || ""}`.trimEnd());
-    }
-    L.push("");
-  }
-  // Every page fetched, not the page on screen: an order is judged whole.
-  L.push(`RESULTS  ${s.hits.length} event(s) over ${Math.max(1, pageCount(s.hits))} page(s) of ${PAGE_SIZE}, in the order the relay returned them.`);
-  L.push(`On screen: page ${s.page + 1}.  ${s.exhausted ? "This is the whole answer — the relay had nothing past it." : "There may be more behind it; the pager had not reached the end."}`);
-  L.push(`The first ${Math.min(PAGE_SIZE, s.hits.length)} came back in ${s.lastMs ?? "?"} ms; the pages after them were fetched separately.`);
-  L.push("Verbatim, unmodified — these are the events the page is drawing from.");
-  L.push("");
-  L.push(JSON.stringify(s.hits, null, 2));
-  L.push("");
-  L.push("QUESTION FOR THE READER");
-  // Under `sort:recent` the lens decides membership but not order, so the question changes.
-  if (sort === "recent") {
-    L.push("  This order is not a ranking: `sort:recent` asked for the search's");
-    L.push("  own match set in time order, newest first, so a weak match sitting");
-    L.push("  above a strong one is the answer working. What is worth challenging");
-    L.push("  is MEMBERSHIP. The lens and the trust floor named above still decide");
-    L.push("  who is IN this list — they have only stopped ordering it — and");
-    L.push("  nothing on this page can show you who was dropped. Ask whether a");
-    L.push("  timestamp is out of sequence, and whether somebody who belongs in a");
-    L.push("  chronological list of these words is missing from it.");
-  } else {
-    L.push("  Is this order defensible? The relay ranks under the lens named above,");
-    L.push("  by the author scores listed above — not by recency or text relevance");
-    L.push("  alone. A result placed above another whose author scores higher, or a");
-    L.push("  low-scoring author near the top, is worth challenging.");
-  }
-  L.push("  The events are verbatim: nothing has been trimmed or annotated.");
-  return L.join("\n");
-}
-
 // ---- page state + wiring ---------------------------------------------------
-const $q = document.getElementById("q");
+const $q = /** @type {SearchField} */ (document.getElementById("q"));
 const $clear = document.getElementById("clear");
 const $popup = document.getElementById("popup");
 const $mentions = document.getElementById("mentions");
 const $results = document.getElementById("results");
 const $feedPreview = document.getElementById("feed-preview");
 const $chips = document.getElementById("chips");
-const $sort = document.getElementById("sort");
-const $spam = document.getElementById("spam");
+const $sort = /** @type {HTMLSelectElement} */ (document.getElementById("sort"));
+const $spam = /** @type {HTMLInputElement} */ (document.getElementById("spam"));
 const $whoami = document.getElementById("whoami");
 const $me = document.getElementById("me");
 // By class: `.hero` is what `body.searching .hero` makes a sticky toolbar.
@@ -571,7 +353,7 @@ $me.addEventListener("click", async () => {
       // The field's pills repaint only on a lookup that learned something, so repaint by hand.
       field.repaint();
       // The render-only half; the finally below reruns the search once.
-      applyViewingAs(null, null);
+      observers.apply(null, null);
       if (relay.ws) relay.ws.close();
       await relay.connect();
     } else {
@@ -591,29 +373,11 @@ $me.addEventListener("click", async () => {
     showFeedPreview();
   }
 });
-const $obsBox = document.getElementById("obsbox");
-const $obsCurrent = document.getElementById("obscurrent");
-const $obsFilter = document.getElementById("obsfilter");
-const $obsList = document.getElementById("obslist");
-const $obsReset = document.getElementById("obsreset");
-
-// Loaded lazily: the observers' profiles are not on the path of a plain search.
-$obsFilter.addEventListener("focus", async () => {
-  renderObserverOptions($obsFilter.value);
-  await loadObservers();
-  renderObserverOptions($obsFilter.value);
-});
-$obsFilter.addEventListener("input", () => renderObserverOptions($obsFilter.value));
-$obsReset.addEventListener("click", () => setViewingAs(null, null));
-// Dismissed like any other popup: it is absolutely positioned over the page.
-document.addEventListener("click", (e) => {
-  if (!e.target.closest("#obsbox")) $obsList.innerHTML = "";
-});
 
 // ---- the advanced filters -------------------------------------------------
 // The <details> element owns the disclosure; this file owns the badge, the one thing that
 // admits a filter is on while the panel is shut.
-const $adv = document.getElementById("adv");
+const $adv = /** @type {HTMLDetailsElement} */ (document.getElementById("adv"));
 const $advBtn = document.getElementById("advbtn");
 const $advCount = document.getElementById("advcount");
 // The idle tooltip, read off the markup rather than repeated here.
@@ -623,7 +387,7 @@ const advIdleTitle = $advBtn.title;
 function renderAdvCount() {
   const on = [];
   if ($sort.value) on.push("Sort: " + $sort.options[$sort.selectedIndex].text);
-  if (viewingAs) on.push("Ranking as: " + $obsCurrent.textContent);
+  if (observers.viewingAs) on.push("Ranking as: " + observers.label);
   // The reader's own switch only; a waiver forced by having no lens is not a filter they set.
   if ($spam.checked) on.push("Spam included");
   $advCount.textContent = String(on.length);
@@ -631,9 +395,9 @@ function renderAdvCount() {
   $advBtn.title = on.length ? on.join(" · ") : advIdleTitle;
 }
 
-// Dismissed like the popups beside it. A click in the observer list is inside #adv.
+// Dismissed like the popups beside it. The path, because picking an observer removes the row clicked.
 document.addEventListener("click", (e) => {
-  if ($adv.open && !e.target.closest("#adv")) $adv.open = false;
+  if ($adv.open && !e.composedPath().includes($adv)) $adv.open = false;
 });
 
 // One Escape handler for the things stacked here, innermost first.
@@ -642,7 +406,7 @@ document.addEventListener("keydown", (e) => {
   // The <dialog> closes itself on this press (after dispatch, so `open` still reads true here).
   if ($help.open) return;
   // The list is drawn inside the panel; one key closes one thing.
-  if ($obsList.childElementCount) { $obsList.innerHTML = ""; $obsFilter.blur(); return; }
+  if (observers.close()) return;
   if (!$adv.open) return;
   // Escape also closes the search popup, and must not yank the caret from the field.
   const inside = $adv.contains(document.activeElement);
@@ -653,7 +417,7 @@ document.addEventListener("keydown", (e) => {
 // ---- the syntax sheet -----------------------------------------------------
 // A modal <dialog> already closes on Escape, traps Tab and returns focus; what is left is the
 // close button, the backdrop click and the shortcut in.
-const $help = document.getElementById("help");
+const $help = /** @type {HTMLDialogElement} */ (document.getElementById("help"));
 const $helpBtn = document.getElementById("helpbtn");
 
 /** Open it, or shut it if it is already up: the `?` press is a toggle. */
@@ -740,25 +504,19 @@ function onQueryEdit() {
   armPopup(text);
 }
 
-// paintScores goes in because which lens fills a chip is app state.
+// The painter goes in because which lens fills a chip is app state.
 const field = mountSearchField($q, $mentions, {
   lookup: lookupAuthors, lookupGroup: lookupGroups, unlockGroups: () => ownList.retry(),
-  onEdit: onQueryEdit, onSubmit: submitField, paintScores,
+  onEdit: onQueryEdit, onSubmit: submitField, paintScores: scores.paint,
 });
+repaintWith(() => field.repaint());
 
 // The last ranked ask, so Enter after a type-ahead is one search, not two.
 const asks = new AskCache();
 
-// `hitsFor` is the text `hits` answers; the box may say something else by now.
 const s = {
-  requestId: 0, hits: [], hitsFor: null, lastMs: null, loading: false, error: null, complete: true,
-  // ---- the pager, five more facts about that same array ----------
-  page: 0,           // the slice of it on screen, 0-based
-  asked: 0,          // the prefix the last ask named; what canGrow() measures against
-  exhausted: false,  // the relay proved there is nothing past what we hold (paging.js's drained)
-  more: null,        // this view's query, re-askable at a longer limit; null on a view that cannot page
-  preloading: false, // one widening ask at a time
-  pages: 0,          // bumped by resetPages(); a widening begun before it writes nothing
+  ...noAnswer(),
+  ...noPages(),
 };
 
 /**
@@ -766,17 +524,11 @@ const s = {
  * results does not replace `hits` under the pager.
  */
 const pop = {
-  requestId: 0, hits: [], hitsFor: null, lastMs: null, loading: false, error: null, complete: true,
+  ...noAnswer(),
   // ---- the ask in flight, which the results view may take over or close ----
   inFlightFor: null, // the text the in-flight ask is for; null when none is
   abort: null,       // its AbortController — see runFull()
 };
-
-/** Forget an answer without drawing anything: a view that is being left. */
-function forget(st) {
-  st.requestId++;
-  st.hits = []; st.hitsFor = null; st.error = null; st.loading = false;
-}
 
 let debounceTimer = null;
 let activeKey = null;
@@ -792,7 +544,7 @@ function renderWhoami() {
   renderMe();
   $whoami.textContent =
     loginSettled() && !me() && !wantsSignIn()
-      ? viewingAs
+      ? observers.viewingAs
         ? "signed out — ranked through the observer you picked"
         : "signed out — the whole corpus, unranked (include:spam)"
       : "";
@@ -846,7 +598,8 @@ function renderPopup() {
   const head = `<div class="popup-head"><span>Results</span><span class="timing">${meta}</span></div>`;
   const body = statusBody(pop, skelRows(3)) ?? pop.hits.slice(0, POPUP_LIMIT).map(popupRow).join("");
   $popup.innerHTML = head + body;
-  paintScores();
+  markActive($popup, $q, activeKey); // names land after the rows, and repaint them
+  scores.paint();
 }
 
 /**
@@ -870,7 +623,7 @@ const listHead = (title, right) =>
 /** The cards, and the repaints that must follow them: score chips, the cursor and nip05 marks. */
 function paintList($el, html) {
   $el.innerHTML = html;
-  paintScores();
+  scores.paint();
   paintCursor();
   watchNip05();
 }
@@ -893,7 +646,7 @@ function renderFeed() {
 // ---- the same feed, three cards, under the hero ---------------------------
 // Only for a signed-in reader: signed out the same read is the firehose, which the hero does
 // not stand behind. Its own state of the same shape as `s`, driven by the same run().
-const feedPreview = { requestId: 0, hits: [], hitsFor: null, lastMs: null, loading: false, error: null, reader: null, tab: null };
+const feedPreview = { ...noAnswer(), reader: null, tab: null };
 
 function hideFeedPreview() {
   feedPreview.requestId++;   // whatever is in flight must not reveal this again
@@ -932,17 +685,6 @@ async function showFeedPreview() {
   run(feedPreview, () => fetchFeed(PREVIEW_CARDS), KEEP, renderFeedPreview);
 }
 
-/** Where the page on screen sits in the answer. The denominator appears only once `exhausted` says so. */
-function rangeLabel(shown) {
-  const total = s.hits.length;
-  // The reader outran the preload; the page they asked for is in flight.
-  if (!shown.length) return `page ${s.page + 1}`;
-  // A plain count beside a live Next button would claim to hold the whole answer.
-  if (!lastPage(s.hits, s)) return `${total} result${total === 1 ? "" : "s"}`;
-  const from = s.page * PAGE_SIZE + 1;
-  return `${from}–${from + shown.length - 1}${s.exhausted ? ` of ${total}` : ""}`;
-}
-
 /**
  * The pager, redrawn without touching the cards: an innerHTML rewrite of the list re-arms the
  * lazy-media observers and takes any selection with it.
@@ -950,35 +692,7 @@ function rangeLabel(shown) {
 function repaintPager() {
   const foot = $results.querySelector(".pager-foot");
   if (!foot) { renderResults(); return; }
-  foot.innerHTML = pagerHtml();
-}
-
-/**
- * Back, the pages held, and forward. Numbers rather than infinite scroll so Back can return to
- * a place (`?page=`). The page past the buffer is "…", one we can ask for but do not hold.
- */
-function pagerHtml() {
-  const loaded = pageCount(s.hits);
-  const last = lastPage(s.hits, s);
-  const btn = (page, label, cls, on, extra = "") =>
-    `<button type="button" class="pg${cls}"${on ? ` data-page="${page}"` : " disabled"}${extra}>${label}</button>`;
-  const note = !s.exhausted && !canGrow(s.asked)
-    ? `<div class="pg-note">${MAX_ASK} results deep is as far as this page follows a ranking. ` +
-      `Narrow the search — a word, a <code>from:</code>, a date — to see past it.</div>`
-    : "";
-  // One page and nothing behind it is furniture; the note cannot be up yet.
-  if (last <= 0) return "";
-  const cells = [];
-  for (let i = 0; i <= last; i++) {
-    const here = i === s.page;
-    cells.push(btn(i, i < loaded ? String(i + 1) : "…", here ? " on" : "",
-                   true, here ? ' aria-current="page"' : ""));
-  }
-  return `<nav class="pager" aria-label="Result pages">` +
-    btn(s.page - 1, "‹ Prev", " pg-nav", s.page > 0) +
-    `<div class="pg-nums">${cells.join("")}</div>` +
-    btn(s.page + 1, "Next ›", " pg-nav", s.page < last) +
-    `</nav>` + note;
+  foot.innerHTML = pager.html();
 }
 
 /**
@@ -987,43 +701,27 @@ function pagerHtml() {
  */
 function renderResults() {
   const shown = pageOf(s.hits, s.page);
-  const stats = s.error ? "" : `${rangeLabel(shown)} · ${s.lastMs ?? "?"} ms`;
+  const stats = s.error ? "" : `${pager.range(shown)} · ${s.lastMs ?? "?"} ms`;
   const right = `<span class="list-stats">${stats}</span>` +
     `<button type="button" id="export" class="export" title="Download this search and its results as text">Export</button>`;
   // Not `.map(card)`: map would hand the index as card's opts argument. A page with no cards
   // under a buffer that has some is the reader having outrun the preload.
   const body = statusBody(s, skelCards(4)) ??
     (shown.length ? shown.map((ev) => card(ev)).join("") : skelCards(3)) +
-    `<div class="pager-foot">${pagerHtml()}</div>`;
+    `<div class="pager-foot">${pager.html()}</div>`;
   paintList($results, listHead(esc(tab.label), right) + body);
 }
 
 /** Turn to page [n], from the pager's clicks; a URL restore comes in through runFull(). */
 function goPage(n) {
-  if (!Number.isInteger(n)) return;   // a disabled button carries no data-page
-  const want = Math.max(0, Math.min(n, lastPage(s.hits, s)));
-  if (want === s.page) return;
-  s.page = want;
+  if (!pager.turn(n)) return;
   // A page turn is a place: Back undoes it. Pushed here rather than through syncUrl(), which reads the box.
   goTo(pageUrl());
   renderResults();
   // Back to the top of the list, clear of the sticky toolbar.
   $results.style.scrollMarginTop = Math.ceil($hero.getBoundingClientRect().height) + 12 + "px";
   $results.scrollIntoView({ block: "start" });
-  preload();
-}
-
-/**
- * Land the reader on the last page there is when the one they asked for stopped existing.
- * Returns whether it moved, because moving is a repaint the caller owes. replaceState:
- * pushing would leave a phantom entry at the same page.
- */
-function settlePage() {
-  const end = lastPage(s.hits, s);
-  if (s.page <= end) return false;
-  s.page = end;
-  history.replaceState(null, "", pageUrl());
-  return true;
+  pager.preload();
 }
 
 /**
@@ -1032,136 +730,7 @@ function settlePage() {
  */
 const pageUrl = () => currentUrl(s.hitsFor || $q.value.trim(), true, s.page);
 
-/**
- * The three pages ahead of the one on screen, fetched before anybody asks: the ask that reaches
- * page four is the one that reached page one, only longer. It does not bump requestId: the
- * first ask's late lookups must still land.
- */
-async function preload() {
-  if (!s.more || s.preloading || s.exhausted || s.error) return;
-  if (covered(s.hits, s.page) || !canGrow(s.asked)) return;
-  const want = askLimit(s.page);
-  if (want <= s.asked) return;
-  const myId = s.requestId;
-  const gen = s.pages;
-  const ask = s.more;
-  // Only the success path asks again; an error that re-kicked would loop.
-  let again = false;
-  s.preloading = true;
-  try {
-    const found = await ask(want);
-    if (myId !== s.requestId || gen !== s.pages) return;
-    const grown = mergePages(s.hits, found.events);
-    // Did the reader outrun us? Asked of the old buffer.
-    const waiting = !pageOf(s.hits, s.page).length;
-    // What the reader is looking at before the fold; a part page can fill up.
-    const wasOnScreen = pageOf(s.hits, s.page).map((e) => e.id).join();
-    let moved = false;
-    s.exhausted = drained({
-      complete: found.complete, got: found.got ?? found.events.length, asked: want, added: grown.length - s.hits.length,
-    });
-    s.asked = want;
-    s.hits = grown;
-    moved = settlePage();
-    // A preload lands under the reader, so an open json panel is kept unless the page on screen changed.
-    const sameCards = wasOnScreen === pageOf(s.hits, s.page).map((e) => e.id).join();
-    if (moved || waiting || !sameCards) {
-      if (moved || waiting || !document.querySelector(".raw-body:not([hidden])")) renderResults();
-      else repaintPager();
-    } else repaintPager();
-    paintLate(s, myId, [found.names, found.groups, ...(found.row ? found.row() : []), found.parents].filter(Boolean), renderResults);
-    again = true;
-  } catch (e) {
-    // A failed widening is not a failed search; nothing is marked exhausted, so Next tries again.
-  } finally {
-    // After a reset the flag belongs to the newer view's widening, if one started.
-    if (gen === s.pages) s.preloading = false;
-  }
-  // Once more, in case the reader moved during the round trip; each pass asks for strictly more, so
-  // this terminates.
-  if (again && myId === s.requestId && gen === s.pages) preload();
-}
-
-/** The pager, back to a view that has no pages: the hero, the feed, an entity. */
-function resetPages() {
-  s.page = 0; s.asked = 0; s.exhausted = false; s.more = null; s.preloading = false; s.pages++;
-}
-
-/** Whether the list already on screen survives the wait for the next answer. */
-const REPLACE = false, KEEP = true;
-
-// One ask, rendered. `st` is the state it drives; `fetch` is a thunk. The stale-answer guard,
-// the timing, the skeleton and the late repaints are the same for every caller.
-async function run(st, fetch, keep, render) {
-  const myId = ++st.requestId;
-  st.running = myId;
-  st.loading = true; st.error = null;
-  if (!keep) { st.hits = []; st.hitsFor = null; }
-  render();
-  const t0 = performance.now();
-  let late = [];
-  try {
-    const found = await fetch();
-    if (myId !== st.requestId) return superseded(st, myId);
-    // The feed's `hitsFor` is null, so focus can never reopen the popup on it.
-    st.hits = found.events; st.hitsFor = found.text ?? null;
-    // What the pager needs: how far this ask reached, and whether the relay ran out first (EOSE,
-    // not our own timeout). Only an ask that named its limit gets the second half.
-    st.complete = found.complete !== false;
-    if (found.asked != null) {
-      st.asked = found.asked;
-      st.exhausted = drained({ complete: st.complete, got: found.got ?? found.events.length, asked: found.asked, added: found.events.length });
-    }
-    // After the guard: the row seed replaces rather than adds. See rowSeed.
-    late = [found.names, found.groups, ...(found.row ? found.row() : []), found.parents].filter(Boolean);
-  } catch (e) {
-    if (myId !== st.requestId) return superseded(st, myId);
-    st.error = e.message || String(e); st.hits = []; st.hitsFor = null;
-  }
-  st.lastMs = Math.round(performance.now() - t0); st.loading = false;
-  render();
-  paintLate(st, myId, late, render);
-  // Whether this answer is the one on screen; a superseded search must not page.
-  return myId === st.requestId;
-}
-
-/**
- * A run whose answer was dropped. A bump from outside run() starts no ask, so the last run to
- * start still owns `loading` and clears it; otherwise the popup queues behind it forever.
- */
-function superseded(st, myId) {
-  if (st.running === myId) st.loading = false;
-  return false;
-}
-
-/**
- * The lookups that land after the list, each painting when it arrives and only if it learned
- * something. Skipped while a raw event is expanded, since a re-render would collapse it.
- */
-function paintLate(st, myId, late, render) {
-  for (const lookup of late) {
-    lookup.then((learned) => {
-      if (learned && myId === st.requestId) repaintSoon(st, myId, render);
-    }).catch(() => {});
-  }
-}
-
-// render -> the answer it last landed for; lookups that land within a frame share one repaint.
-const lateRepaints = new Map();
-function repaintSoon(st, myId, render) {
-  const queued = lateRepaints.has(render);
-  lateRepaints.set(render, { st, myId });
-  if (queued) return;
-  requestAnimationFrame(() => {
-    const last = lateRepaints.get(render);
-    lateRepaints.delete(render);
-    if (last.myId !== last.st.requestId) return;
-    // The field's chips are named from the same cache.
-    field.repaint();
-    if (document.querySelector(".raw-body:not([hidden])")) return;
-    render();
-  });
-}
+const pager = new Pager(s, { render: renderResults, repaint: repaintPager, url: pageUrl });
 
 function openPopup() {
   $popup.classList.add("open");
@@ -1178,16 +747,10 @@ function closePopup() {
   }
   activeKey = null;
 }
-const popupItems = () => Array.from($popup.querySelectorAll(".popup-item"));
-function setActive(idx) {
-  const items = popupItems();
-  if (!items.length) return;
-  if (idx < 0) idx = items.length - 1;
-  if (idx >= items.length) idx = 0;
-  items.forEach(el => el.classList.remove("active"));
-  items[idx].classList.add("active");
-  items[idx].scrollIntoView({ block: "nearest" });
-  activeKey = idx;
+/** Move the popup's highlight by [delta]. Counted on screen: a skeleton keeps the last answer's hits behind it. */
+function movePopup(delta) {
+  activeKey = wrapIndex(activeKey, $popup.querySelectorAll('[role="option"]').length, delta);
+  markActive($popup, $q, activeKey, { scroll: true });
 }
 
 // Never over the people picker: a debounced type-ahead can land after the `from:` was started.
@@ -1195,6 +758,7 @@ function runPopup(text) {
   if (field.picking) return;
   if (pop.loading) { popupQueued = text; return; }
   popupQueued = null;
+  activeKey = null; // a row picked in the last answer is not that row of this one
   openPopup();
   const abort = new AbortController();
   pop.inFlightFor = text;
@@ -1237,7 +801,7 @@ function runFull(text, page = 0) {
   document.body.classList.add("searching");
   document.body.classList.remove("feed"); // searching from the feed leaves it
   // A new answer, so the pager starts over. Before syncUrl(), which writes the page number.
-  resetPages();
+  pager.reset();
   s.page = page;
   const ask = firstAsk(page);
   // The pager's handle on this view. A thunk, so every control change re-runs from page one.
@@ -1247,8 +811,8 @@ function runFull(text, page = 0) {
   run(s, () => search(text, ask, true), REPLACE, renderResults).then((live) => {
     if (!live || s.error) return;
     // If the page run() drew does not exist, draw the one that does.
-    if (settlePage()) renderResults();
-    preload();
+    if (pager.settle()) renderResults();
+    pager.preload();
   });
 }
 
@@ -1257,7 +821,7 @@ function runFeed() {
   clearTimeout(debounceTimer);
   pop.requestId++;
   // No pager: the feed's only cursor would be `until`, a different mechanism.
-  resetPages();
+  pager.reset();
   cancelEntity();
   hideFeedPreview();   // the preview and the page are the same feed; one at a time
   document.title = `SearchOverTrust — latest${tab.kinds ? ` ${tab.label.toLowerCase()}` : ""}`;
@@ -1304,7 +868,7 @@ function showHero() {
   document.title = "SearchOverTrust";
   forget(s); forget(pop);
   s.lastMs = null;
-  resetPages();
+  pager.reset();
   $q.value = "";
   $results.hidden = true;
   $results.innerHTML = "";
@@ -1339,9 +903,9 @@ $q.addEventListener("keydown", (e) => {
     e.preventDefault();
     submitField();
   } else if (e.key === "ArrowDown") {
-    if ($popup.classList.contains("open")) { e.preventDefault(); setActive((activeKey ?? -1) + 1); }
+    if ($popup.classList.contains("open")) { e.preventDefault(); movePopup(1); }
   } else if (e.key === "ArrowUp") {
-    if ($popup.classList.contains("open")) { e.preventDefault(); setActive((activeKey ?? popupItems().length) - 1); }
+    if ($popup.classList.contains("open")) { e.preventDefault(); movePopup(-1); }
   } else if (e.key === "Escape") {
     closePopup();
   }
@@ -1366,7 +930,7 @@ document.addEventListener("keydown", (e) => {
 let cursorId = null;
 
 // Only cards that open something: a permalink card carries no `data-href`.
-const cursorCards = () => [...$results.querySelectorAll(".result[data-href]")];
+const cursorCards = () => [.../** @type {NodeListOf<HTMLElement>} */ ($results.querySelectorAll(".result[data-href]"))];
 const cursorAt = (cards) => cards.findIndex((el) => el.dataset.id === cursorId);
 
 /**
@@ -1432,7 +996,12 @@ const cardClicks = (hitsOf) => (e) => {
   const pg = e.target.closest(".pg");
   if (pg) { goPage(Number(pg.dataset.page)); return; }
   if (e.target.closest("#export")) {
-    const blob = new Blob([exportText()], { type: "text/plain;charset=utf-8" });
+    const typed = $q.value.trim();
+    const text = exportText({
+      typed, filters: buildFilters(typed, s.asked || PAGE_SIZE), tab, sortMenu: $sort.value, spam: $spam.checked,
+      lensless: lensless(), me: me(), lens: observers.viewingAs || me(), s, scoreOf: (pk) => scores.of(pk),
+    });
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
     const a = document.createElement("a");
     const slug = ($q.value.trim().replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "search").slice(0, 40);
     a.href = URL.createObjectURL(blob);
@@ -1492,7 +1061,7 @@ $spam.addEventListener("change", () => { renderAdvCount(); rerun(); });
  * hashtag chip navigates to. Knows nothing about the feed; "where am I now" is syncUrl's question.
  */
 function currentUrl(text = $q.value.trim(), showing = !$results.hidden, page = s.page) {
-  return searchUrl({ text, showing, page, tab, tabs: KIND_TABS, sort: $sort.value, spam: $spam.checked, viewingAs });
+  return searchUrl({ text, showing, page, tab, tabs: KIND_TABS, sort: $sort.value, spam: $spam.checked, viewingAs: observers.viewingAs });
 }
 
 function syncUrl() {
@@ -1507,21 +1076,11 @@ const entitySeg = () => entitySegOf(location.pathname);
 function openEntity(seg) {
   // seedRow is the same thunk the results list runs, so a permalink and a card agree on who vouched.
   return showEntity(seg, {
-    paintScores,
+    paintScores: scores.paint,
     ensureLogin,
     setHits: (evs) => { s.hits = evs; },
     seedRow: (events) => rowSeed(events, "own")(),
   });
-}
-
-/** Pick [as] in "ranking as", and fill its name in after the fact so the restore never waits on it. */
-function restoreViewingAs(as) {
-  applyViewingAs(as, null);
-  if (!as) return;
-  enrichProfiles([as]).then(() => {
-    const nm = displayName(profiles.get(as));
-    if (nm && viewingAs === as) { $obsCurrent.textContent = nm; renderAdvCount(); }
-  }).catch(() => {});
 }
 
 /**
@@ -1535,10 +1094,10 @@ function applyUrl() {
     if (seg) {
       clearTimeout(debounceTimer);
       forget(s); forget(pop); // cancel any in-flight search or type-ahead render
-      resetPages();
+      pager.reset();
       // The lens is part of a permalink only when the URL carries one: a click keeps the session's
       // observer.
-      if (want.as) restoreViewingAs(want.as);
+      if (want.as) observers.restore(want.as);
       $q.value = "";
       hideFeedPreview();
       document.body.classList.remove("has-query", "feed");
@@ -1560,7 +1119,7 @@ function applyUrl() {
       if (location.search !== feedUrl(tab).slice(1)) history.replaceState(null, "", feedUrl(tab));
       $sort.value = "";
       $spam.checked = false;
-      applyViewingAs(null, null); // last: it recounts the badge, and the two
+      observers.apply(null, null); // last: it recounts the badge, and the two
                                   // above fire no `change` of their own
       $q.value = "";
       document.body.classList.remove("has-query");
@@ -1570,7 +1129,7 @@ function applyUrl() {
     $sort.value = want.sort;
     if ($sort.selectedIndex < 0) $sort.value = ""; // an unknown sort is no sort
     $spam.checked = want.spam;
-    restoreViewingAs(want.as); // recounts the badge for all three: setting the
+    observers.restore(want.as); // recounts the badge for all three: setting the
                                // two above fires no `change` of its own
     $q.value = want.text;
     document.body.classList.toggle("has-query", !!want.text);

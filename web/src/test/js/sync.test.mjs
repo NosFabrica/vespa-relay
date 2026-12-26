@@ -6,7 +6,7 @@ import {
   IN_FLIGHT_SHOWN, MEASURING, POOL_NEGENTROPY, POOL_BETWEEN, POOL_CATCHING_UP,
   POOL_LIVE, POOL_ORDER, POOL_REFETCHING, ROTATING, STUCK_LEG_SEC, constraintOf,
   JOB_VISITING, POOL_LABELS, funnelOf, heldOf, legsOf, limitsOf, measuringOf,
-  STARTING, STAGES_SHOWN, STUCK_CALL_SEC, CALLS_SHOWN, feedOf, jobsOf, poolsOf, probeProgress, rotationOf, scheduleOf, socketsOf,
+  STARTING, STUCK_CALL_SEC, CALLS_SHOWN, feedOf, jobsOf, poolsOf, probeProgress, rotationOf, scheduleOf, socketsOf,
   stageDeltas, storeOf, streamSections, relayStatusOf, SYNC_STATUSES, FRESHNESS,
 } from "../../main/resources/web/shared/sync.js";
 

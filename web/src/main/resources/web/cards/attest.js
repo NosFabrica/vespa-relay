@@ -13,11 +13,10 @@
 // and "closed".
 
 import { esc, clip, HEX64 } from "../shared/format.js";
-import { shortNote, shortAddr } from "../shared/nip19.js";
 import { kindLabel } from "../shared/kinds.js";
 import {
-  register, registerRow, shell, bodyHtml, chipRow, personLink, noteHref, addrHref,
-  tagOf, tagsOf, oneLine, fmtTs, plural,
+  register, registerRow, shell, bodyHtml, chipRow, personLink, tagOf, tagsOf, oneLine, fmtTs, plural,
+  addrLink, noteLink,
 } from "./base.js";
 
 /** The vocabulary an attestation's `s` may carry, and which tint each verdict takes. */
@@ -26,12 +25,9 @@ const STATUS_TONE = { valid: "open", verifying: "tentative", invalid: "closed", 
 /** What the attestation is about: the coordinate it names, else the event id. */
 function subjectLink(ev) {
   const addr = tagOf(ev, "a");
-  if (addr) {
-    const href = addrHref(addr);
-    return href ? `<a href="${href}">${esc(clip(shortAddr(addr), 60))}</a>` : `<span class="mono">${esc(clip(shortAddr(addr), 60))}</span>`;
-  }
+  if (addr) return addrLink(addr);
   const id = tagsOf(ev, "e").map((t) => t[1]).find((v) => HEX64.test(v || ""));
-  if (id) return `<a class="mono" href="${noteHref(id)}">${esc(shortNote(id))}</a>`;
+  if (id) return noteLink(id);
   const who = tagOf(ev, "p");
   return HEX64.test(who || "") ? personLink(who) : null;
 }
@@ -61,9 +57,8 @@ function attestationCard(ev, opts) {
 function requestLink(ev) {
   const req = tagOf(ev, "request");
   if (!req) return null;
-  if (HEX64.test(req)) return `<a class="mono" href="${noteHref(req)}">${esc(shortNote(req))}</a>`;
-  const href = addrHref(req);
-  return href ? `<a href="${href}">${esc(clip(shortAddr(req), 60))}</a>` : `<span class="mono">${esc(clip(req, 40))}</span>`;
+  if (HEX64.test(req)) return noteLink(req);
+  return addrLink(req);
 }
 
 /** 31872 — the ask. A cashu token rides along when the requester paid up front. */

@@ -32,12 +32,12 @@ const NIP05_MARK = { ok: ["✓", "verified by the domain"], bad: ["✗", "the do
 const nip05Watcher = new IntersectionObserver((entries) => {
   for (const en of entries) {
     if (!en.isIntersecting) continue;
-    const el = en.target;
+    const el = /** @type {HTMLElement} */ (en.target);
     nip05Watcher.unobserve(el);
     const { addr, pk } = el.dataset;
     checkNip05(addr, pk).then((v) => {
       const [mark, why] = NIP05_MARK[v];
-      const chip = el.querySelector(".n5chip");
+      const chip = /** @type {HTMLElement} */ (el.querySelector(".n5chip"));
       if (!chip) return;
       chip.textContent = mark;
       chip.className = `n5chip ${v}`;

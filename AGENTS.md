@@ -65,11 +65,13 @@ it reads, and every reference it makes is document-relative (`./web/…`,
 ./gradlew :sync:run                # the router, locally (adds SYNC_CONFIG_FILE)
 ./gradlew :web:jsTest              # the web UI's own tests (plain node, no deps)
 node web/src/test/js/run.mjs       # the same suite, run directly
+./gradlew :web:jsLint :web:jsTypes # ESLint (undefined, unused) and tsc --checkJs over the pages; npm installs them at web/package-lock.json's pins
 
 # Browser probes. Chromium only, except the row probe, which needs a Vespa and a corpus (see its header).
 node web/src/test/browser/row.probe.mjs http://localhost:7777 <observer-npub> "<a list title>"
 node web/src/test/browser/syncstatus.probe.mjs   # the per-relay table off a fixture; SHOT=/tmp/sync.png keeps the picture
 node web/src/test/browser/pager.probe.mjs        # the pager against a fake WebSocket
+node web/src/test/browser/listbox.probe.mjs      # the type-ahead and the observer picker from the keyboard
 node web/src/test/browser/csp.probe.mjs          # every public page under the served CSP; fails on a violation
 
 # Live probes: off by default, selected by a -D switch, most assert nothing. `--rerun` is load-bearing:
@@ -135,7 +137,7 @@ TESTCONTAINERS_RYUK_DISABLED=true ./gradlew :benchmark:test -Pintegration --no-d
 ```
 
 Git hooks are installed by the build: pre-commit runs `spotlessCheck`, pre-push
-runs `check` (the tests, `archTest` and `jsTest`). Run `spotlessApply` before committing.
+runs `check` (the tests, `archTest`, `jsTest`, `jsLint` and `jsTypes`). Run `spotlessApply` before committing.
 Compiler warnings are errors, main and test sources alike; `-PwarningsAsErrors=false`
 turns that off locally while iterating (the pre-push hook turns it back on).
 
@@ -226,8 +228,8 @@ web/…/relay/web/
   StatusSite, CachedPages, WebAssets, PageIcon, StatsSnapshot   the page routes, cache, /web assets, icon, document
   PubkeyDocument, PageSyncUrl  a per-pubkey JSON route any origin may read; the search page's <meta name="sync-url">
   resources/index.html        the search UI; its styles are web/app.css, its behaviour resources/web/ (app.js, signin.js,
-                              owngroups.js, urlstate.js, searchfield.js, paging.js, feed.js, entity.js, related.js,
-                              readiness.js, cards/, shared/ — shared/asks.js and shared/lens.js first)
+                              owngroups.js, observerpicker.js, urlstate.js, searchfield.js, answers.js (one ask, drawn),
+                              pager.js over paging.js, scores.js, export.js, feed.js, entity.js, related.js, readiness.js, cards/, shared/ — shared/asks.js and shared/lens.js first)
   resources/stats.html        the one status page (web/stats/page.js); web/relay/, web/sync/ and web/monitor/ hold each plane's cards
   resources/observer_stats.html   an operator diagnostic with its own relay client (web/observers/)
 web/src/test/js/              the plain-node suite (run.mjs); web/src/test/browser/ holds the Chromium probes

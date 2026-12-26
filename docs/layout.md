@@ -583,8 +583,13 @@ relay/src/main/resources/
   web/                  the page's native ES modules, served at /web — no build
                         step, zero dependencies. app.js is state + wiring;
                         signin.js (NIP-07 / NIP-42), owngroups.js (the reader's
-                        groups and their unlock) and urlstate.js (the url and
-                        the back stack) each own their state; shared/broken.js
+                        groups and their unlock), observerpicker.js ("ranking
+                        as"), scores.js (the trust number on each face), pager.js
+                        (which page is on screen and the ones fetched ahead) and
+                        urlstate.js (the url and the back stack) each own their
+                        state; answers.js is one ask and its repaints, shared by
+                        every view that draws a list; export.js writes a search
+                        out as text; shared/broken.js
                         is the one listener that undoes a failed picture;
                         shared/ is the client + codec + caches; searchfield.js
                         is the search box itself — a contenteditable, because
@@ -809,7 +814,7 @@ relay/src/main/resources/
                         longer prefix of the same ranking. So the ask in front
                         of the reader stays ONE page (firstAsk) and the three
                         behind it are a second, wider ask made after that
-                        answer is already drawn (app.js's `preload`, which does
+                        answer is already drawn (pager.js's `preload`, which does
                         NOT bump requestId — it is the same answer asked for at
                         greater length, and bumping would drop the names and
                         pills out of the page being read). The widened answer

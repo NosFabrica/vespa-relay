@@ -47,7 +47,14 @@ each pin that a bump must not forget.
 **Hooks are installed 0755, where git reads them, and never under CI.** They
 were installed world-writable, into a linked worktree's private gitdir (which
 git never reads hooks from), and on every compile in CI and image builds.
-pre-push runs `check`, so `archTest` and `jsTest` gate a push the way CI does.
+pre-push runs `check`, so `archTest`, `jsTest`, `jsLint` and `jsTypes` gate a push the way CI does.
+
+**The pages have npm tools and still no npm.** ESLint and `tsc --checkJs` read the browser code
+because nothing else did: a name used without its import is a page error only on the path that
+reaches it. They are dev tools at exact versions behind `web/package-lock.json`, installed by
+`:web:jsTools` for `check` alone; the pages ship as written, the plain-node suite imports nothing
+from `node_modules`, and the image build never runs them. `tsc` is not strict: strict asks for
+about 2,900 annotations and unstrict already catches the misspelt field and the dropped argument.
 
 **The image runs JDK 27; the build stays on 21.** Bytecode for 21 runs unchanged on a newer JVM, so only the
 Dockerfile's runtime stage moved. 27 turns compact object headers on by default, and with them a live feed's

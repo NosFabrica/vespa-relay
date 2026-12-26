@@ -232,7 +232,7 @@ let schema = 0;
 let tiers_ = [];
 let docUrl = "stats.json";
 let pendingNote = "";
-let beforePanels = () => {};
+let beforePanels = (_doc) => {};
 let bodyEl = null;
 let titleEl = null;
 let scopeEl = null;

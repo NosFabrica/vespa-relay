@@ -155,6 +155,8 @@ function pointerAsk(raw) {
  * date, tag, label, scope, group), each carrying `raw` exactly as typed, so a renderer can put
  * it back verbatim, beside its normalised value. A corrupt value (a failed checksum, a day that
  * does not exist) stays text.
+ *
+ * @returns {Record<string, any>[]}
  */
 export function tokenize(text) {
   const s = String(text ?? "");
@@ -364,7 +366,7 @@ export function effectiveSort(searchString) {
  * asks `h` plus its kind-39000 metadata; a `label:` asks the label events under that mark. Only
  * the hashtag comment filters are gated on the tab.
  */
-export function buildFilters(text, { kinds = null, limit, searchString = (t) => t } = {}) {
+export function buildFilters(text, { kinds = null, limit = undefined, searchString = (t) => t } = {}) {
   const q = parseQuery(text);
   const base = {};
   const search = searchString(q.terms);

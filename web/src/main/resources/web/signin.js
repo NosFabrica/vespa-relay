@@ -55,6 +55,9 @@ let proven = null;     // the pubkey the relay accepted a NIP-42 AUTH for
 let pending = null;    // the pubkey the extension named, before that proof
 let tried = false;     // the first attempt has settled (labels key on this)
 let flight = null;     // the first attempt itself, awaited by every search
+let session = 0;       // bumped by a sign-out: whatever an older session was still waiting for is dropped
+let signingIn = null;  // the login under way, shared so two callers are one prompt
+let renewing = null;   // the re-AUTH of a reconnected socket under way, shared the same way
 
 // The last signed-in account's picture and name, so the field can draw them before the socket,
 // the challenge and the kind 0 read. A cache of what was on screen; it authorises nothing.
@@ -108,19 +111,30 @@ export function assumeRememberedFace() {
   if (wantsSignIn() && face) pending = face.pubkey;
 }
 
+/** What an attempt still waiting on the extension fails with once the reader has signed out. */
+class SignedOut extends Error {}
+
+/** Throw unless [mine] is still the session: called after every wait for the extension or the relay. */
+function stillMine(mine) {
+  if (mine !== session) throw new SignedOut("Signed out while the extension was asking");
+}
+
 // Sign the current challenge and send it. A challenge belongs to one connection: if the socket
 // was replaced while the human signed, re-read it and sign again.
-async function signAndAuth(attempt = 0, waitMs = 3000) {
+async function signAndAuth(mine, waitMs = 3000, attempt = 0) {
   const challenge = await relay.waitForChallenge(waitMs);
+  stillMine(mine);
   if (!challenge) throw new Error("The relay sent no NIP-42 challenge");
   const signed = await window.nostr.signEvent(authEvent(challenge, RELAY_URL, Math.floor(Date.now() / 1000)));
+  stillMine(mine);
   if (relay.challenge !== challenge) {
     // Two tries only: looping would spam the signer.
     if (attempt >= 1) throw new Error("The connection kept resetting while signing — try again");
     await relay.connect();
-    return signAndAuth(attempt + 1);
+    return signAndAuth(mine, 3000, attempt + 1);
   }
   await relay.auth(signed);
+  stillMine(mine);
   return signed.pubkey;
 }
 
@@ -128,16 +142,18 @@ async function signAndAuth(attempt = 0, waitMs = 3000) {
  * Who the extension says you are, and your face, both before the proof. `getPublicKey()` is
  * local, so this runs beside the handshake. The pubkey draws and prefetches; it never authorises.
  */
-async function prefetchFace() {
+async function prefetchFace(mine) {
   let pk = null;
   try { pk = await window.nostr.getPublicKey(); } catch (e) { pk = null; }
+  if (mine !== session) return null;
   if (!HEX64.test(pk || "")) {
     // The extension would not say, so the boot's assumed face comes down.
     pending = null;
     hooks.face();
     return null;
   }
-  pending = pk;
+  // A proof that landed first is not demoted to a claim.
+  if (!proven) pending = pk;
   hooks.face();            // the remembered face, if this is the same account
   // enrichProfiles skips a pubkey it has seen, including a cached `null`, so delete first.
   profiles.delete(pk);
@@ -146,33 +162,70 @@ async function prefetchFace() {
   return pk;
 }
 
-async function login() {
+/** One login at a time: a press while the page's own attempt is waiting joins its prompt. */
+function login() {
+  if (signingIn) return signingIn;
+  const run = loginOnce(session).finally(() => { if (signingIn === run) signingIn = null; });
+  signingIn = run;
+  return run;
+}
+
+async function loginOnce(mine) {
   if (!(window.nostr && window.nostr.signEvent)) throw new Error("No Nostr extension found (window.nostr / NIP-07)");
   // The socket and the face start together; only the AUTH needs both.
   const connecting = relay.connect();
-  const named = prefetchFace();
+  const named = prefetchFace(mine);
   await connecting;
-  // A click gets a longer wait than a background attempt: the challenge arrives after the handshake.
-  proven = await signAndAuth(0, 10000);
+  stillMine(mine);
+  // A longer wait than a re-AUTH gets: the challenge arrives after the handshake.
+  const pk = await signAndAuth(mine, 10000);
+  proven = pk;
   pending = null;
   hooks.changed();
   // Awaited so callers can rely on the face being fetched when login() returns.
-  if ((await named) !== proven) {
+  if ((await named) !== pk) {
     // The extension never answered getPublicKey, or signed as another account.
-    profiles.delete(proven);
-    try { await enrichProfiles([proven]); } catch (e) {}
+    profiles.delete(pk);
+    try { await enrichProfiles([pk]); } catch (e) {}
   }
-  rememberFace(proven);
+  if (mine !== session) return;
+  rememberFace(pk);
   hooks.changed();
   // The read above races the reference socket's opening. Retry on `has` only: a cached `null` is an answer.
-  for (let i = 0; i < 3 && proven && !profiles.has(proven); i++) {
+  for (let i = 0; i < 3 && !profiles.has(pk); i++) {
     await new Promise((r) => setTimeout(r, 600 * (i + 1)));
-    if (!proven) break;
-    profiles.delete(proven);
-    try { await enrichProfiles([proven]); } catch (e) {}
-    rememberFace(proven);
+    if (mine !== session) return;
+    profiles.delete(pk);
+    try { await enrichProfiles([pk]); } catch (e) {}
+    if (mine !== session) return;
+    rememberFace(pk);
     hooks.changed();
   }
+}
+
+/**
+ * Authenticate a reconnected socket as the reader already proved. One prompt however many reads
+ * are waiting on it, and a refusal is a downgrade, as the first attempt's is: the next read must
+ * not ask again. A socket that went away, or never sent its challenge, refused nothing: that throws
+ * and the next read retries.
+ */
+function renew() {
+  if (renewing) return renewing;
+  const mine = session;
+  const run = (async () => {
+    try {
+      await relay.connect();
+      proven = await signAndAuth(mine);
+      hooks.changed();
+    } catch (e) {
+      if (mine !== session) return;
+      if (!relay.connected || !relay.challenge) throw e;
+      proven = null;
+      hooks.unproved(e);
+    }
+  })().finally(() => { if (renewing === run) renewing = null; });
+  renewing = run;
+  return run;
 }
 
 /**
@@ -191,7 +244,9 @@ export async function ensureLogin() {
         hooks.unproved(null);
         return;
       }
+      const mine = session;
       try { await login(); } catch (e) {
+        if (mine !== session) return;
         proven = null;
         pending = null;   // the extension named somebody it could not prove
         hooks.unproved(e);
@@ -199,12 +254,9 @@ export async function ensureLogin() {
     })().finally(() => { tried = true; });
   }
   await flight;
-  if (!proven) { hooks.settled(null); return; }
   // Keyed on the connection's auth state: a reconnect leaves `me` set but the socket unauthenticated.
-  if (relay.authed) { hooks.settled(proven); return; }
-  proven = await signAndAuth();
-  hooks.changed();
-  // Both paths to an authenticated socket meet here, and the check is about the connection's lens.
+  if (proven && !relay.authed) await renew();
+  // Every path meets here, and the check is about the connection's lens.
   hooks.settled(proven);
 }
 
@@ -217,10 +269,14 @@ export async function signIn() {
 
 /**
  * The reader pressed sign out: remembered, and the face forgotten, not merely unrendered, or it
- * flashes back on the next load. The socket's AUTH is the caller's to drop by reconnecting.
+ * flashes back on the next load. A prompt still open answers to nobody. The socket's AUTH is the
+ * caller's to drop by reconnecting.
  */
 export function signOut() {
   document.cookie = signInCookie(false);
+  session++;
+  signingIn = null;
+  renewing = null;
   proven = null;
   pending = null;
   face = null;
