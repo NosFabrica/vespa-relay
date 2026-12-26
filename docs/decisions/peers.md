@@ -320,3 +320,14 @@ the same drops (198 on 102 relays against 180 on 97). Opening the sockets is
 another matter: the sandbox admitted ~55 connections a second, so there the
 fleet still took ~28s to open either way.
 
+**One reading of a relay's refusal (`Refusal`).** Four places read a CLOSED or an
+`OK` false by prefix lists of their own, and they disagreed on which refusals pass:
+the monitor graded and folded on a throttle, while the sync's list matched a bare
+`rate`, so "moderated" and "operated" read as load and that policy was never standing.
+`Refusal` sorts the words into transient, auth, policy or unknown. For an ask a load
+word outranks the prefix (`blocked: already 50 subscriptions`), and a refused kind is
+policy even under `error:`. A write is read by its prefix alone, since the words may
+be about the event: `invalid: too many tags` retried forever would hold its band back.
+A NOTICE's `ERROR:` says nothing, because strfry opens every notice with it.
+`OkClassifier` keeps its own table over the same quartz prefixes: it has to tell
+`blocked:`, which closes a relay, from `invalid:`, which is our event's fault.

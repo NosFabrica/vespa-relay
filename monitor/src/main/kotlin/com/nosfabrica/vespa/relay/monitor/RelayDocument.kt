@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.monitor
 
+import com.nosfabrica.vespa.relay.config.MonitorConfig
 import com.nosfabrica.vespa.relay.peers.RelayFacts
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip11RelayInfo.Nip11RelayInformation.RelayInformationLimitation
@@ -61,7 +62,7 @@ class RelayDocument(
     /** The wall clock over the queue and the call together, so a document never waiting for a slot still ends. */
     private val outerSeconds: Long = timeoutSeconds * OUTER_FACTOR,
     /** Documents in flight at once: the passes' dials, each of which asks for one. */
-    concurrency: Int = AliasFolding.DEFAULT_DIAL_CONCURRENCY,
+    concurrency: Int = MonitorConfig.DEFAULT_DIAL_CONCURRENCY,
 ) {
     /** Its own, so a fetch neither waits behind the passes' dials on the shared client nor holds a slot they need. */
     private val dispatcher =

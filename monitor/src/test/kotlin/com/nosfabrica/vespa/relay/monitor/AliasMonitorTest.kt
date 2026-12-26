@@ -35,6 +35,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -256,6 +257,79 @@ class AliasMonitorTest {
             scope.cancel()
 
             assertEquals(listOf(a, b), pass.passes.single().second)
+        }
+
+    /** Every sweep's time on [pass], whose first [failures] runs throw, until [until] of them ran or [withinMs] passed. */
+    private suspend fun sweeps(
+        failures: Int,
+        until: Int,
+        failedRetryMs: Long,
+        intervalMs: Long = 60_000,
+        withinMs: Long = 5_000,
+    ): List<Long> {
+        val at = CopyOnWriteArrayList<Long>()
+        val pass =
+            AliasMonitor.Pass { _, _ ->
+                at += System.currentTimeMillis()
+                if (at.size <= failures) error("the store cannot answer") else 0
+            }
+        val scope = CoroutineScope(Dispatchers.Default)
+        try {
+            AliasMonitor(listOf(pass), scope, intervalMs = intervalMs, startupDelayMs = 0, failedRetryMs = failedRetryMs, source = World(listOf(a, b))).start()
+            withTimeoutOrNull(withinMs) { while (at.size < until) delay(5) }
+        } finally {
+            scope.cancel()
+        }
+        return at.toList()
+    }
+
+    @Test
+    fun `a sweep whose pass failed is taken again soon, not next interval`() =
+        runBlocking {
+            assertEquals(2, sweeps(failures = 1, until = 2, failedRetryMs = 50).size)
+        }
+
+    @Test
+    fun `sweeps that keep failing are spaced further apart, and a good one goes back to the interval`() =
+        runBlocking {
+            val at = sweeps(failures = 3, until = 5, failedRetryMs = 100, withinMs = 2_500)
+
+            assertEquals(4, at.size, "a sweep that completed was taken again before its interval")
+            val gaps = at.zipWithNext { x, y -> y - x }
+            assertTrue(gaps[0] >= 100 && gaps[1] >= 200 && gaps[2] >= 400, "each failure in a row doubles the wait: $gaps")
+        }
+
+    @Test
+    fun `a failing sweep never waits longer than the interval`() =
+        runBlocking {
+            assertEquals(3, sweeps(failures = 3, until = 3, failedRetryMs = 60_000, intervalMs = 50).size)
+        }
+
+    @Test
+    fun `the lane looks behind a sweep whose pass failed`() =
+        runBlocking {
+            val asked = mutableListOf<Long>()
+            val source =
+                object : AliasMonitor.CandidateSource {
+                    override suspend fun candidates() = listOf(a)
+
+                    override suspend fun candidatesSince(since: Long): List<NormalizedRelayUrl> {
+                        asked += since
+                        return emptyList()
+                    }
+
+                    override val listsReadFromSec: Long = 5_000L
+                }
+            var fails = true
+            val m = sourced(AliasMonitor.Pass { _, _ -> if (fails) error("the store cannot answer") else 0 }, source)
+
+            m.runPass()
+            m.runFastLane(1_000)
+            fails = false
+            m.runPass()
+            m.runFastLane(1_000)
+
+            assertEquals(listOf(1_000L, 5_000L), asked, "what a failed sweep read, it did not grade")
         }
 
     @Test

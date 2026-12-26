@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.monitor
 
+import com.nosfabrica.vespa.relay.config.MonitorConfig
 import com.nosfabrica.vespa.relay.fold.FoldReading
 import com.nosfabrica.vespa.relay.fold.RelayAliases
 import com.nosfabrica.vespa.relay.fold.ServerIndex
@@ -62,7 +63,7 @@ class FitnessPass(
     /** The proxy, where there is one; the `n` tag must name what carried the measurement. */
     private val tor: TorTransport? = null,
     /** The monitor's one dial gate, shared with every other pass. */
-    private val gate: DialGate = DialGate(AliasFolding.DEFAULT_DIAL_CONCURRENCY),
+    private val gate: DialGate = DialGate(MonitorConfig.DEFAULT_DIAL_CONCURRENCY),
     /** The wall clock on one verdict write. */
     private val publishDeadlineMs: Long = WriteLimits.PUBLISH_DEADLINE_MS,
     /** The wall clock on the NEG-OPEN. */
@@ -196,22 +197,8 @@ class FitnessPass(
             .mapTo(HashSet()) { RelayAliases.authorityOf(it.key.url) }
 
     companion object {
-        /** NIP-66's network values this monitor can honestly write. */
-        const val NETWORK_CLEARNET = "clearnet"
-
-        const val NETWORK_TOR = "tor"
-
-        /** The `noncompliant` grade's evidence, one sentence whichever page decided it. */
-        const val NONCOMPLIANT_EVIDENCE = "answered with events the filter did not ask for"
-
         /** Events per fitness ask; the pass dials the whole corpus, so the target is its cost. */
         const val FITNESS_TARGET = 20
-
-        /** The share of a url's budget the second page may spend, scaling with the transport. */
-        const val COMPLIANCE_BUDGET_DIVISOR = 4
-
-        /** The NEG-OPEN sliver; enough to prove the verb. */
-        const val NIP77_WINDOW_SECONDS = 3600L
 
         /** The NEG-OPEN's idle window, shorter than a transfer's. */
         const val NIP77_IDLE_MS = 10_000L
@@ -222,59 +209,8 @@ class FitnessPass(
          */
         const val NIP77_DEADLINE_MS = 3 * NIP77_IDLE_MS
 
-        /** A held leg's `stage`, in the pass's own words. */
-        const val STAGE_REACHABILITY = "pre-probe"
-
-        const val STAGE_LADDER = "ask ladder"
-
-        /** The one ask a url waiting on the fold gets. */
-        const val STAGE_HELD = "held for the fold"
-
         /** Grades a server earns only by answering a REQ or refusing one, whatever else they say. */
         private val ANSWERED_GRADES =
             setOf(Verdict.PRIME, Verdict.RESTRICTED, Verdict.AUTH_REFUSED, Verdict.NONCOMPLIANT, Verdict.UNPAGEABLE).mapTo(HashSet()) { it.value }
-
-        const val STAGE_NIP77 = "neg-open"
-
-        /** Our own handshake, checking a dial's TLS failure. */
-        const val STAGE_TLS_CHECK = "tls check"
-
-        /** The one ask below the ladder's window, a REQ and not a rung of it. */
-        const val STAGE_COMPLIANCE = "second page"
-
-        /** The record edit that takes a waiting url's `prime` back. */
-        const val STAGE_WITHDRAW = "prime withdrawn"
-
-        /** The count of urls a batch held back for the fold, on the fitness row. */
-        const val WAITING_ON_FOLD = "waitingOnFold"
-
-        /** Earned writes the store has not taken yet, on the fitness row. */
-        const val PENDING_WRITES = "pendingWrites"
-
-        /** The row's phase while it replays them. */
-        const val RETRYING_WRITES = "retrying writes"
-
-        const val MAX_ABANDONED_NAMED = 32
-
-        /** Sweeps a url may defer in a row, or periods its `prime` may age while deferring, before it is withdrawn. */
-        const val DEFERRED_SWEEPS = 2
-
-        /** The longest wait a relay's own `Retry-After` may buy it, past the sweep's own backoff. */
-        const val MAX_RETRY_AFTER_MS = 24L * 60 * 60 * 1000
-
-        /** The share of a batch's dials that may come back with nothing before the whole pass is refused. */
-        const val GUARD_SHARE = 0.25
-
-        /** The batch size below which the guard does not apply. */
-        const val GUARD_FLOOR = 50
-
-        /**
-         * The share of a batch's direct wss dials whose TLS failure our own handshake may confirm before
-         * those `dead`s are withheld; real certificate faults are a small minority of relays.
-         */
-        const val TLS_GUARD_SHARE = 0.25
-
-        /** The share of a batch's dials the pre-probe may prove gone before that proof is doubted. */
-        const val DEAD_GUARD_SHARE = 0.75
     }
 }

@@ -223,7 +223,7 @@ class PendingWritesTest {
     fun `a batch that refuses to publish keeps the writes still waiting`() =
         runBlocking {
             val store = BusyWrites(NostrSemanticsStore(InMemoryEventIndex(), relay = null))
-            val dark = (0 until FitnessPass.GUARD_FLOOR).map { url("wss://dark$it.example/") }.toSet()
+            val dark = (0 until GUARD_FLOOR).map { url("wss://dark$it.example/") }.toSet()
             val pass = fitness(store, dark = { it in dark })
             pass.sweep(servers)
 

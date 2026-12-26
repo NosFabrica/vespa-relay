@@ -660,7 +660,7 @@ class SameServerTest {
                     .snapshot()
                     .single()
                     .counts
-                    .any { it.name == FitnessPass.WAITING_ON_FOLD && it.value == 1L },
+                    .any { it.name == FitnessReport.WAITING_ON_FOLD && it.value == 1L },
             )
         }
 }

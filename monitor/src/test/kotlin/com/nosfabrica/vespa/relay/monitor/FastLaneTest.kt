@@ -224,6 +224,7 @@ class FastLaneTest {
                 )
 
             // A lane whose ticks failed through a long read outage still asks only past the sweep.
+            monitor.runPass()
             monitor.runFastLane(0)
             monitor.runFastLane(6_000L)
 

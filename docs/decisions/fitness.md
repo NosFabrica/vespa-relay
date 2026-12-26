@@ -689,10 +689,9 @@ deadline is a constructor parameter, so `RetirementWalkDeadlineTest` runs in a s
 **The second page and the NEG-OPEN stay in sequence.** Both go to the url on
 the same client socket. Run together, a relay that caps the subscriptions one
 connection may hold, or rate-limits them, can refuse one of the two because of
-the other. A refused second page is a CLOSED with no events, which `pageBelow`
-reads as a page that drained, so `pageable` would be published `true` on a walk
-that never happened; a refused NEG-OPEN is a `NegentropySyncException`, published
-as `nip77 = false`, a signed negative claim about a relay that does speak NIP-77.
+the other: a second page refused that way leaves `pageable` unmeasured, and a
+NEG-OPEN refused in words `Refusal` does not know as load is published as
+`nip77 = false`, a signed negative claim about a relay that does speak NIP-77.
 The order also decides which facts a per-url deadline cut leaves on the record.
 
 **`rtt-open` is the document call's first connect, and a redirect stays on the
@@ -726,3 +725,25 @@ publish the verdicts the rest earned. `FitnessBatch.abandoned` now counts a
 non-held slot with no result, as `ConsistencyPass` files a missing outcome
 `ABANDONED`; a held url still writes nothing either way and stays outside the
 count. `FitnessBatchUnfiledTest` holds both.
+
+**A grade needs every shape answered.** With nothing served, one empty EOSE beside
+silent shapes was `prime` on "answered every shape it was asked empty", and a relay
+throttling us on every shape was `restricted`. A shape that went silent
+(`PARTLY_SILENT`) or was turned down for a passing reason (`PUT_OFF`, read by
+`Refusal`) now defers the url with its backoff. A refusal of our key still outranks
+both, since it is the relay's answer about us. The cost is a relay that words a
+standing refusal as a bare `error:`: it stays ungraded rather than `restricted`.
+
+**`nip77 = false` needs a refusal or an unanswered ask.** Every
+`NegentropySyncException` was signed as a decline, quoting quartz's `UNAVAILABLE`, so
+a socket lost mid-reconcile said a relay does not speak NIP-77 and the sync skipped its
+audits. Quartz's typed `failure` decides now: `REFUSED` for a standing reason, in the
+relay's own words, or `SILENT` before any round completed. Silence counts because the
+same relay had just answered a REQ, and a relay may ignore a verb it does not know;
+the evidence says "left unanswered", not "declined". A disconnect, a connect timeout, a
+throttle, an overflow (which a relay that speaks NIP-77 answers) or no type at all signs
+nothing, and the sync still tries an unmeasured relay.
+
+**A refused second page is not a drain.** `pageBelow` read a CLOSED as an empty page
+and signed `pageable = true` on a walk that never happened. It is now no answer.
+`FITNESS_EPOCH` went to 4 for these three rules.

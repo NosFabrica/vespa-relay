@@ -82,6 +82,8 @@ peers/src/main/kotlin/com/nosfabrica/vespa/relay/
     RelayDiscovery.kt     which urls a relay list names, and which a `dead`
                           verdict of ours holds out
     TorTransport.kt       the .onion transport, and probeIdleMs
+    Refusal.kt            what a relay's words of refusal say: passing, auth,
+                          policy or nothing. The one reading of them
     DialGate.kt           what bounds a probe pass's dials — ONE GATE PER
                           TRANSPORT, since the clearnet dispatcher and the
                           Tor one are separate budgets. Not ingest/ProbeGate
@@ -462,6 +464,8 @@ sync/src/main/kotlin/com/nosfabrica/vespa/relay/
     AliasMonitor.kt       the schedule the passes run on: fold, then stability,
                           then fitness
     AliasProbe.kt         the fingerprint: a relay's newest events, as ids
+    ShapeLadder.kt        the shapes a url is asked in, and the one rule for
+                          when to stop asking; every pass climbs it
     AliasFolding.kt       apply() reads verdicts; measure() earns them. Its read
                           half, readBack(), and RelayAliases, which urls are ONE
                           relay (see below), live in :peers' fold/

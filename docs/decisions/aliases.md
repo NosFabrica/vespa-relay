@@ -51,7 +51,7 @@ fold decisions, 500 agreed with 1,000 on 108, and all four disagreements were
 1.4s and 562 KB against 3.4s and 1,464 KB; 200 measured the same 520 KB
 because the page is asked whole either way.
 
-**The ask ladder is bare, then kind 1, then kind 39000.** 46 of 229 hosts in a
+**The ask ladder is bare, then kinds, then kind 39000.** 46 of 229 hosts in a
 full-corpus sweep refused a bare filter with `CLOSED blocked: can't handle
 empty filters`, taking 892 urls out of the fold, and every one retried
 answered a kinds filter. khatru's groups mode refuses any unscoped query
@@ -446,7 +446,7 @@ The next rung is a fresh dial on the same clock. `Window.dialTimedOut` is our
 dial failing on a `Silence.TIMEOUT` word before any answer, at the connect, the
 TLS handshake or the upgrade, and `AliasProbe.endsLadder` is the one rule:
 `leaderPrint` returns unspoken, fitness grades `silent` off that rung (the
-grade the second earned), and the stability gate skips its kinds pair. No url
+grade the second earned), and the stability gate skips its other pairs. No url
 in the profiled sample served after a timeout on an earlier rung; the `c…e`
 urls there are CLOSED-then-served. That sample has no `.onion` urls, and a Tor
 circuit is rebuilt on every attempt, so a Tor-routed url keeps its second rung
@@ -535,3 +535,18 @@ too, since every edit's `currentRecord` read off the walk, so an edit now reads
 its record by `#d` when the walk fails, and a sweep tries its walk twice at most
 before every read goes to the store as outside a sweep. `StandingReadTest` runs
 the fold inside a sweep whose walk the store refuses.
+
+**A refusal that will pass is not an answer the shared-name fold may rest on.** The
+rule already set auth refusals aside, but `rate-limited:` or `error:` on every path
+still counted as "every url answered and none served", and signed `same-as` across
+what may be distinct relays. `Attempt.putOff` leaves such a url unmeasured, and
+`FOLD_EPOCH` went to 4 so folds signed under the old rule stop being read.
+
+**One ladder for the three passes (`ShapeLadder`).** The yardstick search, the
+fitness dial and the stability gate each walked the shapes in a loop of their own.
+The gate's had two shapes and stopped at an auth refusal, so a relay that fitness
+graded `prime` through kinds 0, 10002 or 39000 was never asked whether it repeats
+itself there. The stopping rule is now written once, in `climb`; a pass says what
+counts as served, which for the gate is a pair it can judge. `CONSISTENCY_EPOCH`
+stands: a pair is judged as before, so every signed verdict still means what it said,
+and a url that had none is measured by the next sweep.

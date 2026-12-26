@@ -30,6 +30,7 @@ import com.nosfabrica.vespa.relay.fold.ServerIndex
 import com.nosfabrica.vespa.relay.peers.DialGate
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Sockets
+import com.nosfabrica.vespa.relay.peers.claimed
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.util.fmtDuration
 import com.nosfabrica.vespa.relay.util.nowSeconds
@@ -53,7 +54,7 @@ class AliasFolding(
     private val record: RelayVerdictRecord,
     private val probe: AliasProbe,
     /** The monitor's one dial gate, shared with every other pass. */
-    private val gate: DialGate = DialGate(DEFAULT_DIAL_CONCURRENCY),
+    private val gate: DialGate = DialGate(MonitorConfig.DEFAULT_DIAL_CONCURRENCY),
     /** How long a host that could not be decided is left alone. */
     private val undecidableCooldownMs: Long = DEFAULT_UNDECIDABLE_COOLDOWN_MS,
     /** Fold a group every url answered and none would serve from. */
@@ -658,11 +659,9 @@ class AliasFolding(
     ): T? =
         withTimeoutOrNull(probe.deadlineMs(url)) {
             progress?.holding(url.url, STAGE_FINGERPRINT)
-            sockets.claim(url)
             try {
-                walk()
+                sockets.claimed(url) { walk() }
             } finally {
-                sockets.release(url)
                 progress?.released(url.url)
             }
         }
@@ -729,8 +728,6 @@ class AliasFolding(
         }
 
     companion object {
-        const val DEFAULT_DIAL_CONCURRENCY = MonitorConfig.DEFAULT_DIAL_CONCURRENCY
-
         /**
          * A url on [url]'s host and port that no relay list names: a path made up for this ask alone,
          * so a server answering it as it answers the listed ones is not routing by path.

@@ -118,6 +118,8 @@ class UnreadableAskTest {
                 "invalid-filter: only wallet kinds are allowed",
                 "blocked: invalid query, must have 'h', 'e' or 'a' tag",
                 "restricted: members only",
+                "blocked: this relay is moderated",
+                "restricted: operated for its members",
                 "auth-required: please authenticate",
             )
         for (said in standing) assertTrue(StandingRefusal.of(closed, said), said)
@@ -128,6 +130,8 @@ class UnreadableAskTest {
                 "rate-limited: too many subscriptions",
                 "blocked: already 50 subscriptions from this IP",
                 "invalid: too many kinds (max 10)",
+                "ERROR: read bandwidth budget exhausted",
+                "blocked: slow down, try again later",
                 "error: the relay could not respond fast enough",
                 "error: an event was too large to deliver",
                 "error: scraper, /pocket-db/src/lib.rs:782:48",
