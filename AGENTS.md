@@ -356,6 +356,9 @@ paragraph per decision, and to commit messages; `git log -L` finds the rest.
 **Tests assert the property, not the implementation.** A test that names the
 property survives a wholesale replacement of the mechanism; one that encodes
 the implementation's own opinion of itself passes while shipping the bug.
+Wait for a condition, or run on an injected clock (`runTest`), never for a sleep
+to have been long enough. What several modules' tests build on is a test fixture
+(`ingest/src/testFixtures`); what one module's do is a file beside them.
 
 **A period knob says what it repeats and over which ground, and names the
 transport only where the transport is the distinction.** `refreshSeconds`,
