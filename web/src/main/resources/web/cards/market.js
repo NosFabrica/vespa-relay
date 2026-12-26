@@ -13,7 +13,7 @@ import {
   register, registerRow, registerBadge, registerNamedPeople, shell, bodyHtml, chipRow, relayRows,
   refRows, faceStrip, hashtagHref, topicsOf, satCount, tagsOf, tagOf, jsonContent, clipIf, oneLine,
   fmtTs, plural, satsOf, personLink, noteHref, extLink, titleHtml, firstPerson, addrHref, multiTag,
-  notOursCard,
+  notOursCard, addrLink, coverBanner, monoText,
 } from "./base.js";
 import { shortNote, shortAddr, naddr } from "../shared/nip19.js";
 
@@ -29,9 +29,6 @@ const priceLine = (amount, currency, period) => {
   return text ? `<div class="price-line">${esc(text)}</div>` : "";
 };
 
-const imgEmbed = (url) =>
-  url ? `<div class="embed"><img src="${esc(url)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-broken="frame" /></div>` : "";
-
 /** A listing's images in the order its `image` tags' sort values give, unsorted ones last. */
 const imagesOf = (ev) => tagsOf(ev, "image")
   .map((t, i) => ({ url: oneLine(t[1]), rank: intOf(oneLine(t[3])) ?? Infinity, i }))
@@ -40,7 +37,7 @@ const imagesOf = (ev) => tagsOf(ev, "image")
   .map((m) => m.url);
 
 /** The first image as a banner, the rest as a grid beneath it. */
-const gallery = (urls) => imgEmbed(urls[0]) + (urls.length > 1
+const gallery = (urls) => coverBanner(urls[0]) + (urls.length > 1
   ? `<div class="media-grid">${urls.slice(1).map((u) => `<img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-broken="self" />`).join("")}</div>`
   : "");
 
@@ -60,11 +57,7 @@ const flagPills = (flags) => (flags.length
   : "");
 
 /** An address list as links, each labelled by its `d`. */
-const addrLinks = (addrs) => addrs.map((a) => {
-  const href = addrHref(a);
-  const label = esc(clip(oneLine(shortAddr(a)), 40));
-  return href ? `<a href="${href}">${label}</a>` : `<span class="mono">${label}</span>`;
-}).join(", ");
+const addrLinks = (addrs) => addrs.map((a) => addrLink(a, oneLine(shortAddr(a)), 40)).join(", ");
 
 /** `["weight", "1.2", "kg"]` and its kin as "1.2 kg", or "". */
 const measureOf = (ev, name) => {
@@ -129,7 +122,7 @@ function productCard(ev, opts) {
   const c = jsonContent(ev);
   const full = opts && opts.full;
   const inner =
-    (full ? imgEmbed(Array.isArray(c.images) ? c.images[0] : null) : "") +
+    (full ? coverBanner(Array.isArray(c.images) ? c.images[0] : null) : "") +
     (c.name ? `<h2 class="result-title">${esc(clipIf(opts, c.name, 140))}</h2>` : "") +
     priceLine(c.price, c.currency) +
     bodyHtml(opts, c.description || "", 400);
@@ -160,7 +153,7 @@ function goalCard(ev, opts) {
 function badgeCard(ev, opts) {
   const img = tagOf(ev, "image") || tagOf(ev, "thumb");
   const inner =
-    (opts && opts.full ? imgEmbed(img) : "") +
+    (opts && opts.full ? coverBanner(img) : "") +
     (tagOf(ev, "name") || titleOf(ev) ? `<h2 class="result-title">${esc(clipIf(opts, tagOf(ev, "name") || titleOf(ev), 140))}</h2>` : "") +
     bodyHtml(opts, tagOf(ev, "description") || ev.content, 300);
   return shell(ev, opts, inner);
@@ -296,7 +289,7 @@ function marketplaceCard(ev, opts) {
   const banner = oneLine(ui.banner) || oneLine(ui.picture);
   const full = opts && opts.full;
   const inner =
-    (full && banner ? imgEmbed(banner) : "") +
+    (full && banner ? coverBanner(banner) : "") +
     (oneLine(c.name) ? `<h2 class="result-title">${esc(clipIf(opts, oneLine(c.name), 120))}</h2>` : "") +
     bodyHtml(opts, oneLine(c.about), 300, true) +
     `<div class="result-body">${esc(plural(merchants.length, "merchant"))}</div>` +
@@ -316,7 +309,7 @@ function fundraiserCard(ev, opts) {
   const banner = tagOf(ev, "banner") || imageOf(ev);
   const full = opts && opts.full;
   const inner =
-    (full && banner ? imgEmbed(banner) : "") +
+    (full && banner ? coverBanner(banner) : "") +
     (titleOf(ev) ? `<h2 class="result-title">${esc(clipIf(opts, titleOf(ev), 120))}</h2>` : "") +
     (goal ? `<div class="price-line">${esc(goal)} sats to raise</div>` : "") +
     bodyHtml(opts, summaryOf(ev) || ev.content, 400) +
@@ -325,7 +318,7 @@ function fundraiserCard(ev, opts) {
     ["deadline", tagOf(ev, "deadline") ? esc(fmtTs(tagOf(ev, "deadline"))) : null],
     ["published", tagOf(ev, "published_at") ? esc(fmtTs(tagOf(ev, "published_at"))) : null],
     // Shown to be copied, never linked: this page has no way to pay one and no way to check one.
-    ["onchain", addresses.length ? `<span class="mono">${esc(clip(addresses[0], 40))}</span>` : null],
+    ["onchain", monoText(addresses[0], 40)],
   ]);
 }
 
@@ -471,7 +464,7 @@ function ballotCard(ev, opts) {
       ? `<dl class="props">${shown.map(([q, a]) => `<dt>${esc(clip(q, 60))}</dt><dd>${esc(clip(a, 120))}</dd>`).join("")}</dl>`
       : "") +
     (answers.length > shown.length ? `<div class="muted-note">…and ${answers.length - shown.length} more</div>` : "");
-  return shell(ev, opts, inner, [["proof", proof ? `<span class="mono">${esc(clip(proof, 24))}</span>` : null]]);
+  return shell(ev, opts, inner, [["proof", monoText(proof, 24)]]);
 }
 
 /**
@@ -561,7 +554,7 @@ function collectionCard(ev, opts) {
   const summary = oneLine(tagOf(ev, "summary"));
   const shipping = addrsOf(ev, "shipping_option");
   const inner =
-    (full ? imgEmbed(oneLine(tagOf(ev, "image"))) : "") +
+    (full ? coverBanner(oneLine(tagOf(ev, "image"))) : "") +
     titleHtml(opts, oneLine(tagOf(ev, "title")), 140) +
     (full
       ? bodyHtml(opts, summary, 400) + bodyHtml(opts, summary === ev.content ? "" : ev.content, 400)

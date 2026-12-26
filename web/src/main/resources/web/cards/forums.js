@@ -22,10 +22,10 @@
 // byline already draws as the group pill.
 
 import { esc, clip, titleOf, HEX64 } from "../shared/format.js";
-import { shortNote, shortNpub } from "../shared/nip19.js";
+import { shortNpub } from "../shared/nip19.js";
 import {
   register, registerRow, registerNamedPeople, shell, titleHtml, bodyHtml, replyLine, faceStrip,
-  noteHref, personLink, jsonContent, oneLine, fmtTs, tagOf, tagsOf, plural,
+  personLink, jsonContent, oneLine, fmtTs, tagOf, tagsOf, plural, noteLink,
 } from "./base.js";
 import { codeBlock } from "./code.js";
 
@@ -62,7 +62,7 @@ const replyingMessageCard = (ev, opts) => shell(ev, opts, replyLine(ev) + messag
 function chatEditCard(ev, opts) {
   const target = tagsOf(ev, "e").map((t) => t[1]).find((v) => HEX64.test(v || ""));
   const inner =
-    `<div class="result-body">edits ${target ? `<a class="mono" href="${noteHref(target)}">${esc(shortNote(target))}</a>` : "a message"}</div>` +
+    `<div class="result-body">edits ${target ? noteLink(target) : "a message"}</div>` +
     bodyHtml(opts, ev.content, 400);
   return shell(ev, opts, inner);
 }
@@ -96,7 +96,7 @@ function reminderCard(ev, opts) {
   const who = mentionsOf(ev);
   const inner =
     `<div class="result-body">reminds ${esc(who.length ? plural(who.length, "person", "people") : "the room")}` +
-    `${target ? ` about <a class="mono" href="${noteHref(target)}">${esc(shortNote(target))}</a>` : ""}</div>` +
+    `${target ? ` about ${noteLink(target)}` : ""}</div>` +
     bodyHtml(opts, ev.content, 400) +
     faceStrip(who, opts && opts.full ? 24 : 12);
   return shell(ev, opts, inner);
@@ -173,7 +173,7 @@ function systemMessageCard(ev, opts) {
   const p = systemPayload(ev);
   const inner =
     `<div class="result-body">${systemSentence(p, true)}</div>` +
-    (p.deleted ? `<div class="result-body muted">the message was <a class="mono" href="${noteHref(p.deleted)}">${esc(shortNote(p.deleted))}</a></div>` : "") +
+    (p.deleted ? `<div class="result-body muted">the message was ${noteLink(p.deleted)}</div>` : "") +
     (p.reason ? `<div class="result-body muted">${esc(clip(p.reason, 300))}</div>` : "") +
     faceStrip(p.participants, opts && opts.full ? 24 : 12);
   return shell(ev, opts, inner);
@@ -228,7 +228,7 @@ function artifactCard(ev, opts) {
       : bodyHtml(opts, ev.content, 600));
   const prev = tagOf(ev, "prev");
   return shell(ev, opts, inner, [
-    ["revises", HEX64.test(prev || "") ? `<a class="mono" href="${noteHref(prev)}">${esc(shortNote(prev))}</a>` : null],
+    ["revises", HEX64.test(prev || "") ? noteLink(prev) : null],
     ["version", tagOf(ev, "ar") ? esc(clip(tagOf(ev, "ar"), 12)) : null],
   ]);
 }

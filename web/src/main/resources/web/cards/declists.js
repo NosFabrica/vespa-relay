@@ -11,10 +11,10 @@
 // Not NIP-51: there is no people grid here, because an item names its person once, as a face.
 
 import { esc, clip, HEX64 } from "../shared/format.js";
-import { shortNote, shortAddr } from "../shared/nip19.js";
+import { shortAddr } from "../shared/nip19.js";
 import {
-  register, registerRow, shell, titleHtml, bodyHtml, chipRow, refRows, faceStrip, noteHref, addrHref,
-  tagsOf, tagOf, oneLine, uniquePubkeys,
+  register, registerRow, shell, titleHtml, bodyHtml, chipRow, refRows, faceStrip, addrHref, tagsOf,
+  tagOf, oneLine, uniquePubkeys, noteLink,
 } from "./base.js";
 
 /** A `["names" | "titles", <singular>, <plural>]` pair, or null when either form is missing. */
@@ -65,7 +65,7 @@ function parentsOf(ev) {
 
 /** One parent, linked when it is an id or an address, named when it is a word. */
 const parentLink = (v) => {
-  if (HEX64.test(v)) return `<a class="mono" href="${noteHref(v)}">${esc(shortNote(v))}</a>`;
+  if (HEX64.test(v)) return noteLink(v);
   const href = /^\d+:[0-9a-f]{64}:/.test(v) ? addrHref(v) : null;
   return href ? `<a href="${href}">${esc(shortAddr(v))}</a>` : `<b>${esc(clip(v, 60))}</b>`;
 };
