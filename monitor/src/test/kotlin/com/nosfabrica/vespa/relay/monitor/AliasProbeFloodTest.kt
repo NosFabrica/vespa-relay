@@ -34,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** A page the relay does not end is held to a bound, however much it sends. */
@@ -45,6 +46,7 @@ class AliasProbeFloodTest {
         private val scope: CoroutineScope,
         private val events: Int,
         private val bytes: Int,
+        private val createdAt: (Int) -> Long = { 1_700_000_000L },
     ) : WebsocketBuilder {
         override fun build(
             url: NormalizedRelayUrl,
@@ -66,7 +68,7 @@ class AliasProbeFloodTest {
                     scope.launch {
                         repeat(events) { n ->
                             out.onMessage(
-                                """["EVENT","$sub",{"id":"${"%064x".format(n)}","pubkey":"${"a".repeat(64)}","created_at":1700000000,"kind":1,"tags":[],"content":"$content","sig":"${"b".repeat(128)}"}]""",
+                                """["EVENT","$sub",{"id":"${"%064x".format(n)}","pubkey":"${"a".repeat(64)}","created_at":${createdAt(n)},"kind":1,"tags":[],"content":"$content","sig":"${"b".repeat(128)}"}]""",
                             )
                         }
                         out.onMessage("""["EOSE","$sub"]""")
@@ -90,6 +92,24 @@ class AliasProbeFloodTest {
                 assertTrue(pages.all { it.events!!.size <= AliasProbe.MIN_PAGE * AliasProbe.MAX_PAGE_OVERRUN }, "kept ${pages.map { it.events?.size }}")
                 assertTrue(pages.all { page -> page.events!!.all { it.content.isEmpty() } })
                 assertTrue(window.compliance.overLimit > 0, "the limit ignored is still counted")
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun `of a page past its limit the newest events are kept, in whatever order they came`() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val client = NostrClient(Flood(scope, events = 500, bytes = 10) { 1_700_000_000L + it }, scope)
+                client.connect()
+                val pages = mutableListOf<AliasProbe.Page>()
+                val probe = AliasProbe.over(client, target = 10, observe = { _, _, page -> pages += page }) { 5_000L }
+                withTimeout(30_000) { probe.window(url) }
+
+                val kept = pages.first().events!!.map { it.createdAt }
+                assertEquals((499 downTo 500 - kept.size).map { 1_700_000_000L + it }, kept)
             } finally {
                 scope.cancel()
             }

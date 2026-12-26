@@ -167,6 +167,40 @@ class RetractionAuditTest {
         assertNull(verifiedAfter(Relay(answersInFull = false)), "an id never answered for is not a mirrored one")
     }
 
+    /** Each may take minutes, and the visit holds its permits throughout. */
+    @Test
+    fun `an audit stops asking by id once three asks in a row go unanswered`() {
+        fun asksOf(answers: (Int) -> Boolean): Int {
+            var asked = 0
+            val reads =
+                object : RetractionReads {
+                    override suspend fun reconcileIds(
+                        url: NormalizedRelayUrl,
+                        filter: Filter,
+                        local: List<IdAndTime>,
+                    ) = NegentropyIdDiff(needIds = List(5_000) { "%064x".format(it) }, haveIds = emptyList(), windows = 1)
+
+                    override suspend fun fetchIds(
+                        url: NormalizedRelayUrl,
+                        ids: List<String>,
+                        onEvent: suspend (Event) -> Unit,
+                    ): Boolean = answers(asked++)
+                }
+            val scope = CoroutineScope(SupervisorJob())
+            try {
+                val store = NostrSemanticsStore(InMemoryEventIndex())
+                val pipeline = pipelineOver(store, IngestTuning(concurrency = 1, batch = 1), scope)
+                val audit = RetractionAudit(reads = reads, store = store, bands = SyncBands(null), ingest = pipeline, refusedIds = RefusedIds.disabled())
+                runBlocking { audit.reconcileAndDelete(stream, relay, ask, sharedAuthors = emptySet()) }
+            } finally {
+                scope.cancel()
+            }
+            return asked
+        }
+        assertEquals(3, asksOf { false })
+        assertEquals(10, asksOf { it % 3 == 2 }, "an id it never serves does not hide the ids behind it")
+    }
+
     /** A relay that no longer serves one of our ids, and sends back [recovered] for the one it owes us. */
     private class Retracting(
         private val recovered: Event?,

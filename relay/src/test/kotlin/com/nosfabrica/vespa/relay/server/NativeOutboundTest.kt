@@ -212,6 +212,20 @@ class NativeOutboundTest {
     }
 
     @Test
+    fun `past the process budget a connection that reads what it held is kept, however much arrives meanwhile`() {
+        val chars = QueuedChars(ProcessBudget(limit = 100))
+        chars.add(900_000)
+        assertFalse(chars.hoards(0))
+        repeat(20) {
+            chars.add(400_000)
+            chars.add(-400_000)
+        }
+        assertFalse(chars.hoards(WRITER_STALL_MS), "it read eight millions and holds as much as before")
+        assertTrue(chars.hoards(2 * WRITER_STALL_MS), "and then nothing")
+        chars.release()
+    }
+
+    @Test
     fun `raised limits do not unbound the frame count`() {
         assertEquals(MAX_OUTGOING_FRAMES, outboundFrameCap(RelayLimits(maxFilters = 1_000, maxLimit = Int.MAX_VALUE)))
         assertEquals(10 * 5_000 + MAX_OUTGOING_BUFFER, outboundFrameCap(RelayLimits(maxFilters = 10, maxLimit = 5_000)))

@@ -158,7 +158,9 @@ a NIP-77 session that never settles.
 
 Over Tor a unit takes a slot (`TorSlots`) before it dials, and goes back to the
 queue without one. A tail keeps its relay's slot; a quarter of the slots are never
-given to a tail, or the first relays to tail would hold every socket.
+given to a tail, or the first relays to tail would hold every socket. Past that share a relay that
+delivers more takes the place of the quietest tail over Tor, and a push waiting for
+a slot is given the next one to come free.
 
 A unit that ends with a tail comes round again after half an hour, and one
 without after five minutes. Both waits shrink, down to a floor of a minute, for

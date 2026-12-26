@@ -228,7 +228,7 @@ between them is missed by both, and every joiner must share the observer and
 first served let whoever asked for the most rows hold every permit: on a private
 Vespa with four cores (2026-12-26, 12,000 notes), 32 clients asking for four
 pages of 5,000 rows each held all 128, and a one-id REQ beside them took from
-9 s to over 20 s. A replay that could return over 500 rows (`ReplayGate.LARGE_ROWS`,
+9 s to over 20 s. A replay that could return over 500 rows (`ReplayGate.SMALL_ROWS`,
 what a REQ naming no `limit` gets) now takes one of `REPLAY_LARGE_CONCURRENCY`
 first and an ordinary permit second; the other way round it would hold an
 ordinary one while it waits. The size is judged from the filters, never from
@@ -457,9 +457,12 @@ own, and 1,500 uploads of 700 KB, none finished, in seconds. Each direction now
 has a budget of an eighth of the heap. Over the outbound one
 (`PROCESS_OUTBOUND`) a connection with 64K characters unread has its next
 command wait, which stops what it can add at once, and one that reads nothing
-for 5 s is a slow consumer whatever it holds, as is one that in 30 s has not
-read half of what it held: a client reading a trickle never stalls, and a few
-of them would keep the process short for as long as they liked. Over the inbound one
+for 30 s is a slow consumer whatever it holds, as is one that in 30 s has not
+read as much as half of what it held: a client reading a trickle never stalls, and a few
+of them would keep the process short for as long as they liked. It was 5 s at first, which
+cut honest readers: the kernel asks for more only once about a third of a send buffer of up
+to 4 MB has gone, so a client at a steady 200 KB/s takes nothing for 7.5 s at a time, one at
+100 KB/s for 15 s and one at 50 KB/s for 36 s (Linux loopback, 2026-12-26). Over the inbound one
 (`NativeInbound.budget`, commands waiting and messages arriving) a connection holding
 over 64 KiB of commands is not read, and a message growing past that is refused 1013.
 Under its budgets the relay behaves as it

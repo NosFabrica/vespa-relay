@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal class TorSlots(
     private val max: Int = 0,
-    private val routes: (NormalizedRelayUrl) -> Boolean = { false },
+    val routes: (NormalizedRelayUrl) -> Boolean = { false },
     /** Whether the proxy is up; a dial while it is not would be blamed on the relay. */
     private val answering: suspend () -> Boolean = { true },
 ) {
@@ -55,12 +55,15 @@ internal class TorSlots(
     private val held = HashMap<NormalizedRelayUrl, Int>()
     private val tailed = HashMap<NormalizedRelayUrl, Int>()
 
+    /** Callers inside [awaitVisit]: the next slots to come free are theirs, or visits retrying more often would take every one. */
+    private var waiting = 0
+
     /** A slot to dial [url] with, or null while they are all taken or the proxy is down. */
     suspend fun visit(url: NormalizedRelayUrl): Slot? =
         when {
             !routes(url) -> FREE
             !answering() -> null
-            else -> take(url, tail = false)
+            else -> take(url)
         }
 
     /** [visit] for a caller with no queue to go back to: waits up to [waitMs] for a slot, never for the proxy. */
@@ -68,12 +71,19 @@ internal class TorSlots(
         url: NormalizedRelayUrl,
         waitMs: Long,
     ): Slot? {
+        visit(url)?.let { return it }
         val deadline = System.nanoTime() + waitMs * 1_000_000
-        while (true) {
-            visit(url)?.let { return it }
-            // Not a coroutine timeout, which could drop a slot it had just been handed.
-            if (!answering() || System.nanoTime() - deadline >= 0) return null
-            delay(RETRY_MS)
+        synchronized(this) { waiting++ }
+        try {
+            while (true) {
+                if (!answering()) return null
+                take(url, reserved = true)?.let { return it }
+                // Not a coroutine timeout, which could drop a slot it had just been handed.
+                if (System.nanoTime() - deadline >= 0) return null
+                delay(RETRY_MS)
+            }
+        } finally {
+            synchronized(this) { waiting-- }
         }
     }
 
@@ -83,9 +93,10 @@ internal class TorSlots(
     @Synchronized
     private fun take(
         url: NormalizedRelayUrl,
-        tail: Boolean,
+        tail: Boolean = false,
+        reserved: Boolean = false,
     ): Slot? {
-        if (url !in held && held.size >= max) return null
+        if (url !in held && held.size + (if (reserved) 0 else waiting) >= max) return null
         if (tail && url !in tailed && tailed.size >= maxTails) return null
         held.merge(url, 1, Int::plus)
         if (tail) tailed.merge(url, 1, Int::plus)

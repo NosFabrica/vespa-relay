@@ -53,6 +53,11 @@ enum class Silence(
     ;
 
     companion object {
+        private const val TOR_UNREACHABLE = "socks: host unreachable"
+
+        /** Did Tor itself answer that it cannot reach the hidden service. */
+        fun torUnreachable(raw: String?): Boolean = raw?.contains(TOR_UNREACHABLE, ignoreCase = true) == true
+
         /** In match order: first hit wins. */
         private val PATTERNS: List<Pair<Silence, List<String>>> =
             listOf(
@@ -74,7 +79,7 @@ enum class Silence(
                         "noroutetohost",
                         "network is unreachable",
                         "portunreachable",
-                        "socks: host unreachable",
+                        TOR_UNREACHABLE,
                         "socks: network unreachable",
                         "socks server couldn't reach destination",
                     ),

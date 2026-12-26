@@ -26,7 +26,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.fetchAllWithHooks
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
-import java.util.Collections
+import java.util.PriorityQueue
 
 /**
  * One relay's newest [target] events, as the set of ids in them: the measurement [RelayAliases]
@@ -382,13 +382,17 @@ class AliasProbe(
                     // An ask after a failed connect would otherwise wait out quartz's reconnect backoff
                     // undialled and come back as a whole idle window of silence; a live socket is untouched.
                     client.resetBackoff(url)
-                    val served = Collections.synchronizedList(ArrayList<Event>())
+                    val served = PriorityQueue<Event>(compareBy<Event> { it.createdAt }.thenBy { it.id })
                     val result =
                         client.fetchAllWithHooks(
                             filters = mapOf(url to listOf(Filter(limit = size, until = until, kinds = kinds))),
                             idleTimeoutMs = idleMs(url),
                         ) { _, event ->
-                            if (served.size < size * MAX_PAGE_OVERRUN) served.add(stampOf(event))
+                            // The newest, whatever order they come in: a relay may answer oldest first.
+                            synchronized(served) {
+                                served.add(stampOf(event))
+                                if (served.size > size * MAX_PAGE_OVERRUN) served.poll()
+                            }
                             // Kept here; true would have quartz hold all of a page that never ends.
                             false
                         }
@@ -397,7 +401,7 @@ class AliasProbe(
                     val spoke = result.doneReasons.values.any { !it.startsWith(CANNOT_CONNECT) }
                     val done = result.doneReasons[url]
                     Page(
-                        events = if (spoke) served.toList() else null,
+                        events = if (spoke) synchronized(served) { served.sortedByDescending { it.createdAt } } else null,
                         reason = done,
                         authRefused = url in result.authRefused,
                         refusal = done?.takeIf { it.startsWith(CLOSED) }?.removePrefix(CLOSED)?.trim(),

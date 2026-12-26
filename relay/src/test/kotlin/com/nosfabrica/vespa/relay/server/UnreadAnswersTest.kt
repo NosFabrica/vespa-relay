@@ -96,8 +96,9 @@ class UnreadAnswersTest {
                         } catch (_: IOException) {
                         }
                     }
-                sender.join(30_000)
-                assertFalse(sender.isAlive, "still connected, its answers unread for 30 s")
+                // Its limit, and as long again: the sockets' buffers fill before the clock starts.
+                sender.join(2 * PRESSED_STALL_MS)
+                assertFalse(sender.isAlive, "still connected, its answers unread for twice what the relay waits")
             }
         }
     }

@@ -318,6 +318,7 @@ internal class RetractionAudit(
         if (skipped > 0) {
             System.err.println("router: ${stream.name} ${url.url} skipped $skipped id(s) already twice refused")
         }
+        var unansweredInARow = 0
         for (chunk in wanted.chunked(ID_FETCH_CHUNK)) {
             val answered =
                 reads.fetchIds(url, chunk) { event ->
@@ -332,7 +333,10 @@ internal class RetractionAudit(
                         ingest.submit(event, stream.trusted, origin, observed.acks.track())
                     }
                 }
+            unansweredInARow = if (answered) 0 else unansweredInARow + 1
             if (!answered) observed.drained = false
+            // Each may have taken minutes, holding the visit's permits; not the first, or one id it never serves would hide every id behind it.
+            if (unansweredInARow >= MAX_UNANSWERED_CHUNKS) break
         }
         return observed
     }
@@ -371,5 +375,8 @@ internal class RetractionAudit(
     companion object {
         /** Ids per by-id REQ, and per delete. The store's own bulk chunk. */
         private const val ID_FETCH_CHUNK = 500
+
+        /** By-id REQs that may go unanswered in a row before the audit leaves the rest to its next run. */
+        const val MAX_UNANSWERED_CHUNKS = 3
     }
 }

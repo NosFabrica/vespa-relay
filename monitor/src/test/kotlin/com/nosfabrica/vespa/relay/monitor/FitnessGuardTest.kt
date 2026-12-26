@@ -128,6 +128,30 @@ class FitnessGuardTest {
         assertTrue(onions.drop(1).all { working[it] == Verdict.SILENT.value })
     }
 
+    /** Else a monitor of a few onions, all gone, would withhold them for good and leave their old verdicts standing. */
+    @Test
+    fun `a hidden service Tor says it cannot reach is silent, though no other onion answered`() {
+        val tor = TorTransport(TorSettings(socksHost = "127.0.0.1", socksPort = 1, routeAll = false, connectTimeoutSec = 5, maxSockets = 4), OkHttpClient())
+        val (gone, hung) = (0 until 2).map { RelayUrlNormalizer.normalize("ws://vespa${it}examplehiddenserviceaddressthatisnotrealabcdefghijklmn.onion") }
+        val clearnet = urls("clear", 3)
+        val unreachable = "cannot:WebSocket Failure: SOCKS: Host unreachable (SocketException)"
+        val said = { url: NormalizedRelayUrl ->
+            when (url) {
+                gone -> unreachable
+                hung -> "timeout"
+                else -> null
+            }
+        }
+        val graded = grades(listOf(gone, hung) + clearnet, tor = tor, said = said)
+        assertEquals(Verdict.SILENT.value, graded[gone])
+        assertNull(graded[hung], "a dial that only timed out may be our circuits")
+
+        // With no network of our own Tor says the same of every service.
+        val dark = grades(listOf(gone) + clearnet, tor = tor) { if (it == gone) unreachable else "timeout" }
+        assertNull(dark[gone])
+        assertNull(grades(listOf(gone), tor = tor) { unreachable }[gone])
+    }
+
     @Test
     fun `a clearnet transport failing still counts against our dialling`() {
         // Our resolver or route failing across the batch is the case the guard exists for.
