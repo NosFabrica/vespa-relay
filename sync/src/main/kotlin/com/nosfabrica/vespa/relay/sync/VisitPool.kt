@@ -955,7 +955,7 @@ internal class VisitPool(
         if (ask.stream.deleteMissing == DeleteMissing.OFF) {
             bands.claimAudit(ask.stream.name, url, ask.filter, everySeconds, now, band)
         } else {
-            retraction?.claimAudit(ask.stream, url, ask.filter, everySeconds, band) == true
+            retraction?.claimAudit(ask.stream, url, ask.filter, everySeconds) == true
         }
 
     /**

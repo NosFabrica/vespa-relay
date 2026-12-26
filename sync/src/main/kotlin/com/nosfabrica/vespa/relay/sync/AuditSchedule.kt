@@ -102,7 +102,7 @@ internal class AuditSchedule(
             return AuditClock.of(bands.auditDueAt(ask.stream.name, url, ask.filter, negentropySyncThePastSeconds, band))
         }
         val r = retraction ?: return AuditClock.NOT_SCHEDULED
-        return r.auditClock(ask.stream, url, ask.filter, negentropySyncThePastSeconds, band)
+        return r.auditClock(ask.stream, url, ask.filter, negentropySyncThePastSeconds)
     }
 
     /**
