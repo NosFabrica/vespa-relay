@@ -120,7 +120,15 @@ class IngestPipeline(
     /** How many events one worker takes per pass, capped to its fair share of the channel. */
     private val batchSize = tuning.batch.coerceAtMost((capacity / workers).coerceAtLeast(1))
 
-    private val inbound = Channel<Inbound>(capacity)
+    /**
+     * The hook, not a failed send, takes back what a submit counted: a cancelled send can throw with
+     * its event already in the channel, and that one is a worker's to take back.
+     */
+    private val inbound =
+        Channel<Inbound>(capacity) { undelivered ->
+            queued.decrementAndGet()
+            intakeBudget?.release(undelivered.weight)
+        }
 
     private val fill = BatchFill(batchSize, tuning.lingerMs)
 
@@ -155,6 +163,9 @@ class IngestPipeline(
 
     /** Room in the byte budget: while it is spent, submits park and a lingering batch waits for nothing. */
     private fun budgetOpen(): Boolean = intakeBudget?.let { it.heldBytes < it.limit } ?: true
+
+    /** Parsed bytes held against [IngestTuning.queueBytes] right now; zero without a bound. */
+    internal fun heldBytes(): Long = intakeBudget?.heldBytes ?: 0L
 
     val accepted = AtomicLong()
     val rejected = AtomicLong()
@@ -254,20 +265,16 @@ class IngestPipeline(
                     }
                 }
             } ?: 0L
-        // Counted before the send and taken back if it fails, or a fast worker decrements first.
+        // Counted before the send and taken back by the channel if it fails, or a fast worker decrements first.
         queued.incrementAndGet()
-        var handedOff = false
         try {
             val inbound = Inbound(event, skipVerify, origin, onOutcome, weight)
             // The fast path first, so `parked` counts only a send that suspends.
-            if (this.inbound.trySend(inbound).isSuccess) {
-                handedOff = true
-            } else {
+            if (!this.inbound.trySend(inbound).isSuccess) {
                 val held = origin.url?.let { parked.getOrPut(it) { AtomicInteger() } }
                 held?.incrementAndGet()
                 try {
                     this.inbound.send(inbound)
-                    handedOff = true
                 } finally {
                     held?.decrementAndGet()
                 }
@@ -278,12 +285,6 @@ class IngestPipeline(
             // Shutdown raced this event in. A publish still hears once, as quartz's own queue
             // answers it: EventIngest owes every submission exactly one callback.
             onOutcome?.let { deliver(it, SHUTTING_DOWN) }
-        } finally {
-            // `send` also throws CancellationException on shutdown.
-            if (!handedOff) {
-                queued.decrementAndGet()
-                intakeBudget?.release(weight)
-            }
         }
     }
 
