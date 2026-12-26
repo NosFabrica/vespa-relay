@@ -78,8 +78,8 @@ class Processors {
     )
 
     /**
-     * The urls a pass is holding right now and what it is doing with each. Not [InFlight]'s
-     * shape: a probe leg has no slot and no delivery clocks. Published whole, longest-held first.
+     * The urls a pass is holding right now and what it is doing with each. Not a stream's
+     * `inFlight` shape: a probe leg has no slot and no delivery clocks. Published whole, longest-held first.
      */
     class Holding(
         val relays: List<Held>,

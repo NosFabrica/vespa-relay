@@ -26,7 +26,7 @@ import com.nosfabrica.vespa.relay.ingest.IngestReading
 import com.nosfabrica.vespa.relay.ingest.queueClause
 import com.nosfabrica.vespa.relay.ingest.reading
 import com.nosfabrica.vespa.relay.ingest.stoppedWorkersClause
-import com.nosfabrica.vespa.relay.progress.StoreCalls
+import com.nosfabrica.vespa.relay.store.StoreCalls
 
 /**
  * What the relay's log says of one write lane, read every [LANE_HEALTH_INTERVAL_MS]: nothing while it

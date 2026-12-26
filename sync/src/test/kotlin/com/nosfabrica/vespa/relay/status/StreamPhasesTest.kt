@@ -20,7 +20,6 @@
  */
 package com.nosfabrica.vespa.relay.status
 
-import com.nosfabrica.vespa.relay.progress.InFlight
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

@@ -28,8 +28,8 @@ import com.nosfabrica.vespa.eventstore.isStoreRefusingWrites
 import com.nosfabrica.vespa.relay.ingest.refused.IngestOrigin
 import com.nosfabrica.vespa.relay.ingest.refused.RefusalSink
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
-import com.nosfabrica.vespa.relay.progress.StoreCalls
-import com.nosfabrica.vespa.relay.progress.storeCall
+import com.nosfabrica.vespa.relay.store.StoreCalls
+import com.nosfabrica.vespa.relay.store.storeCall
 import com.nosfabrica.vespa.relay.util.BootClock
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.isAddressable

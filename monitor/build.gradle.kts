@@ -7,6 +7,7 @@ dependencies {
     // implementation, not api: this module is a process, nothing compiles against it. Never :sync:
     // the mirror reads the verdicts from the store, and the monitor knows no mirror type.
     implementation(project(":common"))
+    implementation(project(":ingest"))
     implementation(project(":peers"))
     implementation(project(":web"))
     implementation(libs.quartz)

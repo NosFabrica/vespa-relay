@@ -18,7 +18,7 @@
  * AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
  * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
-package com.nosfabrica.vespa.relay.ingest
+package com.nosfabrica.vespa.relay.peers
 
 import com.nosfabrica.vespa.relay.blocked.BlockedAuthor
 import com.nosfabrica.vespa.relay.blocked.BlockedLedger

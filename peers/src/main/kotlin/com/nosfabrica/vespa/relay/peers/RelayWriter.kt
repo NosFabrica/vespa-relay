@@ -18,9 +18,10 @@
  * AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
  * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
-package com.nosfabrica.vespa.relay.ingest
+package com.nosfabrica.vespa.relay.peers
 
-import com.nosfabrica.vespa.relay.peers.Refusal
+import com.nosfabrica.vespa.relay.ingest.MirrorDelete
+import com.nosfabrica.vespa.relay.ingest.StoreWriter
 import com.nosfabrica.vespa.relay.util.BootClock
 import com.nosfabrica.vespa.relay.util.repeatEvery
 import com.vitorpamplona.quartz.nip01Core.core.Event

@@ -7,8 +7,8 @@ dependencies {
     // implementation, not api: this module is a process, nothing compiles against it.
     implementation(project(":common"))
     implementation(project(":web"))
-    // The ingest pipeline: the relay's publishes take the path the mirror's downloads take.
-    implementation(project(":peers"))
+    // The relay's publishes take the path the mirror's downloads take. Never :peers: this process dials nobody.
+    implementation(project(":ingest"))
     implementation(libs.quartz)
     implementation(libs.vespa.eventstore.store)
     implementation(libs.kotlinx.coroutines)
@@ -18,6 +18,8 @@ dependencies {
     implementation(libs.ktor.server.cors)
     implementation(libs.ktor.server.compression)
     implementation(libs.ktor.server.netty)
+    // The sync's writer and ban-ledger poller, run against this relay's own server.
+    testImplementation(project(":peers"))
     testImplementation(libs.kotlinx.serialization.json)
     testImplementation(libs.ktor.server.test.host)
     // McpMetadataTest: server.json against the MCP Registry's schema, the server card against the extension's.

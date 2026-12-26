@@ -20,7 +20,6 @@
  */
 package com.nosfabrica.vespa.relay.status
 
-import com.nosfabrica.vespa.relay.progress.InFlight
 import com.nosfabrica.vespa.relay.util.fmtDuration
 import java.util.concurrent.ConcurrentHashMap
 

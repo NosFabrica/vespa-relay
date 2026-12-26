@@ -20,7 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.ingest
 
-import com.nosfabrica.vespa.relay.progress.StoreCalls
+import com.nosfabrica.vespa.relay.store.StoreCalls
 
 /** One reading of a pipeline's counters: what either process says of its ingest, read before it is worded. */
 data class IngestReading(

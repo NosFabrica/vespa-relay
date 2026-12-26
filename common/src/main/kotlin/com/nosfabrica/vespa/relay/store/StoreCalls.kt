@@ -18,7 +18,7 @@
  * AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
  * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
-package com.nosfabrica.vespa.relay.progress
+package com.nosfabrica.vespa.relay.store
 
 import com.nosfabrica.vespa.relay.util.fmtDuration
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
@@ -37,8 +37,8 @@ import kotlin.coroutines.CoroutineContext
 
 /**
  * The store calls this process has outstanding, who asked for each and for how long: the
- * store-side counterpart of [InFlight]. Attribution rides the coroutine context; a call outside
- * a scope carrying this element is untracked, never misattributed.
+ * store-side counterpart of the relays a visit pool holds. Attribution rides the coroutine
+ * context; a call outside a scope carrying this element is untracked, never misattributed.
  */
 class StoreCalls(
     /** The owning process's log prefix on [warnSlow]'s lines. */

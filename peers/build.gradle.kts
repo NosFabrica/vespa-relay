@@ -4,6 +4,8 @@ plugins {
 
 dependencies {
     api(project(":common"))
+    // api: RelayWriter is a StoreWriter, and the verdict record takes one.
+    api(project(":ingest"))
     // api: this module's signatures are written in quartz's types.
     api(libs.quartz)
     api(libs.vespa.eventstore.store)

@@ -254,10 +254,10 @@ class ModuleBoundariesTest {
                 "common:pulse/PulseDocument.kt" to
                     setOf("$ENGINE.client.EngineResources", "$ENGINE.metrics.CostLedger", "$ENGINE.metrics.IngestStats"),
                 "common:pulse/StoreMetricsLog.kt" to setOf("$ENGINE.metrics.CostLedger", "$ENGINE.metrics.IngestStats"),
-                "common:pulse/TrustDocument.kt" to setOf("$ENGINE.metrics.DegradedReads"),
+                "relay:server/TrustDocument.kt" to setOf("$ENGINE.metrics.DegradedReads"),
                 // EngineReads.group's own parameter type: the store's facade names it.
                 "relay:maintenance/StatsVespa.kt" to setOf("$ENGINE.query.EventQuery"),
-                "peers:ingest/IngestPipeline.kt" to
+                "ingest:ingest/IngestPipeline.kt" to
                     setOf("$ENGINE.async.QUERY_FANOUT", "$ENGINE.async.mapBounded", "$ENGINE.metrics.IngestStats"),
                 "sync:sync/SyncEngine.kt" to setOf("$ENGINE.metrics.IngestStats"),
             )
