@@ -74,7 +74,7 @@ class HttpPatience(
     val another: Duration = 3.minutes,
     /**
      * For the client to read more of what was written. The kernel takes megabytes ahead of a slow reader and asks for
-     * more once about a third has gone, so a reader slower than some 20 KB/s of a large answer looks like none.
+     * more once about a third has gone, so a reader slower than some 30 KB/s of a large answer looks like none.
      */
     val reading: Duration = 60.seconds,
 )

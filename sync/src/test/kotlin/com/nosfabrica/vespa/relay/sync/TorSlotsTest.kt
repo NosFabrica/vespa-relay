@@ -29,6 +29,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -36,6 +37,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -102,6 +104,48 @@ class TorSlotsTest {
             up = true
             assertNotNull(slots.visit(onions[0]))
             Unit
+        }
+
+    @Test
+    fun `the next free slot goes to the caller that waits, not to a visit that retries more often`() =
+        runBlocking {
+            val slots = slots(max = 1)
+            val held = assertNotNull(slots.visit(onions[0]))
+            val waiter = async { slots.awaitVisit(onions[1], 20_000) }
+            delay(200)
+            held.release()
+            assertNull(slots.visit(onions[2]), "the slot is spoken for")
+            assertNull(slots.tail(onions[2]))
+            val given = assertNotNull(withTimeout(10_000) { waiter.await() })
+            given.release()
+            assertNotNull(slots.visit(onions[2]), "and nothing stays reserved once it was served")
+
+            assertNull(slots.awaitVisit(onions[3], 0), "a wait that ends without one")
+            assertNotNull(slots.visit(onions[2])).release()
+        }
+
+    @Test
+    fun `a busier onion relay takes the place of the quietest tail over Tor`() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            try {
+                // Two sockets, so one tail. Every walk delivers more than the last.
+                val stream = PoolFixture.stream("hidden", onions[0], Filter(kinds = listOf(1))).copy(urls = onions.take(2))
+                val walks = AtomicInteger()
+                val fixture =
+                    PoolFixture(scope, listOf(stream), answerAt = { _, _, onEvent ->
+                        val n = walks.incrementAndGet()
+                        repeat(n) { onEvent(PoolFixture.event(n * 1000 + it, System.currentTimeMillis() / 1000)) }
+                        PagedFetchResult(n, PagedFetchResult.End.DRAINED)
+                    })
+                fixture.pool(torSlots = slots(max = 2)).start()
+                fixture.await { fixture.counts()["liveEvicted"] == 1L }
+                fixture.await { fixture.counts().let { it.getValue("awaitingVisit") + it.getValue("visiting") } == 0L }
+                assertEquals(1L, fixture.counts()["liveEvicted"], "one eviction, not a ping-pong")
+                assertEquals(1, fixture.tails.size)
+            } finally {
+                scope.cancel()
+            }
         }
 
     @Test

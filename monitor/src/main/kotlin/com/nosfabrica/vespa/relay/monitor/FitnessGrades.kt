@@ -208,7 +208,7 @@ internal class FitnessGrades(
 
             // A refusal or route word is text, not proof: the typed pre-probe owns `dead`, and it let this url through.
             Silence.REFUSED, Silence.NO_ROUTE, Silence.TIMEOUT -> {
-                DialResult.Graded(FitnessOutcome(Verdict.SILENT, cause.reason))
+                DialResult.Graded(FitnessOutcome(Verdict.SILENT, cause.reason, torReplied = Silence.torUnreachable(lastReason)))
             }
         }
     }

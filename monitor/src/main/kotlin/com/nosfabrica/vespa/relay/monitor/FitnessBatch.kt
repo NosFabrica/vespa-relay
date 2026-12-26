@@ -84,6 +84,8 @@ internal class FitnessOutcome(
     val preProbe: Boolean = false,
     /** A failed TLS handshake, confirmed by our own; a stale truststore or clock fails both. */
     val tls: Boolean = false,
+    /** Tor's own reply that it could not reach this hidden service, which a proxy that hangs never gives. */
+    val torReplied: Boolean = false,
 ) {
     /** A server on the far side answered something: the evidence our own network was working. */
     val reachedServer: Boolean get() = tested && !preProbe && !tls && verdict != Verdict.SILENT
@@ -282,11 +284,13 @@ internal fun withheldUnspoken(
     tor: TorTransport?,
 ): Set<NormalizedRelayUrl> {
     val withheld = LinkedHashSet<NormalizedRelayUrl>()
+    // With no network of its own Tor gives the same reply, so it is believed only beside a clearnet server reached.
+    val networkUp = toDial.any { tor?.routes(it) != true && reachedServer(it, outcomes, batch) }
     for ((overTor, dialled) in toDial.groupBy { tor?.routes(it) == true }) {
         val provedGone = dialled.count { outcomes[it]?.preProbe == true }
-        val reached = dialled.count { outcomes[it]?.reachedServer == true || batch.deferred[it]?.serverAnswered == true }
+        val reached = dialled.count { reachedServer(it, outcomes, batch) }
         if (!looksDark(dialled.size, provedGone, reached)) continue
-        val unspoken = dialled.filter { url -> outcomes[url]?.let { it.tested && !it.reachedServer } == true }
+        val unspoken = dialled.filter { url -> outcomes[url]?.let { it.tested && !it.reachedServer && !(overTor && networkUp && it.torReplied) } == true }
         if (unspoken.isEmpty()) continue
         withheld += unspoken
         System.err.println(
@@ -297,6 +301,12 @@ internal fun withheldUnspoken(
     }
     return withheld
 }
+
+private fun reachedServer(
+    url: NormalizedRelayUrl,
+    outcomes: Map<NormalizedRelayUrl, FitnessOutcome>,
+    batch: FitnessBatch,
+): Boolean = outcomes[url]?.reachedServer == true || batch.deferred[url]?.serverAnswered == true
 
 /**
  * Does a batch look like our own network went dark: no dial reached a server, or the pre-probe

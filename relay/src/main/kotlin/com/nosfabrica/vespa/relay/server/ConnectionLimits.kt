@@ -90,11 +90,15 @@ internal class QueuedChars(
     private var held = 0L
     private var released = false
 
+    /** Characters the socket has taken from this connection's queue, ever. */
+    private var taken = 0L
+
     /** What the connection holds after [chars] more, or fewer. */
     @Synchronized
     fun add(chars: Long): Long {
         if (released) return 0
         held += chars
+        if (chars < 0) taken -= chars
         budget.add(chars)
         return held
     }
@@ -114,11 +118,13 @@ internal class QueuedChars(
 
     private var hoardingSince = 0L
     private var hoardedThen = NOT_HOARDING
+    private var takenThen = 0L
 
     /**
      * Asked every second or so: the process has been over its [budget] for [WRITER_STALL_MS] and this connection, over
-     * [UNREAD_AT_PRESSURE_CHARS] throughout, has not given back half of what it held. A client reading a trickle never
-     * stalls, and a few of them would otherwise keep every other connection under the rules for a shortage.
+     * [UNREAD_AT_PRESSURE_CHARS] throughout, has not taken half of what it held. A client reading a trickle never
+     * stalls, and a few of them would otherwise keep every other connection under the rules for a shortage. Counted in
+     * what it took, not in what is left: pages that arrive meanwhile are not the client's failure to read.
      */
     @Synchronized
     fun hoards(nowMs: Long): Boolean {
@@ -128,10 +134,11 @@ internal class QueuedChars(
         }
         if (hoardedThen != NOT_HOARDING) {
             if (nowMs - hoardingSince < WRITER_STALL_MS) return false
-            if (held > hoardedThen / 2) return true
+            if (taken - takenThen < hoardedThen / 2) return true
         }
         hoardingSince = nowMs
         hoardedThen = held
+        takenThen = taken
         return false
     }
 
@@ -160,8 +167,12 @@ internal const val MAX_OUTGOING_CHARS = 16L * 1024 * 1024
 /** How long the writer may wait on one frame before a connection over [MAX_OUTGOING_CHARS] is a slow consumer. */
 internal const val WRITER_STALL_MS = 30_000L
 
-/** The same wait while the process is over [PROCESS_OUTBOUND]. */
-internal const val PRESSED_STALL_MS = 5_000L
+/**
+ * The same wait while the process is over [PROCESS_OUTBOUND], whatever the connection holds. Not shorter: the kernel asks
+ * for more only once about a third of its send buffer, megabytes of it, has gone, so a client reading a steady
+ * 200 KB/s takes nothing for 7.5 s at a time, and one at 100 KB/s for 15 s.
+ */
+internal const val PRESSED_STALL_MS = 30_000L
 
 /** Characters a connection may have unread and still have its commands run while the process is over [PROCESS_OUTBOUND]. */
 private const val UNREAD_AT_PRESSURE_CHARS = 64L * 1024

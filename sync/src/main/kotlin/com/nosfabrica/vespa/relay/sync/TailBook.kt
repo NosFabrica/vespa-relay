@@ -180,11 +180,19 @@ internal class TailBook(
             drop(key)
         }
         // Without one the relay is read by its visits alone.
-        val slot = torSlots.tail(url) ?: return
+        var earned: PoolLimits.Hold? = null
+        val slot =
+            torSlots.tail(url) ?: run {
+                earned = (if (mayEvict) earn(key, ::freesTorSlot) else null) ?: return
+                torSlots.tail(url)
+            } ?: run {
+                earned?.release()
+                return
+            }
         // A spare permit within the stream's budget, or one earned by evicting its weakest tail.
         // `trySpare` does not count a deferral: a full live budget is normal, not refused work.
         val hold =
-            limits.trySpare(key.stream, VisitPool.POOL_LIVE) ?: (if (mayEvict) earn(key) else null) ?: run {
+            earned ?: limits.trySpare(key.stream, VisitPool.POOL_LIVE) ?: (if (mayEvict) earn(key) else null) ?: run {
                 slot.release()
                 return
             }
@@ -271,14 +279,17 @@ internal class TailBook(
      * The candidate must win on yield, not tie, so a pool of equals does not churn. The evicted
      * tail's permit is handed over, never released, so no other worker can take it between.
      */
-    private fun earn(candidate: VisitKey): PoolLimits.Hold? {
+    private fun earn(
+        candidate: VisitKey,
+        from: (VisitKey) -> Boolean = { true },
+    ): PoolLimits.Hold? {
         val now = nowMs()
         val mine = yieldOf(candidate.url).foldedScore(now)
         // One fold per tail: `foldedScore` drains what arrived, so a second read differs.
         var weakest: VisitKey? = null
         var weakestScore = Double.MAX_VALUE
         for (key in tails.keys) {
-            if (key == candidate || key.stream != candidate.stream) continue
+            if (key == candidate || key.stream != candidate.stream || !from(key)) continue
             val score = yieldOf(key.url).foldedScore(now)
             if (score < weakestScore) {
                 weakest = key
@@ -292,6 +303,9 @@ internal class TailBook(
         requeue(weakest)
         return handedOver
     }
+
+    /** Does closing [key]'s tail free a Tor slot: a relay another stream tails keeps its own. */
+    private fun freesTorSlot(key: VisitKey): Boolean = torSlots.routes(key.url) && tails.keys.none { it.url == key.url && it != key }
 
     /**
      * Closes every tail that has delivered nothing for [SILENCE_CLOSE_MS], so a relay
