@@ -21,7 +21,6 @@
 package com.nosfabrica.vespa.relay.config
 
 import com.nosfabrica.vespa.eventstore.EngineTuning
-import com.nosfabrica.vespa.relay.ingest.IngestTuning
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 
@@ -70,9 +69,6 @@ data class RouterConfig(
 
     /** The signers whose verdicts the mirror follows: [verdictsFrom], or [self] when it is unset. */
     fun verdictSigners(self: String?): List<String> = verdictsFrom ?: listOfNotNull(self)
-
-    /** The ingest pipeline's boot-time sizing. */
-    fun ingestTuning(): IngestTuning = IngestTuning(ingestConcurrency, ingestBatch, ingestDedupChunk)
 
     /** Every (stream, url) pair whose direction pulls events down into our store. */
     fun downUpstreams(): List<SyncUpstream> = upstreamsFor(SyncDirection.DOWN)

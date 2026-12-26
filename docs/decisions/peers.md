@@ -1,7 +1,7 @@
 # Peers decisions
 
 The history behind `peers/.../` (`PeerClient`, `RelaySockets`, `Sockets`,
-`DialGate`, `TorTransport`, `RelayUrlCache`, `RelayDiscovery`,
+`monitor/.../DialGate.kt`, `TorTransport`, `RelayUrlCache`, `RelayDiscovery`,
 `RelayVerdictRecord`, `RelayFacts`, `Verdict`), moved out of the source so
 the code reads on its own. One paragraph per decision; `git log -L` on the
 function finds the commit.

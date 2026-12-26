@@ -1062,9 +1062,9 @@ class RouterConfigTest {
     @Test
     fun `the dedup probe's chunk is read with the rest of the ingest sizing and a bad one stops the boot`() {
         val tuned = RouterConfigLoader.fromEnv(mapOf("SYNC_CONFIG" to streamsConfig, "VESPA_DEDUP_CHUNK" to "2000"))
-        assertEquals(2000, tuned!!.ingestTuning().dedupChunk)
+        assertEquals(2000, tuned!!.ingestDedupChunk)
         val stock = RouterConfigLoader.fromEnv(mapOf("SYNC_CONFIG" to streamsConfig))
-        assertEquals(EngineTuning.DEFAULT_DEDUP_CHUNK, stock!!.ingestTuning().dedupChunk)
+        assertEquals(EngineTuning.DEFAULT_DEDUP_CHUNK, stock!!.ingestDedupChunk)
         val e =
             assertFailsWith<IllegalArgumentException> {
                 RouterConfigLoader.fromEnv(mapOf("SYNC_CONFIG" to streamsConfig, "VESPA_DEDUP_CHUNK" to "0"))

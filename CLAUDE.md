@@ -2,7 +2,7 @@
 
 See **[AGENTS.md](AGENTS.md)** — one file, so the two cannot drift apart.
 
-It is the first hour: what the project is and the six modules, every command,
+It is the first hour: what the project is and the seven modules, every command,
 a short map of the packages, how the router's streams, bands,
 visit pool, monitor verdicts and roster fit together, the instruments to reach
 for before forming a theory, the conventions this codebase holds itself to, and

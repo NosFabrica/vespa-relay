@@ -267,10 +267,10 @@ Reach for it first.
   -DdeepRerankLimit=20000 -DdeepRerankDepths=1000,5000,20000`.
 - **`IngestCostBench`** — what one arriving event costs ingest, split by the
   verdict it ends on, end to end through the real pipeline against a real
-  Vespa. It lives in `:peers` with the pipeline it measures — this said
+  Vespa. It lives in `:ingest` with the pipeline it measures — this said
   `:sync:test` for a while, which matches no test and reports BUILD SUCCESSFUL
   having run nothing. Skipped unless `BENCH_VESPA_URL` names a live engine:
-  `BENCH_VESPA_URL=http://localhost:8080 BENCH_N=20000 ./gradlew :peers:test
+  `BENCH_VESPA_URL=http://localhost:8080 BENCH_N=20000 ./gradlew :ingest:test
   --tests '*IngestCostBench*' -PtestHeap=6g --rerun-tasks -i` (Gradle treats env
   vars as invisible, so without `--rerun-tasks` a second run is silently
   UP-TO-DATE and prints the FIRST run's numbers).

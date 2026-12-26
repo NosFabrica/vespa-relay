@@ -1,11 +1,11 @@
 # Module boundary decisions
 
-The history behind `settings.gradle.kts`, the six `build.gradle.kts` files and
+The history behind `settings.gradle.kts`, the seven `build.gradle.kts` files and
 the package map, moved out of the source so the code reads on its own. One
 paragraph per decision; `git log -L` on the function finds the commit.
 
 **The include order in `settings.gradle.kts` is the layering.** The modules are
-included `common, web, peers, monitor, relay, sync`, and a dependency may only
+included `common, web, ingest, peers, monitor, relay, sync`, and a dependency may only
 point backwards along it. That one rule carries every edge the prose used to
 carry separately: `:common` can depend on nothing, `:monitor` cannot reach
 `:sync`, and a new module declares where it sits by where it is included.
@@ -31,8 +31,18 @@ narrow enough to test: a file in the root package is a `*Main.kt`.
 **A process module exports nothing.** `:relay` and `:sync` declared every
 dependency as `api`. Nothing compiles against a process, so `api` there says
 only that the author did not choose; `implementation` says the dependency stops
-here. The two modules that are compiled against — `:common` and `:peers` — keep
+here. The modules that are compiled against — `:common`, `:ingest` and `:peers` — keep
 `api` for the libraries in their signatures, with a line saying which signature.
+
+**The write path is `:ingest`, not part of `:peers`.** The relay needed one
+thing of `:peers`, `IngestPipeline`, and got the peer client, Tor and the
+router's HOCON on its classpath with it. The pipeline and what only it needs sit
+below `:peers` now. What talks to a relay (`RelayWriter`, `IngestTarget`,
+`BlockedIdsPoller`) stayed above, in `peers`; the relay's tests may still take it.
+`StoreCalls`, which every process books its store calls in, went to `:common`. The
+router's ingest sizing is mapped onto the pipeline's in `:sync`, its only user, so
+the config parser knows no pipeline type. quartz itself still brings OkHttp to the
+relay's runtime classpath; no main source of `:relay` or `:ingest` may name it.
 
 **A dependency nothing imports is a false edge.** `:monitor` declared
 `api(project(":web"))`, and the only file that used it was one test serving the

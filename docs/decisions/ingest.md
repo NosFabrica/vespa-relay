@@ -1,6 +1,6 @@
 # Ingest decisions
 
-The history behind `peers/.../ingest/` (`IngestPipeline`, `BisectingInsert`,
+The history behind `ingest/.../ingest/` (`IngestPipeline`, `BisectingInsert`,
 `ProbeGate`, `ParseAudit`, and the `refused/` filters), moved out of the source
 so the code reads on its own. One paragraph per decision; `git log -L` on the
 function finds the commit.

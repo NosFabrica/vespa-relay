@@ -1,6 +1,6 @@
 # Progress document decisions
 
-The history behind `peers/.../progress/InFlight.kt`, `Processors.kt`,
+The history behind `sync/.../status/InFlight.kt`, `peers/.../progress/Processors.kt`,
 `StoreCalls.kt` and `StatusVocabulary.kt`, moved out of the source so the
 code reads on its own. One paragraph per decision; `git log -L` on the
 member finds the commit.
@@ -139,12 +139,20 @@ swapped by compare-and-set.
 document.** It was one object holding every definition in a single flat
 namespace, so a member both planes publish under different meanings carried
 both in one string (`stage`: "On a probe pass: … In `ingest stages`: …"). The
-prose now lives in `SharedTerms`, `MirrorTerms` and `MonitorTerms`; each
+prose now lives in `peers`' `resources/glossary/`, one JSON file per plane and
+one for what both publish; each
 document asks `termsFor(document, plane)`, and a name defined in both planes
 reads its own plane's words. The flat `TERMS` remains the union, with a
 per-plane pair read as both, so `StatusVocabularyTest`'s two-way pinning is
 unchanged, and a plane's lookup falls back to it, so a term filed under the
 other plane is never hidden from a document that publishes it.
+
+**The glossary is a resource, and all three files sit in `:peers`.** It is
+prose, so it is read once from JSON rather than compiled. The mirror's file
+would belong to `:sync` and the monitor's to `:monitor` by who publishes them,
+but the vocabulary's two-way check reads the union, and neither process may
+depend on the other. A missing or malformed file, or a name defined twice, stops
+the boot (`StatusVocabulary.load`) instead of the first document.
 
 **A cap is for a list the network can grow.** The survivors a fold names, the hosts under a reason and the store's rejection
 strings are bounded because strangers decide their length. A list our own source or config bounds (processors, a stream's

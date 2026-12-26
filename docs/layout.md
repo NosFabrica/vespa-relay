@@ -6,16 +6,17 @@ KDoc; for why it is the way it is, the `docs/decisions/` file named below.
 
 ## The modules
 
-`settings.gradle.kts` includes the modules in the order `common, web, peers,
-monitor, relay, sync`, and a dependency may only point backwards along it.
+`settings.gradle.kts` includes the modules in the order `common, web, ingest,
+peers, monitor, relay, sync`, and a dependency may only point backwards along it.
 
 | Module | Holds | Never |
 | --- | --- | --- |
-| `:common` | what every process needs: identity, schema deploy, the pulse document, small utilities | quartz's relay client, Ktor |
+| `:common` | what every process needs: identity, the store topology, the pulse document, small utilities | quartz's relay client, Ktor |
 | `:web` | every `.html`, `.js` and `.css`, and the Ktor scaffolding that serves them | anything of ours |
-| `:peers` | talking to other relays: the client, the config loader, ingest, the verdict record | a process's own policy |
+| `:ingest` | the write path every process shares: the pipeline and what only it needs | a relay client, Tor, HOCON |
+| `:peers` | talking to other relays: the client, the config loader, the relay writer, the verdict record | a process's own policy |
 | `:monitor` | the measuring process | the mirror |
-| `:relay` | the serving process | the mirror or the monitor |
+| `:relay` | the serving process | the mirror, the monitor or `:peers` |
 | `:sync` | the mirroring process | the monitor |
 
 `:monitor`, `:relay` and `:sync` are processes, so nothing compiles against them.
@@ -29,6 +30,7 @@ broken.
 - The root package holds the entrypoints (`RelayMain`, `SyncMain`, `MonitorMain`)
   and nothing else.
 - A project dependency points backwards along the include order and is imported.
+- `:relay`'s main sources never reach `:peers`: the serving process dials nobody.
 - Ktor and the store do not cross the `/stats.json` seam: engines produce
   documents and `:web` renders them.
 - The list of files that import the store's `engine` package only shrinks.
@@ -47,7 +49,7 @@ declares the whole tree as an input.
 | `relay/mcp` | [mcp](decisions/mcp.md) |
 | `relay/maintenance` | [relay-maintenance](decisions/relay-maintenance.md) |
 | `peers/peers`, `peers/config` | [peers](decisions/peers.md), [router-config](decisions/router-config.md) |
-| `peers/ingest` | [ingest](decisions/ingest.md) |
+| `ingest/ingest` | [ingest](decisions/ingest.md) |
 | `peers/progress`, `sync/status` | [progress-document](decisions/progress-document.md), [sync-status](decisions/sync-status.md) |
 | `sync/sync` | [sync-engine](decisions/sync-engine.md), [visit-pool](decisions/visit-pool.md), [sync-support](decisions/sync-support.md) |
 | `peers/fold`, `monitor` | [aliases](decisions/aliases.md), [fitness](decisions/fitness.md), [monitor-engine](decisions/monitor-engine.md) |
