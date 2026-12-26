@@ -121,11 +121,10 @@ class BlockedIdsPoller(
         val manifest = ask("blocked", null) { LedgerManifest.parse(it.body.string()) }
         // Every one, whatever became of another: an author unblocked meanwhile must not hold up the rest.
         val current = ledger.adopt(manifest).count { !fetch(it) } == 0
-        if (current) {
-            copy.whole = true
-            firstWhole.countDown()
-        }
+        if (current) copy.whole = true
         if (copy.whole) copy.trouble = null
+        // Last: whoever this wakes reads both.
+        if (current) firstWhole.countDown()
         sayKept(ledger.keptBeyond(manifest))
     }
 
