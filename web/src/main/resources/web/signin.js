@@ -206,7 +206,8 @@ async function loginOnce(mine) {
 /**
  * Authenticate a reconnected socket as the reader already proved. One prompt however many reads
  * are waiting on it, and a refusal is a downgrade, as the first attempt's is: the next read must
- * not ask again. A socket that went away refused nothing, so that throws and the next read retries.
+ * not ask again. A socket that went away, or never sent its challenge, refused nothing: that throws
+ * and the next read retries.
  */
 function renew() {
   if (renewing) return renewing;
@@ -218,7 +219,7 @@ function renew() {
       hooks.changed();
     } catch (e) {
       if (mine !== session) return;
-      if (!relay.connected) throw e;
+      if (!relay.connected || !relay.challenge) throw e;
       proven = null;
       hooks.unproved(e);
     }

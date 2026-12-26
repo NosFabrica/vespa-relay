@@ -4,7 +4,7 @@ import "./clock.mjs";
 import assert from "node:assert/strict";
 
 const A = "a".repeat(64), B = "b".repeat(64);
-let challenges = 0, reachable = true;
+let challenges = 0, reachable = true, challenging = true;
 class FakeRelay {
   static OPEN = 1;
   constructor() {
@@ -13,7 +13,7 @@ class FakeRelay {
       if (!reachable) { this.readyState = 3; this.onerror?.(); this.onclose?.(); return; }
       this.readyState = 1;
       this.onopen?.();
-      this.say(["AUTH", `challenge-${++challenges}`]);
+      if (challenging) this.say(["AUTH", `challenge-${++challenges}`]);
     }, 1);
   }
   say(msg) { this.onmessage?.({ data: JSON.stringify(msg) }); }
@@ -100,6 +100,19 @@ const reset = () => { open = []; prompts = 0; heard.length = 0; };
   await S.ensureLogin();
   assert.equal(relay.authed, true, "…and the next read renews the socket");
   ok("a relay that cannot be reached is retried, not a sign-out");
+
+  await drop();
+  reset();
+  challenging = false;
+  await assert.rejects(S.ensureLogin(), /no NIP-42 challenge/);
+  assert.equal(S.me(), A, "nor does one slow to send its challenge");
+  assert.equal(prompts, 0);
+  relay.ws.close();
+  await wait();
+  challenging = true;
+  await S.ensureLogin();
+  assert.equal(relay.authed, true);
+  ok("a relay that sent no challenge refused nobody");
 }
 
 // Sign out with the renewal's prompt still on screen, then answer it.
