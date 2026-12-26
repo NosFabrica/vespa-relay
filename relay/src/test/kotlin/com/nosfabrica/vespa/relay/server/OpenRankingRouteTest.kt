@@ -146,7 +146,9 @@ class OpenRankingRouteTest {
             var found = ready(ScoredSearch.Hit(alice, 1.0))
             // The store marks the caller's own report, so a read of the store is what marks it here.
             serving(ore({ _, _, _ -> store.query<Event>(Filter(kinds = listOf(0))).let { found } }))
-            assertEquals(JsonPrimitive(true), json(client.search(personal()).bodyAsText()).jsonObject["partial"])
+            val partial = json(client.search(personal()).bodyAsText()).jsonObject
+            assertEquals(JsonPrimitive(true), partial["partial"])
+            assertEquals(JsonPrimitive(10), partial["ttl"], "an outage must not be cached as long as an answer")
             found = noList
             assertEquals(HttpStatusCode.ServiceUnavailable, client.search(personal()).status)
         }

@@ -47,6 +47,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlin.time.Duration.Companion.milliseconds
 
 /** One scored profile search: kind-0 hits with their own engine score under `observer`, and its lens. */
 typealias ScoredProfileSearch = suspend (q: String, observer: String, limit: Int) -> ScoredSearch
@@ -102,7 +103,7 @@ internal fun Route.openRanking(ore: OpenRanking) {
                 is SearchAsk.Valid -> parsed
                 is SearchAsk.Invalid -> return@post call.respondError(parsed.status, parsed.reason)
             }
-        if (!ore.slots.acquireWithin(ore.slotWaitMillis)) return@post call.respondError(HttpStatusCode.ServiceUnavailable, "busy: too many searches running; retry later")
+        if (!ore.slots.acquireWithin(ore.slotWaitMillis.milliseconds)) return@post call.respondError(HttpStatusCode.ServiceUnavailable, "busy: too many searches running; retry later")
         try {
             val read = ore.pressure?.begin()
             val partly = PartialServed()
@@ -251,7 +252,7 @@ private fun ScoredSearch.toResults(
                 }
             }
         }
-        put("ttl", RESULTS_TTL_SECONDS)
+        put("ttl", if (partial) PARTIAL_TTL_SECONDS else RESULTS_TTL_SECONDS)
         put("algorithm", if (ask.pov == null) RELEVANCE else RELEVANCE_POV)
         put("observer", ask.observer)
         put("rank_service", service)
@@ -271,3 +272,6 @@ private val CONTROL_CHARS = Regex("[\\x00-\\x1f\\x7f]")
 private const val RELEVANCE = "relevance"
 private const val RELEVANCE_POV = "relevance-pov"
 private const val RESULTS_TTL_SECONDS = 300
+
+/** A partial answer is stale once the index is whole again. */
+private const val PARTIAL_TTL_SECONDS = 10

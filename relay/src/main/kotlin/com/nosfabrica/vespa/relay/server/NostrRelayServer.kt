@@ -78,6 +78,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The Nostr relay: quartz's protocol engine ([RelayServerBase]) over the Vespa-backed store.
@@ -626,7 +627,7 @@ internal class ColdAuthorChecks(
     }
 
     /** A read slot within [queueMillis]. */
-    private suspend fun takeSlot(): Boolean = slots.tryAcquire() || slots.acquireWithin(queueMillis)
+    private suspend fun takeSlot(): Boolean = slots.tryAcquire() || slots.acquireWithin(queueMillis.milliseconds)
 
     private fun dropShed() {
         shed.incrementAndGet()

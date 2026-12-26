@@ -811,7 +811,8 @@ forwards the body as is, so they reach its clients.
 what the reachable nodes hold (`AcceptPartial`), and the answer was returned with
 nothing said. The store reports it on the `PartialServed` the route installs. An
 observer whose rank service was not found in such a read is a `503`, not the
-`422` that says they published no 10040: it may be on the part not read.
+`422` that says they published no 10040: it may be on the part not read. Its `ttl`
+is 10 s, not 300, so a proxy does not hold an outage past its end.
 
 **The relay's heap starts at half its ceiling.** With only `MaxRAMPercentage`, G1 starts small
 and grows the heap only when collection passes its time target, which a serving relay never
