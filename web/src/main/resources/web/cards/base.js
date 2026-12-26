@@ -3,7 +3,7 @@
 // register(); dispatch lives in cards.js so registration stays cycle-free. Every renderer is
 // (ev, opts) -> HTML string; opts.full is the permalink depth, else a clipped preview.
 
-import { esc, clip, fullDate, when, HEX64 } from "../shared/format.js";
+import { esc, clip, fullDate, when, HEX64, isDate } from "../shared/format.js";
 import { avatarHtml } from "../shared/avatar.js";
 import { kindLabel, kindTone } from "../shared/kinds.js";
 import { npub, noteId, naddr, addrOf, nevent, shortAddr, shortNote, shortNpub, tinyNpub } from "../shared/nip19.js";
@@ -169,7 +169,7 @@ export function topicsOf(ev) {
 /** Unix seconds as a local date; a non-number comes back verbatim, so escape the result. */
 export const fmtTs = (secs) => {
   const n = Number(secs);
-  return Number.isFinite(n) && n > 0
+  return isDate(n) && n > 0
     ? new Date(n * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
     : String(secs || "");
 };

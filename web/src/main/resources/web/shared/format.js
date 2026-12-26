@@ -9,8 +9,10 @@ export const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;
 export const fmt = (n) => Number(n).toLocaleString();
 export const clip = (s, n) => { s = String(s || "").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
 
+/** Whether a Date can hold [secs]: past this its text is "Invalid Date" and its ISO form throws. */
+export const isDate = (secs) => Math.abs(secs * 1000) <= 8.64e15;
 // A date these cannot read prints nothing rather than "Invalid Date".
-const secsOf = (ev) => (Number.isFinite(Number(ev && ev.created_at)) ? Number(ev.created_at) : null);
+const secsOf = (ev) => (isDate(Number(ev && ev.created_at)) ? Number(ev.created_at) : null);
 const dateOf = (ev) => new Date(secsOf(ev) * 1000);
 export const fullDate = (ev) =>
   secsOf(ev) == null ? "" : dateOf(ev).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });

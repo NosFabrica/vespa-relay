@@ -1807,4 +1807,10 @@ assert(card(FIXTURES.find(([k]) => k === 5128)[1], { full: true }).includes(`hre
 // A 30406 with only a `country` is a shipping option, as quartz reads it.
 assert.strictEqual(badgeOf(card(ev(30406, [["d", "s"], ["country", "BR"]]))), "shipping option", "a country is enough to be a shipping option");
 
+// A timestamp no Date can hold is shown as written on a tag, and not at all on the byline.
+for (const secs of [99999999999999999999, 9223372036854775807, -9223372036854775808]) {
+  const far = { ...ev(30023, [["title", "Far"], ["published_at", String(secs)]], "body"), created_at: secs };
+  for (const full of [false, true]) assert(!card(far, { full }).includes("Invalid Date"), `created_at and published_at ${secs}`);
+}
+
 console.log(`all kinds: ${FIXTURES.length} bespoke renderers + type-ahead rows + generic floor, all assertions passed`);
