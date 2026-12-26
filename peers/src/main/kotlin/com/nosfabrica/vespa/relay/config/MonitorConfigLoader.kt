@@ -21,6 +21,8 @@
 package com.nosfabrica.vespa.relay.config
 
 import com.typesafe.config.Config
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import java.io.File
 
 /** Loads [MonitorConfig], the monitor process's whole config, from its environment. */
@@ -92,7 +94,17 @@ object MonitorConfigLoader {
             fastLaneSeconds = parseFastLane(m),
             dialConcurrency = m.intAtLeast(MONITOR_CONFIG, "dialConcurrency", 1) ?: MonitorConfig.DEFAULT_DIAL_CONCURRENCY,
             connectionTimeoutSec = m.longAtLeast(MONITOR_CONFIG, "connectionTimeout", 1L) ?: MonitorConfig.DEFAULT_CONNECTION_TIMEOUT_SECONDS,
+            privateRelays = if (m.hasPath("privateRelays")) parsePrivateRelays(m.getStringList("privateRelays")) else emptySet(),
         )
+    }
+
+    /** `privateRelays`; an entry that does not parse refuses the config, since skipping it leaves its relay unmeasured. */
+    private fun parsePrivateRelays(raw: List<String>): Set<NormalizedRelayUrl> {
+        val (relays, invalid) = raw.map { it to RelayUrlNormalizer.normalizeOrNull(it) }.partition { it.second != null }
+        require(invalid.isEmpty()) {
+            "monitor: $MONITOR_CONFIG has `privateRelays` entries that are not relay urls: ${invalid.joinToString { "'${it.first}'" }}"
+        }
+        return relays.mapNotNullTo(LinkedHashSet()) { it.second }
     }
 
     /** `fastLaneSeconds`: absent is the default, 0 the documented off switch, anything else at least 30. */
@@ -131,5 +143,5 @@ object MonitorConfigLoader {
             "concurrency" to "renamed to dialConcurrency (it bounds the probe passes' dials). Rename the key",
         )
 
-    private val MONITOR_KEYS = setOf("sources", "exclude", "sweepSeconds", "fastLaneSeconds", "dialConcurrency", "connectionTimeout")
+    private val MONITOR_KEYS = setOf("sources", "exclude", "sweepSeconds", "fastLaneSeconds", "dialConcurrency", "connectionTimeout", "privateRelays")
 }

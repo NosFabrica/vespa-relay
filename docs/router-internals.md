@@ -308,7 +308,8 @@ the epoch of the rule that produced it.
 
 `PeerClient` is one websocket client per process, with a wide dispatcher, a
 bounded DNS cache and NIP-42 behind `AuthGate`, which answers only relays we
-decided to sign in to. A url an operator wrote is dialled wherever it resolves; a
+decided to sign in to. A url an operator wrote (for the
+monitor, in `privateRelays`) is dialled wherever it resolves; a
 discovered one reaches public addresses only, and no websocket dial follows a
 redirect. `.onion` urls go through Tor (`SYNC_TOR_SOCKS`) on a small
 socket budget and long timeouts of their own, and `DialGate` keeps the two

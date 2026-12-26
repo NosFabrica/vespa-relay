@@ -101,8 +101,9 @@ class MonitorEngine(
         ReachabilityProbe(
             tor,
             threads = settings.dialConcurrency,
-            // A stranger's list can name a private address: neither dialled nor claimed about.
+            // A stranger's list can name a private address: neither dialled nor claimed about, unless the operator named it too.
             resolve = ReachabilityProbe::publicAddresses,
+            anywhere = settings.privateRelays,
             reuseMs = minOf(ReachabilityProbe.REUSE_MS, sweepMs),
         )
 

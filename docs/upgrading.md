@@ -57,7 +57,9 @@ evidence. The rules changed, so no verdict signed under the old ones is read.
 - **A relay read out of an event that resolves to a private, loopback, link-local, CGNAT or metadata
   address is no longer dialled**, by the sync or the monitor. Urls you wrote, in a stream's `urls` or
   under `peers`, still are. If a relay you want is discovered and lives on your network, give it a
-  `peers` entry.
+  `peers` entry in `sync.conf` (`includeSpam = "auto"` changes nothing else about it) **and** name it in
+  `privateRelays` in `monitor.conf`. Without the second the monitor signs no verdict on it, and a
+  stream gated on `prime` stops mirroring it once the last one expires.
 - **No websocket dial follows a redirect.** An upstream written as `ws://` that answers with a redirect
   to `wss://` has to be written as `wss://`.
 - **A stream filter's `#e`, `#p`, `#E` and `#P` must be 64 hex characters.** An `npub` there stops the

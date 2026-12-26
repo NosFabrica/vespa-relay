@@ -663,7 +663,11 @@ sweepSeconds    = 21600
 fastLaneSeconds = 120
 dialConcurrency = 128
 connectionTimeout = 20   # a probe's dial budget, seconds; sync.conf keeps the mirror's
+privateRelays   = []     # relays on your own network to measure; any other is measured at public addresses only
 ```
+
+A relay named in `privateRelays` still has to be found by `sources`. The verdict signed on it is as public as any
+other, its url included.
 
 Every url derived here becomes a signed, public kind-30166 record — a claim
 about somebody else's relay, published under `RELAY_NSEC`. That is why it is a

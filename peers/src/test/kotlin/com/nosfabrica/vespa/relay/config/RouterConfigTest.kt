@@ -1681,6 +1681,14 @@ class RouterConfigTest {
     }
 
     @Test
+    fun `the monitor's privateRelays are urls, and one that is not refuses the config`() {
+        val named = MonitorConfigLoader.parse("sources = [], privateRelays = [\"ws://relay.lan:7777\"]").privateRelays
+        assertEquals(setOf(RelayUrlNormalizer.normalize("ws://relay.lan:7777")), named)
+        val refusal = assertFailsWith<IllegalArgumentException> { MonitorConfigLoader.parse("sources = [], privateRelays = [\"not a relay\"]") }.message.orEmpty()
+        assertTrue("privateRelays" in refusal && "'not a relay'" in refusal, refusal)
+    }
+
+    @Test
     fun `a key nothing reads is refused at every level, never left at its default`() {
         fun refused(
             hocon: String,

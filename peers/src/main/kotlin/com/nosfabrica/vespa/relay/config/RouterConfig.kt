@@ -121,6 +121,8 @@ data class MonitorConfig(
     val dialConcurrency: Int = DEFAULT_DIAL_CONCURRENCY,
     /** A probe's dial budget, before Tor's own slack; `sync.conf` has its own for the mirror. */
     val connectionTimeoutSec: Long = DEFAULT_CONNECTION_TIMEOUT_SECONDS,
+    /** Relays measured wherever they resolve; any other is measured at public addresses only. */
+    val privateRelays: Set<NormalizedRelayUrl> = emptySet(),
 ) {
     /** This block's own sources as a discovery config; the cadence fields carry the sweep. */
     fun asDiscovery(): RelayDiscoveryConfig? =

@@ -50,7 +50,9 @@ url earlier would not do: the name can change its answer in between.
 
 - *The operator's urls are exempt, by url and not by host:* a stream's `urls` and
   the `peers` entries (`RouterConfig.namedUrls`). A discovered relay that lives
-  on the LAN, on split-horizon DNS or on an overlay mesh needs a `peers` entry.
+  on the LAN, on split-horizon DNS or on an overlay mesh needs a `peers` entry,
+  and the same url in `monitor.conf`'s `privateRelays`: the monitor reads no
+  `sync.conf`, and signs publicly what it measures, so it is told separately.
   `SYNC_INGEST_URL` and `SYNC_PRESSURE_URL` have clients of their own.
 - *No redirect is followed,* since one names an address nothing checked. A browser's
   websocket follows none either, so a relay that only answers `ws://` with a

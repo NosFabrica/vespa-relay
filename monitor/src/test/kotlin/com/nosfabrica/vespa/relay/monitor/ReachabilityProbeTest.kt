@@ -99,6 +99,16 @@ class ReachabilityProbeTest {
     }
 
     @Test
+    fun `a url the operator named is reached inside the deployment, and its host's other urls are not`() {
+        ServerSocket(0).use { inside ->
+            val named = NormalizedRelayUrl("ws://localhost:${inside.localPort}/")
+            val probe = ReachabilityProbe(tor = null, resolve = ReachabilityProbe::publicAddresses, anywhere = setOf(named))
+            assertEquals(Reach.REACHABLE, runBlocking { probe.reach(named) })
+            assertEquals(Reach.UNEXPLAINED, runBlocking { probe.reach(NormalizedRelayUrl("ws://localhost:${inside.localPort}/other")) })
+        }
+    }
+
+    @Test
     fun `one address that connects makes the host reachable whatever the others said`() {
         assertEquals(Reach.REACHABLE, reach(listOf(v4, v6), mapOf(v4 to refused, v6 to null)))
         assertEquals(Reach.REACHABLE, reach(listOf(v4, v6), mapOf(v4 to unreachableNet, v6 to null)))

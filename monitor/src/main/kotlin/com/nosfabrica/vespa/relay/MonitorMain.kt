@@ -127,7 +127,7 @@ fun main() {
     val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + storeCalls)
     // Its own scope: the writer outlives the engine's, which is cancelled first at shutdown.
     val writer = RelayWriter(boot.dial, boot.relayUrl, boot.identity, CoroutineScope(Dispatchers.IO + SupervisorJob()), process = "monitor")
-    val peers = PeerClient(scope, boot.identity, boot.torSettings, boot.wireLogMode, boot.config.connectionTimeoutSec, MessageDecoder.Default, logPrefix = LOG)
+    val peers = PeerClient(scope, boot.identity, boot.torSettings, boot.wireLogMode, boot.config.connectionTimeoutSec, MessageDecoder.Default, logPrefix = LOG, configured = boot.config.privateRelays)
     val engine =
         MonitorEngine(
             store = store,

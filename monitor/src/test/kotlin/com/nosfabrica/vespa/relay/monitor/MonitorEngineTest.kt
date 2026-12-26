@@ -87,19 +87,21 @@ class MonitorEngineTest {
             }
         }
 
-    /** Runs [check] against a started engine; [configured] is what the client dials wherever it resolves. */
+    /** Runs [check] against a started engine; the client dials [configured] wherever it resolves, and [privateRelays], as the process wires it. */
     private fun withEngine(
         sources: Boolean = true,
         configured: Set<NormalizedRelayUrl> = emptySet(),
+        privateRelays: Set<NormalizedRelayUrl> = emptySet(),
         check: suspend (Processors) -> Unit,
     ) = runBlocking {
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-        val peers = PeerClient(scope, signer, connectionTimeoutSec = 2, configured = configured, dns = Dns.SYSTEM)
+        val peers = PeerClient(scope, signer, connectionTimeoutSec = 2, configured = configured + privateRelays, dns = Dns.SYSTEM)
         val processors = Processors()
         val config =
             MonitorConfigLoader.parse(
                 """
                 sources = [ { select = [ { kind = $RELAY_LIST, tag = "r", marker = "write" } ], filter = { "kinds": [$RELAY_LIST] } } ]
+                privateRelays = [ ${privateRelays.joinToString { "\"${it.url}\"" }} ]
                 """.trimIndent(),
             )
         try {
@@ -189,6 +191,26 @@ class MonitorEngineTest {
         } finally {
             web.stop(0)
             listening.close()
+        }
+    }
+
+    @Test
+    fun `a relay named in privateRelays is measured on a private address`() {
+        val closedPort = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+        val web = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        web.createContext("/") { it.use { call -> call.sendResponseHeaders(404, -1) } }
+        web.start()
+        val named = RelayUrlNormalizer.normalize("ws://named${LoopbackNames.SUFFIX}:${web.address.port}")
+        val listed = RelayUrlNormalizer.normalize("ws://listed${LoopbackNames.SUFFIX}:$closedPort")
+        try {
+            runBlocking { inner.insert(NostrSignerSync().sign(1_700_000_000L, RELAY_LIST, listOf(named, listed).map { arrayOf("r", it.url, "write") }.toTypedArray(), "")) }
+            withEngine(privateRelays = setOf(named)) { processors ->
+                awaitSweep(processors)
+                assertEquals(Verdict.DEAD.value, gradeOf(recordOf(named)), "the relay the operator named earned no verdict")
+                assertNull(recordOf(listed), "a claim was signed about a name on a private address")
+            }
+        } finally {
+            web.stop(0)
         }
     }
 
