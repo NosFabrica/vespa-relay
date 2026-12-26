@@ -306,7 +306,7 @@ async function rankServicesOf(observer) {
 async function paintScores() {
   const lens = observers.viewingAs || me();
   if (scoreLensKey !== lens) { scores.clear(); scoring = new Set(); scoreLensKey = lens; }
-  const chips = [...document.querySelectorAll(".score-chip[data-pk]")];
+  const chips = [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll(".score-chip[data-pk]"))];
   if (!chips.length) return;
   const svc = lens ? await rankServicesOf(lens) : [];
   // A lens change while the services were read belongs to the newer call, which paints the chips.
@@ -461,15 +461,15 @@ function exportText() {
 }
 
 // ---- page state + wiring ---------------------------------------------------
-const $q = document.getElementById("q");
+const $q = /** @type {SearchField} */ (document.getElementById("q"));
 const $clear = document.getElementById("clear");
 const $popup = document.getElementById("popup");
 const $mentions = document.getElementById("mentions");
 const $results = document.getElementById("results");
 const $feedPreview = document.getElementById("feed-preview");
 const $chips = document.getElementById("chips");
-const $sort = document.getElementById("sort");
-const $spam = document.getElementById("spam");
+const $sort = /** @type {HTMLSelectElement} */ (document.getElementById("sort"));
+const $spam = /** @type {HTMLInputElement} */ (document.getElementById("spam"));
 const $whoami = document.getElementById("whoami");
 const $me = document.getElementById("me");
 // By class: `.hero` is what `body.searching .hero` makes a sticky toolbar.
@@ -549,7 +549,7 @@ $me.addEventListener("click", async () => {
 // ---- the advanced filters -------------------------------------------------
 // The <details> element owns the disclosure; this file owns the badge, the one thing that
 // admits a filter is on while the panel is shut.
-const $adv = document.getElementById("adv");
+const $adv = /** @type {HTMLDetailsElement} */ (document.getElementById("adv"));
 const $advBtn = document.getElementById("advbtn");
 const $advCount = document.getElementById("advcount");
 // The idle tooltip, read off the markup rather than repeated here.
@@ -589,7 +589,7 @@ document.addEventListener("keydown", (e) => {
 // ---- the syntax sheet -----------------------------------------------------
 // A modal <dialog> already closes on Escape, traps Tab and returns focus; what is left is the
 // close button, the backdrop click and the shortcut in.
-const $help = document.getElementById("help");
+const $help = /** @type {HTMLDialogElement} */ (document.getElementById("help"));
 const $helpBtn = document.getElementById("helpbtn");
 
 /** Open it, or shut it if it is already up: the `?` press is a toggle. */
@@ -1298,7 +1298,7 @@ document.addEventListener("keydown", (e) => {
 let cursorId = null;
 
 // Only cards that open something: a permalink card carries no `data-href`.
-const cursorCards = () => [...$results.querySelectorAll(".result[data-href]")];
+const cursorCards = () => [.../** @type {NodeListOf<HTMLElement>} */ ($results.querySelectorAll(".result[data-href]"))];
 const cursorAt = (cards) => cards.findIndex((el) => el.dataset.id === cursorId);
 
 /**

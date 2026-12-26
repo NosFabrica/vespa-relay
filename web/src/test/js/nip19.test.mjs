@@ -21,7 +21,6 @@ const tlv = (entries) => entries.flatMap(([t, v]) => [t, v.length, ...v]);
 const utf8 = (s) => [...new TextEncoder().encode(s)];
 
 const pk = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
-const id = "b".repeat(63) + "1"; // hex chars only
 const idHex = "abcdef0123456789".repeat(4);
 
 assert.deepStrictEqual(nip19Parse(npub(pk)), { type: "npub", pubkey: pk, raw: npub(pk) });

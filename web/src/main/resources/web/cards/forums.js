@@ -133,7 +133,7 @@ const lifetime = (secs) => {
   if (!Number.isFinite(secs) || secs <= 0) return "";
   // To the minute first, then the largest unit that divides it: 5400 is "90 minutes", not "2 hours".
   const s = secs >= 60 ? Math.round(secs / 60) * 60 : Math.round(secs);
-  for (const [unit, n] of [["day", 86400], ["hour", 3600], ["minute", 60]]) {
+  for (const { unit, n } of [{ unit: "day", n: 86400 }, { unit: "hour", n: 3600 }, { unit: "minute", n: 60 }]) {
     if (s % n === 0) return plural(s / n, unit);
   }
   return plural(s, "second");

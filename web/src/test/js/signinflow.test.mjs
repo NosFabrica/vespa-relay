@@ -4,12 +4,11 @@ import "./clock.mjs";
 import assert from "node:assert/strict";
 
 const A = "a".repeat(64), B = "b".repeat(64);
-let challenges = 0, sockets = 0, reachable = true;
+let challenges = 0, reachable = true;
 class FakeRelay {
   static OPEN = 1;
   constructor() {
     this.readyState = 0;
-    sockets++;
     setTimeout(() => {
       if (!reachable) { this.readyState = 3; this.onerror?.(); this.onclose?.(); return; }
       this.readyState = 1;

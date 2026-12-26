@@ -7,8 +7,9 @@ import { npub, shortNpub, shortNote, shortAddr } from "./shared/nip19.js";
 import { esc, clip } from "./shared/format.js";
 import { profiles, displayName, enrichProfiles } from "./shared/profiles.js";
 import { avatarHtml } from "./shared/avatar.js";
-import { tokenize, mentionAt, dateAt, groupAt, drawable, ymd, scopeIds } from "./shared/query.js";
+import { mentionAt, dateAt, groupAt, drawable, ymd, scopeIds } from "./shared/query.js";
 import { where as groupWhere } from "./shared/groups.js";
+import { markActive } from "./shared/listbox.js";
 import { groupName, knowsGroup, enrichGroupNames } from "./shared/groupnames.js";
 import {
   DOW, dayLabel, midnight, monthGrid, quickPicks, sameMonth, shiftDays, shiftMonths, typedMonth,
@@ -100,8 +101,7 @@ export function mountSearchField(el, list, { lookup, lookupGroup, unlockGroups, 
         ? document.caretPositionFromPoint(e.clientX, e.clientY)
         : null;
     if (!r) return null;
-    const node = r.startContainer ?? r.offsetNode;
-    const offset = r.startOffset ?? r.offset;
+    const [node, offset] = "startContainer" in r ? [r.startContainer, r.startOffset] : [r.offsetNode, r.offset];
     if (!node || !(node === el || el.contains(node))) return null;
     return indexOf(node, offset);
   }
@@ -706,7 +706,7 @@ export function mountSearchField(el, list, { lookup, lookupGroup, unlockGroups, 
     updateToken();
     onEdit && onEdit();
   }
-  el.addEventListener("paste", (e) => insertPlain(e, (e.clipboardData || window.clipboardData).getData("text/plain")));
+  el.addEventListener("paste", (e) => insertPlain(e, e.clipboardData.getData("text/plain")));
   el.addEventListener("drop", (e) => insertPlain(e, e.dataTransfer && e.dataTransfer.getData("text/plain"), dropIndex(e)));
 
   /**

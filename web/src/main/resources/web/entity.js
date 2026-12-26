@@ -57,7 +57,7 @@ async function fetchEntity(conn, p, timeoutMs) {
  */
 const HINT_TRIES = 3;
 const HINT_TIMEOUT_MS = 6000;
-async function fetchFromHints(parsed, stage = () => {}) {
+async function fetchFromHints(parsed, stage = (_line) => {}) {
   const urls = [...new Set((parsed.relays || []).map(normalizeRelay).filter(Boolean))].slice(0, HINT_TRIES);
   let forged = null;
   for (const url of urls) {

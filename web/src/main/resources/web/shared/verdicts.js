@@ -270,7 +270,7 @@ export async function walkRecords({
   maxPage = 500,
   maxRecords = 40000,
   maxPages = 120,
-  onProgress = () => {},
+  onProgress = (_count) => {},
 }) {
   const seen = new Map();
   let until = null;
@@ -324,7 +324,7 @@ function oneSecond(events) {
 }
 
 /** The totals above the rows. `silent` is a url no pass has reached, which is not "not folded". */
-export function summarise(groups, nowSec) {
+export function summarise(groups) {
   let urls = 0;
   let folded = 0;
   let cleared = 0;

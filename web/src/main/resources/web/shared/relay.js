@@ -190,7 +190,7 @@ export class Relay {
   }
 
   /** One REQ, collected until EOSE or timeout. `filter` is one filter or an array NIP-01 ORs. */
-  async req(filter, timeoutMs = REQ_TIMEOUT_MS, { signal } = {}) {
+  async req(filter, timeoutMs = REQ_TIMEOUT_MS, { signal = undefined } = {}) {
     try {
       return await this.reqOnce(filter, timeoutMs, signal);
     } catch (e) {
@@ -211,6 +211,7 @@ export class Relay {
   async reqOnce(filter, timeoutMs, signal) {
     await this.connect();
     const id = "sot" + this.nextId++;
+    /** @type {any[] & { complete?: boolean }} */
     const events = [];
     if (signal?.aborted) { events.complete = false; return events; }
     return await new Promise((resolve, reject) => {

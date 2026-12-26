@@ -34,5 +34,34 @@ val jsTest =
         outputs.upToDateWhen { false }
     }
 
-// On `check`, so `build`, the pre-push hook and CI all run it.
-tasks.named("check") { dependsOn(jsTest) }
+/** The linter and the type checker at the versions package-lock.json pins; the suite above needs neither. */
+val jsTools =
+    tasks.register<Exec>("jsTools") {
+        group = "verification"
+        description = "Installs the pinned JavaScript linter and type checker."
+        workingDir = projectDir
+        commandLine("npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+        inputs.files("package.json", "package-lock.json")
+        outputs.file("node_modules/.package-lock.json")
+    }
+
+val jsLint =
+    tasks.register<Exec>("jsLint") {
+        group = "verification"
+        description = "ESLint over the browser code and its suite: undefined and unused names."
+        dependsOn(jsTools)
+        workingDir = projectDir
+        commandLine("npm", "run", "--silent", "lint")
+    }
+
+val jsTypes =
+    tasks.register<Exec>("jsTypes") {
+        group = "verification"
+        description = "tsc over the browser code, unstrict: fields and calls that do not exist."
+        dependsOn(jsTools)
+        workingDir = projectDir
+        commandLine("npm", "run", "--silent", "types")
+    }
+
+// On `check`, so `build`, the pre-push hook and CI all run them.
+tasks.named("check") { dependsOn(jsTest, jsLint, jsTypes) }

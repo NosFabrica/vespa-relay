@@ -26,7 +26,14 @@ export class ObserverPicker {
    * [changed] hears any change of lens and [picked] one the reader made here.
    */
   constructor({ box, current, input, list, reset }, { connect, reader, changed, picked }) {
-    Object.assign(this, { box, current, input, list, connect, reader, changed, picked });
+    this.box = box;
+    this.current = current;
+    this.input = input;
+    this.list = list;
+    this.connect = connect;
+    this.reader = reader;
+    this.changed = changed;
+    this.picked = picked;
     input.addEventListener("focus", () => this.show());
     // A press on the field already focused reopens the list, or retries a load that failed.
     input.addEventListener("click", () => { if (!this.open || this.failed) this.show(); });

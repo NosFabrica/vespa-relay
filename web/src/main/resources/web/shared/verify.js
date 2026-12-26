@@ -74,6 +74,7 @@ const G = {
   y: 0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8n,
   z: 1n,
 };
+/** @type {(a: bigint) => bigint} */
 const mod = (a) => ((a % P) + P) % P;
 function pow(base, exp) {
   let out = 1n;
@@ -81,7 +82,12 @@ function pow(base, exp) {
   return out;
 }
 
-// Jacobian points, (x/z², y/z³), so a whole multiplication costs no inversion. null is infinity.
+/**
+ * A Jacobian point, (x/z², y/z³), so a whole multiplication costs no inversion; null is infinity.
+ * @typedef {{ x: bigint, y: bigint, z: bigint } | null} Point
+ */
+
+/** @param {Point} p @returns {Point} */
 function double(p) {
   if (!p) return null;
   const yy = mod(p.y * p.y);
@@ -90,6 +96,7 @@ function double(p) {
   const x = mod(m * m - 2n * s);
   return { x, y: mod(m * (s - x) - 8n * yy * yy), z: mod(2n * p.y * p.z) };
 }
+/** @param {Point} p @param {Point} q @returns {Point} */
 function add(p, q) {
   if (!p) return q;
   if (!q) return p;
@@ -102,7 +109,10 @@ function add(p, q) {
   return { x, y: mod(r * (v - x) - s * hhh), z: mod(h * p.z * q.z) };
 }
 
-/** aG + bQ, both scalars walked together. */
+/**
+ * aG + bQ, both scalars walked together.
+ * @param {bigint} a @param {bigint} b @param {Point} q
+ */
 function combine(a, b, q) {
   const both = add(G, q);
   let out = null;
@@ -114,7 +124,10 @@ function combine(a, b, q) {
   return out;
 }
 
-/** The curve point with this x and an even y, or null where x is on no point. */
+/**
+ * The curve point with this x and an even y, or null where x is on no point.
+ * @param {bigint} x @returns {Point}
+ */
 function liftX(x) {
   if (x >= P) return null;
   const c = mod(x * x * x + 7n);
