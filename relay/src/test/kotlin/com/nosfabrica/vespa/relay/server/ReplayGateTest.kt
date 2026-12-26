@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.server
 
+import com.nosfabrica.vespa.eventstore.AbandonedReads
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
@@ -41,8 +42,12 @@ import com.vitorpamplona.quartz.nip01Core.store.RawEvent
 import com.vitorpamplona.quartz.nip77Negentropy.NegOpenCmd
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -68,7 +73,7 @@ import kotlin.test.fail
 
 /**
  * The relay runs at most so many plain REQ replays against the store at once, whoever sends them; the rest wait
- * in arrival order, past a bound a new one is refused `rate-limited:`, and ranked reads keep their own lanes.
+ * their connection's turn, past a bound a new one is refused `rate-limited:`, and ranked reads have permits of their own.
  */
 class ReplayGateTest {
     private val relayUrl = RelayUrlNormalizer.normalize("ws://localhost:7777")
@@ -165,7 +170,7 @@ class ReplayGateTest {
     }
 
     @Test
-    fun `a ranked read takes no relay-wide permit, and a full queue does not refuse it or a reconcile`() {
+    fun `a ranked read takes no plain replay's permit, and a full queue does not refuse it or a reconcile`() {
         val gate = ReplayGate(permits = 1, maxWaiting = 1)
         val server = server(gate)
         val (a, b, c) = List(3) { server.open() }
@@ -214,11 +219,12 @@ class ReplayGateTest {
     @Test
     fun `REPLAY_CONCURRENCY and REPLAY_QUEUE size the gate, and a malformed one stops the boot`() {
         val defaults = replayGateFromEnv(emptyMap())
+        assertEquals(listOf(32, 32, 64, 128, 128), listOf(1, 4, 8, 16, 64).map(ReplayGate::defaultPermits), "eight a core, within bounds")
         assertEquals(ReplayGate.DEFAULT_PERMITS to ReplayGate.DEFAULT_WAITING, defaults.permits to defaults.maxWaiting)
         val set = replayGateFromEnv(mapOf("REPLAY_CONCURRENCY" to "32", "REPLAY_QUEUE" to "0"))
         assertEquals(32 to 0, set.permits to set.maxWaiting)
         val off = replayGateFromEnv(mapOf("REPLAY_CONCURRENCY" to "0"))
-        assertFalse(off.gates(listOf(Filter(kinds = listOf(1)))), "0 turns the gate off")
+        assertFalse(off.needOf(listOf(Filter(kinds = listOf(1)))) != null, "0 turns the gate off")
         for (bad in listOf("REPLAY_CONCURRENCY" to "-1", "REPLAY_QUEUE" to "many")) {
             assertFailsWith<IllegalStateException>(bad.toString()) { replayGateFromEnv(mapOf(bad)) }
         }
@@ -229,12 +235,14 @@ class ReplayGateTest {
         val gate = ReplayGate(permits = 1, maxWaiting = 0)
         val plain = listOf(Filter(kinds = listOf(1)))
         assertFalse(gate.refuses(plain), "a free permit admits it")
-        val permit = gate.tryEnter(plain)
+        val permit = gate.enter(plain)
         assertTrue(gate.refuses(plain), "none free and nowhere to wait")
         permit!!.release()
         assertFalse(gate.refuses(plain))
         assertEquals(1, gate.refused)
     }
+
+    private fun ReplayGate.enter(filters: List<Filter>) = tryEnter(needOf(filters))
 
     /** Asks for more rows than a small replay may return, by its limit. */
     private fun Pair<RelaySession, MutableList<String>>.page(tag: String) = runBlocking { first.receive("""["REQ","$tag",{"kinds":[1],"#t":["$tag"],"limit":5000}]""") }
@@ -311,32 +319,119 @@ class ReplayGateTest {
         assertFalse("big0" in started || "big1" in started)
     }
 
-    @Test
-    fun `a replay is large by the most rows it could return as this relay serves it`() {
-        val gate = ReplayGate(permits = 4, largePermits = 1, limits = RelayLimits(maxLimit = 5_000, defaultLimit = 500))
-        val ids = List(600) { "%064x".format(it) }
-
-        fun large(vararg filters: Filter): Boolean {
-            val held = gate.tryEnter(listOf(Filter(limit = 5_000)))
-            assertTrue(held != null)
-            return (gate.tryEnter(filters.toList()).also { it?.release() } == null).also { held.release() }
+    /** The size [filters] count as, told by whose permit they wait for once each larger size's one is taken. */
+    private fun ReplayGate.sizeOf(filters: List<Filter>): String {
+        val large = enter(listOf(Filter(limit = 5_000)))!!
+        val fits = enter(filters)
+        fits?.release()
+        val middle = enter(listOf(Filter(limit = 1_500)))!!
+        val small = enter(filters)
+        listOfNotNull(large, middle, small).forEach { it.release() }
+        return if (small != null) {
+            "small"
+        } else if (fits != null) {
+            "middle"
+        } else {
+            "large"
         }
-        assertFalse(large(Filter(kinds = listOf(1))), "no limit is served the default one")
-        assertTrue(large(Filter(limit = 501)))
-        assertTrue(large(Filter(limit = 300), Filter(limit = 300)), "a REQ's filters add up")
-        assertFalse(large(Filter(ids = ids.take(500), limit = 5_000)))
-        assertTrue(large(Filter(ids = ids, limit = 5_000)))
-        assertFalse(large(Filter(authors = ids.take(250), kinds = listOf(0, 10002), limit = 5_000)), "one event per author and replaceable kind")
-        assertTrue(large(Filter(authors = ids.take(250), kinds = listOf(0, 1), limit = 5_000)))
-        assertTrue(large(Filter(ids = emptyList(), authors = emptyList(), kinds = emptyList(), limit = 5_000)), "an empty list bounds nothing")
-        assertFalse(ReplayGate(permits = 4, largePermits = 1, limits = RelayLimits(maxLimit = 100)).let { g -> g.tryEnter(listOf(Filter(limit = 5_000))) != null && g.tryEnter(listOf(Filter(limit = 5_000))) == null }, "MAX_LIMIT bounds it")
     }
+
+    @Test
+    fun `a replay's size is the most rows it could return as this relay serves it`() {
+        val gate = ReplayGate(permits = 4, largePermits = 1, limits = RelayLimits(maxLimit = 5_000, defaultLimit = 500))
+        val ids = List(2_500) { "%064x".format(it) }
+
+        fun size(vararg filters: Filter) = gate.sizeOf(filters.toList())
+        assertEquals("small", size(Filter(kinds = listOf(1))), "no limit is served the default one")
+        assertEquals("middle", size(Filter(limit = 501)))
+        assertEquals("middle", size(Filter(kinds = listOf(1)), Filter(kinds = listOf(7))), "a client's two plain filters do not wait behind 5,000-row pages")
+        assertEquals("large", size(*Array(20) { Filter(kinds = listOf(1)) }), "twenty of them are one large page")
+        assertEquals("large", size(Filter(limit = 2_001)))
+        assertEquals("small", size(Filter(ids = ids.take(500), limit = 5_000)))
+        assertEquals("large", size(Filter(ids = ids, limit = 5_000)))
+        assertEquals("small", size(Filter(authors = ids.take(250), kinds = listOf(0, 10002), limit = 5_000)), "one event per author and replaceable kind")
+        assertEquals("large", size(Filter(authors = ids.take(250), kinds = listOf(0, 1), limit = 5_000)))
+        assertEquals("large", size(Filter(ids = emptyList(), authors = emptyList(), kinds = emptyList(), limit = 5_000)), "an empty list bounds nothing")
+        assertEquals("small", ReplayGate(permits = 4, largePermits = 1, limits = RelayLimits(maxLimit = 5_000, defaultLimit = 1_000)).sizeOf(listOf(Filter())), "a larger DEFAULT_LIMIT is still the ordinary REQ")
+        val capped = ReplayGate(permits = 4, largePermits = 1, limits = RelayLimits(maxLimit = 100))
+        assertEquals(4, generateSequence { capped.enter(listOf(Filter(limit = 5_000))) }.take(10).count(), "MAX_LIMIT bounds it")
+    }
+
+    @Test
+    fun `a gate too small for both larger sizes has them share, and keeps a permit for the small`() {
+        for (permits in 2..12) {
+            for (large in 1 until permits) {
+                val gate = ReplayGate(permits = permits, largePermits = large)
+                val taken = generateSequence { gate.enter(listOf(Filter(limit = 5_000))) ?: gate.enter(listOf(Filter(limit = 1_000))) }.take(100).count()
+                assertTrue(taken in large until permits, "$taken of $permits held by larger replays, $large allowed each")
+                assertTrue(gate.enter(listOf(Filter(limit = 1))) != null)
+            }
+        }
+    }
+
+    @Test
+    fun `a connection with many REQs waiting delays another by one of them`() {
+        val gate = ReplayGate(permits = 1, maxWaiting = 100)
+        val server = server(gate)
+        val (busy, other) = List(2) { server.open() }
+        repeat(4) { i ->
+            busy.req("busy$i")
+            awaitTrue { gate.running + gate.waiting == i + 1 }
+        }
+        other.req("other")
+        awaitTrue { gate.waiting == 4 }
+        val order = listOf("busy0", "busy1", "other", "busy2", "busy3")
+        order.forEachIndexed { i, tag ->
+            awaitTrue { started.size == i + 1 }
+            assertEquals(tag, started[i])
+            release(tag)
+        }
+        awaitTrue { gate.running == 0 }
+    }
+
+    @Test
+    fun `ranked reads of every connection together have a bound of their own`() {
+        val gate = ReplayGate(permits = 2, rankedPermits = 1)
+        val server = server(gate)
+        val (a, b, c) = List(3) { server.open() }
+        listOf(a to "one", b to "two").forEach { (socket, tag) -> runBlocking { socket.first.receive("""["REQ","$tag",{"kinds":[1],"#t":["$tag"],"search":"alpha","limit":20}]""") } }
+        awaitTrue { gate.waiting == 1 }
+        c.req("plain")
+        awaitTrue { "plain" in started }
+        assertEquals(2, started.size, "the second connection's search waits, a plain read does not")
+        listOf("one", "two", "plain").forEach(::release)
+        awaitMessage(b.second) { it.startsWith("""["EOSE","two"]""") }
+        assertEquals(1, replayGateFromEnv(mapOf("SEARCH_CONCURRENCY" to "1")).rankedPermits)
+        assertEquals(5, replayGateFromEnv(mapOf("REPLAY_CONCURRENCY" to "10")).rankedPermits, "unset, half the plain ones")
+        assertEquals(0, replayGateFromEnv(mapOf("REPLAY_CONCURRENCY" to "0")).rankedPermits)
+    }
+
+    @Test
+    fun `a permit is held for a client that left until the engine is done with its read`(): Unit =
+        runBlocking(Dispatchers.Default) {
+            val gate = ReplayGate(permits = 1)
+            val answer = Job()
+            val reading = CompletableDeferred<Unit>()
+            val read =
+                launch {
+                    gate.through(1, gate.needOf(listOf(Filter(limit = 1))), null, {}) {
+                        currentCoroutineContext()[AbandonedReads]!!.add(answer)
+                        reading.complete(Unit)
+                        awaitCancellation()
+                    }
+                }
+            reading.await()
+            read.cancelAndJoin()
+            assertEquals(1, gate.running, "the caller is gone, its search is not")
+            answer.complete()
+            assertEquals(0, gate.running)
+        }
 
     @Test
     fun `REPLAY_LARGE_CONCURRENCY caps large pages, and none when it is 0 or no lower than REPLAY_CONCURRENCY`() {
         val page = listOf(Filter(limit = 5_000))
 
-        fun admitted(env: Map<String, String>): Int = replayGateFromEnv(env).let { gate -> generateSequence { gate.tryEnter(page) }.take(1_000).count() }
+        fun admitted(env: Map<String, String>): Int = replayGateFromEnv(env).let { gate -> generateSequence { gate.enter(page) }.take(1_000).count() }
         assertEquals(ReplayGate.DEFAULT_LARGE_PERMITS, admitted(emptyMap()))
         assertEquals(3, admitted(mapOf("REPLAY_LARGE_CONCURRENCY" to "3")))
         assertEquals(10, admitted(mapOf("REPLAY_CONCURRENCY" to "10", "REPLAY_LARGE_CONCURRENCY" to "0")))

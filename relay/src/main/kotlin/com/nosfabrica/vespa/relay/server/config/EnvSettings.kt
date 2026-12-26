@@ -225,9 +225,9 @@ fun searchExpansionFromEnv(env: Map<String, String>): SearchExpansionLimits {
 fun searchConcurrencyPerConnectionFromEnv(env: Map<String, String>): Int = env.strictInt("SEARCH_CONCURRENCY_PER_CONNECTION", 0..Int.MAX_VALUE) ?: SearchGate.DEFAULT_PERMITS
 
 /**
- * `REPLAY_CONCURRENCY`, `REPLAY_LARGE_CONCURRENCY` and `REPLAY_QUEUE`: plain REQ replays the whole relay runs against
- * the store at once, how many of them may be large pages, and how many may wait for a turn before a new REQ is refused
- * `rate-limited:`; see `ReplayGate`. 0 replays turns it off.
+ * `REPLAY_CONCURRENCY`, `REPLAY_LARGE_CONCURRENCY`, `SEARCH_CONCURRENCY` and `REPLAY_QUEUE`: plain replays the whole
+ * relay runs against the store at once, how many of them may be of each larger size, the ranked ones beside them, and
+ * how many may wait for a turn before a new REQ is refused `rate-limited:`; see `ReplayGate`. 0 replays bounds none.
  */
 fun replayGateFromEnv(
     env: Map<String, String>,
@@ -239,6 +239,7 @@ fun replayGateFromEnv(
         maxWaiting = env.strictInt("REPLAY_QUEUE", 0..MAX_REPLAY_QUEUE) ?: ReplayGate.DEFAULT_WAITING,
         largePermits = env.strictInt("REPLAY_LARGE_CONCURRENCY", 0..MAX_REPLAY_CONCURRENCY) ?: ReplayGate.defaultLargePermits(permits),
         limits = limits,
+        rankedPermits = env.strictInt("SEARCH_CONCURRENCY", 0..MAX_REPLAY_CONCURRENCY) ?: ReplayGate.defaultRankedPermits(permits),
     )
 }
 

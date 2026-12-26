@@ -298,11 +298,12 @@ internal class ObserverBackend(
             block: suspend (eose: () -> Unit) -> Unit,
         ) = ranked(ctx) {
             timedEose(onEose) { onReplayed ->
-                val held = replays.tryEnter(filters)
+                val need = replays.needOf(filters)
+                val held = replays.tryEnter(need)
                 try {
-                    live.endingOnOverflow(queues = gate.gates(filters) || (held == null && replays.gates(filters))) {
+                    live.endingOnOverflow(queues = gate.gates(filters) || (held == null && need != null)) {
                         gate.through(ctx, filters, onReplayed) { eose ->
-                            replays.through(filters, held, eose) { admitted ->
+                            replays.through(ctx.connectionId, need, held, eose) { admitted ->
                                 live.open(liveGates?.invoke(filters), currentCoroutineContext())
                                 partial(ctx, admitted) { told -> block(told) }
                             }
@@ -449,7 +450,7 @@ internal class ObserverBackend(
     ) = ranked(ctx) {
         timedEose(onEose) { onReplayed ->
             gate.through(ctx, filters, onReplayed) { eose ->
-                replays.through(filters, null, eose) { admitted ->
+                replays.through(ctx.connectionId, replays.needOf(filters), null, eose) { admitted ->
                     gatedLive(filters) { admit -> partial(ctx, admitted) { told -> inner.query(ctx, filters, { e -> admit(e) { onEach(e) } }, told) } }
                 }
             }
@@ -465,7 +466,7 @@ internal class ObserverBackend(
     ) = ranked(ctx) {
         timedEose(onEose) { onReplayed ->
             gate.through(ctx, filters, onReplayed) { eose ->
-                replays.through(filters, null, eose) { admitted ->
+                replays.through(ctx.connectionId, replays.needOf(filters), null, eose) { admitted ->
                     gatedLive(filters) { admit -> partial(ctx, admitted) { told -> inner.queryRaw(ctx, filters, onEachStored, { e, body -> admit(e) { onEachLive(e, body) } }, told) } }
                 }
             }
@@ -475,12 +476,12 @@ internal class ObserverBackend(
     override suspend fun count(
         ctx: RequestContext,
         filters: List<Filter>,
-    ): Int = ranked(ctx) { timed { gate.throughPrompt(ctx, filters) { inner.count(ctx, filters) } } }
+    ): Int = ranked(ctx) { timed { gate.throughPrompt(ctx, filters) { replays.throughCount(ctx.connectionId, filters) { inner.count(ctx, filters) } } } }
 
     override suspend fun countResult(
         ctx: RequestContext,
         filters: List<Filter>,
-    ): CountResult = ranked(ctx) { timed { gate.throughPrompt(ctx, filters) { inner.countResult(ctx, filters) } } }
+    ): CountResult = ranked(ctx) { timed { gate.throughPrompt(ctx, filters) { replays.throughCount(ctx.connectionId, filters) { inner.countResult(ctx, filters) } } } }
 
     override suspend fun submit(
         event: Event,
