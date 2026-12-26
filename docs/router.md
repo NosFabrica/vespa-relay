@@ -116,10 +116,10 @@ failing — a paused or down relay in the list is skipped, not fatal.
 
 Clients still come first across the process boundary: the relay serves its
 mean read latency on `GET /pressure`, and the sync process polls it
-(`SYNC_PRESSURE_URL`) to yield ingest between batches when searches slow down —
-the two share one Vespa, and a mirror batch's queries queue in the same engine
-a client's REQ does. Leave the url unset to mirror at full speed; the boot log
-says which regime you are in.
+(`SYNC_PRESSURE_URL`) to hold its repairs back when searches slow down. Its
+ingest does not wait: those events reach the store through the relay's mirror
+lane, which yields to the same reads. Leave the url unset to repair at full
+speed; the boot log says which regime you are in.
 
 **Down** keeps a live subscription open and first negentropy-reconciles the
 history its filter asks for. **Up** re-reconciles the store against the
@@ -1164,8 +1164,7 @@ for itself are different facts with different fixes.
 never said. `pending` on a production stream read `2` while that stream had
 received two events in eleven and a half hours, and nothing anywhere recorded
 *which two*: the count is derived by subtraction, a leg that is still going has
-earned no band so the coverage card cannot draw it, the `SYNC_DIAGNOSE` line
-fires only for the one stream it names, and container logs here rotate inside
+earned no band so the coverage card cannot draw it, and container logs here rotate inside
 the hour. The router was holding both urls the whole time.
 
 Four numbers per row, because a duration on its own is ambiguous — a relay with
