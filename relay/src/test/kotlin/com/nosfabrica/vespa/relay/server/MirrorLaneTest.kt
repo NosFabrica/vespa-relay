@@ -23,9 +23,12 @@ package com.nosfabrica.vespa.relay.server
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.relay.commands.toRelay.EventCmd
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.relay.server.RelaySession
 import com.vitorpamplona.quartz.nip01Core.relay.server.backend.EventIngest
+import com.vitorpamplona.quartz.nip01Core.relay.server.backend.RequestContext
+import com.vitorpamplona.quartz.nip01Core.relay.server.policies.IRelayPolicy
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import com.vitorpamplona.quartz.nip42RelayAuth.RelayAuthEvent
@@ -144,6 +147,23 @@ class MirrorLaneTest {
         } finally {
             server.close()
         }
+    }
+
+    @Test
+    fun `a client's copy of an event the sync is publishing keeps to the clients' lane`() {
+        val policy = lane.policy()
+        policy.onConnect(
+            object : RequestContext {
+                override val connectionId = 1L
+                override val policy: IRelayPolicy = policy
+                override val authenticatedUsers = setOf(relayKey.pubKey)
+            },
+        ) {}
+        val synced = note(someone, "both ways at once")
+        val published = Event.fromJson(synced.toJson())
+        policy.accept(EventCmd(synced))
+        assertFalse(lane.carries(published) || lane.claim(published), "the client's copy took the sync's tag")
+        assertTrue(lane.claim(synced), "the sync's own event still goes to its lane")
     }
 
     @Test
