@@ -26,6 +26,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.fetchAllWithHooks
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
+import java.util.Collections
 
 /**
  * One relay's newest [target] events, as the set of ids in them: the measurement [RelayAliases]
@@ -69,7 +70,7 @@ class AliasProbe(
 
     /** One page, and the one thing about it that ends a walk early. */
     data class Page(
-        /** The events, or null when the url could not be asked at all. */
+        /** The events, by id, kind and time only on the live wiring, or null when the url could not be asked at all. */
         val events: List<Event>?,
         /** The relay refused our credentials. Terminal for the whole ladder: no filter can fix it. */
         val authRefused: Boolean = false,
@@ -394,17 +395,22 @@ class AliasProbe(
                     // An ask after a failed connect would otherwise wait out quartz's reconnect backoff
                     // undialled and come back as a whole idle window of silence; a live socket is untouched.
                     client.resetBackoff(url)
+                    val served = Collections.synchronizedList(ArrayList<Event>())
                     val result =
                         client.fetchAllWithHooks(
                             filters = mapOf(url to listOf(Filter(limit = size, until = until, kinds = kinds))),
                             idleTimeoutMs = idleMs(url),
-                        ) { _, _ -> true }
+                        ) { _, event ->
+                            if (served.size < size * MAX_PAGE_OVERRUN) served.add(stampOf(event))
+                            // Kept here; true would have quartz hold all of a page that never ends.
+                            false
+                        }
                     // Any terminal state is "spoke", a CLOSED included: `blocked: limit too high` is what
                     // the fallback-page retry exists for. Not `anyRelayServed`, which is EOSE alone.
                     val spoke = result.doneReasons.values.any { !it.startsWith(CANNOT_CONNECT) }
                     val done = result.doneReasons[url]
                     Page(
-                        events = if (spoke) result.events.map { it.second } else null,
+                        events = if (spoke) served.toList() else null,
                         reason = done,
                         authRefused = url in result.authRefused,
                         refusal = done?.takeIf { it.startsWith(CLOSED) }?.removePrefix(CLOSED)?.trim(),
@@ -417,6 +423,12 @@ class AliasProbe(
                 idleMs = idleMs,
                 retriesTimeouts = retriesTimeouts,
             )
+
+        /** What the walk reads of an event, so a page of large ones costs what its stamps do. */
+        private fun stampOf(event: Event) = Event(event.id, "", event.createdAt, event.kind, emptyArray(), "", "")
+
+        /** How many times its `limit` a page is kept to: past it the relay is proven to ignore the limit. */
+        const val MAX_PAGE_OVERRUN = 4
 
         /** The smallest page [over] will ask for; a one-event ask reads as a probe to some relays. */
         const val MIN_PAGE = 10
