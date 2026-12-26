@@ -52,9 +52,9 @@ class RelayOnionLocationTest {
                 relay = relay,
                 port = 0,
                 nip11 = Nip11Info(),
-                landingPage = landingPage,
+                pages = RelayPages(landing = landingPage),
                 onionLocation = advertise,
-                nativeWebSocket = nativeWebSocket,
+                socket = WebSocketOptions(native = nativeWebSocket),
                 wait = false,
             )
         return try {

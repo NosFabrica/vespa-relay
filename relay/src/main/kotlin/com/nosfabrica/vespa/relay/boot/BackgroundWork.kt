@@ -20,12 +20,12 @@
  */
 package com.nosfabrica.vespa.relay.boot
 
+import com.nosfabrica.vespa.eventstore.ErasedEvent
 import com.nosfabrica.vespa.eventstore.VespaEventStore
 import com.nosfabrica.vespa.relay.maintenance.BanSweeper
 import com.nosfabrica.vespa.relay.maintenance.RelayProfile
 import com.nosfabrica.vespa.relay.maintenance.RelayProfilePublisher
 import com.nosfabrica.vespa.relay.maintenance.StatsRollup
-import com.nosfabrica.vespa.relay.maintenance.StatsVespa
 import com.nosfabrica.vespa.relay.maintenance.launchFtsReindex
 import com.nosfabrica.vespa.relay.maintenance.launchOrphanScoreSweep
 import com.nosfabrica.vespa.relay.maintenance.launchStatsRollup
@@ -37,6 +37,7 @@ import com.nosfabrica.vespa.relay.pulse.StoreMetricsLog
 import com.nosfabrica.vespa.relay.server.Nip11Info
 import com.nosfabrica.vespa.relay.util.BootClock
 import com.nosfabrica.vespa.relay.web.StatsSnapshot
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip11RelayInfo.Nip11RelayInformation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -53,27 +54,37 @@ internal fun startMaintenance(
     boot.orphanSweepDryRun?.let { dryRun -> launchOrphanScoreSweep(scope, store, dryRun) }
     // On by default: the page is gated, these counters are not, and a diagnostic nobody enables is missing.
     StoreMetricsLog.startLogging("relay", store, boot.switches.storeMetricsLogSeconds)
-    val verifyRepair = boot.trustVerifyRepair
-    if (boot.switches.trustReconcile || verifyRepair != null) {
-        scope.launch {
-            if (boot.switches.trustReconcile) {
-                println("trust: reconciling in the background — ranked search may return less until this finishes")
-                val startedMs = System.currentTimeMillis()
-                reconcileTrustWithRetry(store)
-                println("trust: background reconcile finished in ${(System.currentTimeMillis() - startedMs) / 1000}s")
-                BootClock.mark("relay: trust reconciled (ranked search complete)")
-            }
-            // After the reconcile, not beside it: a service it is still walking would read as drift.
-            verifyRepair?.let { repair -> verifyTrustOnStart(store, repair) }
+    launchTrustWork(
+        scope,
+        reconcile = if (boot.switches.trustReconcile) ({ reconcileTrustWithRetry(store) }) else null,
+        verify = boot.trustVerifyRepair?.let { repair -> { verifyTrustOnStart(store, repair) } },
+    )
+}
+
+/** The trust [reconcile], then [verify]: beside it, a service the reconcile is still walking would read as drift. */
+internal fun launchTrustWork(
+    scope: CoroutineScope,
+    reconcile: (suspend () -> Unit)?,
+    verify: (suspend () -> Unit)?,
+) {
+    if (reconcile == null && verify == null) return
+    scope.launch {
+        if (reconcile != null) {
+            println("trust: reconciling in the background — ranked search may return less until this finishes")
+            val startedMs = System.currentTimeMillis()
+            reconcile()
+            println("trust: background reconcile finished in ${(System.currentTimeMillis() - startedMs) / 1000}s")
+            BootClock.mark("relay: trust reconciled (ranked search complete)")
         }
+        verify?.invoke()
     }
 }
 
-/** The `/stats.json` rollup, or a snapshot that says it is off. */
+/** The `/stats.json` [rollup], or a snapshot that says it is off. */
 internal fun startStats(
     boot: Boot,
-    store: VespaEventStore,
     scope: CoroutineScope,
+    rollup: () -> StatsRollup,
 ): StatsSnapshot {
     val charts = boot.stats.chartsSeconds
     if (boot.readOnly) {
@@ -85,8 +96,7 @@ internal fun startStats(
         return StatsSnapshot(offBecause = "This relay's operator has turned the corpus statistics off (STATS_INTERVAL_SECONDS=0).")
     }
     val snapshot = StatsSnapshot()
-    val rollup = StatsRollup(StatsVespa(store.engine), relayUrl = boot.endpoint.ws.url)
-    launchStatsRollup(scope, rollup, snapshot, charts)
+    launchStatsRollup(scope, rollup(), snapshot, charts)
     return snapshot
 }
 
@@ -122,7 +132,7 @@ internal fun startProfile(
 /** The background half of a NIP-86 pubkey ban; null where this process keeps no ban list or writes nothing. */
 internal fun startBanSweeper(
     boot: Boot,
-    store: VespaEventStore,
+    erase: suspend (HexKey, suspend (List<ErasedEvent>) -> Unit) -> Long,
 ): BanSweeper? {
     if (boot.readOnly) return null
     boot.blockedIds?.let {
@@ -144,7 +154,7 @@ internal fun startBanSweeper(
     }
     return BanSweeper(
         banned = { bans.listBannedPubkeys().mapTo(HashSet()) { it.first } },
-        erase = store::eraseAuthor,
+        erase = erase,
         ledger = boot.blockedIds,
     ).start()
 }

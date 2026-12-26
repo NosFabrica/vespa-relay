@@ -116,10 +116,7 @@ class HttpRelayTest {
                 nip11 = Nip11Info(),
                 httpRelay = if (commands) HttpRelay(gate, deadlineMs, origins = { listOf(origin, onion) }, bodyTimeoutMs = bodyTimeoutMs) else null,
                 admin = admin,
-                landingPage = page,
-                observerStatsPage = page,
-                statsPage = page,
-                trustPage = page,
+                pages = RelayPages(landing = page, observerStats = page, stats = page, trust = page),
                 wait = false,
             )
         try {

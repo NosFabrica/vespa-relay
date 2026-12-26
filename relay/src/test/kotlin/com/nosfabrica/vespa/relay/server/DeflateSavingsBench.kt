@@ -116,7 +116,7 @@ class DeflateSavingsBench {
         val store = NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl)
         runBlocking { stored.chunked(1_000).forEach { store.batchInsert(it) } }
         val relay = NostrRelayServer(store, relayUrl)
-        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), websocketCompression = compression, wait = false)
+        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), socket = WebSocketOptions(compression = compression), wait = false)
         val http = OkHttpClient()
         try {
             val port =

@@ -113,7 +113,7 @@ class NativeWebSocketTest {
     ): List<String> {
         val relayUrl = RelayUrlNormalizer.normalize("ws://localhost:7777")
         val relay = NostrRelayServer(NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl), relayUrl)
-        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), nativeWebSocket = nativeWebSocket, wait = false)
+        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), socket = WebSocketOptions(native = nativeWebSocket), wait = false)
         return try {
             val port =
                 runBlocking {

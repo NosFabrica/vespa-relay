@@ -23,21 +23,59 @@ package com.nosfabrica.vespa.relay.boot
 import com.nosfabrica.vespa.eventstore.VespaEventStore
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.probedIngestPipeline
+import com.nosfabrica.vespa.relay.ingest.shutDownIngest
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.progress.StoreCalls
 import com.nosfabrica.vespa.relay.server.LaneHealth
 import com.nosfabrica.vespa.relay.server.MirrorLane
+import com.nosfabrica.vespa.relay.util.BootClock
 import com.nosfabrica.vespa.relay.util.repeatEvery
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlin.system.exitProcess
+
+/** The relay's write paths: the publishes' pipeline and the sync's, each null where it does not run here. */
+internal class WriteLanes(
+    val publish: IngestPipeline?,
+    val mirror: IngestPipeline?,
+    /** The workers' own scope: shutdown stops them after the connections, never before. */
+    private val workers: CoroutineScope,
+) {
+    /** Waits for the workers to write what they hold, up to [INGEST_DRAIN_MS]; what is left then is cancelled, and said. */
+    fun drain() {
+        if (!shutDownIngest(listOfNotNull(publish, mirror), workers, INGEST_DRAIN_MS)) {
+            System.err.println("relay: ingest was still writing ${INGEST_DRAIN_MS / 1000}s into shutdown; the rest was cancelled")
+        }
+    }
+}
+
+/** How long shutdown waits for the workers; inside compose's stop grace. */
+private const val INGEST_DRAIN_MS = 15_000L
+
+/** Both lanes, watched in [watch]; neither on a read-only relay. */
+internal fun startWriteLanes(
+    boot: Boot,
+    store: VespaEventStore,
+    pressure: ServingPressure,
+    watch: CoroutineScope,
+): WriteLanes {
+    val storeCalls = StoreCalls("relay")
+    val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default + storeCalls)
+    if (boot.readOnly) return WriteLanes(null, null, workers)
+    val lanes = WriteLanes(startIngest(boot, store, workers), startMirrorLane(boot, store, workers, pressure), workers)
+    watchLanes(listOfNotNull(lanes.publish?.let { "publish" to it }, lanes.mirror?.let { "mirror lane" to it }), storeCalls, watch)
+    BootClock.mark("relay: ingest started (publishes, mirror lane)")
+    return lanes
+}
 
 /**
  * The sync process's write lane ([MirrorLane]): its own pipeline, yielding to the clients' reads.
  * Only with an identity, since the lane is chosen by a connection signing in as it. Without one
  * the relay runs no lane and no delete hook, and a sync refuses to boot against it.
  */
-internal fun startMirrorLane(
+private fun startMirrorLane(
     boot: Boot,
     store: VespaEventStore,
     scope: CoroutineScope,
@@ -54,7 +92,7 @@ internal fun startMirrorLane(
 }
 
 /** The publish path: the mirror's pipeline, or quartz's single-writer queue when `RELAY_INGEST=queue`. */
-internal fun startIngest(
+private fun startIngest(
     boot: Boot,
     store: VespaEventStore,
     scope: CoroutineScope,
@@ -68,7 +106,7 @@ internal fun startIngest(
 }
 
 /** Each write lane's [LaneHealth], and every store call out too long, on one clock. */
-internal fun watchLanes(
+private fun watchLanes(
     lanes: List<Pair<String, IngestPipeline>>,
     storeCalls: StoreCalls,
     scope: CoroutineScope,

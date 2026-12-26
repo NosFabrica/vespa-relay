@@ -262,12 +262,15 @@ internal fun <T> withRawRelay(
             port = 0,
             nip11 = Nip11Info(),
             limits = limits,
-            maxFrameBytes = maxFrameBytes,
-            openMessageDeadlineMs = openMessageDeadlineMs,
-            keepalive = keepalive,
-            nativeWebSocket = native,
-            ktorFanout = ktorFanout,
-            inboundBudgetBytes = inboundBudgetBytes,
+            socket =
+                WebSocketOptions(
+                    native = native,
+                    maxFrameBytes = maxFrameBytes,
+                    openMessageDeadlineMs = openMessageDeadlineMs,
+                    keepalive = keepalive,
+                    inboundBudgetBytes = inboundBudgetBytes,
+                    ktorFanout = ktorFanout,
+                ),
             wait = false,
         )
     return try {

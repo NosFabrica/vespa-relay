@@ -21,7 +21,6 @@
 package com.nosfabrica.vespa.relay.boot
 
 import com.nosfabrica.vespa.eventstore.VespaEventStore
-import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.maintenance.BanSweeper
 import com.nosfabrica.vespa.relay.maintenance.StatsVespa
 import com.nosfabrica.vespa.relay.mcp.EventGroupings
@@ -31,11 +30,15 @@ import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.pulse.PulseDocument
 import com.nosfabrica.vespa.relay.pulse.TrustDocument
 import com.nosfabrica.vespa.relay.server.ConnectionCountListener
+import com.nosfabrica.vespa.relay.server.MirrorDeleteHandler
 import com.nosfabrica.vespa.relay.server.MirrorLane
 import com.nosfabrica.vespa.relay.server.Nip86Admin
 import com.nosfabrica.vespa.relay.server.NostrRelayServer
 import com.nosfabrica.vespa.relay.server.OpenRanking
+import com.nosfabrica.vespa.relay.server.RelayPages
+import com.nosfabrica.vespa.relay.server.RelayReports
 import com.nosfabrica.vespa.relay.server.TrustNotice
+import com.nosfabrica.vespa.relay.server.WebSocketOptions
 import com.nosfabrica.vespa.relay.server.serveBlockedIds
 import com.nosfabrica.vespa.relay.server.serveRelay
 import com.nosfabrica.vespa.relay.util.BootClock
@@ -44,13 +47,13 @@ import com.nosfabrica.vespa.relay.web.pageWithSyncUrl
 import com.nosfabrica.vespa.relay.web.servePulseSite
 import com.vitorpamplona.quartz.nip01Core.relay.server.RelayServerListener
 
+/** The relay over [store], its publishes through [lanes], answering the sync's delete hook where it writes. */
 internal fun buildRelay(
     boot: Boot,
     store: VespaEventStore,
     pressure: ServingPressure,
     trustNotice: TrustNotice,
-    ingest: IngestPipeline?,
-    mirror: IngestPipeline?,
+    lanes: WriteLanes,
 ): NostrRelayServer =
     NostrRelayServer(
         store = store,
@@ -71,11 +74,14 @@ internal fun buildRelay(
         searchConcurrencyPerConnection = boot.searchConcurrency,
         replays = boot.replays,
         ingestBatch = boot.ingest.batch,
-        ingest = ingest,
-        mirrorLane = mirror?.let { pipeline -> boot.identity?.let { MirrorLane(it.pubKey, pipeline) } },
+        ingest = lanes.publish,
+        mirrorLane = lanes.mirror?.let { pipeline -> boot.identity?.let { MirrorLane(it.pubKey, pipeline) } },
         publishSlots = boot.publishSlots,
         readOnly = boot.readOnly,
-    )
+    ).also { relay ->
+        // The retraction audit's deletes, from a sync that forwards here; see MirrorDelete.
+        if (!boot.readOnly) boot.identity?.let { relay.eventCommandHandler = MirrorDeleteHandler(it.pubKey, purge = { filter -> store.delete(filter) }) }
+    }
 
 /** Administrators only, on its own port: the pulse names the lenses and terms driving the load. */
 internal fun startPulseSite(
@@ -140,26 +146,30 @@ internal fun serve(
         port = boot.port,
         nip11 = boot.nip11,
         limits = boot.limits,
-        maxFrameBytes = boot.maxFrameBytes,
+        socket = WebSocketOptions(native = boot.nativeWebSocket, compression = boot.websocketCompression, maxFrameBytes = boot.maxFrameBytes),
+        pages =
+            RelayPages(
+                landing = resourceText("/index.html")?.let { pageWithSyncUrl(it, boot.syncPublicUrl) },
+                observerStats = resourceText("/observer_stats.html"),
+                stats = resourceText("/stats.html"),
+                // Public on purpose (docs/decisions/relay-server.md); the pulse's gate is for what people searched for.
+                trust = resourceText("/trust.html"),
+            ),
+        reports =
+            RelayReports(
+                stats = statsSnapshot,
+                trust = TrustDocument.reader(store, "This relay's trust projection"),
+                trustExplain = { key -> TrustDocument.explain(store, key) },
+                pressure = pressure,
+            ),
         admin = admin,
-        pressure = pressure,
         // The doc is the kind 0's source: a NIP-86 rewrite republishes it, clearing what the doc dropped.
         onInfoChanged = profile::rewritten,
         onionLocation = boot.addresses::onionLocation,
-        landingPage = resourceText("/index.html")?.let { pageWithSyncUrl(it, boot.syncPublicUrl) },
-        observerStatsPage = resourceText("/observer_stats.html"),
-        statsPage = resourceText("/stats.html"),
-        // Public on purpose (docs/decisions/relay-server.md); the pulse's gate is for what people searched for.
-        trustPage = resourceText("/trust.html"),
-        trustJson = TrustDocument.reader(store, "This relay's trust projection"),
-        trustExplain = { key -> TrustDocument.explain(store, key) },
         openRanking = boot.openRanking?.let { config -> OpenRanking(store::scoredProfileSearch, config, pressure = pressure) },
         mcp = boot.mcp?.let { config -> relayMcp(boot, config, relay, store, pressure) },
-        statsJson = statsSnapshot,
         selfIconUrl = boot.endpoint.selfIconUrl,
         httpRelay = boot.httpRelay,
-        nativeWebSocket = boot.nativeWebSocket,
-        websocketCompression = boot.websocketCompression,
         // Once the port is bound: printed before the server started, this line claimed a port that
         // refused connections for another second or more.
         onReady = {

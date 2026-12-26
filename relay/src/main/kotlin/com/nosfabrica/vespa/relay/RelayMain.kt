@@ -28,18 +28,15 @@ import com.nosfabrica.vespa.relay.boot.readSettings
 import com.nosfabrica.vespa.relay.boot.serve
 import com.nosfabrica.vespa.relay.boot.startBanSweeper
 import com.nosfabrica.vespa.relay.boot.startBlockedIdsSite
-import com.nosfabrica.vespa.relay.boot.startIngest
 import com.nosfabrica.vespa.relay.boot.startMaintenance
-import com.nosfabrica.vespa.relay.boot.startMirrorLane
 import com.nosfabrica.vespa.relay.boot.startProfile
 import com.nosfabrica.vespa.relay.boot.startPulseSite
 import com.nosfabrica.vespa.relay.boot.startStats
-import com.nosfabrica.vespa.relay.boot.watchLanes
-import com.nosfabrica.vespa.relay.ingest.shutDownIngest
+import com.nosfabrica.vespa.relay.boot.startWriteLanes
 import com.nosfabrica.vespa.relay.maintenance.ExpirationSweeper
+import com.nosfabrica.vespa.relay.maintenance.StatsRollup
+import com.nosfabrica.vespa.relay.maintenance.StatsVespa
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
-import com.nosfabrica.vespa.relay.progress.StoreCalls
-import com.nosfabrica.vespa.relay.server.MirrorDeleteHandler
 import com.nosfabrica.vespa.relay.server.TrustNotice
 import com.nosfabrica.vespa.relay.store.STORE_WRITERS
 import com.nosfabrica.vespa.relay.store.deployBundledSchema
@@ -82,21 +79,13 @@ fun main() {
     // Runs behind the server and is awaited nowhere; blocking the port on it makes a restart an outage.
     val maintenance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     startMaintenance(boot, store, maintenance)
-    val statsSnapshot = startStats(boot, store, maintenance)
+    val statsSnapshot = startStats(boot, maintenance) { StatsRollup(StatsVespa(store.engine), relayUrl = boot.endpoint.ws.url) }
     val profile = startProfile(boot, store, maintenance)
     val servingPressure = ServingPressure(thresholdMs = boot.pressureThresholdMs)
-    val storeCalls = StoreCalls("relay")
-    // Its own scope: shutdown stops the writers after the connections, never before.
-    val ingestScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + storeCalls)
-    val ingest = if (boot.readOnly) null else startIngest(boot, store, ingestScope)
-    val mirror = if (boot.readOnly) null else startMirrorLane(boot, store, ingestScope, servingPressure)
-    watchLanes(listOfNotNull(ingest?.let { "publish" to it }, mirror?.let { "mirror lane" to it }), storeCalls, maintenance)
-    if (!boot.readOnly) BootClock.mark("relay: ingest started (publishes, mirror lane)")
-    val relay = buildRelay(boot, store, servingPressure, TrustNotice(store, maintenance), ingest, mirror)
-    // The retraction audit's deletes, from a sync that forwards here; see MirrorDelete.
-    if (!boot.readOnly) boot.identity?.let { relay.eventCommandHandler = MirrorDeleteHandler(it.pubKey, purge = { filter -> store.delete(filter) }) }
+    val lanes = startWriteLanes(boot, store, servingPressure, maintenance)
+    val relay = buildRelay(boot, store, servingPressure, TrustNotice(store, maintenance), lanes)
     val sweeper = ExpirationSweeper(store, boot.expirationSweepSeconds).start()
-    val banSweeper = startBanSweeper(boot, store)
+    val banSweeper = startBanSweeper(boot, store::eraseAuthor)
     val blockedIdsSite = startBlockedIdsSite(boot)
     applyQuartzLogLevel(env)
     val pulseSite = startPulseSite(boot, store, storeOpenedAt)
@@ -111,20 +100,13 @@ fun main() {
             shutdownStep("stop the expiration sweeper", "relay") { sweeper.close() }
             shutdownStep("stop the ban sweeper", "relay") { banSweeper?.close() }
             shutdownStep("close the connections", "relay") { relay.close() }
-            shutdownStep("drain the ingest", "relay") {
-                if (!shutDownIngest(listOfNotNull(ingest, mirror), ingestScope, INGEST_DRAIN_MS)) {
-                    System.err.println("relay: ingest was still writing ${INGEST_DRAIN_MS / 1000}s into shutdown; the rest was cancelled")
-                }
-            }
+            shutdownStep("drain the ingest", "relay") { lanes.drain() }
             shutdownStep("close the store", "relay") { store.close() }
         },
     )
     BootClock.mark("relay: built, starting the server")
     serve(boot, relay, store, servingPressure, statsSnapshot, profile, banSweeper)
 }
-
-/** How long shutdown waits for the publish and mirror-lane workers to write what they hold; inside compose's stop grace. */
-private const val INGEST_DRAIN_MS = 15_000L
 
 /** The convergence check still running for an unchanged package, if any; see [deployBundledSchema]. */
 private fun deploySchema(boot: Boot): BootTask<Boolean>? {
