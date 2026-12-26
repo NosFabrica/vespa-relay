@@ -71,6 +71,8 @@ class MonitorEngine(
     private val writer: StoreWriter,
     /** Other urls that reach this relay (`RELAY_ALIASES`): never measured, like the store's own. */
     private val relayAliases: Set<NormalizedRelayUrl> = emptySet(),
+    /** How long the first sweep waits after the boot. */
+    startupDelayMs: Long = AliasMonitor.DEFAULT_STARTUP_DELAY_MS,
 ) {
     private val client = peers.client
     private val tor = peers.tor
@@ -177,6 +179,7 @@ class MonitorEngine(
         AliasMonitor(
             listOf(folding, consistencyPass, fitness),
             scope,
+            startupDelayMs = startupDelayMs,
             intervalMs = sweepSeconds * 1000L,
             source = world,
             retryEveryMs = retryMs,
