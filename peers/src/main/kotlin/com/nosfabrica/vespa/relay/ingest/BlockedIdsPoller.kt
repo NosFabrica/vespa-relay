@@ -123,7 +123,7 @@ class BlockedIdsPoller(
         val current = ledger.adopt(manifest).count { !fetch(it) } == 0
         if (current) copy.whole = true
         if (copy.whole) copy.trouble = null
-        // Last: whoever [awaitWhole] releases reads `trouble` at once.
+        // Last: whoever this wakes reads both.
         if (current) firstWhole.countDown()
         sayKept(ledger.keptBeyond(manifest))
     }
