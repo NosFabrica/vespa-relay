@@ -230,12 +230,19 @@ read-only `applyVerdicts` still keeps what it holds, since it signs nothing.
 The fold's read under that rule falls back from the walk over every verdict
 to a `#d` read of its candidates before it gives up (`aliases.md`).
 
-**The fast lane's window starts no earlier than the last sweep's read of the
-lists.** A tick advances its bound only when it ran, so a failed one is looked
+**The fast lane's window starts no earlier than the last completed sweep's read of
+the lists.** A tick advances its bound only when it ran, so a failed one is looked
 at again; through a long read outage the window grew without bound and the
 first tick after it asked for hours of relay lists the sweep had since read.
 `CandidateSource.listsReadFromSec` is when the last derivation that read every
-list began, and the lane asks from no earlier than that.
+list began, and the lane asks from no earlier than that, once every pass of that
+sweep has completed: a url a failed sweep read was not graded, and is still the lane's.
+
+**A sweep whose pass failed is taken again in five minutes, then ten, then twenty.**
+A pass that could not read its standing verdicts ended the sweep as if it had measured,
+so one store outage cost a whole interval. It cannot share the empty store's
+one-minute retry: the passes before the failed one do dial, and re-dial every url they
+still owe a verdict. The wait doubles per failure in a row, up to the interval.
 
 **One scheduler coroutine runs every job, and the record refuses overlaps.**
 The sweep, the fast lane and the pending-write retry were three loops behind a
