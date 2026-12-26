@@ -54,6 +54,18 @@ a stranger cannot reach, because the compose default `ws://localhost:7777`
 would otherwise sign `http://localhost:7777/favicon.ico` into a public
 replaceable kind 0 on every development boot.
 
+**The relay's port runs Netty's pooled allocator and works on two requests
+at a time per connection.** Both are for clients that ask and never read. Netty 4.2
+defaults to its adaptive allocator, which keeps a burst's memory in chunks bound
+to one size: 2,500 clients each pipelining 20 page requests took direct memory to
+its limit, and after they had all left it stayed at 699 of 700 MiB, so gzipped
+pages arrived empty with a `200` until a restart. Pooled, the same run recovers.
+Ktor works on 32 pipelined requests per connection at once, and 4,000 clients
+pipelining 60 filled a 700 MB heap, which `ExitOnOutOfMemoryError` turns into a
+dead relay; at two, the relay kept answering. One is too few: Ktor then never
+reads a body that arrives after its headers, and every such POST is a 408. Browsers do not pipeline. HTTP
+connections still have no idle timeout: `RELAY_NOFILE` is what bounds them.
+
 **The NIP-11 doc is the kind 0's source.** A NIP-86 rename republishes the
 relay's profile through the same `RelayProfile` instance that published at
 boot, and the fields the doc no longer carries are cleared from the kind 0 for

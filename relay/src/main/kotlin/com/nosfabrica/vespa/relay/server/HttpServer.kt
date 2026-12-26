@@ -58,6 +58,8 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
 import io.ktor.websocket.ChannelOverflow
+import io.netty.buffer.PooledByteBufAllocator
+import io.netty.channel.ChannelOption
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -149,6 +151,12 @@ fun serveRelay(
 
     val engine: NettyApplicationEngine.Configuration.() -> Unit = {
         connector { this.port = port }
+        // Not Ktor's 32 answers in the making per connection: clients that pipeline and never read filled the heap with them.
+        // Two is the least: at one, Ktor never reads a body that arrives after its headers.
+        runningLimit = 2
+        // Not Netty's default allocator, which keeps what a burst took in chunks no other size can use:
+        // readers who stall until direct memory runs out left every later page empty for good.
+        configureBootstrap = { childOption(ChannelOption.ALLOCATOR, PooledByteBufAllocator.DEFAULT) }
         if (nativeWebSocket) {
             val inbound = NativeInbound(InboundLimits(maxFrameBytes.toLong(), limits.maxMessageLength?.let { it * 3L }), limits.maxMessageLength, openMessageDeadlineMs, keepalive)
             channelPipelineConfig = { installNativeWebSocket(relay, inbound, onionLocation, websocketCompression) }
