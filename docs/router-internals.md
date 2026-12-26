@@ -114,7 +114,10 @@ Decisions: [sync-engine.md](decisions/sync-engine.md),
 `VisitPool` walks every relay the same way, declared or discovered. The unit of
 work is a (relay, stream) pair in a rotating queue. The worker count is the sum
 of the streams' dial widths, `PoolLimits` bounds each stream, and `RelaySockets`
-counts sockets across all of them.
+counts sockets across all of them. The pool owns the queue, the permits and the
+order of a visit; `CatchUp` walks what an ask owes, `StallPager` pauses a walk our
+own full ingest queue silenced, `AuditRunner` runs the audit slot, `VisitIntake`
+counts and submits what either reads, and `RosterFeed` keeps the roster current.
 
 A visit runs in this order.
 
@@ -160,15 +163,15 @@ Decisions: [visit-pool.md](decisions/visit-pool.md),
 
 ## Tails
 
-`TailBook` holds the live subscriptions. A tail opens `TAIL_OVERLAP_SECONDS`
-behind now, so the seam with the catch-up loses nothing, and is re-opened when
+`TailBook` holds the live subscriptions. A tail asks from `OVERLAP_SECONDS`
+before its visit began, so the seam with the catch-up loses nothing, and is re-opened when
 the unit's asks or its kind cap change. An ask that ends in the past, or that the
 relay refuses as policy, gets none. The roster is consulted per event, so a relay
 cannot push in more than it was asked for.
 
 - The stored `since` follows what the tail delivers. A reconnect then asks from
   the last delivery and not from the open.
-- A tail silent for `TAIL_SILENCE_CLOSE_MS` is closed and its unit revisited. The
+- A tail silent for `SILENCE_CLOSE_MS` is closed and its unit revisited. The
   visit pages over the silence in case the subscription had died.
 - When live permits run out, a unit with more yield takes the permit of the same
   stream's weakest tail. It must win, not tie, and the evicted unit does not evict

@@ -238,9 +238,7 @@ class AbortCensusLiveProbe {
                 val processors = Processors()
                 val pool =
                     VisitPool(
-                        reads = ClientRelayReads(client),
-                        complaints = complaints,
-                        pages = pages,
+                        asks = RelayAsks(ClientRelayReads(client), complaints, pages, widths),
                         bands = bands,
                         ingest = ingest,
                         pager =
@@ -258,7 +256,6 @@ class AbortCensusLiveProbe {
                         streams = streams,
                         progress = processors.of("visits"),
                         workers = WORKERS,
-                        widths = widths,
                     )
                 client.connect()
 

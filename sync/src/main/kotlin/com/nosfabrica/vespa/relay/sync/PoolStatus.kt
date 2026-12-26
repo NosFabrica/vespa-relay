@@ -31,28 +31,6 @@ import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import java.util.concurrent.atomic.AtomicLong
 
-/** What a row is doing: the pool word the page groups by, and the sentence it prints. */
-internal class Stage(
-    /** One of the `POOL_` constants, or null for a visit between jobs. */
-    val pool: String?,
-    val word: String,
-)
-
-/** One visit in progress, for the in-flight list; tails are listed separately. */
-internal class OngoingVisit(
-    val startedMs: Long,
-) {
-    @Volatile var stage: Stage = VisitPool.CLAIMING
-
-    /** The `created_at` second the walk or audit window has reached. */
-    @Volatile var pagingUntil: Long? = null
-
-    val events = AtomicLong()
-
-    /** Any sign of life: an event, an answered ask, a negentropy frame, a window opening. */
-    @Volatile var lastActivityMs: Long = startedMs
-}
-
 /** The pool's running totals since boot, published on its progress row. */
 internal class PoolCounters {
     val poolReceived = AtomicLong()
@@ -259,8 +237,8 @@ internal class PoolStatus(
                         transferringForSec = heldForSec,
                         events = tail.events.get(),
                         quietForSec = ((nowMs - tail.lastEventMs) / 1000).coerceAtLeast(0),
-                        stage = VisitPool.TAILING.word,
-                        pool = VisitPool.TAILING.pool,
+                        stage = Stage.TAILING.word,
+                        pool = Stage.TAILING.pool,
                     )
                 }.sortedWith(QUIETEST_FIRST)
         return InFlight(relays = rows, omitted = 0)
@@ -285,11 +263,11 @@ internal class PoolStatus(
     @Volatile
     private var scheduleCache: ScheduleCache? = null
 
-    /** When one stream's scheduled re-reads come due, cached for [VisitPool.SCHEDULE_CACHE_MS]. */
+    /** When one stream's scheduled re-reads come due, cached for [SCHEDULE_CACHE_MS]. */
     fun scheduleFor(stream: String): List<StreamPhases.Scheduled> {
         val nowMs = System.currentTimeMillis()
         val cached = scheduleCache
-        if (cached != null && nowMs - cached.atMs < VisitPool.SCHEDULE_CACHE_MS) return cached.rows[stream].orEmpty()
+        if (cached != null && nowMs - cached.atMs < SCHEDULE_CACHE_MS) return cached.rows[stream].orEmpty()
         val fresh = schedule.rows(roster().asks, nowSeconds())
         scheduleCache = ScheduleCache(nowMs, fresh)
         return fresh[stream].orEmpty()
@@ -368,6 +346,8 @@ internal class PoolStatus(
     }
 
     companion object {
+        private const val SCHEDULE_CACHE_MS = 60_000L
+
         /** Quietest first, then longest held, then url. The front end applies the same order. */
         private val QUIETEST_FIRST =
             compareByDescending<InFlight.Relay> { it.quietForSec }

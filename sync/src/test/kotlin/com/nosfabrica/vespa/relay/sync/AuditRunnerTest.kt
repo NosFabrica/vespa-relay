@@ -20,12 +20,16 @@
  */
 package com.nosfabrica.vespa.relay.sync
 
+import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.EventIndex
 import com.nosfabrica.vespa.eventstore.engine.doc.EventDoc
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.config.DeleteMissing
 import com.nosfabrica.vespa.relay.config.SyncStream
 import com.nosfabrica.vespa.relay.config.SyncTier
+import com.nosfabrica.vespa.relay.ingest.IngestPipeline
+import com.nosfabrica.vespa.relay.ingest.IngestTuning
+import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropyIdDiff
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropyLocalIndex
@@ -47,7 +51,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** A visit's audit slot: which band it runs, when it runs none, and what it records. */
-class VisitPoolAuditTest {
+class AuditRunnerTest {
     private val url = RelayUrlNormalizer.normalize("wss://relay.example")
     private val notes = Filter(kinds = listOf(1), authors = listOf("a1".repeat(32)))
     private val now = System.currentTimeMillis() / 1000
@@ -87,18 +91,7 @@ class VisitPoolAuditTest {
         ) = PagedWindow(0, refused = true)
     }
 
-    private fun rosterOf(
-        stream: SyncStream,
-        speaksNegentropy: Boolean?,
-    ) = RosterSource {
-        RosterBuilder.Roster(
-            asks = mapOf(url to mapOf(stream.name to RosterBuilder.UnitAsks(listOf(RosterBuilder.Ask(stream, notes)), setOf(notes.toJson())))),
-            sharedAuthors = emptyMap(),
-            speaksNegentropy = speaksNegentropy?.let { mapOf(url to it) }.orEmpty(),
-        )
-    }
-
-    /** Runs [visits] whole visits of one unit, one after another, with no worker beside them. */
+    /** Gives one ask's audit slot [visits] turns, one after another. */
     private fun audit(
         windows: Windows = Windows(),
         stream: SyncStream = this.stream,
@@ -106,16 +99,30 @@ class VisitPoolAuditTest {
         visits: Int = 1,
         bands: SyncBands = SyncBands(null),
         index: EventIndex = InMemoryEventIndex(),
-        retraction: RetractionReads? = null,
-    ): SyncBands =
+        retractionReads: RetractionReads? = null,
+    ): PoolCounters =
         runBlocking {
             val scope = CoroutineScope(SupervisorJob())
             try {
-                val fixture = PoolFixture(scope, listOf(stream), bands = bands, index = index)
-                val pool = fixture.pool(windows = windows, retractionReads = retraction, roster = rosterOf(stream, speaksNegentropy))
-                pool.rebuildRoster()
-                repeat(visits) { pool.visit(VisitPool.VisitKey(url, stream.name)) }
-                bands
+                val store = NostrSemanticsStore(index)
+                val ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router", null, null)
+                ingest.start()
+                val counters = PoolCounters()
+                val timing = VisitTiming()
+                val retraction = retractionReads?.let { RetractionAudit(it, store, bands, ingest, RefusedIds.disabled()) }
+                val runner =
+                    AuditRunner(
+                        AuditSchedule(listOf(stream), bands, retraction),
+                        bands,
+                        NegentropyPager(StoreWindowIndex(store), windows, SweepState(null), NegPageTuning()),
+                        retraction,
+                        PoolLimits(emptyMap()),
+                        VisitIntake(ingest, counters, timing, credit = {}),
+                        counters,
+                        timing,
+                    )
+                repeat(visits) { runner.runIfDue(RosterBuilder.Ask(stream, notes), url, OngoingVisit(timing.nowMs()), emptySet(), speaksNegentropy) }
+                counters
             } finally {
                 scope.cancel()
             }
@@ -124,11 +131,13 @@ class VisitPoolAuditTest {
     @Test
     fun `a relay measured as not speaking negentropy is never audited, an unmeasured one is`() {
         val refused = Windows()
-        audit(refused, speaksNegentropy = false)
+        val counters = audit(refused, speaksNegentropy = false)
         assertEquals(emptyList(), refused.bands.toList())
+        assertEquals(1L, counters.auditsSkipped.get())
 
         val unmeasured = Windows()
-        val bands = audit(unmeasured, speaksNegentropy = null)
+        val bands = SyncBands(null)
+        audit(unmeasured, speaksNegentropy = null, bands = bands)
         assertEquals(listOf(young), unmeasured.bands.toList())
         assertNotNull(bands.verifiedAt("s", url, notes, young.id), "and a clean audit is recorded")
     }
@@ -148,13 +157,15 @@ class VisitPoolAuditTest {
 
                 override suspend fun putAll(docs: List<EventDoc>) = error("the engine refused the write")
             }
-        val bands = audit(Windows(recovers = PoolFixture.event(1, now - 3_600)), index = failing)
+        val bands = SyncBands(null)
+        audit(Windows(recovers = PoolFixture.event(1, now - 3_600)), bands = bands, index = failing)
         assertNull(bands.verifiedAt("s", url, notes, young.id))
     }
 
     @Test
     fun `an audit with a refused window verifies nothing and waits longer to try again`() {
-        val bands = audit(Windows(refusesYoung = true))
+        val bands = SyncBands(null)
+        audit(Windows(refusesYoung = true), bands = bands)
         assertNull(bands.verifiedAt("s", url, notes, young.id))
         val spacing = SyncBands.attemptSpacingSeconds(young.everySeconds)
         val at = System.currentTimeMillis() / 1000 + spacing + 60
@@ -164,7 +175,8 @@ class VisitPoolAuditTest {
     @Test
     fun `a band that cannot complete gives its turn to the older ones`() {
         val windows = Windows(refusesYoung = true)
-        val bands = audit(windows, visits = 2)
+        val bands = SyncBands(null)
+        audit(windows, visits = 2, bands = bands)
         assertEquals(listOf(young, old), windows.bands.toList())
         assertNotNull(bands.verifiedAt("s", url, notes, old.id))
     }
@@ -201,11 +213,11 @@ class VisitPoolAuditTest {
                 ) = true
             }
         val retracting = stream.copy(deleteMissing = DeleteMissing.DRY_RUN, ownedKinds = setOf(1), negentropyTiers = emptyList(), negentropySyncThePastSeconds = 604_800)
-        audit(stream = retracting, retraction = reads, speaksNegentropy = false)
+        audit(stream = retracting, retractionReads = reads, speaksNegentropy = false)
         assertEquals(0, compared.size)
 
         val windows = Windows()
-        audit(windows, retracting, retraction = reads, visits = 2)
+        audit(windows, retracting, retractionReads = reads, visits = 2)
         assertEquals(1, compared.size, "claimed on its own clock, so the next visit does not repeat it")
         assertEquals(emptyList(), windows.bands.toList(), "in place of the sweep")
     }

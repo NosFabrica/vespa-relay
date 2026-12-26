@@ -159,7 +159,7 @@ class VisitPoolLiveProbe {
                 probeStreams.forEach { phases.register(it.name) }
                 val pool =
                     VisitPool(
-                        reads = ClientRelayReads(client),
+                        asks = RelayAsks(ClientRelayReads(client)),
                         bands = bands,
                         ingest = ingest,
                         pager =

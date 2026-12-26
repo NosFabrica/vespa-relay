@@ -1139,7 +1139,7 @@ private fun drainedTop(
     askedAt: Long,
 ): Long? {
     val top = chunk.until ?: return null
-    val landed = askedAt - VisitPool.TAIL_OVERLAP_SECONDS
+    val landed = askedAt - TailBook.OVERLAP_SECONDS
     val bound = filter.until
     if (bound != null && top >= bound && bound <= landed) return askedAt
     return minOf(top, landed)

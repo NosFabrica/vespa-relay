@@ -220,7 +220,7 @@ internal class ClientWindowSync(
             val walked = reads.page(url, chunk, idleTimeoutMs, onEvent)
             downloaded += walked.downloaded
             // The first unread chunk ends it; what was delivered is kept, and the window is not claimed.
-            if (!VisitPool.readToTheEnd(walked)) return PagedWindow(downloaded, refused = true)
+            if (!WalkEnding.readToTheEnd(walked)) return PagedWindow(downloaded, refused = true)
         }
         return PagedWindow(downloaded, refused = false)
     }

@@ -106,7 +106,7 @@ same hook because quartz builds a `ReqCmd` out of a NEG-OPEN's filters;
 `NegentropyGatedTest` pins it, because the day that stops is the day a
 reconcile becomes the one unguarded read of the corpus's id space. The cost is
 that an anonymous peer must send `include:spam` to mirror from here; our own
-router reads the refusal as `VisitPool.refusedOutright`.
+router reads the refusal as `WalkEnding.refusedOutright`.
 
 **`observer:` must be 64 hex to count as declared.** The store drops anything
 else, so `observer:npub1…` would pass the gate and rank nothing, the silent

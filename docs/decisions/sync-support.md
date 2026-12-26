@@ -116,7 +116,7 @@ at 69 kinds and aborting a relay that was one halving from working.
 **The walk's own result speaks first.** Quartz's `PagedFetchResult.message`
 carries a `CLOSED`'s text (and an `auth-required:` one's), set before the walk's
 end is signalled, so it cannot lose the race the grace exists for. A refusal
-reads it first (`VisitPool.saidAbout`) and waits on the listener only when it
+reads it first (`CatchUp.saidAbout`) and waits on the listener only when it
 is empty: an idle walk after a bare NOTICE, which nothing but a connection
 listener hears. A `CANNOT_CONNECT` message is the transport's error, not the
 relay's sentence, and is not taken.

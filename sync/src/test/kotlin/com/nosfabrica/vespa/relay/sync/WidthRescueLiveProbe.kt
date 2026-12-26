@@ -106,8 +106,7 @@ class WidthRescueLiveProbe {
                 val processors = Processors()
                 val pool =
                     VisitPool(
-                        reads = ClientRelayReads(client),
-                        complaints = complaints,
+                        asks = RelayAsks(ClientRelayReads(client), complaints, widths = widths),
                         bands = bands,
                         ingest = ingest,
                         pager =
@@ -125,7 +124,6 @@ class WidthRescueLiveProbe {
                         streams = streams,
                         progress = processors.of("visits"),
                         workers = 3,
-                        widths = widths,
                     )
                 client.connect()
                 try {

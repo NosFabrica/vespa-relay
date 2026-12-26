@@ -321,7 +321,7 @@ search says (`unsupported search extension`). Where learning fails, `sync.conf`'
 every read from boot and never forgets it, `"never"` never sends or learns it, so
 the refusal that would have taught it signs us in instead (docs/router.md,
 "peers"). A gate that offers no
-waiver still ends the visit loudly (`VisitPool.refusedOutright`, counted under
+waiver still ends the visit loudly (`WalkEnding.refusedOutright`, counted under
 `abortedAuthRequired`).
 
 **And it never acts on an answer it cannot believe.** A relay that signed us in

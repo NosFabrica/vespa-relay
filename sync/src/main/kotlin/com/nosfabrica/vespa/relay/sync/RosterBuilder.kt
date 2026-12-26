@@ -333,7 +333,7 @@ internal class RosterBuilder(
                 val relays = urlsFound(listOf(source), discovery)
                 val ttl = source.refreshSeconds ?: discovery.refreshSeconds
                 // An empty result is held only briefly: the next ingested event ends "no lists yet".
-                val holdMs = if (relays.isEmpty()) VisitPool.EMPTY_ROSTER_RETRY_MS else ttl * 1000L
+                val holdMs = if (relays.isEmpty()) RosterFeed.EMPTY_RETRY_MS else ttl * 1000L
                 scans[key] = ScannedList(nowMs + holdMs, relays)
                 relays
             }

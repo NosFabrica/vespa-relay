@@ -101,56 +101,51 @@ internal class PoolFixture(
             .counts
             .associate { it.name to it.value }
 
-    /** Waits for the first tail, the last thing a clean visit does. */
-    suspend fun awaitTail(timeoutMs: Long = 10_000) {
+    suspend fun await(
+        timeoutMs: Long = 10_000,
+        until: () -> Boolean,
+    ) {
         withTimeout(timeoutMs) {
-            while (tails.isEmpty()) delay(10)
+            while (!until()) delay(10)
         }
     }
+
+    /** Waits for the first tail, the last thing a clean visit does. */
+    suspend fun awaitTail(timeoutMs: Long = 10_000) = await(timeoutMs) { tails.isNotEmpty() }
 
     /** Waits for a tail, or for a visit that asked something to end: a past-only ask opens no tail. */
     suspend fun awaitVisit(
         pool: VisitPool,
         timeoutMs: Long = 10_000,
     ) {
-        withTimeout(timeoutMs) {
-            while (tails.isEmpty() && (asked.isEmpty() || pool.primeUnits().any { it.visiting })) delay(10)
-        }
+        await(timeoutMs) { tails.isNotEmpty() || (asked.isNotEmpty() && pool.primeUnits().none { it.visiting }) }
     }
 
     fun pool(
         limits: PoolLimits = PoolLimits(emptyMap()),
-        quietGiveUpMs: Long = LEG_QUIET_GIVE_UP_MS,
+        timing: VisitTiming = VisitTiming(),
         roster: RosterSource = RosterBuilder(store = store, streams = streams, bands = bands),
         workers: Int = 1,
         complaints: RelayComplaints = RelayComplaints.DEAF,
         /** Which relays the pool reads with `include:spam`; [asked] records the filters as they reach the wire. */
         waivers: LensWaivers = LensWaivers.none(),
-        widths: FilterWidths = FilterWidths(),
-        /** Answers the audits' windows; null leaves them to a client that dials nothing. */
-        windows: WindowSync? = null,
-        sweeps: SweepState = SweepState(null),
-        /** Answers a retracting stream's comparison; null runs none. */
-        retractionReads: RetractionReads? = null,
     ): VisitPool {
         // Never dialled; it only satisfies the constructors.
         val client = NostrClient(BasicOkHttpWebSocket.Builder { okhttp3.OkHttpClient() }, scope)
         val ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router", null, null)
         ingest.start()
         return VisitPool(
-            reads = WaivedReads(this, waivers),
-            complaints = complaints,
+            asks = RelayAsks(WaivedReads(this, waivers), complaints, waivers = waivers),
             bands = bands,
             ingest = ingest,
             pager =
                 NegentropyPager(
                     StoreWindowIndex(store),
-                    windows ?: ClientWindowSync(client, FilterWidths(), refused = RefusedIds.disabled()),
-                    sweeps,
+                    ClientWindowSync(client, FilterWidths(), refused = RefusedIds.disabled()),
+                    SweepState(null),
                     NegPageTuning(target = 5_000, minTarget = 500, maxTarget = 50_000, slackSeconds = 60),
                 ),
             healer = Healer(client, store, HealQueue(), WriteCapability(), RefusedIds.disabled(), null),
-            retraction = retractionReads?.let { RetractionAudit(it, store, bands, ingest, RefusedIds.disabled()) },
             sockets = NoSockets,
             scope = scope,
             rosterBuilder = roster,
@@ -158,9 +153,7 @@ internal class PoolFixture(
             progress = processors.of("visits"),
             workers = workers,
             limits = limits,
-            quietGiveUpMs = quietGiveUpMs,
-            waivers = waivers,
-            widths = widths,
+            timing = timing,
         )
     }
 

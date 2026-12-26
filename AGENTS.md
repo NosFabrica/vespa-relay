@@ -156,9 +156,10 @@ monitor/…/relay/monitor/
 sync/…/relay/
   SyncMain.kt                 entrypoint; the root package holds this and nothing else
   sync/                       SyncEngine (wiring) and HealthLine (the health line), VisitPool
-                              (the mirror; TailBook its live tails, PoolStatus what the page reads of it), VisitQueue,
+                              (the mirror: queue, permits, a visit's order), CatchUp (the walk; StallPager pauses it on our own
+                              full queue), AuditRunner, VisitIntake, RosterFeed, TailBook (live tails), PoolStatus (what the page reads), VisitQueue,
                               VisitAborts, RelayComplaints, RelayPages, FilterWidths, RosterBuilder, RetractionAudit,
-                              NegentropyPager (SYNC_NEG_PAGE_TARGET), SweepState, SyncBands (SYNC_STATE_FILE),
+                              NegentropyPager (SYNC_NEG_PAGE_TARGET; WindowSync one window on the wire, WindowSize, DenseDrain), SweepState, SyncBands (SYNC_STATE_FILE),
                               LensWaivers (read anonymously; `include:spam` learned from a refusal naming it, AUTH only on one that does not or an EOSE `auth` hint; `peers` forces it per url),
                               ShrinkGuard (no delete or push on a reconciled set that shrank past belief),
                               PersistedJsonState (the state files' durable write),
@@ -241,7 +242,7 @@ is [docs/router-internals.md](docs/router-internals.md); the config format is
   way: a rotating queue of (relay, stream) units worked by a fixed set of
   workers. A visit pages forward from the band's edge, audits the past by
   negentropy when due, drains queued heals, then leaves a live tail, closed and
-  revisited after `TAIL_SILENCE_CLOSE_MS` (15 minutes) without an event. One
+  revisited after `SILENCE_CLOSE_MS` (15 minutes) without an event. One
   unclean ask ends the visit, except a walk our full ingest queue silenced,
   which waits for it and resumes; `VisitAborts` partitions why, `RelayComplaints`
   keeps the relay's sentence, `FilterWidths` narrows an ask refused for width,

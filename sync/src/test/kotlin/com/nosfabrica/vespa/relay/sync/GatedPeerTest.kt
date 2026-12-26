@@ -157,7 +157,7 @@ class GatedPeerTest {
             val (walked, got) = pageThroughSignIn(router, peer)
             assertEquals(1, peer.auths.get(), "signed in on the hint")
             assertEquals(cards.size, got.size, "and served what it held back")
-            assertTrue(VisitPool.readToTheEnd(walked), "the walk is not an AUTH_REQUIRED abort: ${walked.end}")
+            assertTrue(WalkEnding.readToTheEnd(walked), "the walk is not an AUTH_REQUIRED abort: ${walked.end}")
             assertTrue(!router.waivers.waives(url), "no waiver was named")
         }
 

@@ -1,6 +1,6 @@
 # Visit pool decisions
 
-The history behind `sync/.../VisitPool.kt`, moved out of the source so the
+The history behind `sync/.../VisitPool.kt` and the classes it runs a visit with, moved out of the source so the
 code reads on its own. One paragraph per decision; `git log -L` on the
 function finds the commit.
 
@@ -198,8 +198,13 @@ itself, the live tails with their yield-scored eviction and permit hand-over,
 and everything the status page reads. `TailBook` now owns the tails, their
 yields and the eviction marks; `PoolStatus` owns the in-flight and live rows,
 the per-relay table, each stream's limits, schedule and phase, and the
-progress counters, reading the pool's state and writing none of it. The pool
-keeps the visit, the roster and the workers.
+progress counters, reading the pool's state and writing none of it.
+
+**So do the walk and the audit.** `CatchUp`, `StallPager`, `AuditRunner`,
+`VisitIntake` and `RosterFeed` each own a decision that could only be tested
+through a whole pool, by making its members visible or by sleeping. The clock
+and the waits are one group, `VisitTiming`, which a test replaces. The pool words
+(`POOL_*`, `JOB_VISITING`) stay in `VisitPool.kt`, where the page's test reads them.
 
 **The band bounds the legs, never the key.** Coverage is quartz's, keyed by
 `(relay, filter)`, so a filter carrying the band's window took a new key every
@@ -249,7 +254,7 @@ matches nothing above its bound and quartz's newer leg is inclusive at `max`. An
 `until`) is unchanged: its forward edge stays the newest event, because late arrivals land below
 the present. Quartz itself is not changed, so this needs no bump. `ClosedWindowBandTest` pins it.
 
-**A past-only ask holds no live tail.** A tail opens at `now - TAIL_OVERLAP_SECONDS`, so an ask
+**A past-only ask holds no live tail.** A tail opens `OVERLAP_SECONDS` before its visit, so an ask
 whose `until` is below that is an inverted window that matches nothing. With
 `maxLiveConcurrency = 1` the stream's one live permit sat on such a tail; one visit was measured
 in `draining queued heals, then the tail` for 508 s. `TailBook.open` drops these asks, and opens
@@ -279,7 +284,7 @@ next standing refusal restores it, since the strikes are kept until a clean read
 
 **A tail's stored `since` follows its deliveries.** quartz replays a
 subscription's stored filters on every reconnect, so a tail opened at
-`now - TAIL_OVERLAP_SECONDS` and left alone re-asked everything since its
+`now - OVERLAP_SECONDS` and left alone re-asked everything since its
 open each time its socket came back, hours of events for a tail held hours,
 on the relays that drop us every minute most of all. Once a minute
 (`TAIL_ADVANCE_MS`) `TailBook.advance` re-stores each tail's filters at its
@@ -298,7 +303,7 @@ stopped sending without disconnecting held a live permit and read as `tailed`
 for hours, while the gap it hid waited for a revisit sized for a working feed
 (`REVISIT_TAILED_MS`). Once a minute (`TAIL_SILENCE_CHECK_MS`)
 `TailBook.closeSilent` closes every tail with no event in
-`TAIL_SILENCE_CLOSE_MS` and requeues its unit the way an eviction does: the
+`SILENCE_CLOSE_MS` and requeues its unit the way an eviction does: the
 visit pages over the silence and opens a fresh subscription, and, like an
 evicted unit's, takes only a spare permit. A tail our own full ingest queue
 has parked is skipped, since that silence is ours. A merely quiet relay pays

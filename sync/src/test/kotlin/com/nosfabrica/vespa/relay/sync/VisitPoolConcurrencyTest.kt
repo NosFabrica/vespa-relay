@@ -137,7 +137,7 @@ class VisitPoolConcurrencyTest {
             ingest.start()
             val pool =
                 VisitPool(
-                    reads = relay,
+                    asks = RelayAsks(relay),
                     bands = bands,
                     ingest = ingest,
                     pager =

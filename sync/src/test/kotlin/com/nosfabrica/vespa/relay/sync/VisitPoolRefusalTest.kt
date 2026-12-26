@@ -27,21 +27,17 @@ import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.PagedFetchRes
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -76,7 +72,6 @@ class VisitPoolRefusalTest {
             // Both wide asks are out before either refusal is heard.
             val wide = AtomicInteger()
             val bothAsked = CompletableDeferred<Unit>()
-            val widths = FilterWidths()
             val fixture =
                 PoolFixture(scope, streams, answer = { filter, _ ->
                     if (filter.kinds!!.size > 2) {
@@ -87,31 +82,31 @@ class VisitPoolRefusalTest {
                         PagedFetchResult(0, PagedFetchResult.End.DRAINED)
                     }
                 })
-            val pool = fixture.pool(roster = rosterOf(*streams.map { it.name to listOf(RosterBuilder.Ask(it, it.filter)) }.toTypedArray()), widths = widths)
-            pool.rebuildRoster()
-            streams.map { scope.async { pool.visit(VisitPool.VisitKey(url, it.name)) } }.awaitAll()
-            assertEquals(2, fixture.tails.size, "both visits reached their tail: ${fixture.asked.map { it.kinds }}")
+            fixture.pool(workers = 2).start()
+            fixture.await { fixture.tails.size == 2 }
+            assertEquals(0L, fixture.counts()["abortedVisits"], "neither visit was given up")
         }
 
     @Test
     fun `a tail opened after a long walk starts from before the walk`() =
         withScope { scope ->
             val stream = PoolFixture.stream("s", url, Filter(kinds = listOf(1)))
+            // Ten minutes ago, so the walk ends at the real now.
+            val startedAt = System.currentTimeMillis() / 1000 - 600
+            val clock = AtomicLong(startedAt * 1000)
             val fixture =
                 PoolFixture(scope, listOf(stream), answer = { _, _ ->
-                    delay(2_100)
+                    clock.addAndGet(600_000)
                     PagedFetchResult(0, PagedFetchResult.End.DRAINED)
                 })
-            val pool = fixture.pool()
-            pool.rebuildRoster()
-            val startedAt = System.currentTimeMillis() / 1000
-            pool.visit(VisitPool.VisitKey(url, "s"))
+            fixture.pool(timing = VisitTiming(nowMs = clock::get)).start()
+            fixture.awaitTail()
             val since =
                 fixture.tails.values
                     .single()
                     .single()
                     .since!!
-            assertTrue(since <= startedAt - VisitPool.TAIL_OVERLAP_SECONDS + 1, "an event published during the walk is asked for: $since against a visit begun at $startedAt")
+            assertEquals(startedAt - TailBook.OVERLAP_SECONDS, since, "an event published during the walk is asked for")
         }
 
     @Test
@@ -125,7 +120,7 @@ class VisitPoolRefusalTest {
 
                     override suspend fun putAll(docs: List<EventDoc>) = awaitCancellation()
                 }
-            var refuses: Int? = null
+            val sixes = AtomicInteger()
             val fixture =
                 PoolFixture(
                     scope,
@@ -133,7 +128,7 @@ class VisitPoolRefusalTest {
                     answer = { filter, onEvent ->
                         val kind = filter.kinds!!.single()
                         when {
-                            kind == refuses -> {
+                            kind == 6 && sixes.getAndIncrement() == 1 -> {
                                 PagedFetchResult(0, PagedFetchResult.End.CLOSED, "error: not now")
                             }
 
@@ -149,19 +144,11 @@ class VisitPoolRefusalTest {
                     },
                     index = stalled,
                 )
-            val pool = fixture.pool(quietGiveUpMs = 200, roster = rosterOf("s" to asks))
-            pool.rebuildRoster()
-            val key = VisitPool.VisitKey(url, "s")
-
-            fun askedFirst(from: Int) = fixture.asked[from].kinds!!.single()
-            pool.visit(key)
-            var from = fixture.asked.size
-            refuses = 6
-            pool.visit(key)
-            assertEquals(6, askedFirst(from), "our own stall is not the relay's answer to that ask")
-            from = fixture.asked.size
-            pool.visit(key)
-            assertEquals(7, askedFirst(from), "a refusal is, so the asks behind it get their turn")
+            // Revisited at once, so the visits run back to back.
+            fixture.pool(timing = VisitTiming(quietGiveUpMs = 200, revisitDelayMs = { _, _ -> 0L }), roster = rosterOf("s" to asks)).start()
+            fixture.await { fixture.asked.size >= 4 }
+            // The first visit asks 1 and stalls on 6; the second is refused 6; the third starts past it.
+            assertEquals(listOf(1, 6, 6, 7), fixture.asked.take(4).map { it.kinds!!.single() })
         }
 
     @Test
@@ -183,27 +170,9 @@ class VisitPoolRefusalTest {
                 }
             val stream = PoolFixture.stream("s", url, Filter(kinds = listOf(1)))
             val fixture = PoolFixture(scope, listOf(stream), answer = { _, _ -> PagedFetchResult(0, PagedFetchResult.End.IDLE) })
-            val pool = fixture.pool(complaints = silent)
-            pool.rebuildRoster()
-            pool.visit(VisitPool.VisitKey(url, "s"))
+            fixture.pool(complaints = silent).start()
+            fixture.await { fixture.counts()["abortedVisits"] == 1L }
             assertEquals(1, waits.get())
-        }
-
-    @Test
-    fun `a stray cancellation in a rebuild does not end the roster loop`() =
-        withScope { scope ->
-            val rebuilt = CompletableDeferred<Unit>()
-            val pool =
-                PoolFixture(scope, listOf(PoolFixture.stream("s", url, Filter(kinds = listOf(1))))).pool(
-                    roster = {
-                        rebuilt.complete(Unit)
-                        throw CancellationException("a store call's own")
-                    },
-                )
-            val loop = scope.launch { pool.rosterLoop() }
-            rebuilt.await()
-            delay(300)
-            assertTrue(loop.isActive, "the next rebuild still comes")
         }
 
     @Test

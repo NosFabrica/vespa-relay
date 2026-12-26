@@ -291,7 +291,7 @@ class LiveFleetProbe {
         fun advance() {
             for (t in tracks.values) {
                 if (!t.advances || t.events.get() == 0L) continue
-                t.sinceAsked = maxOf(t.sinceAsked, t.lastEventMs / 1000 - VisitPool.TAIL_OVERLAP_SECONDS)
+                t.sinceAsked = maxOf(t.sinceAsked, t.lastEventMs / 1000 - TailBook.OVERLAP_SECONDS)
             }
         }
 

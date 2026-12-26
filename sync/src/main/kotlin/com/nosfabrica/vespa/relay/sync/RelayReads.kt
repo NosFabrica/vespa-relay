@@ -121,3 +121,40 @@ internal class WaivedReads(
 
     override fun untail(subId: String) = inner.untail(subId)
 }
+
+/** What the ending of a walk says about the ground it covered and about who ended it. */
+internal object WalkEnding {
+    /**
+     * Whether a walk ended in a way that makes the next leg futile: nothing delivered, and
+     * an ending that is the relay declining rather than an empty page or our own limit.
+     */
+    fun refusedOutright(walked: PagedFetchResult): Boolean = walked.downloaded == 0 && !readToTheEnd(walked)
+
+    /**
+     * Whether a walk read its filter to the end: the relay drained it, or the filter's own
+     * limit stopped it. Any other ending leaves ground below the oldest event unread.
+     */
+    fun readToTheEnd(walked: PagedFetchResult): Boolean =
+        when (walked.end) {
+            PagedFetchResult.End.DRAINED, PagedFetchResult.End.LIMIT_REACHED -> true
+
+            PagedFetchResult.End.IDLE, PagedFetchResult.End.CLOSED,
+            PagedFetchResult.End.AUTH_REQUIRED, PagedFetchResult.End.CANNOT_CONNECT,
+            PagedFetchResult.End.UNPAGEABLE,
+            -> false
+        }
+
+    /**
+     * The endings a socket parked in one of our hooks can manufacture: silence, and a first
+     * page received but never counted as delivered.
+     */
+    fun stalledByUs(end: PagedFetchResult.End): Boolean =
+        when (end) {
+            PagedFetchResult.End.IDLE, PagedFetchResult.End.UNPAGEABLE -> true
+
+            PagedFetchResult.End.DRAINED, PagedFetchResult.End.LIMIT_REACHED,
+            PagedFetchResult.End.CLOSED, PagedFetchResult.End.AUTH_REQUIRED,
+            PagedFetchResult.End.CANNOT_CONNECT,
+            -> false
+        }
+}

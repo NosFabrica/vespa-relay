@@ -151,7 +151,7 @@ class RelayReachLiveProbe {
                 }
     }
 
-    /** The ask, then the narrowing where the relay refused on width, as `VisitPool.catchUp` does it. */
+    /** The ask, then the narrowing where the relay refused on width, as `CatchUp` does it. */
     private suspend fun probe(
         client: NostrClient,
         complaints: RelayComplaints,
@@ -169,7 +169,7 @@ class RelayReachLiveProbe {
         val said = complaints.since(url, askedAtMs)
         val authed = client.authSuccessMark(url) > markBefore
 
-        if (!VisitPool.refusedOutright(walked)) return Row(raw, label, walked.end.name, events, null, null, authed, said)
+        if (!WalkEnding.refusedOutright(walked)) return Row(raw, label, walked.end.name, events, null, null, authed, said)
 
         // `learn` refuses every sentence that is not about kinds, which is most of this list.
         var narrowings = 0
@@ -185,7 +185,7 @@ class RelayReachLiveProbe {
                 val again = client.fetchAllPages(url, listOf(chunk), IDLE_MS) { events++ }
                 kindsAsked = chunk.kinds!!.size
                 narrowedEnd = again.end.name
-                if (VisitPool.refusedOutright(again)) break
+                if (WalkEnding.refusedOutright(again)) break
             }
             complaint = complaints.since(url, lastAskedAt)
             if (narrowedEnd != null && narrowedEnd !in REFUSALS) break
@@ -225,7 +225,7 @@ class RelayReachLiveProbe {
     }
 
     companion object {
-        /** The endings [VisitPool.refusedOutright] treats as refusals. */
+        /** The endings [WalkEnding.refusedOutright] treats as refusals. */
         private val REFUSALS =
             setOf(
                 PagedFetchResult.End.IDLE,

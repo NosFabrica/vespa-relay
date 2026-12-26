@@ -258,7 +258,7 @@ class VisitPoolBackpressureTest {
             val client = NostrClient(BasicOkHttpWebSocket.Builder { okhttp3.OkHttpClient() }, scope)
             val bands = SyncBands(null)
             VisitPool(
-                reads = reads,
+                asks = RelayAsks(reads),
                 bands = bands,
                 ingest = ingest,
                 pager =
@@ -275,7 +275,7 @@ class VisitPoolBackpressureTest {
                 streams = streams,
                 progress = processors.of("visits"),
                 workers = 1,
-                pauseLimitMs = pauseLimitMs,
+                timing = VisitTiming(pauseLimitMs = pauseLimitMs),
             )
         }
 
@@ -655,14 +655,14 @@ class VisitPoolBackpressureTest {
     fun `refusedOutright and stalledByUs agree on which endings are refusals at all`() {
         // Every ending a stall can be mistaken for is one that aborts; the converse is false.
         for (end in PagedFetchResult.End.entries) {
-            if (VisitPool.stalledByUs(end)) {
-                assertTrue(VisitPool.refusedOutright(PagedFetchResult(0, end)), "$end")
+            if (WalkEnding.stalledByUs(end)) {
+                assertTrue(WalkEnding.refusedOutright(PagedFetchResult(0, end)), "$end")
             }
         }
         assertEquals(
             setOf(PagedFetchResult.End.IDLE, PagedFetchResult.End.UNPAGEABLE),
             PagedFetchResult.End.entries
-                .filter { VisitPool.stalledByUs(it) }
+                .filter { WalkEnding.stalledByUs(it) }
                 .toSet(),
         )
     }

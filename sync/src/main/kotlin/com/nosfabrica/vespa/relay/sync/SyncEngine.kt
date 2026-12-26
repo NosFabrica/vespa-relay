@@ -53,6 +53,7 @@ import com.nosfabrica.vespa.relay.sync.NegPageTuning
 import com.nosfabrica.vespa.relay.sync.NegentropyPager
 import com.nosfabrica.vespa.relay.sync.PROGRESS_INTERVAL_MS
 import com.nosfabrica.vespa.relay.sync.PoolLimits
+import com.nosfabrica.vespa.relay.sync.RelayAsks
 import com.nosfabrica.vespa.relay.sync.RetractionAudit
 import com.nosfabrica.vespa.relay.sync.RosterBuilder
 import com.nosfabrica.vespa.relay.sync.StoreWindowIndex
@@ -229,9 +230,7 @@ class SyncEngine(
     /** The rotating pool, inert when no stream rides it. */
     private val visitPool =
         VisitPool(
-            reads = reads,
-            complaints = complaints,
-            pages = pages,
+            asks = RelayAsks(reads, complaints, pages, widths, waivers),
             bands = bands,
             ingest = ingest,
             pager = pager,
@@ -266,8 +265,6 @@ class SyncEngine(
             phases = phases,
             workers = VisitPool.workersFor(visitStreams),
             limits = PoolLimits.of(visitStreams),
-            widths = widths,
-            waivers = waivers,
         )
 
     private val upPush = UpstreamPush(client, store, config.upIntervalSec, streamGate, scope, waivers)
