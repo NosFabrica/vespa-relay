@@ -25,8 +25,8 @@ import com.nosfabrica.vespa.eventstore.engine.EventIndex
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.config.SyncDirection
 import com.nosfabrica.vespa.relay.config.SyncStream
-import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
+import com.nosfabrica.vespa.relay.ingest.pipelineOver
 import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
 import com.nosfabrica.vespa.relay.peers.Sockets
 import com.nosfabrica.vespa.relay.progress.Processors
@@ -132,7 +132,7 @@ internal class PoolFixture(
     ): VisitPool {
         // Never dialled; it only satisfies the constructors.
         val client = NostrClient(BasicOkHttpWebSocket.Builder { okhttp3.OkHttpClient() }, scope)
-        val ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router", null, null)
+        val ingest = pipelineOver(store, IngestTuning(concurrency = 1, batch = 16), scope)
         ingest.start()
         return VisitPool(
             asks = RelayAsks(WaivedReads(this, waivers), complaints, waivers = waivers),
@@ -155,13 +155,6 @@ internal class PoolFixture(
             limits = limits,
             timing = timing,
         )
-    }
-
-    /** Claims nothing and counts nothing. */
-    private object NoSockets : Sockets {
-        override fun claim(url: NormalizedRelayUrl) = Unit
-
-        override fun release(url: NormalizedRelayUrl) = Unit
     }
 
     companion object {
@@ -213,4 +206,11 @@ internal class PoolFixture(
             sig = "b2".repeat(32),
         )
     }
+}
+
+/** Claims nothing and counts nothing. */
+internal object NoSockets : Sockets {
+    override fun claim(url: NormalizedRelayUrl) = Unit
+
+    override fun release(url: NormalizedRelayUrl) = Unit
 }

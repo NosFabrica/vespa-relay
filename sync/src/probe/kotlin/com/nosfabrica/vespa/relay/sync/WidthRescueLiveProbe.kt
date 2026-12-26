@@ -23,8 +23,8 @@ package com.nosfabrica.vespa.relay.sync
 import com.nosfabrica.vespa.eventstore.VespaEventStore
 import com.nosfabrica.vespa.relay.config.SyncDirection
 import com.nosfabrica.vespa.relay.config.SyncStream
-import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
+import com.nosfabrica.vespa.relay.ingest.pipelineOver
 import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
 import com.nosfabrica.vespa.relay.peers.RelaySockets
 import com.nosfabrica.vespa.relay.progress.Processors
@@ -101,7 +101,7 @@ class WidthRescueLiveProbe {
                             trusted = false,
                         ),
                     )
-                val ingest = IngestPipeline(store, IngestTuning(concurrency = 2, batch = 64), null, null, scope, "router", null, null)
+                val ingest = pipelineOver(store, IngestTuning(concurrency = 2, batch = 64), scope)
                 ingest.start()
                 val processors = Processors()
                 val pool =

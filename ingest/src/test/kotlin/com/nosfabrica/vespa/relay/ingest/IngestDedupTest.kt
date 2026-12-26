@@ -49,8 +49,6 @@ class IngestDedupTest {
     private val relayUrl = RelayUrlNormalizer.normalize("wss://here.example")
     private val signer = NostrSignerSync()
 
-    private fun note(n: Int): Event = signer.sign(1_700_000_000L + n, 1, emptyArray(), "note $n")
-
     /** The same event with its signature replaced by junk: same id, unverifiable. */
     private fun forge(event: Event) =
         Event(
@@ -117,7 +115,7 @@ class IngestDedupTest {
     @Test
     fun `an event the store already holds is dropped without being verified`() {
         // Wide enough to earn the probe round trip.
-        val held = (0 until 200).map { note(it) }
+        val held = (0 until 200).map { signer.note(it) }
         // Forged copies: same ids, junk signatures. Verifying one would say `bad signature`.
         val (pipeline, _, stored) = ingest(preload = held, offer = held.map { forge(it) })
 
@@ -131,7 +129,7 @@ class IngestDedupTest {
 
     @Test
     fun `copies of one event inside a batch cost a single verification`() {
-        val real = (0 until 150).map { note(it) }
+        val real = (0 until 150).map { signer.note(it) }
         // Each event once, then again forged, so a second verification would show.
         val (pipeline, _, stored) = ingest(preload = emptyList(), offer = real + real.map { forge(it) })
 
@@ -146,7 +144,7 @@ class IngestDedupTest {
 
     @Test
     fun `a bad signature on an event we do NOT hold is still rejected and never written`() {
-        val fresh = (0 until 200).map { note(it) }
+        val fresh = (0 until 200).map { signer.note(it) }
         val (pipeline, _, stored) = ingest(preload = emptyList(), offer = fresh.map { forge(it) })
 
         assertTrue(pipeline.rejectionBreakdown().contains("bad signature"), pipeline.rejectionBreakdown())
@@ -157,7 +155,7 @@ class IngestDedupTest {
 
     @Test
     fun `with no probe wired the pipeline still ingests, verifying every copy`() {
-        val fresh = (0 until 50).map { note(it) }
+        val fresh = (0 until 50).map { signer.note(it) }
         val (pipeline, _, stored) = ingest(preload = emptyList(), offer = fresh, probe = false)
 
         assertEquals(50, pipeline.accepted.get())
@@ -252,7 +250,7 @@ class IngestDedupTest {
 
     @Test
     fun `a bad copy arriving first does not shadow the genuine copy behind it`() {
-        val real = (0 until 150).map { note(it) }
+        val real = (0 until 150).map { signer.note(it) }
         // Each event forged first, as if a hostile relay answered before an honest one.
         val (pipeline, store, stored) = ingest(preload = emptyList(), offer = real.map { forge(it) } + real)
 
@@ -317,7 +315,7 @@ class IngestDedupTest {
     fun `a forged copy claiming a beaten address does not take the genuine event with it`() {
         // Wide enough for both probes, so the stored profiles are read and compared.
         val people = (0 until 130).map { NostrSignerSync() }
-        val notes = (0 until 130).map { note(it) }
+        val notes = (0 until 130).map { signer.note(it) }
         val clones = notes.zip(people).map { (n, p) -> idClone(n, p, at = 1) }
         val sink = Refusals()
 
@@ -334,7 +332,7 @@ class IngestDedupTest {
     fun `a forged copy claiming a newer version cannot supersede the genuine one`() {
         val people = (0 until 130).map { NostrSignerSync() }
         val profiles = people.map { profile(it, 1_700_000_000L) }
-        val notes = (0 until 130).map { note(it) }
+        val notes = (0 until 130).map { signer.note(it) }
         // Each note's id over a kind 0 newer than its author's real profile, arriving ahead of the note.
         val clones = notes.zip(people).map { (n, p) -> idClone(n, p, at = 1_800_000_000L) }
         val sink = Refusals()
@@ -371,7 +369,7 @@ class IngestDedupTest {
 
     @Test
     fun `forwarding, a lone event goes to the relay unchecked and the relay's refusal is what is heard`() {
-        val fresh = (0 until 150).map { note(it) }
+        val fresh = (0 until 150).map { signer.note(it) }
         var relay: VerifyingRelay? = null
         val (pipeline, _, stored) = ingest(preload = emptyList(), offer = fresh.map { forge(it) }, writer = { VerifyingRelay(it).also { r -> relay = r } })
 
@@ -383,7 +381,7 @@ class IngestDedupTest {
 
     @Test
     fun `forwarding, a forged copy ahead of the genuine one still loses before the relay sees either`() {
-        val real = (0 until 150).map { note(it) }
+        val real = (0 until 150).map { signer.note(it) }
         var relay: VerifyingRelay? = null
         val (pipeline, store, stored) =
             ingest(preload = emptyList(), offer = real.map { forge(it) } + real, writer = { VerifyingRelay(it).also { r -> relay = r } })

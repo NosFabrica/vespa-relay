@@ -35,7 +35,7 @@ class ModuleBoundariesTest {
     private val compileScopes = setOf("api", "implementation", "compileOnly", "runtimeOnly")
 
     /** …and the ones that put it on the test classpath only. */
-    private val testScopes = setOf("testImplementation", "testCompileOnly", "testRuntimeOnly")
+    private val testScopes = setOf("testImplementation", "testCompileOnly", "testRuntimeOnly", "testFixtures", "testFixturesImplementation", "testFixturesApi")
 
     private fun projectDeps(module: String): List<Pair<String, String>> =
         PROJECT_DEP
@@ -206,7 +206,7 @@ class ModuleBoundariesTest {
                     val sets =
                         when (scope) {
                             in compileScopes -> listOf("main")
-                            in testScopes -> listOf("test", "probe")
+                            in testScopes -> listOf("test", "testFixtures", "probe")
                             else -> error("unknown dependency scope `$scope(project(\":$target\"))` in :$module — put it in one of the two buckets")
                         }
                     val reached = sets.flatMap { importedPackages(module, it) }.intersect(owned(target))

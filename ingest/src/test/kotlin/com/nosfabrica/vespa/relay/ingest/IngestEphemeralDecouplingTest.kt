@@ -50,8 +50,6 @@ class IngestEphemeralDecouplingTest {
     private val relayUrl = RelayUrlNormalizer.normalize("wss://here.example")
     private val signer = NostrSignerSync()
 
-    private fun note(n: Int): Event = signer.sign(1_700_000_000L + n, 1, emptyArray(), "note $n")
-
     private fun nip46(n: Int): Event = signer.sign(1_700_000_000L + n, 24133, arrayOf(arrayOf("p", "b2".repeat(32))), "ciphertext $n")
 
     /** The real store over an index whose writes are [onWrite] (the feed-block or slow-disk engine). */
@@ -97,7 +95,7 @@ class IngestEphemeralDecouplingTest {
         runBlocking<Unit> {
             val (index, store) = storeOver { throw IllegalStateException("batch insert failed", EngineRefusesWrites("the engine is refusing writes (INSUFFICIENT_STORAGE)")) }
             val scope = CoroutineScope(Job())
-            val (pipeline, heard) = runBatch(store, index, listOf(note(1), nip46(2)), scope)
+            val (pipeline, heard) = runBatch(store, index, listOf(signer.note(1), nip46(2)), scope)
             try {
                 val noteOutcome = assertNotNull(withTimeoutOrNull(10_000) { heard[0].await() }, "the note was never answered")
                 val ephemeralOutcome = assertNotNull(withTimeoutOrNull(10_000) { heard[1].await() }, "the ephemeral event was never answered")
@@ -144,7 +142,7 @@ class IngestEphemeralDecouplingTest {
             val (index, store) = storeOver { delay(writeMs) }
             val scope = CoroutineScope(Job())
             val startedAt = System.nanoTime()
-            val (pipeline, heard) = runBatch(store, index, listOf(note(1), nip46(2)), scope)
+            val (pipeline, heard) = runBatch(store, index, listOf(signer.note(1), nip46(2)), scope)
             try {
                 val ephemeralOutcome = assertNotNull(withTimeoutOrNull(10_000) { heard[1].await() }, "the ephemeral event was never answered")
                 val ephemeralMs = (System.nanoTime() - startedAt) / 1_000_000

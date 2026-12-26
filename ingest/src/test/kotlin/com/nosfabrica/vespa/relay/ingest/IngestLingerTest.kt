@@ -42,8 +42,6 @@ import kotlin.test.assertTrue
 class IngestLingerTest {
     private val signer = NostrSignerSync()
 
-    private fun note(n: Int): Event = signer.sign(1_700_000_000L + n, 1, emptyArray(), "note $n")
-
     private class Counting(
         private val inner: IEventStore,
     ) : IEventStore by inner {
@@ -60,7 +58,7 @@ class IngestLingerTest {
         concurrency: Int,
         lingerMs: Long,
         scope: CoroutineScope,
-    ) = IngestPipeline(store, IngestTuning(concurrency, 1_000, queue = 1_000 * concurrency, lingerMs = lingerMs), null, null, scope, "router")
+    ) = pipelineOver(store, IngestTuning(concurrency, 1_000, queue = 1_000 * concurrency, lingerMs = lingerMs), scope)
 
     @Test
     fun `a lone publish on an idle relay is not held for the linger`() =
@@ -70,7 +68,7 @@ class IngestLingerTest {
             try {
                 val heard = CompletableDeferred<IEventStore.InsertOutcome>()
                 val sentAt = System.nanoTime()
-                pipeline.submit(note(1), skipVerify = false) { heard.complete(it) }
+                pipeline.submit(signer.note(1), skipVerify = false) { heard.complete(it) }
                 assertEquals(IEventStore.InsertOutcome.Accepted, withTimeout(10_000) { heard.await() })
                 val tookMs = (System.nanoTime() - sentAt) / 1_000_000
                 assertTrue(tookMs < 5_000, "a lone publish took ${tookMs}ms against a 60s linger")
@@ -89,7 +87,7 @@ class IngestLingerTest {
                 val lingerMs = 300L
                 val pipeline = pipeline(store, workers, lingerMs, scope).also { it.start() }
                 try {
-                    val events = (0 until 400).map { note(it) }
+                    val events = (0 until 400).map { signer.note(it) }
                     val heard = ConcurrentHashMap<Int, AtomicInteger>()
                     val worstMs = AtomicInteger()
                     events.forEachIndexed { i, e ->

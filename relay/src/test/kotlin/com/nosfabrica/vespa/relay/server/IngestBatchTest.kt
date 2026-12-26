@@ -36,7 +36,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /**
  * Published events reach the store in batches of up to `ingestBatch`, not quartz's SQLite-sized 64:
@@ -113,18 +112,5 @@ class IngestBatchTest {
         assertFailsWith<IllegalStateException> { ingestBatchFromEnv(mapOf("RELAY_INGEST_BATCH" to "0")) }
         assertFailsWith<IllegalStateException> { ingestBatchFromEnv(mapOf("RELAY_INGEST_BATCH" to "lots")) }
         assertFailsWith<IllegalStateException> { ingestBatchFromEnv(mapOf("RELAY_INGEST_BATCH" to "100000")) }
-    }
-
-    private fun awaitCount(
-        out: List<String>,
-        n: Int,
-        match: (String) -> Boolean,
-    ) {
-        val deadline = System.currentTimeMillis() + 20_000
-        while (System.currentTimeMillis() < deadline) {
-            if (synchronized(out) { out.count(match) } >= n) return
-            Thread.sleep(20)
-        }
-        fail("timed out waiting for $n accepted OKs; got ${synchronized(out) { out.count(match) }}")
     }
 }

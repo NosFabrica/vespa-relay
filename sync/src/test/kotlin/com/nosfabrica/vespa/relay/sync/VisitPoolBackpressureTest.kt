@@ -26,9 +26,9 @@ import com.nosfabrica.vespa.relay.config.SyncDirection
 import com.nosfabrica.vespa.relay.config.SyncStream
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
+import com.nosfabrica.vespa.relay.ingest.pipelineOver
 import com.nosfabrica.vespa.relay.ingest.refused.IngestOrigin
 import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
-import com.nosfabrica.vespa.relay.peers.Sockets
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.sync.heal.HealQueue
 import com.nosfabrica.vespa.relay.sync.heal.Healer
@@ -165,12 +165,6 @@ class VisitPoolBackpressureTest {
         }
     }
 
-    private object NoSockets : Sockets {
-        override fun claim(url: NormalizedRelayUrl) = Unit
-
-        override fun release(url: NormalizedRelayUrl) = Unit
-    }
-
     private class Harness(
         end: PagedFetchResult.End,
         handsAnEvent: Boolean = true,
@@ -216,7 +210,7 @@ class VisitPoolBackpressureTest {
         /** Never started unless [gated], so nothing drains it and filling it parks every submit after. */
         // Gated: a small queue, since the gated tests fill and drain it on every page.
         val ingest =
-            IngestPipeline(if (gated) gatedStore else store, IngestTuning(concurrency = 1, batch = WORKER_BATCH, queue = if (gated) GATED_QUEUE else null), null, null, scope, "router", null, null)
+            pipelineOver(if (gated) gatedStore else store, IngestTuning(concurrency = 1, batch = WORKER_BATCH, queue = if (gated) GATED_QUEUE else null), scope)
                 .also {
                     pipeline = it
                     if (gated) it.start()

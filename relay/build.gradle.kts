@@ -20,6 +20,7 @@ dependencies {
     implementation(libs.ktor.server.netty)
     // The sync's writer and ban-ledger poller, run against this relay's own server.
     testImplementation(project(":peers"))
+    testImplementation(testFixtures(project(":ingest")))
     testImplementation(libs.kotlinx.serialization.json)
     testImplementation(libs.ktor.server.test.host)
     // McpMetadataTest: server.json against the MCP Registry's schema, the server card against the extension's.

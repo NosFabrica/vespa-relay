@@ -42,8 +42,6 @@ class IngestShutdownTest {
     private val relayUrl = RelayUrlNormalizer.normalize("wss://here.example")
     private val signer = NostrSignerSync()
 
-    private fun note(n: Int): Event = signer.sign(1_700_000_000L + n, 1, emptyArray(), "note $n")
-
     private class SlowStore(
         private val inner: IEventStore,
         private val perBatchMs: Long,
@@ -68,9 +66,9 @@ class IngestShutdownTest {
     ): Pair<Boolean, Map<Int, List<IEventStore.InsertOutcome>>> =
         runBlocking {
             val scope = CoroutineScope(SupervisorJob())
-            val pipeline = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 4), null, null, scope, "router")
+            val pipeline = pipelineOver(store, IngestTuning(concurrency = 1, batch = 4), scope)
             val heard = ConcurrentHashMap<Int, MutableList<IEventStore.InsertOutcome>>()
-            repeat(count) { i -> pipeline.submit(note(i), skipVerify = true) { heard.computeIfAbsent(i) { mutableListOf() }.add(it) } }
+            repeat(count) { i -> pipeline.submit(signer.note(i), skipVerify = true) { heard.computeIfAbsent(i) { mutableListOf() }.add(it) } }
             pipeline.start()
             // The worker is inside its first pass before the shutdown starts.
             while (pipeline.inBatch() == 0) delay(5)

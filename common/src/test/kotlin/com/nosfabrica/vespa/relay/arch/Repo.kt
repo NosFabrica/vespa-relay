@@ -46,8 +46,8 @@ object Repo {
 
     fun buildFile(module: String): String = File(dir(module), "build.gradle.kts").takeIf { it.isFile }?.readText().orEmpty()
 
-    /** Every source set a module may have; `probe` is what only `./gradlew :<module>:probe` runs. */
-    val SOURCE_SETS = listOf("main", "test", "probe")
+    /** Every source set a module may have: `testFixtures` is what other modules' tests build on, `probe` what only `./gradlew :<module>:probe` runs. */
+    val SOURCE_SETS = listOf("main", "test", "testFixtures", "probe")
 
     /** Every `.kt` file in one source set of one module; empty when the module has no such sources. */
     fun sources(

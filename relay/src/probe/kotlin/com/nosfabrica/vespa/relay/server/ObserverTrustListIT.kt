@@ -208,7 +208,7 @@ class ObserverTrustListIT {
         filter: String,
     ): List<String> {
         session.receive("""["REQ","$subId",$filter]""")
-        awaitMessage(out) { it.startsWith("""["EOSE","$subId"]""") }
+        awaitMessage(out, timeoutMs = 60_000) { it.startsWith("""["EOSE","$subId"]""") }
         val prefix = """["EVENT","$subId","""
         val ids =
             synchronized(out) { out.filter { it.startsWith(prefix) } }.map { frame ->
@@ -217,18 +217,6 @@ class ObserverTrustListIT {
         val twice = ids.groupBy { it }.filterValues { it.size > 1 }.keys
         assertEquals(emptySet(), twice, "sent twice on \"$subId\": $twice")
         return ids
-    }
-
-    private fun awaitMessage(
-        out: List<String>,
-        match: (String) -> Boolean,
-    ): String {
-        val deadline = System.currentTimeMillis() + 60_000
-        while (System.currentTimeMillis() < deadline) {
-            synchronized(out) { out.firstOrNull(match) }?.let { return it }
-            Thread.sleep(10)
-        }
-        fail("timed out waiting for a matching relay message; got ${out.size} messages")
     }
 
     private companion object {

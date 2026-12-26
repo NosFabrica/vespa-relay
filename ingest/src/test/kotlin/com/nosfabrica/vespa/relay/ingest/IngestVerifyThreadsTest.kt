@@ -76,7 +76,7 @@ class IngestVerifyThreadsTest {
         runBlocking {
             val store = NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl)
             val scope = CoroutineScope(Job())
-            val pipeline = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1_000, verifyThreads = verifyThreads), null, null, scope, "router")
+            val pipeline = pipelineOver(store, IngestTuning(concurrency = 1, batch = 1_000, verifyThreads = verifyThreads), scope)
             val answers = Collections.synchronizedList(mutableListOf<Pair<Int, String>>())
             // Queued before the worker starts, so the whole offer is one batch.
             offer.forEachIndexed { i, e -> pipeline.submit(e, skipVerify = false) { answers += i to describe(it) } }

@@ -24,10 +24,9 @@ import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.config.SyncDirection
 import com.nosfabrica.vespa.relay.config.SyncStream
-import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
+import com.nosfabrica.vespa.relay.ingest.pipelineOver
 import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
-import com.nosfabrica.vespa.relay.peers.Sockets
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.sync.heal.HealQueue
 import com.nosfabrica.vespa.relay.sync.heal.Healer
@@ -114,13 +113,6 @@ class VisitPoolWidthTest {
         }
     }
 
-    /** Claims nothing and counts nothing. */
-    private object NoSockets : Sockets {
-        override fun claim(url: NormalizedRelayUrl) = Unit
-
-        override fun release(url: NormalizedRelayUrl) = Unit
-    }
-
     /** The real [VisitPool] over one fake relay, so the two cases differ only in the relay they meet. */
     private fun poolOver(
         relay: WidthCappedRelay,
@@ -141,7 +133,7 @@ class VisitPoolWidthTest {
                     trusted = false,
                 ),
             )
-        val ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router", null, null)
+        val ingest = pipelineOver(store, IngestTuning(concurrency = 1, batch = 16), scope)
         ingest.start()
         return VisitPool(
             asks = RelayAsks(relay, relay),
