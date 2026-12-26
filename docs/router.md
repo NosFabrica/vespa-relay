@@ -830,7 +830,7 @@ like "they retracted everything". So:
 
 | guard | behaviour |
 |---|---|
-| `negentropySyncThePastSeconds` must be set | refused at parse time without it: the reconcile is the only read that compares the whole ask. The catch-up asks only *outside* its sync band, so "not seen" there means "not asked for" |
+| `negentropySyncThePastSeconds` must be set | refused at parse time without it, or with a `negentropy` list of bands in its place: the comparison is always the whole ask's, so it has one clock. The catch-up asks only *outside* its sync band, so "not seen" there means "not asked for" |
 | the reconcile must have **completed** | quartz never silently falls back — it throws when a window cannot be reconciled over NIP-77, including "this relay does not speak it". A normal return therefore means every window was compared end to end. On a throw the ask is paged instead (so the mirror still fills) and nothing is deleted |
 | the reconcile must have covered ≥1 window | zero windows compared zero range |
 | local ids | read from the *ask itself*, never the cycle's shared snapshot — quartz's own warning is that entries outside the filter come back as false "have" ids, and the shared snapshot spans every service on the stream |

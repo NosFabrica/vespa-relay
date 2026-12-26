@@ -332,7 +332,7 @@ object RouterConfigLoader {
             }
         }
         refuseUnknownKeys(s, where, STREAM_KEYS + DISCOVERY_KEYS)
-        if (deleteMissing != DeleteMissing.OFF) requireRetractionLicence(name, discovery, negentropySyncThePastSeconds)
+        if (deleteMissing != DeleteMissing.OFF) requireRetractionLicence(name, discovery, negentropySyncThePastSeconds, negentropyTiers)
         return SyncStream(
             name = name,
             dir = dir,
@@ -393,7 +393,12 @@ object RouterConfigLoader {
         name: String,
         discovery: RelayDiscoveryConfig?,
         negentropySyncThePastSeconds: Long?,
+        negentropyTiers: List<SyncTier>,
     ) {
+        require(negentropyTiers.isEmpty()) {
+            "router: stream '$name' sets deleteMissing with `negentropy` bands — the retraction comparison always " +
+                "covers the whole ask, so it has one clock. Set `negentropySyncThePastSeconds` in place of the list"
+        }
         requireNotNull(discovery) {
             "router: stream '$name' sets deleteMissing without a `relaySource` — the retraction " +
                 "comparison runs as the pool's audit, over asks a scan paired with their owners"
