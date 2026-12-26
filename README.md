@@ -266,7 +266,10 @@ kind-0 profiles whose own text matched, highest `rank` first. `rank` is the hit'
 engine score, text match weighted by the observer's trust, and compares only within one
 answer. No reference expansion; `limit` is 1..400, default 100.
 
-The last three fields are not ORE-05's, and say whose view the answer is: the
+An answer read while part of the index was unreachable also carries `"partial":true`: what
+it holds is right, and better matches may be missing.
+
+`algorithm`, `observer` and `rank_service` are not ORE-05's either, and say whose view the answer is: the
 `algorithm` served, the `observer` whose trust ranked it (the pov, or the House
 Observer the proxy named) and the `rank_service` that observer's kind 10040 names,
 whose 30382 cards supplied the trust. A client that keeps an answer as evidence can

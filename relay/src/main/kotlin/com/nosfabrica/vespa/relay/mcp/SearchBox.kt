@@ -351,7 +351,7 @@ internal object SearchBox {
         val (hrp, bytes) = bech32(raw.lowercase()) ?: return null
         return when (hrp) {
             "note" -> {
-                bytes.takeIf { it.size == 32 }?.let { Segment.Pointer("e", it.hex()) }
+                bytes.takeIf { it.size == 32 }?.let { Segment.Pointer("e", Hex.encode(it)) }
             }
 
             "nevent" -> {
@@ -359,7 +359,7 @@ internal object SearchBox {
                     ?.firstOrNull { it.first == 0 }
                     ?.second
                     ?.takeIf { it.size == 32 }
-                    ?.let { Segment.Pointer("e", it.hex()) }
+                    ?.let { Segment.Pointer("e", Hex.encode(it)) }
             }
 
             "naddr" -> {
@@ -367,7 +367,7 @@ internal object SearchBox {
                 val author = entries.firstOrNull { it.first == 2 }?.second?.takeIf { it.size == 32 } ?: return null
                 val kind = entries.firstOrNull { it.first == 3 }?.second?.takeIf { it.size == 4 } ?: return null
                 val d = entries.firstOrNull { it.first == 0 }?.second ?: ByteArray(0)
-                Segment.Pointer("a", "${kind.uint32()}:${author.hex()}:${d.decodeToString()}")
+                Segment.Pointer("a", "${kind.uint32()}:${Hex.encode(author)}:${d.decodeToString()}")
             }
 
             else -> {
@@ -377,7 +377,7 @@ internal object SearchBox {
     }
 
     /** An npub's key as hex, or null when its checksum or length is wrong. */
-    fun npubHex(raw: String): String? = bech32(raw.lowercase())?.takeIf { (hrp, bytes) -> hrp == "npub" && bytes.size == 32 }?.second?.hex()
+    fun npubHex(raw: String): String? = bech32(raw.lowercase())?.takeIf { (hrp, bytes) -> hrp == "npub" && bytes.size == 32 }?.second?.let(Hex::encode)
 
     /** A person given as an npub or as a hex key, as hex; null when it is neither. */
     fun observerHex(raw: String): String? = raw.lowercase().takeIf(Hex::isHexKey) ?: npubHex(raw)
@@ -390,7 +390,7 @@ internal object SearchBox {
             ?.firstOrNull { it.first == 0 }
             ?.second
             ?.takeIf { it.size == 32 }
-            ?.hex()
+            ?.let(Hex::encode)
     }
 
     /** A checksummed bech32 string's prefix and bytes; null for anything malformed. */
@@ -414,8 +414,6 @@ internal object SearchBox {
         }
         return out
     }
-
-    private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
 
     private fun ByteArray.uint32(): Long = fold(0L) { acc, b -> (acc shl 8) or (b.toLong() and 0xff) }
 

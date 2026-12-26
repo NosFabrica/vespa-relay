@@ -193,9 +193,10 @@ private suspend fun RelayMcp.get(
     val missing = targets.filter { it.key !in held }.map { it.typed }
     val notes =
         buildList {
-            for (e in listOfNotNull(end, replies?.end)) {
+            for (e in listOfNotNull(end, replies?.end).distinct()) {
                 when (e) {
                     ReadEnd.Answered -> Unit
+                    ReadEnd.Partial -> add(PARTIAL_READ)
                     is ReadEnd.Closed -> add("The relay ended a read early (${e.reason}); this is what it sent before.")
                     ReadEnd.TooLarge -> add("The events passed ${readBytes / (1024 * 1024)} MB and the read stopped there; ask for fewer ids.")
                     ReadEnd.Deadline, ReadEnd.Cut -> add("A read was cut short; this is what it sent before. Ask again for the rest.")
@@ -229,10 +230,16 @@ private suspend fun RelayMcp.get(
                 }
                 val said = notes + cuts
                 if (said.isNotEmpty()) putJsonArray("notes") { said.forEach { add(JsonPrimitive(it)) } }
-                put("asked", JsonArray(filters + replies?.asked.orEmpty()))
+                put("asked", JsonArray(filters + replies?.asked.orEmpty().map(::shownAsk)))
             }
         },
     )
+}
+
+/** [ask] as the answer quotes it: a `d` tag an event chose can be any length, so its address is cut. */
+private fun shownAsk(ask: JsonObject): JsonObject {
+    val at = ask["#a"] as? JsonArray ?: return ask
+    return JsonObject(ask + ("#a" to texts(at.map { EventRows.cut((it as JsonPrimitive).content, EventRows.ADDRESS_CHARS) })))
 }
 
 /** Whose web of trust chooses the replies; refused when nothing names one. */
@@ -317,7 +324,7 @@ private fun fitted(
     val replyRows =
         replies.orEmpty().map { r ->
             val row = EventRows.row(r, "", names, full = false)
-            JsonObject(row + ("reply_to" to JsonPrimitive(repliedTo(r, asked).orEmpty())))
+            JsonObject(row + ("reply_to" to JsonPrimitive(EventRows.cut(repliedTo(r, asked).orEmpty(), EventRows.ADDRESS_CHARS))))
         }
     var bare = found.map { f -> JsonObject(EventRows.row(f.event, "", names, full = false) - "excerpt" + ("content_chars" to JsonPrimitive(f.event.content.length))) }
     val frame = render(emptyList(), emptyList(), emptyList()).toString().length + CUT_SLACK
