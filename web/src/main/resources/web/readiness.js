@@ -31,8 +31,8 @@ const many = (n, word) => `${fmt(n)} ${word}${n === 1 ? "" : "s"}`;
 let checkedFor = null;   // the pubkey this page has already checked
 
 /**
- * Which check is current, bumped by every start and clear, so a run whose reason has gone paints
- * nothing.
+ * Who owns the panel: bumped by every check, fetch, dismissal and clear, so whatever was still
+ * working for an older one paints nothing.
  */
 let generation = 0;
 
@@ -152,11 +152,6 @@ async function probe(anon) {
   return { authed: authed.length, anon: control.length };
 }
 
-/**
- * The reader's own events here, against the write relay holding most of them: one filter
- * scoped to the mirrored kinds, sent to both sides. The newest-event reads stand in where a
- * relay answers no COUNT.
- */
 /** One question to somebody else's relay, on a socket opened and closed for it. */
 async function askRemote(url, ask) {
   let conn = null;
@@ -579,7 +574,11 @@ function wire(me, state) {
   const el = $panel.querySelector(".rdy");
   if (!el) return;
   // A fetch panel has no verdict to dismiss; the x only puts it away.
-  el.querySelector(".rdy-x")?.addEventListener("click", () => { if (state) dismiss(me, state); hide(); });
+  el.querySelector(".rdy-x")?.addEventListener("click", () => {
+    generation++;
+    if (state) dismiss(me, state);
+    hide();
+  });
 
   const more = el.querySelector(".rdy-more");
   const chain = el.querySelector(".rdy-chain");
@@ -591,7 +590,10 @@ function wire(me, state) {
   });
 
   const field = el.querySelector(".rdy-field");
-  const go = () => fetchFrom(field.value, me, (s) => sayFetch(me, s)).catch(() => {});
+  const go = () => {
+    const gen = ++generation;
+    fetchFrom(field.value, me, (s) => { if (gen === generation) sayFetch(me, s); }).catch(() => {});
+  };
   el.querySelectorAll("[data-act]").forEach((b) => {
     b.addEventListener("click", () => {
       const act = b.dataset.act;
