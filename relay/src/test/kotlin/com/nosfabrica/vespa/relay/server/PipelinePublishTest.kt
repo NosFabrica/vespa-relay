@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.server
 
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
+import com.nosfabrica.vespa.relay.ingest.DropProbes
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
 import com.nosfabrica.vespa.relay.server.config.mirrorIngestFromEnv
@@ -62,7 +63,7 @@ class PipelinePublishTest {
             val index = InMemoryEventIndex()
             val store = NostrSemanticsStore(index, relay = relayUrl)
             val scope = CoroutineScope(Job())
-            val pipeline = IngestPipeline(store, IngestTuning(2, 500), audit = null, servingPressure = null, scope = scope, logPrefix = "relay", knownIds = index::existingIds).also { it.start() }
+            val pipeline = IngestPipeline(store, IngestTuning(2, 500), audit = null, servingPressure = null, scope = scope, logPrefix = "relay", probes = DropProbes(knownIds = index::existingIds)).also { it.start() }
             val server = NostrRelayServer(store, relayUrl, requireReadLens = false, ingest = pipeline)
 
             val watcherOut = Collections.synchronizedList(mutableListOf<String>())

@@ -132,7 +132,7 @@ internal class PoolFixture(
     ): VisitPool {
         // Never dialled; it only satisfies the constructors.
         val client = NostrClient(BasicOkHttpWebSocket.Builder { okhttp3.OkHttpClient() }, scope)
-        val ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router", null, null)
+        val ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router")
         ingest.start()
         return VisitPool(
             asks = RelayAsks(WaivedReads(this, waivers), complaints, waivers = waivers),

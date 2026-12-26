@@ -193,7 +193,7 @@ class GatedPeerTest {
                 ClientRetractionReads(router.client, router.waivers),
                 store,
                 SyncBands(null),
-                IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router", null, null).also { it.start() },
+                IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router").also { it.start() },
                 RefusedIds.disabled(),
             )
         router.client.keepConnected(url)

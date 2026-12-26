@@ -138,7 +138,8 @@ common/…/relay/
                               that task declares the whole tree as an input (`./gradlew archTest`)
 ingest/…/relay/
   ingest/                     IngestPipeline (the relay's write path, as quartz's EventIngest: its publishes and
-                              the mirror lane; the sync runs one ahead of its RelayWriter, the only way it writes), StoreWriter,
+                              the mirror lane; the sync runs one ahead of its RelayWriter, the only way it writes) over
+                              BatchAdmission (dedup, supersession, signatures; DropProbes), BatchWrite, Answers, IngestTally, StoreWriter,
                               StoreProbes, BatchFill, BisectingInsert, ProbeGate, ProbeTrouble, ParseAudit, IngestHealth, refused/ (the RefusalSink a process plugs in)
 peers/…/relay/
   peers/                      PeerClient (websocket client, 4,096-socket dispatcher, cached bounded DNS, Tor, NIP-42 behind AuthGate), RelaySockets,

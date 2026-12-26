@@ -105,7 +105,7 @@ class AuditRunnerTest {
             val scope = CoroutineScope(SupervisorJob())
             try {
                 val store = NostrSemanticsStore(index)
-                val ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router", null, null)
+                val ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router")
                 ingest.start()
                 val counters = PoolCounters()
                 val timing = VisitTiming()

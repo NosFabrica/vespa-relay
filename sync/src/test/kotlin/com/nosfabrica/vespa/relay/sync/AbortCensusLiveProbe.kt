@@ -233,7 +233,7 @@ class AbortCensusLiveProbe {
                 println("  $seeded relay list(s) into the engine")
                 println()
 
-                val ingest = IngestPipeline(store, IngestTuning(concurrency = 2, batch = 64), null, null, scope, "router", null, null)
+                val ingest = IngestPipeline(store, IngestTuning(concurrency = 2, batch = 64), null, null, scope, "router")
                 ingest.start()
                 val processors = Processors()
                 val pool =

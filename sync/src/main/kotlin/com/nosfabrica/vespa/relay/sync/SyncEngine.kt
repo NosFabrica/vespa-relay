@@ -26,7 +26,7 @@ import com.nosfabrica.vespa.relay.blocked.BlockedLedger
 import com.nosfabrica.vespa.relay.config.IncludeSpam
 import com.nosfabrica.vespa.relay.config.RouterConfig
 import com.nosfabrica.vespa.relay.fold.StoredFold
-import com.nosfabrica.vespa.relay.ingest.AddressVersion
+import com.nosfabrica.vespa.relay.ingest.DropProbes
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestRates
 import com.nosfabrica.vespa.relay.ingest.ParseAudit
@@ -110,10 +110,8 @@ class SyncEngine(
     servingPressure: ServingPressure? = null,
     /** The proxy .onion upstreams are dialled through; null drops .onion urls at discovery. */
     torSettings: TorSettings? = null,
-    /** Which of these ids the store already holds, so a duplicate is dropped before it is verified. */
-    knownIds: (suspend (List<String>) -> Set<String>)? = null,
-    /** The newest stored version of each (kind, author) address, so a stale replaceable is dropped before it is verified. */
-    newestVersions: (suspend (Int, List<String>) -> Map<String, AddressVersion>)? = null,
+    /** What the store already holds, so a duplicate or a stale replaceable is dropped before it is verified. */
+    dropProbes: DropProbes = DropProbes.None,
     private val progress: SyncProgress = SyncProgress(),
     /** Installed on this engine's scope, so every store call made from a coroutine of ours books itself. */
     private val storeCalls: StoreCalls = StoreCalls("router"),
@@ -178,7 +176,7 @@ class SyncEngine(
     private val blockedDrops = blockedIds?.let(::BlockedDrops)
     private val refusals =
         RouterRefusalSink(refusedIds, healQueue, refusedIds.enabled, healingPossible, forwarded = writer is RelayWriter, blocked = { blockedDrops?.drops(it) == true })
-    private val ingest = IngestPipeline(store, config.ingestTuning(), audit, servingPressure = null, scope, "router", knownIds, newestVersions, refusals, writer = writer, bootName = "sync: ingest")
+    private val ingest = IngestPipeline(store, config.ingestTuning(), audit, servingPressure = null, scope, "router", dropProbes, refusals, writer = writer, bootName = "sync: ingest")
     private val healer = Healer(client, store, healQueue, writeCaps, refusedIds, servingPressure)
 
     /** What the upstreams say when they refuse. Attached to the client this engine owns, so released in [close]. */

@@ -23,11 +23,11 @@ package com.nosfabrica.vespa.relay.peers
 import com.nosfabrica.vespa.eventstore.VespaEventStore
 import com.nosfabrica.vespa.eventstore.engine.metrics.IngestStats
 import com.nosfabrica.vespa.relay.identity.RelayIdentity
+import com.nosfabrica.vespa.relay.ingest.DropProbes
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
 import com.nosfabrica.vespa.relay.ingest.StoreWriter
-import com.nosfabrica.vespa.relay.ingest.knownIdsProbe
-import com.nosfabrica.vespa.relay.ingest.newestVersionsProbe
+import com.nosfabrica.vespa.relay.ingest.dropProbes
 import com.nosfabrica.vespa.relay.pulse.StoreMetricsLog
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -102,8 +102,7 @@ class CorpusIngestBench {
                 scope = scope,
                 logPrefix = "router",
                 // The probes SyncMain and RelayMain wire, not a copy that could drift from them.
-                knownIds = if (probes) store.knownIdsProbe() else null,
-                newestVersions = if (probes) store.newestVersionsProbe() else null,
+                probes = if (probes) store.dropProbes() else DropProbes.None,
                 writer = writer,
             )
         IngestStats.statusLine()

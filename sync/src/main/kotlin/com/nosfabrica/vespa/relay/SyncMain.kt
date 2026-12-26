@@ -27,8 +27,7 @@ import com.nosfabrica.vespa.relay.config.RouterConfigLoader
 import com.nosfabrica.vespa.relay.identity.RelayIdentity
 import com.nosfabrica.vespa.relay.identity.adminPubkeysFromEnv
 import com.nosfabrica.vespa.relay.ingest.ParseAudit
-import com.nosfabrica.vespa.relay.ingest.knownIdsProbe
-import com.nosfabrica.vespa.relay.ingest.newestVersionsProbe
+import com.nosfabrica.vespa.relay.ingest.dropProbes
 import com.nosfabrica.vespa.relay.peers.BlockedIdsPoller
 import com.nosfabrica.vespa.relay.peers.RelayWriter
 import com.nosfabrica.vespa.relay.peers.TorSettings
@@ -287,8 +286,7 @@ fun main() {
             torSettings = torSettings,
             progress = progress,
             storeCalls = storeCalls,
-            knownIds = store.knownIdsProbe(),
-            newestVersions = store.newestVersionsProbe(),
+            dropProbes = store.dropProbes(),
             writer = writer,
             relayAliases = relayAliases,
             blockedIds = blockedIds,

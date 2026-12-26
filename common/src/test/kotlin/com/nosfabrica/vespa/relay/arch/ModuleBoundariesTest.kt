@@ -289,7 +289,7 @@ class ModuleBoundariesTest {
                 "relay:server/TrustDocument.kt" to setOf("$ENGINE.metrics.DegradedReads"),
                 // EngineReads.group's own parameter type: the store's facade names it.
                 "relay:maintenance/StatsVespa.kt" to setOf("$ENGINE.query.EventQuery"),
-                "ingest:ingest/IngestPipeline.kt" to
+                "ingest:ingest/BatchAdmission.kt" to
                     setOf("$ENGINE.async.QUERY_FANOUT", "$ENGINE.async.mapBounded", "$ENGINE.metrics.IngestStats"),
                 "sync:sync/SyncEngine.kt" to setOf("$ENGINE.metrics.IngestStats"),
             )

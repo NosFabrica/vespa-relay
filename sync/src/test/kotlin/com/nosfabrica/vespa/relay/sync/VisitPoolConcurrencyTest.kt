@@ -133,7 +133,7 @@ class VisitPoolConcurrencyTest {
             val client = NostrClient(BasicOkHttpWebSocket.Builder { okhttp3.OkHttpClient() }, scope)
             val bands = SyncBands(null)
             val streams = listOf(streamNamed("content", 1), streamNamed("indexers", 7))
-            val ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router", null, null)
+            val ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, "router")
             ingest.start()
             val pool =
                 VisitPool(
