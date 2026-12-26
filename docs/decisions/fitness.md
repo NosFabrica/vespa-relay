@@ -1,8 +1,8 @@
 # Fitness pass decisions
 
 The history behind `monitor/.../FitnessPass.kt` (with `FitnessDial.kt`,
-`NegOpen.kt`, `FitnessGrades.kt`, `FitnessBatch.kt`, `FitnessWrites.kt`, `DeferralBackoff.kt`, `FitnessReport.kt`
-and `FitnessRetirement.kt`), `ConsistencyPass.kt`,
+`NegOpen.kt`, `FitnessGrades.kt`, `FitnessBatch.kt`, `FitnessWrites.kt`,
+`DeferralBackoff.kt`, `FitnessReport.kt` and `FitnessRetirement.kt`), `ConsistencyPass.kt`,
 `RelayConsistency.kt`, `RelayCompliance.kt`, `ReachabilityProbe.kt`,
 `Silence.kt`, `HostStrikes.kt` and `Unreachability.kt`, moved out of the
 source so the code reads on its own. One paragraph per decision; `git log -L`
