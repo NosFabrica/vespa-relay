@@ -74,7 +74,7 @@ internal fun observerArg(
     ctx: CallContext,
 ): Lens? {
     val given = args.string("observer")?.trim() ?: return ctx.pathObserver?.let { Lens.Path(it) }
-    val hex = SearchBox.observerHex(given) ?: throw AgentQuery.Refused("observer is an npub or a 64-character hex key, not '${EventRows.cut(given, 60)}'.")
+    val hex = Nip19.observerHex(given) ?: throw AgentQuery.Refused("observer is an npub or a 64-character hex key, not '${EventRows.cut(given, 60)}'.")
     return Lens.Named(hex)
 }
 
@@ -88,7 +88,7 @@ private suspend fun RelayMcp.findPeople(
     if (name.isEmpty()) return ToolResult.text("people_find needs a name to look for.", isError = true)
     if (name.length > MAX_NAME_CHARS) return ToolResult.text("query is ${name.length} characters; a name is at most $MAX_NAME_CHARS.", isError = true)
     val key = name.removePrefix("nostr:")
-    (SearchBox.observerHex(key) ?: SearchBox.nprofileHex(key))?.let {
+    (Nip19.observerHex(key) ?: Nip19.nprofileHex(key))?.let {
         return ToolResult.text("That is a person's key already, ${NPub.create(it)}: events_get reads their profile.", isError = true)
     }
     val lens =

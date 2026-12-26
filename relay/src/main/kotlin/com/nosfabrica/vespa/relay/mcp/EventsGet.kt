@@ -101,8 +101,8 @@ private val COORDINATE = Regex("(\\d{1,5}):([0-9a-fA-F]{64}):(.*)", RegexOption.
 private fun target(typed: String): Target {
     val s = typed.trim().let { if (it.startsWith("nostr:", ignoreCase = true)) it.substring("nostr:".length) else it }
     if (Hex.isHexKey(s.lowercase()) && s.length == 64) return Target.Id(typed, s.lowercase())
-    (SearchBox.npubHex(s) ?: SearchBox.nprofileHex(s))?.let { return Target.Address(typed, 0, it, "") }
-    val pointed = SearchBox.pointer(s)
+    (Nip19.npubHex(s) ?: Nip19.nprofileHex(s))?.let { return Target.Address(typed, 0, it, "") }
+    val pointed = Nip19.pointer(s)
     if (pointed?.first == "e") return Target.Id(typed, pointed.second)
     val address = COORDINATE.matchEntire(pointed?.second ?: s)
     val kind = address?.groupValues?.get(1)?.toInt()

@@ -85,7 +85,7 @@ internal fun Route.relayMcp(mcp: RelayMcp) {
     }
     post(MCP_PATH) { call.answerRpc(mcp, pathObserver = null) }
     post("$MCP_PATH/{npub}") {
-        val hex = SearchBox.npubHex(call.parameters["npub"].orEmpty()) ?: return@post call.respondJson(HttpStatusCode.NotFound, notAnNpub())
+        val hex = Nip19.npubHex(call.parameters["npub"].orEmpty()) ?: return@post call.respondJson(HttpStatusCode.NotFound, notAnNpub())
         call.answerRpc(mcp, hex)
     }
     get("$MCP_PATH/search") { call.export(mcp) }
@@ -195,7 +195,7 @@ private suspend fun ApplicationCall.export(mcp: RelayMcp) {
             return respondEmptyExport()
         }
     // The link of a call made on an npub URL carries that npub as its observer, so the export counts against the same allowance.
-    val npub = request.queryParameters["observer"]?.let { SearchBox.observerHex(it) }
+    val npub = request.queryParameters["observer"]?.let { Nip19.observerHex(it) }
     val ran =
         mcp.inSlot(McpClient(clientOf(mcp.config.trustedProxyHops), npub), export = true) {
             mcp.inDeepSlot(q) { streamExport(mcp, q) }
@@ -229,7 +229,7 @@ private fun exportQuery(
     p: Parameters,
 ): AgentQuery {
     val text = p["q"] ?: throw AgentQuery.Refused("q is required: the search, as events_search took it.")
-    val observer = p["observer"]?.let { raw -> SearchBox.observerHex(raw) ?: throw AgentQuery.Refused("observer is a 64-character hex key or an npub.") }
+    val observer = p["observer"]?.let { raw -> Nip19.observerHex(raw) ?: throw AgentQuery.Refused("observer is a 64-character hex key or an npub.") }
     val kinds =
         p["kinds"]?.takeIf { it.isNotBlank() }?.split(',')?.map { k ->
             k.trim().toIntOrNull()?.takeIf { it >= 0 } ?: throw AgentQuery.Refused("kinds is a comma-separated list of kind numbers.")
