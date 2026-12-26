@@ -60,6 +60,7 @@ internal enum class Deferral(
     RATE_LIMITED("the relay rate limited us", serverAnswered = true, backsOff = true),
     UNRECOGNISED("the dial gave up in words we do not recognise", serverAnswered = false, blind = true, backsOff = true),
     PARTLY_SILENT("it answered or refused some shapes and went quiet on the rest", serverAnswered = true, backsOff = true),
+    SITE_SPENT("other relays on its domain had kept us waiting past the domain's share of the pass", serverAnswered = false),
     PUT_OFF("it turned some shape down for a passing reason", serverAnswered = true, backsOff = true),
 }
 
@@ -112,6 +113,14 @@ internal sealed interface DialResult {
     /** Cut by the per-url deadline before any verdict: our clock, not a fact about the relay. */
     data object Abandoned : DialResult
 }
+
+/** Did a server answer the dial, whatever it said. */
+internal fun DialResult?.heard(): Boolean =
+    when (this) {
+        is DialResult.Graded -> outcome.reachedServer || outcome.tls
+        is DialResult.Deferred -> why.serverAnswered
+        is DialResult.Unmeasured, DialResult.Abandoned, null -> false
+    }
 
 /**
  * One dialled url's slot, written only by that url's coroutine, except [reading], which only its
@@ -230,6 +239,28 @@ internal fun freeRefusals(
 }
 
 /**
+ * Did the servers that have answered us before answer again: proof our own dialling works, which strangers' urls
+ * cannot spoil however many are listed. Clearnet only, counted by site, and false below [GUARD_FLOOR] of them.
+ */
+internal fun answeredAsBefore(
+    label: String,
+    toDial: List<NormalizedRelayUrl>,
+    held: RelayVerdictRecord.Verdicts,
+    batch: FitnessBatch,
+    tor: TorTransport?,
+): Boolean {
+    val known =
+        toDial
+            .filter { url -> tor?.routes(url) != true && (held.fitness[url]?.let { it.value in FitnessPass.ANSWERED_GRADES } ?: (url in held.consistent)) }
+            .groupBy(::siteOf)
+            .values
+    val answered = known.count { urls -> urls.any { reachedServer(it, batch.earned, batch) } }
+    if (known.size < GUARD_FLOOR || known.size - answered > known.size * GUARD_SHARE) return false
+    System.err.println("monitor: fitness [$label] — our dialling works: $answered of ${known.size} domain(s) that answered us before did again")
+    return true
+}
+
+/**
  * The batch guard: when our own dialling breaks it breaks for every url at once, so nothing is
  * published, the clean-looking verdicts included. True when it refused, having said so.
  */
@@ -282,11 +313,14 @@ internal fun withheldUnspoken(
     outcomes: Map<NormalizedRelayUrl, FitnessOutcome>,
     batch: FitnessBatch,
     tor: TorTransport?,
+    /** [answeredAsBefore] held, so the clearnet is not dark. */
+    clearnetVouched: Boolean = false,
 ): Set<NormalizedRelayUrl> {
     val withheld = LinkedHashSet<NormalizedRelayUrl>()
     // With no network of its own Tor gives the same reply, so it is believed only beside a clearnet server reached.
     val networkUp = toDial.any { tor?.routes(it) != true && reachedServer(it, outcomes, batch) }
     for ((overTor, dialled) in toDial.groupBy { tor?.routes(it) == true }) {
+        if (clearnetVouched && !overTor) continue
         val provedGone = dialled.count { outcomes[it]?.preProbe == true }
         val reached = dialled.count { reachedServer(it, outcomes, batch) }
         if (!looksDark(dialled.size, provedGone, reached)) continue

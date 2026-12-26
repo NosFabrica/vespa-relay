@@ -125,6 +125,9 @@ internal class FitnessPass(
                     // A held url writes nothing when cut, so it is outside the batch guard's count.
                     cut = { i, _ -> if (!slots[i].held) slots[i].cut() },
                     before = { i, url -> slots[i].held || dials.preProbe(url, slots[i]) },
+                    // A held url is asked only where its server answered.
+                    heard = { i -> slots[i].held || slots[i].result.heard() },
+                    setAside = { i -> if (!slots[i].held) slots[i].result = DialResult.Deferred(Deferral.SITE_SPENT) },
                 ) { i, url ->
                     val slot = slots[i]
                     if (slot.held) dials.checkHeld(url, anchor, slot) else dials.measureOne(url, anchor, slot, documents)
@@ -134,13 +137,14 @@ internal class FitnessPass(
             // Before the guard: a refused batch still heard each relay ask us to come back later.
             backoff.backOff(batch)
 
-            if (refusesToPublish(label, toDial, batch)) {
+            val vouched = answeredAsBefore(label, toDial, held, batch, route.tor)
+            if (!vouched && refusesToPublish(label, toDial, batch)) {
                 reports.report(label, candidates.size, startedMs, batch, emptyMap(), written = null)
                 return batch.downloaded
             }
             val stale = if (sweep) backoff.staleWhileDeferring(held, batch.deferring()) else emptySet()
-            val trusted = batch.earned - withheldTlsDead(label, toDial, batch.earned, route.tor)
-            val spoken = trusted - withheldUnspoken(label, toDial, trusted, batch, route.tor)
+            val trusted = if (vouched) batch.earned else batch.earned - withheldTlsDead(label, toDial, batch.earned, route.tor)
+            val spoken = trusted - withheldUnspoken(label, toDial, trusted, batch, route.tor, clearnetVouched = vouched)
             // After the guards, so a held url inherits only the proof that survived them.
             val outcomes = spoken + inheritedSocketProof(heldBack, spoken)
             // A held path graded here no longer waits; every other one still does.
@@ -175,7 +179,7 @@ internal class FitnessPass(
         const val FITNESS_TARGET = 20
 
         /** Grades a server earns only by answering a REQ or refusing one, whatever else they say. */
-        private val ANSWERED_GRADES =
+        val ANSWERED_GRADES =
             setOf(Verdict.PRIME, Verdict.RESTRICTED, Verdict.AUTH_REFUSED, Verdict.NONCOMPLIANT, Verdict.UNPAGEABLE).mapTo(HashSet()) { it.value }
     }
 }

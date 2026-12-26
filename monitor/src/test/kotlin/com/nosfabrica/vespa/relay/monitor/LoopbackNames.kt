@@ -21,12 +21,13 @@
 package com.nosfabrica.vespa.relay.monitor
 
 import java.net.InetAddress
+import java.net.UnknownHostException
 import java.net.spi.InetAddressResolver
 import java.net.spi.InetAddressResolver.LookupPolicy
 import java.net.spi.InetAddressResolverProvider
 import java.util.stream.Stream
 
-/** The tests' system resolver: a name under [SUFFIX] is this box, and every other name is the platform's to answer. */
+/** The tests' system resolver: a name under [SUFFIX] is this box, or nowhere where it opens with [GONE], and every other name is the platform's to answer. */
 class LoopbackNames : InetAddressResolverProvider() {
     override fun name() = "loopback names"
 
@@ -36,7 +37,12 @@ class LoopbackNames : InetAddressResolverProvider() {
             override fun lookupByName(
                 host: String,
                 policy: LookupPolicy,
-            ): Stream<InetAddress> = if (host.endsWith(SUFFIX)) Stream.of(InetAddress.getByAddress(host, byteArrayOf(127, 0, 0, 1))) else system.lookupByName(host, policy)
+            ): Stream<InetAddress> =
+                when {
+                    !host.endsWith(SUFFIX) && !host.endsWith(STRESS) -> system.lookupByName(host, policy)
+                    host.startsWith(GONE) -> throw UnknownHostException("$host: Name or service not known")
+                    else -> Stream.of(InetAddress.getByAddress(host, byteArrayOf(127, 0, 0, 1)))
+                }
 
             override fun lookupByAddress(address: ByteArray): String = system.lookupByAddress(address)
         }
@@ -44,5 +50,11 @@ class LoopbackNames : InetAddressResolverProvider() {
 
     companion object {
         const val SUFFIX = ".loopback.example"
+
+        /** Resolved the same; a name right under it is a domain of its own, as [SUFFIX]'s are not. */
+        const val STRESS = ".stress"
+
+        /** A name under either opening with this does not exist. */
+        const val GONE = "gone-"
     }
 }

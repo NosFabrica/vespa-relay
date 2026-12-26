@@ -70,6 +70,10 @@ tasks.probe {
         "selfConsistencyUrls",
         "shapesProbe",
         "shapesUrls",
+        "stressConcurrency",
+        "stressConnectSeconds",
+        "stressMix",
+        "stressProbe",
         "writeOrderReplayUrls",
         "writeOrderTsv",
     )

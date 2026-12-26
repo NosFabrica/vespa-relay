@@ -188,6 +188,11 @@ Reach for it first.
   `grades.tsv` is what two builds are compared on. It found the reconnect
   backoff costing most of every pass; reach for it before a theory about why a
   sweep is slow. No Tor, so `.onion` urls are left out.
+- **`MonitorStressProbe`** — what a hostile corpus does to a sweep. It runs the whole
+  `MonitorEngine` over a fleet on loopback whose behaviour is in the name it is dialled
+  under, and reports the grade each behaviour earned beside the permits it held. The
+  honest relays and the hostile ones are two processes: in one, a flooding relay starved
+  the honest ones inside the fleet, which read as the monitor's fault. No TLS and no Tor.
 - **paging progress** — percentage and ETA measured on the *time axis*, because
   a paged fetch has no event denominator. Its predecessor computed
   `downloaded/downloaded` and printed `100%, ETA ~0:00` for hours.

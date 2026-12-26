@@ -91,6 +91,9 @@ class ConsistencyPass(
         /** The job ran out its wall clock before any answer. */
         ABANDONED("gave up at the per-url deadline"),
 
+        /** Not dialled: its site's earlier dials had used up the site's share of the pass. */
+        SITE_SPENT("left for the next pass: its domain's other relays kept us waiting"),
+
         /** Not dialled: another url of its server stands in until the fold decides, as in fitness. */
         WAITING("waits on the fold behind another url of its server"),
     }
@@ -149,6 +152,8 @@ class ConsistencyPass(
                 outcomes[i] = declined(url)
                 outcomes[i] == null
             },
+            heard = { i -> outcomes[i].let { it is Outcome.Earned || (it is Outcome.Unproven && it.finding.reason != Unmeasured.SILENT) } },
+            setAside = { i -> outcomes[i] = Outcome.Unproven(Finding(Unmeasured.SITE_SPENT), walked = false) },
         ) { i, url ->
             outcomes[i] = measureOne(url, anchor)
         }

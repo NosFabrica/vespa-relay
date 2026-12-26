@@ -92,11 +92,12 @@ class AliasFolding(
         // Hosts on cooldown are held back, not dropped.
         val (cooling, groups) = view.unresolved(world).partition { cooldowns.holds(RelayAliases.hostOf(it.first().url), dialledAtMs) }
         for (group in cooling) undecided.add(RelayAliases.hostOf(group.first().url), Undecided.COOLDOWN)
+        val sites = SiteBudget(probe::deadlineMs)
         val hosts =
             groups
                 // Widest group first, so the pass's wall clock clears the most pollution earliest.
                 .sortedByDescending { it.size }
-                .map { HostFold(label, view, it, HostDials(probe, gate, sockets, progress, canDial, writer::stopped), writer, foldUnreadableGroups) }
+                .map { HostFold(label, view, it, HostDials(probe, gate, sockets, progress, canDial, writer::stopped, sites), writer, foldUnreadableGroups) }
         decideAll(hosts)
         // The one writer of the pass's state, after the join: each host's delta holds only what the store took.
         val after = view + hosts.map { it.learned }

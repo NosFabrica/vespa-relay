@@ -755,6 +755,32 @@ nothing, and the sync still tries an unmeasured relay.
 and signed `pageable = true` on a walk that never happened. It is now no answer.
 `FITNESS_EPOCH` went to 4 for these three rules.
 
+**The relays that answered before vouch for our dialling.** The batch guard took its
+quarter over every dial, and a relay list is a stranger's text: 200 urls that open a
+socket and say nothing, listed beside 60 healthy relays, had `MonitorStressProbe`'s
+sweep refuse to publish, and it would have refused every sweep they stayed listed.
+Names that do not exist did the same to the `dead`s and `silent`s through
+`DEAD_GUARD_SHARE`. `answeredAsBefore` asks the urls whose standing grade says a server
+answered (or, ungraded, whose stability verdict does, which is what covers a cold
+sweep), and where at least `GUARD_FLOOR` sites of them were dialled and no more than
+`GUARD_SHARE` went quiet, the network is ours and working, and the clearnet guards
+stand down. When our own dialling breaks those relays go quiet with the rest, so the
+incident the guard was written for still refuses. They are counted by site
+(`siteOf`, a name's last two labels), or one wildcard name would be enough of them.
+Tor keeps its own guard, and a deployment that knows fewer sites keeps the old rule.
+
+**One site's unheard dials have a share of a pass.** A relay that sends an event inside
+every idle window and never an EOSE holds its permit for the whole per-url deadline,
+in every pass, and a wildcard name makes thousands of them: at 100 permits and a
+240-second deadline, 5,000 are over three hours of each pass. `SiteBudget` charges a site the
+permit time of its dials that heard nothing usable, and past ten deadlines the rest of
+the site waits for the next pass, undialled, ungraded and outside the guard. In the
+stress probe 300 such names cost each pass about one deadline, the dials already in
+flight, against three without it, and more names no longer add to that. The dials are shuffled, so a shared domain (`duckdns.org`)
+does not leave out the same relays each time. Production's widest honest site had 35
+quiet servers, inside the share. A list naming thousands of separate domains still costs
+what it costs: nothing here bounds that.
+
 **The slow `rtt-read` on stale verdicts (#172) was a confound.** The round trip and the verdict's stamp are written by one
 edit, so a record not re-taken carries an old reading. Binned by the verdict's age, the actual symptom, the median was flat:
 664 ms fresh, 675 at 11 h, 680 at 29 h. Neither raising a stream's `maxAgeSeconds` nor widening the per-url deadline was a
