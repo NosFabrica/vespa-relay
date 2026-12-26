@@ -43,7 +43,7 @@ declares the whole tree as an input.
 | Code | Decisions |
 | --- | --- |
 | the module graph, the build, the pins | [module-boundaries](decisions/module-boundaries.md), [build](decisions/build.md), [dependency-pins](decisions/dependency-pins.md) |
-| `relay/server`, `common/pulse` | [relay-server](decisions/relay-server.md), [monitor-engine](decisions/monitor-engine.md) for the pulse and status site |
+| `relay/boot`, `relay/server`, `common/pulse` | [relay-server](decisions/relay-server.md), [monitor-engine](decisions/monitor-engine.md) for the pulse and status site |
 | `relay/mcp` | [mcp](decisions/mcp.md) |
 | `relay/maintenance` | [relay-maintenance](decisions/relay-maintenance.md) |
 | `peers/peers`, `peers/config` | [peers](decisions/peers.md), [router-config](decisions/router-config.md) |

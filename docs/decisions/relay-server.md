@@ -1,6 +1,6 @@
 # Relay server decisions
 
-The history behind `relay/.../RelayMain.kt`, the `server/` package (HttpServer,
+The history behind `relay/.../RelayMain.kt`, the `boot/` steps, the `server/` package (HttpServer,
 NostrRelayServer, the NIP-42 and lens policies, TrustNotice, SearchGate,
 BanListFile, RelayIcon, Nip86Route, RelayWebSocket, HttpRelayRoutes, HttpRelayGate, OpenRankingRoutes) and `config/`
 (RelayAddresses, EnvSettings, PubKeys), moved out of the source so the code
@@ -774,7 +774,7 @@ negatives, and `RELAY_HTTP_URL` read twice with different fallbacks: the raw
 `RELAY_URL` for NIP-98's `u`, the normalized one for the icon. The reads now
 live in tested `…FromEnv` functions (`RelaySettings.kt`, `EnvSettings.kt`),
 `readSettings` runs them all, and the ban file and the pulse guard among them,
-before the schema deploy, and `main()` is a list of named boot steps.
+before the schema deploy (`boot/BootSettings.kt`), and `main()` is a list of named boot steps.
 `relayEndpointFromEnv` reads `RELAY_HTTP_URL` once; unset, the origin is
 `RELAY_URL` as the operator wrote it rather than the normalizer's spelling
 (which adds a trailing slash), because a NIP-98 `u` is compared as text and

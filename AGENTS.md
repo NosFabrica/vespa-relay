@@ -167,14 +167,15 @@ sync/…/relay/
                               SyncCoverageReport, RelayStatusReport, GaugeSeries, AuthorCoverage (/coverage/<pubkey>,
                               what the search page asks about a reader's own posts)
 relay/…/relay/
-  RelayMain.kt                entrypoint: readSettings parses everything before the network, then named boot steps;
-                              refuses to boot if SYNC_CONFIG* is set
+  RelayMain.kt                entrypoint: named boot steps, and the shutdown hook that undoes them
+  boot/                       BootSettings (readSettings parses everything before the network; refuses to boot if SYNC_CONFIG*
+                              is set), WriteLanes (the publish and mirror pipelines), BackgroundWork, Serving
   server/config/              EnvSettings (`env.intOr(...)`, grep for it; the engine's limits, ALLOW_PUBKEYS and the rest
                               of the serving policy), RelaySettings (RELAY_URL + RELAY_HTTP_URL read once, NIP-11, stats
                               intervals, state files), RelayAddresses (RELAY_ONION_HOSTNAME_FILE)
   server/                     NostrRelayServer, LensRequiredPolicy (REQUIRE_READ_LENS), MultiAddressAuthPolicy, ProtectedEventPolicy (NIP-70), PublishSlots (PUBLISH_IN_FLIGHT_PER_CONNECTION), TrustNotice,
                               SearchGate (SEARCH_CONCURRENCY_PER_CONNECTION), ReplayGate (REPLAY_CONCURRENCY, REPLAY_QUEUE), HttpServer, RelayInfo (RELAY_NAME), RelayIcon
-                              (RELAY_ICON), RelayWebSocket, HttpRelayRoutes (quartz's HttpRelayHandler) + HttpRelayGate (HTTP_RELAY*: NIP-FE, a client frame POSTed to /), Nip86Route, OpenRankingRoutes (ORE_ENABLED: ORE-05 POST /search/pubkeys, the backend Brainstorm's server proxies),
+                              (RELAY_ICON), RelayWebSocket (Ktor's path), NativeWebSocket (the default: Netty, with InboundFrameDecoder and EventLoopSessions), HttpRelayRoutes (quartz's HttpRelayHandler) + HttpRelayGate (HTTP_RELAY*: NIP-FE, a client frame POSTed to /), Nip86Route, OpenRankingRoutes (ORE_ENABLED: ORE-05 POST /search/pubkeys, the backend Brainstorm's server proxies),
                               BanListFile, BlockedIdsSite (BLOCKED_IDS_PORT: the ban ledger over HTTP, the relay's own key only), ConnectionCountListener (LOG_CONNECTIONS), ReadOnlyPolicy (RELAY_READ_ONLY: every EVENT refused;
                               config/ReadOnlySettings turns off what writes)
   mcp/                        the Relay MCP (MCP_ENABLED; docs/decisions/mcp.md): RelayMcp (JSON-RPC, tools/list, the slot
