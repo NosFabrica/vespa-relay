@@ -32,7 +32,6 @@ import com.nosfabrica.vespa.relay.peers.Verdict
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
-import com.vitorpamplona.quartz.nip01Core.relay.client.EmptyNostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -468,9 +467,8 @@ class AliasFoldingTest {
                 FitnessPass(
                     record = RelayVerdictRecord(store, signer),
                     probe = AliasProbe(fetch = up::fetch, target = 40, page = 40, fallbackPage = 40),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(reconcile = { _, _ -> }),
                     progress = Processors().of("fitness"),
-                    reconcile = { _, _ -> },
                 )
             for (batch in listOf(listOf(alias), listOf(canonical, alias), listOf(alias))) {
                 fitness.measure(RunKind.SWEEP, batch)

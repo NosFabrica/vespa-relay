@@ -214,15 +214,14 @@ internal class FitnessBatch(
 internal fun freeRefusals(
     held: RelayVerdictRecord.Verdicts,
     candidates: List<NormalizedRelayUrl>,
-    foldedAway: (RelayVerdictRecord.Verdicts, List<NormalizedRelayUrl>) -> Map<NormalizedRelayUrl, NormalizedRelayUrl>,
-    inconsistent: (RelayVerdictRecord.Verdicts, List<NormalizedRelayUrl>) -> Set<NormalizedRelayUrl>,
+    /** The fold's standing answer over [candidates]: url -> the one it folded onto. */
+    folded: Map<NormalizedRelayUrl, NormalizedRelayUrl>,
 ): Map<NormalizedRelayUrl, FitnessOutcome> {
     val outcomes = LinkedHashMap<NormalizedRelayUrl, FitnessOutcome>()
-    val folded = foldedAway(held, candidates)
     for ((alias, canonical) in folded) {
         outcomes[alias] = FitnessOutcome(Verdict.ALIAS, "folds onto ${canonical.url}", tested = false)
     }
-    for (url in inconsistent(held, candidates.filter { it !in folded })) {
+    for (url in candidates.filterTo(HashSet()) { it !in folded && it in held.inconsistent }) {
         outcomes[url] = FitnessOutcome(Verdict.INCONSISTENT, "failed the reproducibility bar; see the consistency tag", tested = false)
     }
     return outcomes

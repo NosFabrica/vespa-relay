@@ -85,11 +85,9 @@ class FitnessGuardTest {
                         fallbackPage = 40,
                         idleMs = { 20L },
                     ),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen.over(EmptyNostrClient()),
                 progress = Processors().of("fitness"),
-                tor = tor,
-                tlsCheck = { tlsCheck(it) },
-                reach = { reach(it) },
+                route = DialRoute(tor = tor, reach = { reach(it) }, tlsCheck = { tlsCheck(it) }),
             ).measure(RunKind.SWEEP, urls)
             urls.associateWith { gradeOf(store, it) }
         }

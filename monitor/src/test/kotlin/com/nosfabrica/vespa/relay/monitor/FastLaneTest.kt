@@ -107,7 +107,7 @@ class FastLaneTest {
             FitnessPass(
                 record = RelayVerdictRecord(store, signer),
                 probe = AliasProbe(fetch = fetch, target = 40, page = 40, fallbackPage = 40),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen.over(EmptyNostrClient()),
                 progress = processors.of("fitness"),
             )
         return Lane(

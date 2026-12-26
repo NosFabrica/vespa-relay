@@ -117,14 +117,14 @@ class FitnessBudgetLiveProbe {
                     val sliver =
                         Filter(
                             kinds = null,
-                            since = anchor - FitnessDial.NIP77_WINDOW_SECONDS,
+                            since = anchor - NegOpen.WINDOW_SECONDS,
                             until = anchor,
                         )
                     leg.negOpenMs =
                         timed {
                             leg.negOpen =
                                 runCatching {
-                                    client.negentropyReconcileIds(url, sliver, emptyList(), idleTimeoutMs = FitnessPass.NIP77_IDLE_MS)
+                                    client.negentropyReconcileIds(url, sliver, emptyList(), idleTimeoutMs = NegOpen.IDLE_MS)
                                     "answered"
                                 }.getOrElse { "declined/failed: ${it.javaClass.simpleName}" }
                         }
@@ -185,10 +185,10 @@ class FitnessBudgetLiveProbe {
                 FitnessPass(
                     record = RelayVerdictRecord(store, signer),
                     probe = probe,
-                    client = client,
+                    negOpen = NegOpen.over(client),
                     progress = processors.of("fitness"),
                     document = document,
-                    reach = { reachability.reach(it) },
+                    route = DialRoute(reach = { reachability.reach(it) }),
                 )
             println()
             println("=".repeat(112))

@@ -161,17 +161,15 @@ class MonitorEngine(
         FitnessPass(
             record = record,
             probe = probeOver(FitnessPass.FITNESS_TARGET),
-            client = client,
+            negOpen = NegOpen.over(client),
             progress = fitnessRow,
             // The per-url transport, so a `.onion` document is fetched inside the circuit; one per dial the gate admits.
             document = RelayDocument(peers::httpFor, concurrency = gate.permits),
-            tor = tor,
+            route = DialRoute(tor, reach = world::reach, tlsCheck = probe::tls),
             gate = gate,
-            tlsCheck = probe::tls,
             world = { world.known },
             sweepMs = sweepSeconds * 1000L,
             retryMs = retryMs,
-            reach = world::reach,
             sockets = sockets,
         )
 

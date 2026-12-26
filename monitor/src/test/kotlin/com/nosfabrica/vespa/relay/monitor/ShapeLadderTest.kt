@@ -28,7 +28,6 @@ import com.nosfabrica.vespa.relay.peers.Verdict
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
-import com.vitorpamplona.quartz.nip01Core.relay.client.EmptyNostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropySyncException
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropySyncException.Failure
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
@@ -98,9 +97,8 @@ class ShapeLadderTest {
             FitnessPass(
                 record = RelayVerdictRecord(store, signer),
                 probe = AliasProbe(fetch = fetch, target = 20, page = 20, fallbackPage = 10),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen(reconcile = { _, _ -> reconcile() }),
                 progress = Processors().of("fitness"),
-                reconcile = { _, _ -> reconcile() },
             ).measure(RunKind.SWEEP, listOf(url))
             store
                 .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey)))
@@ -166,9 +164,8 @@ class ShapeLadderTest {
                 FitnessPass(
                     record = RelayVerdictRecord(store, signer),
                     probe = AliasProbe(fetch = fetch, target = 20, page = 20, fallbackPage = 10),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(reconcile = { _, _ -> }),
                     progress = Processors().of("fitness"),
-                    reconcile = { _, _ -> },
                 ).measure(RunKind.SWEEP, listOf(url))
                 store
                     .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND)))

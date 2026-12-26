@@ -95,11 +95,9 @@ class PublishDeadlineTest {
                                 fallbackPage = 40,
                                 idleMs = { tinyIdleMs },
                             ),
-                        client = EmptyNostrClient(),
+                        negOpen = NegOpen(reconcile = { _, _ -> }),
                         progress = Processors().of("fitness"),
-                        publishDeadlineMs = 100L,
-                        writeConcurrency = concurrency,
-                        reconcile = { _, _ -> },
+                        limits = WriteLimits(concurrency = concurrency, deadlineMs = 100L),
                     )
                 withTimeout(30_000) {
                     pass.measure(RunKind.SWEEP, answering)
@@ -149,10 +147,9 @@ class PublishDeadlineTest {
                             fallbackPage = 40,
                             idleMs = { tinyIdleMs },
                         ),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(reconcile = { _, _ -> }),
                     progress = Processors().of("fitness"),
-                    publishDeadlineMs = 200L,
-                    reconcile = { _, _ -> },
+                    limits = WriteLimits(deadlineMs = 200L),
                 )
             val captured = ByteArrayOutputStream()
             val realErr = System.err
@@ -196,9 +193,9 @@ class PublishDeadlineTest {
                             fallbackPage = 40,
                             idleMs = { tinyIdleMs },
                         ),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = handle,
-                    publishDeadlineMs = 100L,
+                    limits = WriteLimits(deadlineMs = 100L),
                 )
 
             // The assertion is the call completing at all.
@@ -255,7 +252,7 @@ class PublishDeadlineTest {
                             fallbackPage = 40,
                             idleMs = { tinyIdleMs },
                         ),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     foldedAway = { _, urls -> urls.filter { it in folded }.associateWith { canonical } },
                     progress = handle,
                 )
@@ -319,9 +316,9 @@ class PublishDeadlineTest {
                             fallbackPage = 40,
                             idleMs = { tinyIdleMs },
                         ),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = Processors().of("fitness"),
-                    publishDeadlineMs = 100L,
+                    limits = WriteLimits(deadlineMs = 100L),
                 )
 
             // The report line is the only place "published" exists.
@@ -374,9 +371,9 @@ class PublishDeadlineTest {
                             fallbackPage = 40,
                             idleMs = { tinyIdleMs },
                         ),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = Processors().of("fitness"),
-                    publishDeadlineMs = 100L,
+                    limits = WriteLimits(deadlineMs = 100L),
                 )
 
             withTimeout(30_000) {
