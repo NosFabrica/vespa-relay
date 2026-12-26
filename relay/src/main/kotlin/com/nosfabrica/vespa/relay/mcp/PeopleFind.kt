@@ -30,7 +30,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -74,7 +73,7 @@ internal fun observerArg(
     ctx: CallContext,
 ): Lens? {
     val given = args.string("observer")?.trim() ?: return ctx.pathObserver?.let { Lens.Path(it) }
-    val hex = SearchBox.observerHex(given) ?: throw AgentQuery.Refused("observer is an npub or a 64-character hex key, not '${EventRows.cut(given, 60)}'.")
+    val hex = Nip19.observerHex(given) ?: throw AgentQuery.Refused("observer is an npub or a 64-character hex key, not '${EventRows.cut(given, 60)}'.")
     return Lens.Named(hex)
 }
 
@@ -88,7 +87,7 @@ private suspend fun RelayMcp.findPeople(
     if (name.isEmpty()) return ToolResult.text("people_find needs a name to look for.", isError = true)
     if (name.length > MAX_NAME_CHARS) return ToolResult.text("query is ${name.length} characters; a name is at most $MAX_NAME_CHARS.", isError = true)
     val key = name.removePrefix("nostr:")
-    (SearchBox.observerHex(key) ?: SearchBox.nprofileHex(key))?.let {
+    (Nip19.observerHex(key) ?: Nip19.nprofileHex(key))?.let {
         return ToolResult.text("That is a person's key already, ${NPub.create(it)}: events_get reads their profile.", isError = true)
     }
     val lens =
@@ -120,12 +119,12 @@ private suspend fun RelayMcp.findPeople(
         } ?: return ToolResult.text(refusal(ReadEnd.Deadline), isError = true)
     val hits = found.hits.take(limit)
     if (hits.isEmpty() && partly.served) return ToolResult.text(refusal(ReadEnd.Partial), isError = true)
-    val (profiles, named) = profilesOf(hits.map { it.pubkey }, ctx.left())
+    val (profiles, named) = authors.profilesOf(hits.map { it.pubkey }, ctx.left())
     val notes =
         if (partly.served || named == ReadEnd.Partial) {
             listOf("Part of the relay's index did not answer, so a better match, or a person's name, may be missing here; try again later.")
         } else if (hits.isEmpty()) {
-            listOf(trustGapNote(lens, ctx.left()) ?: "Nobody this web of trust ranks matches. Try part of the name, another observer, or events_search with kinds [0] and include:spam for every profile, unranked.")
+            listOf(trustGap.note(lens, ctx.left()) ?: "Nobody this web of trust ranks matches. Try part of the name, another observer, or events_search with kinds [0] and include:spam for every profile, unranked.")
         } else {
             emptyList()
         }
@@ -143,7 +142,7 @@ private suspend fun RelayMcp.findPeople(
                     }
                 }
             }
-            if (notes.isNotEmpty()) putJsonArray("notes") { notes.forEach { add(JsonPrimitive(it)) } }
+            putNotes(notes)
         },
     )
 }

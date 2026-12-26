@@ -28,7 +28,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 
 /** Events one call reads: with an address each they are still within the relay's filters per REQ. */
 private const val MAX_IDS = 20
@@ -101,8 +100,8 @@ private val COORDINATE = Regex("(\\d{1,5}):([0-9a-fA-F]{64}):(.*)", RegexOption.
 private fun target(typed: String): Target {
     val s = typed.trim().let { if (it.startsWith("nostr:", ignoreCase = true)) it.substring("nostr:".length) else it }
     if (Hex.isHexKey(s.lowercase()) && s.length == 64) return Target.Id(typed, s.lowercase())
-    (SearchBox.npubHex(s) ?: SearchBox.nprofileHex(s))?.let { return Target.Address(typed, 0, it, "") }
-    val pointed = SearchBox.pointer(s)
+    (Nip19.npubHex(s) ?: Nip19.nprofileHex(s))?.let { return Target.Address(typed, 0, it, "") }
+    val pointed = Nip19.pointer(s)
     if (pointed?.first == "e") return Target.Id(typed, pointed.second)
     val address = COORDINATE.matchEntire(pointed?.second ?: s)
     val kind = address?.groupValues?.get(1)?.toInt()
@@ -189,7 +188,7 @@ private suspend fun RelayMcp.get(
     val replies = lens?.let { repliesTo(targets, found, wantReplies, it, ctx, notices) }
     val shown = found.map { it.event } + replies?.events.orEmpty()
     val own = found.filter { it.event.kind == 0 }.mapNotNull { f -> EventRows.nameOf(f.event)?.let { f.event.pubKey to it } }.toMap()
-    val names = if (end == ReadEnd.Deadline) own else authorNames(shown.map { it.pubKey }, own, shown.map { Seen(it) }, ctx.left())
+    val names = if (end == ReadEnd.Deadline) own else authors.namesFor(shown.map { it.pubKey }, own, shown.map { Seen(it) }, ctx.left())
     val missing = targets.filter { it.key !in held }.map { it.typed }
     val notes =
         buildList {
@@ -212,7 +211,7 @@ private suspend fun RelayMcp.get(
                     },
                 )
             }
-            if (replies != null && replies.events.isEmpty() && replies.end == ReadEnd.Answered) trustGapNote(replies.lens, ctx.left())?.let { add(it) }
+            if (replies != null && replies.events.isEmpty() && replies.end == ReadEnd.Answered) trustGap.note(replies.lens, ctx.left())?.let { add(it) }
             if (replies?.more == true) add("There may be more replies: raise replies (at most $MAX_REPLIES), or events_search to:<its nevent or naddr>.")
         }
     val took = ctx.took().inWholeMilliseconds
@@ -229,7 +228,7 @@ private suspend fun RelayMcp.get(
                     put("replies_ranked_through", replies.lens.describe())
                 }
                 val said = notes + cuts
-                if (said.isNotEmpty()) putJsonArray("notes") { said.forEach { add(JsonPrimitive(it)) } }
+                putNotes(said)
                 put("asked", JsonArray(filters + replies?.asked.orEmpty().map(::shownAsk)))
             }
         },

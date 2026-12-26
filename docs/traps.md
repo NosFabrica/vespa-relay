@@ -371,7 +371,7 @@ Moved from AGENTS.md on 2026-09-04, unchanged. This is the long form of the AGEN
   answer of 75ms — and **zero** of those 91 were ever refused. Size an idle
   window by the slowest SINGLE answer, not by the queue.
 - **…but an idle window bounds ONE ask, and a visit is a sequence of them.** A
-  stream with author-bound asks (`VisitPool.asksOf` — one per provider) asks a
+  stream with author-bound asks (`RosterBuilder.asksOf` — one per provider) asks a
   relay once per author, in sequence, and nothing bounded the sequence — so a
   relay answering every ask with a full `NEG_IDLE_MS` window costs
   `asks × 30s` of a worker, a socket and a claim, and the url is skipped by
