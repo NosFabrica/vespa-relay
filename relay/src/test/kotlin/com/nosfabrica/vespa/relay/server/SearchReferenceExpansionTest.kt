@@ -918,21 +918,6 @@ class SearchReferenceExpansionTest {
         }
 
     @Test
-    fun `a row the store hands back twice still goes out once`() =
-        runBlocking {
-            val out = Collections.synchronizedList(mutableListOf<String>())
-            val session = server.connect { out.add(it) }
-            try {
-                seed(session, out)
-            } finally {
-                session.close()
-            }
-
-            // The expansion's own refusal to emit a row twice over a doubling store is stated in
-            // vespa-eventstore's `SearchExpansionTest`; no wrapper is left here to state it from.
-        }
-
-    @Test
     fun `a lens token is not a search, and costs no lookups at all`() =
         runBlocking {
             val out = Collections.synchronizedList(mutableListOf<String>())
