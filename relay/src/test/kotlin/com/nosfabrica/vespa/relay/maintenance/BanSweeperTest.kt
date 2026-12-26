@@ -33,6 +33,7 @@ import com.vitorpamplona.quartz.nip11RelayInfo.Nip11RelayInformation
 import com.vitorpamplona.quartz.nip86RelayManagement.rpc.Nip86Request
 import com.vitorpamplona.quartz.nip86RelayManagement.server.BanStore
 import com.vitorpamplona.quartz.nip86RelayManagement.server.Nip86Server
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -180,13 +181,48 @@ class BanSweeperTest {
         }
 
     @Test
-    fun `nothing is erased while the ledger cannot be written`() =
+    fun `an erase cancelled from within is tried again, and an unban still ends it`() =
+        runBlocking {
+            store.batchInsert((1..5).map { note(spammer, it) })
+            val tries = AtomicInteger()
+            banned = setOf(spammer.pubKey)
+            sweeper(erase = { author, onErasing ->
+                if (tries.incrementAndGet() < 3 || store.count(theirs) == 0) throw CancellationException("a request the engine client gave up on")
+                store.eraseAuthor(author, onErasing)
+            }).start().use {
+                until { store.count(theirs) == 0 }
+                banned = emptySet()
+                until { ledger.blocked().isEmpty() }
+                val ended = tries.get()
+                delay(100)
+                assertTrue(tries.get() <= ended + 1, "a lifted ban's sweep goes on")
+            }
+        }
+
+    @Test
+    fun `a ban list that could not be read is read again`() =
+        runBlocking {
+            store.batchInsert(listOf(note(spammer, 1)))
+            val reads = AtomicInteger()
+            BanSweeper({ if (reads.incrementAndGet() == 1) error("half written") else setOf(spammer.pubKey) }, store::eraseAuthor, ledger, pollMs = 10, settleMs = 10)
+                .start()
+                .use { until { store.count(theirs) == 0 } }
+        }
+
+    @Test
+    fun `nothing is erased while the ledger cannot be written, and all of it once it can`() =
         runBlocking {
             store.batchInsert(listOf(note(spammer, 1)))
             val file = File(root, "a-file").apply { writeText("") }
+            val late = BlockedLedger(file, "relay", refreshMs = 0)
             banned = setOf(spammer.pubKey)
-            sweeper(ledger = BlockedLedger(file, "relay", refreshMs = 0)).start().use { delay(200) }
-            assertEquals(1, store.count(theirs))
+            sweeper(ledger = late).start().use {
+                delay(200)
+                assertEquals(1, store.count(theirs))
+                assertTrue(file.delete())
+                until { store.count(theirs) == 0 }
+            }
+            assertEquals(1, late.count(theirs))
         }
 
     @Test

@@ -24,9 +24,10 @@ import com.nosfabrica.vespa.eventstore.EngineReads
 import com.nosfabrica.vespa.relay.util.canonicalRelay
 import com.nosfabrica.vespa.relay.web.StatsSnapshot
 import com.vitorpamplona.quartz.kinds.KindNames
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -220,10 +221,10 @@ internal class StatsRollup(
         section { attempts ->
             val now = nowSeconds()
             val hourWindow = StatsYql.window(now - hourWindowDays * DAY_SECONDS, now)
-            // Trailing windows: one query each and nothing to fill.
-            val days = series(attempts, "days", StatsYql.DAY, StatsYql::isoDay, listOf(Slice(now - windowDays * DAY_SECONDS, now)))
+            // Trailing windows on bucket boundaries: one query each and nothing to fill.
+            val days = series(attempts, "days", StatsYql.DAY, StatsYql::isoDay, listOf(Slice(StatsYql.daysEndingAt(now, windowDays), now)))
             val weeks =
-                series(attempts, "weeks", StatsYql.WEEK, StatsYql::isoWeekStart, listOf(Slice(now - weekWindowWeeks * 7 * DAY_SECONDS, now)))
+                series(attempts, "weeks", StatsYql.WEEK, StatsYql::isoWeekStart, listOf(Slice(StatsYql.weeksEndingAt(now, weekWindowWeeks), now)))
             // One slice per calendar year, on exact month boundaries.
             val monthSlices = StatsYql.monthSlicesFrom(monthSeriesStart, now)
             val months =
@@ -312,7 +313,7 @@ internal class StatsRollup(
                     "would drag every `e:` tag along with them. Both need a walk over kind $KIND_ZAP_RECEIPT.",
         ) { attempts ->
             val now = nowSeconds()
-            val window = StatsYql.window(now - windowDays * DAY_SECONDS, now)
+            val window = StatsYql.window(StatsYql.daysEndingAt(now, windowDays), now)
             val receipts = attempt(attempts, "receipts") { StatsYql.singleCount(vespa.group(StatsYql.TOTAL, StatsYql.ofKind(KIND_ZAP_RECEIPT))) }
             val wallets = attempt(attempts, "wallets") { StatsYql.singleCount(vespa.group(StatsYql.distinct("pubkey"), StatsYql.ofKind(KIND_ZAP_RECEIPT))) }
             val days =
@@ -342,7 +343,7 @@ internal class StatsRollup(
     private suspend fun kindActivitySection(topByEvents: List<Int>): JsonObject =
         section { attempts ->
             val now = nowSeconds()
-            val since = now - windowDays * DAY_SECONDS
+            val since = StatsYql.daysEndingAt(now, windowDays)
             if (topByEvents.isEmpty()) return@section buildJsonObject { put("windowDays", windowDays) }
             // One nested query for every series, not one per kind.
             val perKind =
@@ -495,8 +496,8 @@ internal class StatsRollup(
     }
 
     /**
-     * Run one query, recording a failure under [key] instead of propagating it. Cancellation is
-     * rethrown: a cancelled rollup must not persist a document blaming the engine for shutdown.
+     * Run one query, recording a failure under [key] instead of propagating it. A cancelled rollup
+     * rethrows: it must not publish a document blaming the engine for shutdown.
      */
     private suspend fun <T> attempt(
         attempts: Attempts,
@@ -506,9 +507,9 @@ internal class StatsRollup(
         val startedMs = System.currentTimeMillis()
         return try {
             query().also { attempts.ok() }
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
+            // Shutdown rethrows here; a stray CancellationException while still active is one failed query.
+            currentCoroutineContext().ensureActive()
             if (e !is StatsQueryFailed) System.err.println("stats: $key failed: $e")
             attempts.errors[key] = publicReason(e)
             null
@@ -642,22 +643,23 @@ internal fun launchStatsRollup(
     scope.launch {
         while (true) {
             val startedMs = System.currentTimeMillis()
-            runCatching { rollup.compute(everySeconds) }
-                .onSuccess { doc ->
-                    snapshot.publish(doc)
-                    val secs = (System.currentTimeMillis() - startedMs) / 1000
-                    // The count only; each section's error text is in the document.
-                    val failed = doc.entries.count { (_, v) -> (v as? JsonObject)?.statusOf() in setOf("failed", "partial") }
-                    println(
-                        "stats: rolled up in ${secs}s" +
-                            (if (failed > 0) " — $failed section(s) incomplete, see /stats.json" else ""),
-                    )
-                }.onFailure { e ->
-                    if (e is CancellationException) throw e
-                    // compute() catches per query, so this is the assembly itself breaking.
-                    System.err.println("stats: rollup failed (${e.message}) — serving the previous document")
-                    snapshot.markStale("the last rollup failed: ${publicReason(e)}")
-                }
+            try {
+                val doc = rollup.compute(everySeconds)
+                snapshot.publish(doc)
+                val secs = (System.currentTimeMillis() - startedMs) / 1000
+                // The count only; each section's error text is in the document.
+                val failed = doc.entries.count { (_, v) -> (v as? JsonObject)?.statusOf() in setOf("failed", "partial") }
+                println(
+                    "stats: rolled up in ${secs}s" +
+                        (if (failed > 0) " — $failed section(s) incomplete, see /stats.json" else ""),
+                )
+            } catch (e: Exception) {
+                // Shutdown rethrows here; a stray CancellationException while still active is one failed pass.
+                currentCoroutineContext().ensureActive()
+                // compute() catches per query, so this is the assembly itself breaking.
+                System.err.println("stats: rollup failed (${e.message}) — serving the previous document")
+                snapshot.markStale("the last rollup failed: ${publicReason(e)}")
+            }
             delay(everySeconds * 1000)
         }
     }

@@ -267,6 +267,8 @@ relay/src/main/kotlin/com/nosfabrica/vespa/relay/
                         past `REPLAY_QUEUE` waiting its policy refuses a new
                         REQ `rate-limited:`. A reconnect wave is that many
                         replays at once
+    TimedPermit.kt      acquireWithin: a semaphore's permit within a wait or not
+                        at all, given back when its caller is cancelled as it wins
     PublishSlots.kt     SO MANY PUBLISHES UNANSWERED, PER CONNECTION — at
                         `PUBLISH_IN_FLIGHT_PER_CONNECTION` the connection's
                         reader waits for an answer, so one flooding socket
@@ -1057,10 +1059,9 @@ relay/src/main/kotlin/com/nosfabrica/vespa/relay/
                      for the same reason: `full` answers it in neither
                      direction)
     StatsRollup.kt   the document, section by section, each failing on its own
-                     — and `StatsTier`, the two schedules it is computed on
   (:web) StatsSnapshot.kt
                      what GET /stats.json serves — held in memory only, with
-                     an ETag, and the MERGE point for the tiers. In :web because every
+                     an ETag. In :web because every
                      service publishes a document this way, not just the relay
 ```
 
@@ -1080,11 +1081,11 @@ everything materialises the store's whole pubkey set, `distinctAuthorsBy(bucket)
 materialises one such set PER BUCKET (the shape that OOMKilled the engine twice),
 a full-corpus histogram walks all 90M+ documents, and grouping `tag_index` emits
 every tag pair on every matched document. **A `kind` filter bounds the group set,
-not the walk**, which is why `zaps` is with the charts despite being three counts:
+not the walk**, which is why `zaps` is not cheap for being three counts:
 a mirror holds millions of kind-9735 receipts and `group(pubkey)` over them
 touches every one to return a handful of LNURL services. Nothing is watched by a
 zap total the way a mirror is watched by its freshness, so fifteen minutes is fine
-for it. **The tier is the section, never the query**, because a section carries
+for it. **The timestamp is the section's**: a section carries
 one `generatedAt` for all of its members — which is what moved the store's
 distinct pubkeys out of `corpus` into its own `authors` section, and why
 `corpus.kinds` is gone in favour of the histogram's own `kinds.total`.
@@ -1092,17 +1093,10 @@ distinct pubkeys out of `corpus` into its own `authors` section, and why
 by design, so the page asks the relay for its newest event over the websocket
 instead. Per-kind `lastSeen` stays, read against the section's `generatedAt`.
 
-Every section publishes `queryMs` per query and every pass publishes
-`tiers.<name>.{generatedAt,tookMs,everySeconds}`. That is deliberate and
-load-bearing: which queries can afford the fast cadence is a MEASUREMENT on the
-corpus in front of you, not a deduction, and a pipeline that drifts into the fast
-tier does not break a chart — it quietly runs fifteen times more often than it
-can afford. `StatsRollupTest` holds the invariant from the other side, against a
-`StatsQueries` fake: a counters query, a `count()` included, may not run
-without a bound, nest a grouping inside `each(...)`, touch `tag_index` or the
-reputation store, or lean on a `kind` filter for a kind outside its
-`SELECTIVE_KINDS` — the allowlist that keeps "bounded by a kind" from meaning
-"bounded", and that kinds 9735 and 30382 are deliberately not in.
+Every section publishes `queryMs` per query and the pass publishes
+`tiers.charts.{generatedAt,tookMs,everySeconds}`: what a query costs is a
+MEASUREMENT on the corpus in front of you, not a deduction, and it is what
+`STATS_INTERVAL_SECONDS` should be set from.
 
 Four of the pipelines are `EventYql`'s own shapes, reused verbatim because this
 deployment has already run them; the rest extend them along `created_at`. It
