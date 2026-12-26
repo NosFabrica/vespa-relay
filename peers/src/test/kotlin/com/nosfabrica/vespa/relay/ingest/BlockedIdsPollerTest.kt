@@ -28,11 +28,13 @@ import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import java.io.File
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -46,6 +48,9 @@ class BlockedIdsPollerTest {
     /** Unblocked between the manifest and the ask for its ids. */
     @Volatile private var liftedMeanwhile: String? = null
 
+    /** Whose ids the relay answers with an error. */
+    @Volatile private var failing: String? = null
+
     private val server =
         HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/blocked") { exchange ->
@@ -58,6 +63,9 @@ class BlockedIdsPollerTest {
                     liftedMeanwhile?.let(relay::unblock)
                     exchange.sendResponseHeaders(200, body.size.toLong())
                     exchange.responseBody.use { it.write(body) }
+                } else if (asked[0] == failing) {
+                    exchange.sendResponseHeaders(500, -1)
+                    exchange.close()
                 } else if (relay.isUnder(asked[0], asked[1])) {
                     exchange.sendResponseHeaders(200, 0)
                     exchange.responseBody.use { relay.send(asked[0], emptyMap(), it) }
@@ -102,6 +110,29 @@ class BlockedIdsPollerTest {
 
             relay.block(lifted)
             relay.record(lifted, listOf(BlockedId(lifted, 1_700_000_000, 1)))
+        }
+    }
+
+    @Test
+    fun `an author whose ids cannot be fetched fails the round and holds up no other`() {
+        for (author in authors) {
+            relay.block(author)
+            relay.record(author, listOf(BlockedId(author, 1_700_000_000, 1)))
+        }
+        for (failed in authors) {
+            val dir = File(base, "sync-failing-$failed")
+            val state = LedgerCopy()
+            val poller = BlockedIdsPoller(url, BlockedLedger(dir, "sync", refreshMs = 0, copy = state), state, NostrSignerInternal(KeyPair()))
+            val onDisk = BlockedLedger(dir, "test", refreshMs = 0)
+
+            failing = failed
+            assertFailsWith<IOException> { poller.poll() }
+            assertFalse(state.whole)
+            for (author in authors - failed) assertEquals(1, onDisk.count(Filter(authors = listOf(author))), "$author after $failed failed")
+
+            failing = null
+            poller.poll()
+            assertTrue(state.whole)
         }
     }
 }

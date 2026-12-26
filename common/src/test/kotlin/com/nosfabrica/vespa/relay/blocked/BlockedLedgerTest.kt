@@ -71,6 +71,17 @@ class BlockedLedgerTest {
     }
 
     @Test
+    fun `every id is on the device before record returns, since its event is erased next`() {
+        val synced = ArrayList<Long>()
+        val relay = BlockedLedger(root, "relay", refreshMs = 0, sync = { synced += it.size() })
+        relay.block(spammer)
+        relay.record(spammer, (1..30).map { entry(it, noon + it % 3 * day) })
+        assertEquals(3, synced.size, "one sync per file written")
+        val onDisk = File(root, spammer).listFiles { f -> f.name.endsWith(".relay") }.orEmpty().map { it.length() }
+        assertEquals(onDisk.sorted(), synced.sorted(), "a file was synced before all of it was written")
+    }
+
+    @Test
     fun `count and entries agree with a brute match for any window and kind`() {
         val ledger = ledger()
         ledger.block(spammer)

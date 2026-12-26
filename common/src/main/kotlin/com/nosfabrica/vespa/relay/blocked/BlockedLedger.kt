@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.blocked
 
+import com.nosfabrica.vespa.relay.util.syncDirectory
 import com.nosfabrica.vespa.relay.util.writeDurably
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
@@ -70,6 +71,8 @@ class BlockedLedger(
     private val maxCachedIds: Long = MAX_CACHED_IDS,
     /** Set where this directory is the sync's own copy of the relay's; null where it is the relay's. */
     private val copy: LedgerCopy? = null,
+    /** Puts a file's appended bytes on the device. */
+    private val sync: (FileChannel) -> Unit = { it.force(false) },
 ) {
     @Volatile private var authors: Set<HexKey> = emptySet()
 
@@ -154,14 +157,18 @@ class BlockedLedger(
         refresh()
     }
 
-    /** Appends [ids] to [author]'s ledger; throws when they could not be written, or the author is no longer blocked. */
+    /**
+     * Appends [ids] to [author]'s ledger, on the device before this returns, since the caller erases the events next.
+     * Throws when they could not be written, or the author is no longer blocked.
+     */
     @Synchronized
     fun record(
         author: HexKey,
         ids: Collection<BlockedId>,
     ) {
         val dir = File(root, checked(author))
-        for ((day, events) in ids.filter { keeps(it.createdAt) }.groupBy { dayOf(it.createdAt) }) append(File(dir, "$day.$writer"), events)
+        for ((day, events) in ids.filter { keeps(it.createdAt) }.groupBy { dayOf(it.createdAt) }) append(File(dir, "$day.$writer"), events, durably = true)
+        syncDirectory(dir)
     }
 
     /**
@@ -180,7 +187,8 @@ class BlockedLedger(
         if (prefix in held) return true
         if (!genuine()) return false
         try {
-            record(author, listOf(id))
+            // Not synced: an id lost here is one more download, and this runs per event on the ingest path.
+            append(File(File(root, checked(author)), "${dayOf(id.createdAt)}.$writer"), listOf(id), durably = false)
         } catch (_: NoSuchFileException) {
             // Unblocked since the last refresh.
             return false
@@ -492,6 +500,7 @@ class BlockedLedger(
     private fun append(
         file: File,
         events: List<BlockedId>,
+        durably: Boolean,
     ) {
         val entries = ByteBuffer.allocate(events.size * ENTRY_BYTES)
         for (e in events) entries.putLong(e.createdAt).putInt(e.kind).put(Hex.decode(e.id).also { if (it.size != ID_BYTES) throw IOException("'${e.id}' is not an event id") })
@@ -500,6 +509,7 @@ class BlockedLedger(
             // Over a torn entry a crash left, or everything after it would be misread.
             var at = channel.size() / ENTRY_BYTES * ENTRY_BYTES
             while (entries.hasRemaining()) at += channel.write(entries, at)
+            if (durably) sync(channel)
         }
     }
 
