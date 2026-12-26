@@ -76,12 +76,6 @@ class SweepState(
     /** Per peer url, when it last left the roster. */
     private val unowned = UnownedClock<String>()
 
-    /**
-     * Migration shim: cursors from a file written before the format nested, claimed by the
-     * first stream to ask. Delete with [claim] and the flat branches in [load] and [snapshot].
-     */
-    private val preStream = ConcurrentHashMap<Pair<String, String>, Reconciled>()
-
     private val state = PersistedJsonState(file, "sweep state", "sync-sweep-flush", ::build)
 
     /** Every mutation of persisted state ends here, after the mutation itself. */
@@ -148,7 +142,7 @@ class SweepState(
 
     /** What this cursor already reconciled, or null when there is no usable claim. */
     fun reconciled(key: Cursor): Reconciled? {
-        val mark = sweeps[key] ?: claim(key) ?: return null
+        val mark = sweeps[key] ?: return null
         return if (nowSeconds() - mark.at > staleAfterSeconds) null else mark
     }
 
@@ -158,8 +152,6 @@ class SweepState(
         downTo: Long,
         upTo: Long,
     ) {
-        // Before the compute(), so a pre-stream cursor is widened rather than overwritten.
-        claim(key)
         // Merged only when the window touches the claim, which must stay one compared range;
         // a disjoint window only moves the liveness stamp.
         sweeps.compute(key) { _, before ->
@@ -178,13 +170,10 @@ class SweepState(
 
     /** Drop the cursor for a finished leg; the band recorded at the same moment is the durable statement. */
     fun finish(key: Cursor) {
-        val had = sweeps.remove(key) != null
-        // The pre-stream cursor for the same pair goes with it, or the next stream to ask would claim it.
-        val hadOld = preStream.remove(key.filter to key.relay) != null
-        if (had || hadOld) changed()
+        if (sweeps.remove(key) != null) changed()
     }
 
-    fun size(): Int = sweeps.size + preStream.size
+    fun size(): Int = sweeps.size
 
     /**
      * Drops cursors too old to resume from and the learned sizes of peers [relays] has not held
@@ -195,28 +184,10 @@ class SweepState(
         now: Long = nowSeconds(),
     ) {
         val stale = sweeps.keys.removeIf { key -> sweeps[key]?.let { now - it.at > staleAfterSeconds } == true }
-        val staleOld = preStream.keys.removeIf { key -> preStream[key]?.let { now - it.at > staleAfterSeconds } == true }
         val clocksBefore = unowned.stamps()
         val gone = unowned.expired(peers.keys.toSet(), relays, now)
         peers.keys.removeAll(gone)
-        if (stale || staleOld || gone.isNotEmpty() || unowned.stamps() != clocksBefore) changed()
-    }
-
-    /** Migration shim: adopt a pre-stream cursor for this pair, once, into the stream that asked. */
-    private fun claim(key: Cursor): Reconciled? {
-        if (preStream.isEmpty()) return null
-        val mark = preStream.remove(key.filter to key.relay) ?: return null
-        changed()
-        // Staleness is absolute: a claim this old is worth nothing to any stream.
-        if (nowSeconds() - mark.at > staleAfterSeconds) return null
-        // merge(), not put: a sweep may be advancing this cursor on another coroutine right now.
-        return sweeps.merge(key, mark) { held, old ->
-            Reconciled(
-                downTo = minOf(held.downTo, old.downTo),
-                upTo = maxOf(held.upTo, old.upTo),
-                at = maxOf(held.at, old.at),
-            )
-        }
+        if (stale || gone.isNotEmpty() || unowned.stamps() != clocksBefore) changed()
     }
 
     // ---- the file ------------------------------------------------------------
@@ -236,7 +207,6 @@ class SweepState(
     private fun forgetEverything() {
         peers.clear()
         sweeps.clear()
-        preStream.clear()
         unowned.clear()
     }
 
@@ -247,20 +217,11 @@ class SweepState(
             peers[url] = Peer(o.getValue("target").jsonPrimitive.int, o["cap"]?.jsonPrimitive?.int, o[PAGING_ONLY_SINCE]?.jsonPrimitive?.longOrNull)
         }
         root[UNOWNED_SINCE]?.jsonObject?.forEach { (url, ts) -> ts.jsonPrimitive.longOrNull?.let { unowned.restore(url, it) } }
-        root["sweeps"]?.jsonObject?.forEach { (streamOrFlatKey, v) ->
-            val o = v.jsonObject
-            // Migration shim, told apart by shape: a filter is serialised JSON and can never be named `downTo`.
-            if (o["downTo"] != null) {
-                val at = streamOrFlatKey.indexOf('|')
-                if (at <= 0 || at == streamOrFlatKey.length - 1) return@forEach
-                val relay = streamOrFlatKey.substring(0, at)
-                val filter = streamOrFlatKey.substring(at + 1)
-                preStream[filter to relay] = mark(o) ?: return@forEach
-                return@forEach
-            }
-            o.forEach { (filter, byRelay) ->
-                byRelay.jsonObject.forEach { (relay, m) ->
-                    sweeps[Cursor(streamOrFlatKey, filter, relay)] = mark(m.jsonObject) ?: return@forEach
+        root["sweeps"]?.jsonObject?.forEach { (stream, v) ->
+            v.jsonObject.forEach { (filter, byRelay) ->
+                // A cursor filed under no stream is one nothing can resume.
+                (byRelay as? JsonObject)?.forEach { (relay, m) ->
+                    sweeps[Cursor(stream, filter, relay)] = mark(m.jsonObject) ?: return@forEach
                 }
             }
         }
@@ -325,8 +286,6 @@ class SweepState(
                             },
                         )
                     }
-                    // Migration shim: unclaimed pre-stream cursors go back out flat.
-                    preStream.forEach { (pair, r) -> put("${pair.second}|${pair.first}", mark(r)) }
                 },
             )
             val stamps = unowned.stamps()

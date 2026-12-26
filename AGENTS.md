@@ -97,9 +97,8 @@ node web/src/test/browser/csp.probe.mjs          # every public page under the s
 ./gradlew :sync:test --tests '*UnpageableLegLiveProbe*' -DunpageableProbe=true --rerun -i                   # the mirror's catch-up leg through quartz's own pager; -DunpageableLegs='wss://a=<coveredTo>,wss://b=<coveredTo>'
 ./gradlew :sync:test --tests '*NegentropyBenchProbe*' -DnegBench=true -DnegBenchUrl=ws://127.0.0.1:7101 -PtestHeap=3g --rerun -i   # our NIP-77 sweep against one relay over a local Vespa: wall, store time, heap; -DnegBenchMode=pager|whole -DnegBenchTarget=100000; .snapshot times one whole-filter snapshot
 ./gradlew :monitor:test --tests '*AuthGatedFetchProbe*' -DauthGatedProbe=true --rerun -i                    # pins that the client has a NIP-42 responder; -DauthGatedUrl='wss://relay.example'
-D=$(mktemp -d)                                                                                              # the band file at production scale, charted before and after
+D=$(mktemp -d)                                                                                              # the band file at production scale, before and after the prune
 ./gradlew :sync:test --tests '*SyncBandsProdScaleProbe*'          -DprodScaleProbe=true -DprodScaleDir=$D --rerun -i
-./gradlew :sync:test --tests '*SyncCoverageReportProdScaleProbe*' -DprodScaleProbe=true -DprodScaleDir=$D --rerun -i
 
 # Probes that need a Vespa. A sandbox ships docker but no daemon; start one and wait for the config server.
 DOCKER_MIN_API_VERSION=1.24 dockerd > /tmp/dockerd.log 2>&1 &

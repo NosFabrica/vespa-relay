@@ -529,7 +529,6 @@ class StatusVocabularyTest {
                 // terminal outcomes, which is what makes the partition add up mid-cycle.
                 "corpus",
                 "frame",
-                "unnamed",
                 "accountedFor",
                 "pending",
                 // A phase's own word, published as the VALUE of `phase` and never as a member.

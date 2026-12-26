@@ -324,11 +324,11 @@ relay the same filter start at different moments and stop at different
 depths; sharing the cursor let a stream inherit ground it had not compared.
 The cost is at most one window walked twice.
 
-**Pre-stream cursors are a migration shim, drained by first ask.** The flat
-key never said which stream wrote it. `claim` runs from `advance` too, so it
-merges rather than puts, or a window just finished on another coroutine is
-dropped. Delete the map, `claim`, and the flat branches in `load` and
-`snapshot` together.
+**Pre-stream cursors are dropped, not claimed.** The flat key never said which
+stream wrote it, so a shim handed each to the first stream to ask. A cursor goes
+stale on its own clock whoever holds it, so the shim could only ever save the
+rest of one sweep, and it is gone with the status page's unnamed groups. A file
+that still holds one loses that cursor and nothing else.
 
 **The stale-after knob keeps a default; the re-fetch period does not.** Both
 read the same env var once. This one decides whether an interrupted sweep

@@ -34,8 +34,8 @@ import kotlin.test.assertTrue
 
 /**
  * Builds a `SYNC_STATE_FILE` the size and shape of a production one, loads it, and asserts every
- * flat key is gone and every named stream's band survived byte for byte. Writes `before.json`
- * and `after.json` to `-DprodScaleDir` for `SyncCoverageReportProdScaleProbe`.
+ * flat key is gone and every named stream's band survived byte for byte.
+ * Leaves `before.json` and `after.json` in `-DprodScaleDir`.
  * Selected by `-DprodScaleProbe=true`; pass `--rerun` or Gradle skips it silently.
  */
 class SyncBandsProdScaleProbe {
@@ -45,7 +45,7 @@ class SyncBandsProdScaleProbe {
         private const val FLAT_SPANS = 6
     }
 
-    /** Where the two files land for the relay-side probe to pick up. */
+    /** Where the two files land. */
     private val outDir = File(System.getProperty("prodScaleDir") ?: "build/prod-scale")
 
     private val profiles = Filter(kinds = listOf(0, 10002, 10040))

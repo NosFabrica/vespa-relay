@@ -1176,21 +1176,11 @@ they are named in `narrowedBy` instead), and merges the legs that land on one
 relay (edges union, `complete` ANDs).
 
 **A file written before the format nested carries flat keys that name no
-stream, and the two writers now treat them differently.** `SweepState` holds
-them aside and hands each to the first stream that asks for that (relay,
-filter) — the stream that wrote it — writing back whatever is still unclaimed,
-flat, so a restart does not lose it. `SyncBands` **prunes them on load**: that
-claim needs a live stream to dial the url, and the keys still in the file were
-the ones no stream ever asks about — 2,624 of 2,628 top-level keys on staging,
-2.5MB of a 13.8MB file, every one a subpath alias the fold had taken out of the
-fan-out, none written to since the day the format nested. They could not drain,
-so they sat there being charted as three unnamed groups with `reconciled=0` and
-a frozen `max`, which reads as streams failing to reconcile. Pruning costs one
-re-walk per key a stream would still have claimed. What is left to delete is
-`SweepState`'s shim and `SyncCoverageReport`'s — grep `MIGRATION SHIM`, and
-note the report's BAND branch is now only for the window where the relay reads
-a file a router still on the older build wrote. They go together once every
-deployment has booted once on a build that writes the nested shape.
+stream, and both writers drop them.** `SyncBands` prunes them on load: 2,624 of
+2,628 top-level keys on staging, 2.5MB of a 13.8MB file, were flat, every one a
+subpath alias the fold had taken out of the fan-out, so no stream would ever
+claim them. `SweepState` skips a flat cursor, which costs at most the rest of
+one interrupted sweep.
 
 **Windowed reconciliation** (`NegentropyPager`) is the layer *above* a single
 reconcile call, and the division of labour with quartz is the thing to
