@@ -179,7 +179,7 @@ relay/…/relay/
   server/config/              EnvSettings (`env.intOr(...)`, grep for it; the engine's limits, ALLOW_PUBKEYS and the rest
                               of the serving policy), RelaySettings (RELAY_URL + RELAY_HTTP_URL read once, NIP-11, stats
                               intervals, state files), RelayAddresses (RELAY_ONION_HOSTNAME_FILE)
-  server/                     NostrRelayServer, LensRequiredPolicy (REQUIRE_READ_LENS), MultiAddressAuthPolicy, ProtectedEventPolicy (NIP-70), PublishSlots (PUBLISH_IN_FLIGHT_PER_CONNECTION), TrustNotice,
+  server/                     NostrRelayServer, LensRequiredPolicy (REQUIRE_READ_LENS), MultiAddressAuthPolicy, ProtectedEventPolicy (NIP-70), PublishSlots (PUBLISH_IN_FLIGHT_PER_CONNECTION), TrustNotice, TrustDocument (/trust.json),
                               SearchGate (SEARCH_CONCURRENCY_PER_CONNECTION), ReplayGate (REPLAY_CONCURRENCY, REPLAY_QUEUE), HttpServer, RelayInfo (RELAY_NAME), RelayIcon
                               (RELAY_ICON), RelayWebSocket, HttpRelayRoutes (quartz's HttpRelayHandler) + HttpRelayGate (HTTP_RELAY*: NIP-FE, a client frame POSTed to /), Nip86Route, OpenRankingRoutes (ORE_ENABLED: ORE-05 POST /search/pubkeys, the backend Brainstorm's server proxies),
                               BanListFile, BlockedIdsSite (BLOCKED_IDS_PORT: the ban ledger over HTTP, the relay's own key only), ConnectionCountListener (LOG_CONNECTIONS), ReadOnlyPolicy (RELAY_READ_ONLY: every EVENT refused;
@@ -191,7 +191,7 @@ relay/…/relay/
                               fixture is web/src/test/js/fixtures/query-parity.json), SessionReads (every read a relay session),
                               EventRows, Excerpts (a row's text cut around the words), AuthorNames (display names kept ten minutes), EventGroupings (group_by's guards over StatsVespa), ToolArgs, ToolOutputs (each tool's outputSchema), Slots (the client,
                               server, deep and export permits, held while a read runs on), ExportPages (a newest-first export a page at a time)
-  maintenance/                ExpirationSweeper, BanSweeper (a NIP-86 ban's background erase), TrustReconcile (TRUST_RECONCILE_ON_START), FtsReindex (REINDEX_FTS_ON_START, REINDEX_FTS_KINDS),
+  maintenance/                SchemaDeploy (the every-boot schema deploy), ExpirationSweeper, BanSweeper (a NIP-86 ban's background erase), TrustReconcile (TRUST_RECONCILE_ON_START), FtsReindex (REINDEX_FTS_ON_START, REINDEX_FTS_KINDS),
                               OrphanScoreSweep (SWEEP_ORPHAN_SCORES_ON_START), TrustVerify (VERIFY_TRUST_ON_START),
                               RelayProfile, StatsYql / StatsVespa /
                               StatsRollup (STATS_INTERVAL_SECONDS)

@@ -41,8 +41,9 @@ below `:peers` now. What talks to a relay (`RelayWriter`, `IngestTarget`,
 `BlockedIdsPoller`) stayed above, in `peers`; the relay's tests may still take it.
 `StoreCalls`, which every process books its store calls in, went to `:common`. The
 router's ingest sizing is mapped onto the pipeline's in `:sync`, its only user, so
-the config parser knows no pipeline type. quartz itself still brings OkHttp to the
-relay's runtime classpath; no main source of `:relay` or `:ingest` may name it.
+the config parser knows no pipeline type. The libraries
+themselves (OkHttp, HOCON) still reach the relay's runtime classpath through
+third-party dependencies; no main source of `:relay` or `:ingest` may name them.
 
 **A dependency nothing imports is a false edge.** `:monitor` declared
 `api(project(":web"))`, and the only file that used it was one test serving the
