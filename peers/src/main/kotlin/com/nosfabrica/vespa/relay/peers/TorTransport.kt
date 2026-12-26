@@ -34,7 +34,6 @@ import java.net.Proxy
 import java.net.ProxySelector
 import java.net.SocketAddress
 import java.net.URI
-import java.time.Duration
 
 /** Is this a hidden service? quartz's own rule, so the router and the normalizer agree. */
 internal fun isOnion(url: NormalizedRelayUrl): Boolean = RelayUrlNormalizer.isOnion(url.url)
@@ -132,7 +131,7 @@ class TorTransport(
                     // Every onion url is its own host to OkHttp, so the per-host cap rarely bites.
                     maxRequestsPerHost = settings.maxSockets
                 },
-            ).connectTimeout(Duration.ofSeconds(settings.connectTimeoutSec))
+            ).connectTimeout(PeerClient.connectWindow(settings.connectTimeoutSec))
             .build()
 
     fun routes(url: NormalizedRelayUrl): Boolean = settings.routeAll || isOnion(url)
