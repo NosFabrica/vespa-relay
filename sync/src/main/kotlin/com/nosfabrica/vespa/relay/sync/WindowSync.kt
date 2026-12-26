@@ -1,0 +1,227 @@
+/*
+ * Copyright (c) 2026 NosFabrica
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of
+ * this software and associated documentation files (the "Software"), to deal in
+ * the Software without restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+ * Software, and to permit persons to whom the Software is furnished to do so,
+ * subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ * FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+ * AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+package com.nosfabrica.vespa.relay.sync
+
+import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
+import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.DownloadPace
+import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropyLocalIndex
+import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropySyncException
+import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropySyncResult
+import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.fetchByIds
+import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.negentropySync
+import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
+import com.vitorpamplona.quartz.nip50Search.SearchQuery
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+
+/** Ids per by-id fetch of a waived window's reconcile, quartz's own batch. */
+private const val ID_FETCH_BATCH = 500
+
+/** By-id fetches of a waived window at once, quartz's `negentropySync` default. */
+private const val BY_ID_FETCHES = 8
+
+/** Quartz's own failure for ids a relay named and would not serve. Remove when quartz makes `downloadsGaveUp` public. */
+private fun downloadsGaveUp(
+    relay: NormalizedRelayUrl,
+    filter: Filter,
+) = NegentropySyncException(
+    relay = relay,
+    window = filter,
+    reason = NegentropySyncException.Reason.UNAVAILABLE,
+    detail = "by-id downloads kept failing (DownloadPace gave up: rounds in a row dropped or went silent)",
+    failure = NegentropySyncException.Failure.DOWNLOADS_FAILED,
+)
+
+/** One window against one peer: reconcile it, or page it. */
+internal interface WindowSync {
+    /** @throws NegentropySyncException when NIP-77 cannot enumerate this window. */
+    suspend fun reconcile(
+        url: NormalizedRelayUrl,
+        window: Filter,
+        local: NegentropyLocalIndex,
+        targetWindow: Int,
+        onProgress: ((Int, Int) -> Unit)?,
+        onUnreconcilable: suspend (Filter) -> Unit,
+        onEvent: suspend (Event) -> Unit,
+    ): NegentropySyncResult
+
+    /**
+     * The terminal fallback: walk this window over a plain REQ. Says whether it was refused as
+     * its own fact, since a refusal delivers zero events exactly as an empty window does.
+     */
+    suspend fun page(
+        url: NormalizedRelayUrl,
+        window: Filter,
+        onEvent: suspend (Event) -> Unit,
+    ): PagedWindow
+}
+
+/** What one fallback walk delivered, and whether any part of it went unread. */
+internal class PagedWindow(
+    val downloaded: Int,
+    /** The relay refused or cut short some chunk, so the window may not be claimed. */
+    val refused: Boolean,
+)
+
+internal class ClientWindowSync(
+    private val client: NostrClient,
+    /** Per-relay kind caps, the same instance the pool learns into. */
+    private val widths: FilterWidths,
+    private val idleTimeoutMs: Long = NEG_IDLE_MS,
+    /** The twice-refused ids, declined before the REQ that would fetch them. */
+    private val refused: RefusedIds = RefusedIds.disabled(),
+    /** Which relays take the lens waiver; the same instance the pool learns into. */
+    private val waivers: LensWaivers = LensWaivers.none(),
+    /** How a window is paged; quartz's own pager unless a test stands in for the relay. */
+    private val reads: RelayReads = WaivedReads(ClientRelayReads(client), waivers),
+) : WindowSync {
+    /**
+     * The predicate quartz consults for every id the reconcile names. Null when suppression is
+     * off, since quartz skips the per-batch copy for an absent predicate.
+     */
+    private fun wantIdFor(window: Filter): ((String) -> Boolean)? =
+        if (!refused.enabled) {
+            null
+        } else {
+            { id -> !refused.suppressedInWindow(id, window.since, window.until) }
+        }
+
+    override suspend fun reconcile(
+        url: NormalizedRelayUrl,
+        window: Filter,
+        local: NegentropyLocalIndex,
+        targetWindow: Int,
+        onProgress: ((Int, Int) -> Unit)?,
+        onUnreconcilable: suspend (Filter) -> Unit,
+        onEvent: suspend (Event) -> Unit,
+    ): NegentropySyncResult {
+        // The NEG-OPEN, the by-id fetches and the truncation probe all read through this filter.
+        val wire = waivers.onWire(url, window)
+        val gate = wantIdFor(window)
+        if (!fetchesOwnIds(url, wire)) {
+            return client.negentropySync(
+                relay = url,
+                filter = wire,
+                idleTimeoutMs = idleTimeoutMs,
+                localIndex = local,
+                targetWindow = targetWindow,
+                onUnreconcilableWindow = onUnreconcilable,
+                wantId = gate,
+                onProgress = onProgress,
+                onEvent = onEvent,
+            )
+        }
+        val named = Collections.synchronizedList(ArrayList<String>())
+        val result =
+            client.negentropySync(
+                relay = url,
+                filter = wire,
+                idleTimeoutMs = idleTimeoutMs,
+                localIndex = local,
+                targetWindow = targetWindow,
+                onUnreconcilableWindow = onUnreconcilable,
+                wantId = { id ->
+                    if (gate?.invoke(id) != false) named += id
+                    false
+                },
+                onProgress = onProgress,
+                onEvent = onEvent,
+            )
+        val fetched = fetchWaived(url, window, wire, named.toList(), onEvent)
+        return NegentropySyncResult(result.needCount, result.haveCount, result.downloaded + fetched, result.windows, result.peerCap, result.skipped - named.size)
+    }
+
+    /**
+     * Quartz fetches a reconcile's ids bare when its search has words, and re-asks with the search
+     * once that is refused. A signed-in connection to a gated relay is not refused: it answers bare
+     * ids through our key's lens, empty. There the ids are fetched here, with the waiver alone.
+     */
+    private fun fetchesOwnIds(
+        url: NormalizedRelayUrl,
+        wire: Filter,
+    ): Boolean {
+        val search = SearchQuery.parse(wire.search ?: return false)
+        return search.includeSpam && search.hasText && waivers.mayAuthenticate(url)
+    }
+
+    /**
+     * [ids] by batch, [BY_ID_FETCHES] at once over one [DownloadPace], as quartz's pipeline fetches
+     * them; throws its `DOWNLOADS_FAILED` once the pace gives up, so the window is never claimed.
+     */
+    private suspend fun fetchWaived(
+        url: NormalizedRelayUrl,
+        window: Filter,
+        wire: Filter,
+        ids: List<String>,
+        onEvent: suspend (Event) -> Unit,
+    ): Int {
+        val byId = window.copy(search = LensWaivers.TOKEN)
+        val pace = DownloadPace()
+        val fetched = AtomicInteger()
+        // One caller's onEvent at a time, as quartz's single consumer delivers.
+        val delivering = Mutex()
+        coroutineScope {
+            val batches = Channel<List<String>>(Channel.UNLIMITED)
+            ids.chunked(ID_FETCH_BATCH).forEach(batches::trySend)
+            batches.close()
+            repeat(BY_ID_FETCHES) {
+                launch {
+                    for (batch in batches) {
+                        for (event in client.fetchByIds(url, batch, idleTimeoutMs, byId, pace)) {
+                            delivering.withLock { onEvent(event) }
+                            fetched.incrementAndGet()
+                        }
+                        if (pace.gaveUp) throw downloadsGaveUp(url, wire)
+                    }
+                }
+            }
+        }
+        return fetched.get()
+    }
+
+    /**
+     * Pages a window in chunks of the width this relay takes. A page here is a sub-window of a
+     * leg, so its drain settles nothing. The NEG-OPEN itself is not chunked: a width-refused
+     * one throws `UNAVAILABLE` and lands here. A chunk cut short is unread, even if it delivered.
+     */
+    override suspend fun page(
+        url: NormalizedRelayUrl,
+        window: Filter,
+        onEvent: suspend (Event) -> Unit,
+    ): PagedWindow {
+        var downloaded = 0
+        for (chunk in widths.chunk(url, window)) {
+            val walked = reads.page(url, chunk, idleTimeoutMs, onEvent)
+            downloaded += walked.downloaded
+            // The first unread chunk ends it; what was delivered is kept, and the window is not claimed.
+            if (!VisitPool.readToTheEnd(walked)) return PagedWindow(downloaded, refused = true)
+        }
+        return PagedWindow(downloaded, refused = false)
+    }
+}
