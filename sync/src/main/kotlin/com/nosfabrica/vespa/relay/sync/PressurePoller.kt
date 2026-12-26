@@ -33,8 +33,9 @@ import java.time.Duration
 
 /**
  * The sync process's half of the clients-first rule: adopts the relay's mean read latency from
- * `/pressure` into the [ServingPressure] ingest consults. After [MISSES_BEFORE_RESET] misses
- * the pressure resets to none and the log says so once, whether or not the feed ever connected.
+ * `/pressure` into the [ServingPressure] the healer's repairs yield to; ingest does not read it.
+ * After [MISSES_BEFORE_RESET] misses the pressure resets to none and the log says so once, whether
+ * or not the feed ever connected.
  */
 class PressurePoller(
     private val url: String,
@@ -50,7 +51,7 @@ class PressurePoller(
     @Volatile private var poller: Thread? = null
 
     fun start(): PressurePoller {
-        System.err.println("router: yielding to relay reads via $url")
+        System.err.println("router: repairs yield to relay reads via $url")
         poller =
             Thread {
                 var misses = 0
@@ -68,10 +69,10 @@ class PressurePoller(
                             down = true
                             System.err.println(
                                 if (everFed) {
-                                    "router: pressure feed lost ($url unreachable x$misses) — ingest no longer yielding to relay reads"
+                                    "router: pressure feed lost ($url unreachable x$misses) — repairs no longer yield to relay reads"
                                 } else {
                                     "router: pressure feed has not connected ($url unreachable x$misses) — " +
-                                        "ingest is NOT yielding to relay reads; check the url and the relay"
+                                        "repairs do NOT yield to relay reads; check the url and the relay"
                                 },
                             )
                         }
@@ -129,7 +130,7 @@ class PressurePoller(
     }
 
     companion object {
-        /** Often enough that a latency spike reaches ingest within a batch or two. */
+        /** Often enough that a latency spike slows the repairs within seconds. */
         const val POLL_INTERVAL_MS = 5_000L
 
         /** Three misses is a relay gone or a wrong url, not one dropped packet. */

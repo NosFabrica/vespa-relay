@@ -116,10 +116,10 @@ failing — a paused or down relay in the list is skipped, not fatal.
 
 Clients still come first across the process boundary: the relay serves its
 mean read latency on `GET /pressure`, and the sync process polls it
-(`SYNC_PRESSURE_URL`) to yield ingest between batches when searches slow down —
-the two share one Vespa, and a mirror batch's queries queue in the same engine
-a client's REQ does. Leave the url unset to mirror at full speed; the boot log
-says which regime you are in.
+(`SYNC_PRESSURE_URL`) so its repairs yield when searches slow down. Its ingest
+does not: every write goes through the relay's mirror lane, which yields to the
+same reads on its own measurement. Leave the url unset to repair at full speed;
+the boot log says which regime you are in.
 
 **Down** keeps a live subscription open and first negentropy-reconciles the
 history its filter asks for. **Up** re-reconciles the store against the

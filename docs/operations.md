@@ -261,14 +261,15 @@ things about it are not obvious and each cost a config that would not start:
 **Clients-first crosses the process boundary by HTTP.** The relay measures
 client read latency into `ServingPressure` and serves the mean on
 `GET /pressure`; the sync process polls it (`SYNC_PRESSURE_URL`) and yields
-ingest between batches past the threshold. Three failed polls reset the
+its repairs past the threshold, while the relay yields its mirror lane on the
+same mean. Three failed polls reset the
 throttle — a relay that is down has no clients to protect — and both the feed
 being off and the feed being lost are said out loud in the sync log. A relay
 that is up but unread is the same case: past a minute with no read in flight
 and none finished, the mean halves every 30 seconds, so a slow burst followed
-by silence cannot hold ingest back for good. A read that hangs is the opposite
+by silence cannot hold either back for good. A read that hangs is the opposite
 case: while one is in flight the mean holds, and past the threshold it counts
-at its age, so a stalled store throttles ingest before any read returns.
+at its age, so a stalled store throttles both before any read returns.
 
 **The ORE search backend is public and opt-in.** With `ORE_ENABLED` the relay
 answers `POST /search/pubkeys` for Brainstorm's server, which proxies its own

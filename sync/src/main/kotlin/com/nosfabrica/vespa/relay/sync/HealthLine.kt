@@ -33,7 +33,7 @@ internal data class HealthReading(
     val connected: Int,
     val fatals: Long,
     val retracted: Long,
-    /** The serving relay's pressure, already worded; null when ingest does not yield to it. */
+    /** The serving relay's pressure, already worded; null when repairs are not yielding to it. */
     val pressure: String?,
     val ingestWorkers: Int,
     val ingestWorkersRunning: Int,
