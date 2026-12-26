@@ -24,6 +24,7 @@ import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -117,7 +118,7 @@ class PendingWritesTest {
             .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey), tags = mapOf("d" to listOf(url.url))))
             .maxByOrNull { it.createdAt }
             ?.tags
-            ?.firstOrNull { it.size > 2 && it[0] == RelayVerdictRecord.LABEL_TAG && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE }
+            ?.firstOrNull { it.size > 2 && it[0] == VerdictCodec.LABEL_TAG && it[2] == VerdictCodec.FITNESS_NAMESPACE }
 
     private val servers = (0 until 5).map { url("wss://busy$it.example/") }
 
@@ -202,7 +203,7 @@ class PendingWritesTest {
             store.wedged = false
             pass.flushPending()
 
-            val stamp = gradeOf(store, servers.first())!![RelayVerdictRecord.LABEL_MEASURED_AT_INDEX].toLong()
+            val stamp = gradeOf(store, servers.first())!![VerdictCodec.LABEL_MEASURED_AT_INDEX].toLong()
             assertTrue(stamp <= measured, "stamped $stamp, measured by $measured")
         }
 

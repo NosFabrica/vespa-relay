@@ -665,7 +665,7 @@ resolve" is missing from both) and walks the cause chain for our own side,
 so an OkHttp dial wrapper around `Network is unreachable` stays quiet.
 `RelayFacts` writes through quartz's NIP-66 tag codecs and `RelayDocument`
 maps NIP-11 limits through `RequirementTag.fromNip11`, each key still read
-on its own; `RelayVerdictRecord.edit` is `RelayDiscoveryEvent.edit`.
+on its own; `RecordEdits.edit` is `RelayDiscoveryEvent.edit`.
 
 **The boot retirement is one walk.** `retireStaleEpochs` walked our graded
 records through `#l` and `retireLegacyGrades` our records through `#s`, and a

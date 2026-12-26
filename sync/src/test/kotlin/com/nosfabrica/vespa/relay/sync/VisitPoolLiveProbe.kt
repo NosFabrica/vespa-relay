@@ -34,6 +34,7 @@ import com.nosfabrica.vespa.relay.peers.RelayDiscovery
 import com.nosfabrica.vespa.relay.peers.RelaySockets
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.status.StreamPhases
 import com.nosfabrica.vespa.relay.status.SyncProgress
@@ -70,7 +71,7 @@ class VisitPoolLiveProbe {
                 Filter(
                     kinds = listOf(30166),
                     authors = listOf(monitor),
-                    tags = mapOf(RelayVerdictRecord.LABEL_TAG to listOf(Verdict.PRIME.value)),
+                    tags = mapOf(VerdictCodec.LABEL_TAG to listOf(Verdict.PRIME.value)),
                 ),
             maxAgeSeconds = 3600,
         )

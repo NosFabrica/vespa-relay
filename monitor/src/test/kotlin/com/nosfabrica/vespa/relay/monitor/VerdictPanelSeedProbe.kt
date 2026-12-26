@@ -22,7 +22,7 @@ package com.nosfabrica.vespa.relay.monitor
 
 import com.nosfabrica.vespa.relay.identity.RelayIdentity
 import com.nosfabrica.vespa.relay.peers.RelayFacts
-import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
@@ -108,19 +108,19 @@ class VerdictPanelSeedProbe {
                 add(arrayOf("d", url))
                 if (legacy) {
                     // A record signed before the grade move: the grade on the software field, no label.
-                    add(arrayOf(RelayVerdictRecord.LEGACY_STATUS_TAG, if (grade == "prime") "syncable" else grade, "an older build", at, "1"))
+                    add(arrayOf(VerdictCodec.LEGACY_STATUS_TAG, if (grade == "prime") "syncable" else grade, "an older build", at, "1"))
                 } else {
                     add(
                         arrayOf(
-                            RelayVerdictRecord.LABEL_TAG,
+                            VerdictCodec.LABEL_TAG,
                             grade,
-                            RelayVerdictRecord.FITNESS_NAMESPACE,
+                            VerdictCodec.FITNESS_NAMESPACE,
                             "answered ${20 + i % 30} events at a settled anchor",
                             at,
-                            RelayVerdictRecord.FITNESS_EPOCH,
+                            VerdictCodec.FITNESS_EPOCH,
                         ),
                     )
-                    add(arrayOf(RelayVerdictRecord.LABEL_NAMESPACE_TAG, RelayVerdictRecord.FITNESS_NAMESPACE))
+                    add(arrayOf(VerdictCodec.LABEL_NAMESPACE_TAG, VerdictCodec.FITNESS_NAMESPACE))
                     addAll(facts.tags())
                 }
                 // A foreign labeller on the same record.
@@ -129,16 +129,16 @@ class VerdictPanelSeedProbe {
                     add(arrayOf("L", "countryCode"))
                 }
                 if (i % 5 == 0 && i % 10 != 0) {
-                    add(arrayOf(RelayVerdictRecord.SAME_AS_TAG, "wss://$host/", "500 newest events, 498 shared", at, RelayVerdictRecord.FOLD_EPOCH))
+                    add(arrayOf(VerdictCodec.SAME_AS_TAG, "wss://$host/", "500 newest events, 498 shared", at, VerdictCodec.FOLD_EPOCH))
                 }
                 if (i % 11 == 0) {
                     add(
                         arrayOf(
-                            RelayVerdictRecord.SELF_CONSISTENT_TAG,
+                            VerdictCodec.SELF_CONSISTENT_TAG,
                             if (i % 33 == 0) "false" else "true",
                             "500 + 500 events at a 7d anchor",
                             at,
-                            RelayVerdictRecord.CONSISTENCY_EPOCH,
+                            VerdictCodec.CONSISTENCY_EPOCH,
                         ),
                     )
                 }

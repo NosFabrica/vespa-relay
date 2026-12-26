@@ -25,6 +25,7 @@ import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.fold.RelayAliases
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -84,8 +85,8 @@ class ShapeLadderTest {
 
     /** The fitness grade and its evidence after one pass over [url]. */
     private fun grade(answers: (List<Int>?) -> Answer): Pair<String?, String?> {
-        val label = signed(fetchFor(answers)).firstOrNull { it.size > 3 && it[0] == "l" && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE }
-        return label?.get(1) to label?.get(RelayVerdictRecord.LABEL_EVIDENCE_INDEX)
+        val label = signed(fetchFor(answers)).firstOrNull { it.size > 3 && it[0] == "l" && it[2] == VerdictCodec.FITNESS_NAMESPACE }
+        return label?.get(1) to label?.get(VerdictCodec.LABEL_EVIDENCE_INDEX)
     }
 
     /** Every tag signed about [url] after one pass over it. */
@@ -108,7 +109,7 @@ class ShapeLadderTest {
         }
 
     /** The `nip77` fact signed about a relay that serves everything and whose NEG-OPEN ends in [failure]. */
-    private fun nip77After(failure: Exception): Array<String>? = signed(fetchFor { Answer.Serves }) { throw failure }.firstOrNull { it[0] == RelayVerdictRecord.NIP77_TAG }
+    private fun nip77After(failure: Exception): Array<String>? = signed(fetchFor { Answer.Serves }) { throw failure }.firstOrNull { it[0] == VerdictCodec.NIP77_TAG }
 
     private fun negFailure(
         failure: Failure?,
@@ -173,7 +174,7 @@ class ShapeLadderTest {
                 store
                     .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND)))
                     .flatMap { it.tags.toList() }
-                    .firstOrNull { it.size > 3 && it[0] == "l" && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE }
+                    .firstOrNull { it.size > 3 && it[0] == "l" && it[2] == VerdictCodec.FITNESS_NAMESPACE }
                     ?.let { it[1] to it[3] } ?: (null to null)
             }
 
@@ -269,7 +270,7 @@ class ShapeLadderTest {
             })
 
         assertTrue(tags.any { it[0] == "l" && it[1] == Verdict.PRIME.value })
-        assertNull(tags.firstOrNull { it[0] == RelayVerdictRecord.PAGEABLE_TAG }?.toList())
+        assertNull(tags.firstOrNull { it[0] == VerdictCodec.PAGEABLE_TAG }?.toList())
     }
 
     @Test

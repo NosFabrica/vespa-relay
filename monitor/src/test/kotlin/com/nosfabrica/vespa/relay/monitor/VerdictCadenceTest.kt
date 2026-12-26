@@ -24,6 +24,7 @@ import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -153,7 +154,7 @@ class VerdictCadenceTest {
 
             assertEquals(Verdict.PRIME.value, gradeOf(store, slow))
             assertNull(
-                tagOf(store, slow, RelayVerdictRecord.NIP77_TAG),
+                tagOf(store, slow, VerdictCodec.NIP77_TAG),
                 "a NEG-OPEN our own clock cut must publish no nip77 fact in either direction",
             )
         }
@@ -528,20 +529,20 @@ class VerdictCadenceTest {
                 "a spent NEG-OPEN budget must be reported, not swallowed as `no fact`; got: $err",
             )
             assertEquals(Verdict.PRIME.value, gradeOf(store, slow))
-            assertNull(tagOf(store, slow, RelayVerdictRecord.NIP77_TAG), "a cut NEG-OPEN publishes no fact in either direction")
+            assertNull(tagOf(store, slow, VerdictCodec.NIP77_TAG), "a cut NEG-OPEN publishes no fact in either direction")
         }
 
     /** The sentence the fitness label publishes beside its grade. */
     private suspend fun evidenceOf(
         store: IEventStore,
         url: NormalizedRelayUrl,
-    ): String? = tagOf(store, url, "l")?.getOrNull(RelayVerdictRecord.LABEL_EVIDENCE_INDEX)
+    ): String? = tagOf(store, url, "l")?.getOrNull(VerdictCodec.LABEL_EVIDENCE_INDEX)
 
     /** The `measured-at` the fitness label carries. */
     private suspend fun stampOf(
         store: IEventStore,
         url: NormalizedRelayUrl,
-    ): String? = tagOf(store, url, "l")?.getOrNull(RelayVerdictRecord.LABEL_MEASURED_AT_INDEX)
+    ): String? = tagOf(store, url, "l")?.getOrNull(VerdictCodec.LABEL_MEASURED_AT_INDEX)
 
     @Test
     fun `the batch's ceiling on a store that alternates is a time budget, not a count`() =
@@ -601,7 +602,7 @@ class VerdictCadenceTest {
     private suspend fun gradeOf(
         store: IEventStore,
         url: NormalizedRelayUrl,
-    ): String? = tagOf(store, url, "l")?.let { if (it.size >= 3 && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE) it[1] else null }
+    ): String? = tagOf(store, url, "l")?.let { if (it.size >= 3 && it[2] == VerdictCodec.FITNESS_NAMESPACE) it[1] else null }
 
     private suspend fun tagOf(
         store: IEventStore,

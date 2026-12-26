@@ -27,6 +27,7 @@ import com.nosfabrica.vespa.relay.fold.RelayAliases
 import com.nosfabrica.vespa.relay.peers.PeerClient
 import com.nosfabrica.vespa.relay.peers.RelaySockets
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -260,7 +261,7 @@ class MonitorProfileProbe {
     private suspend fun gradesIn(store: NostrSemanticsStore): Map<String, String> =
         store.query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND))).associate { e ->
             val d = e.tags.first { it[0] == "d" }[1]
-            val grade = e.tags.firstOrNull { it.size > 2 && it[0] == "l" && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE }?.get(1)
+            val grade = e.tags.firstOrNull { it.size > 2 && it[0] == "l" && it[2] == VerdictCodec.FITNESS_NAMESPACE }?.get(1)
             d to (grade ?: "ungraded")
         }
 

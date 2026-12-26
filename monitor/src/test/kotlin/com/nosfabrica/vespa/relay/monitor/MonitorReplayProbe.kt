@@ -28,6 +28,7 @@ import com.nosfabrica.vespa.relay.fold.ServerIndex
 import com.nosfabrica.vespa.relay.peers.PeerClient
 import com.nosfabrica.vespa.relay.peers.RelaySockets
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -114,8 +115,8 @@ class MonitorReplayProbe {
             val rows =
                 runBlocking { store.query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND))) }.map { e ->
                     val d = e.tags.first { it[0] == "d" }[1]
-                    val grade = e.tags.firstOrNull { it.size > 3 && it[0] == "l" && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE }
-                    val sameAs = e.tags.firstOrNull { it.size > 1 && it[0] == RelayVerdictRecord.SAME_AS_TAG }
+                    val grade = e.tags.firstOrNull { it.size > 3 && it[0] == "l" && it[2] == VerdictCodec.FITNESS_NAMESPACE }
+                    val sameAs = e.tags.firstOrNull { it.size > 1 && it[0] == VerdictCodec.SAME_AS_TAG }
                     listOf(d, grade?.get(1).orEmpty(), grade?.get(3).orEmpty(), sameAs?.get(1).orEmpty(), sameAs?.getOrNull(2).orEmpty())
                         .joinToString("\t") { it.replace('\t', ' ').replace('\n', ' ') }
                 }

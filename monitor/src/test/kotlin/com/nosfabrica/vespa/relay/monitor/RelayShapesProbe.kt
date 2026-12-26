@@ -23,6 +23,7 @@ package com.nosfabrica.vespa.relay.monitor
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -98,8 +99,8 @@ class RelayShapesProbe {
                 val label =
                     runBlocking { store.query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND))) }
                         .flatMap { it.tags.toList() }
-                        .firstOrNull { it.size > 3 && it[0] == "l" && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE }
-                println("    GRADE            ${label?.let { "${it[1]} — ${it[RelayVerdictRecord.LABEL_EVIDENCE_INDEX]}" } ?: "none written"}")
+                        .firstOrNull { it.size > 3 && it[0] == "l" && it[2] == VerdictCodec.FITNESS_NAMESPACE }
+                println("    GRADE            ${label?.let { "${it[1]} — ${it[VerdictCodec.LABEL_EVIDENCE_INDEX]}" } ?: "none written"}")
             }
         } finally {
             val _ = runCatching { authenticator.destroy() }
