@@ -38,6 +38,9 @@ const REQ_TIMEOUT_MS = 30000;
  */
 const COUNT_IDLE_MS = 20000;
 
+/** How long a socket may take to open before the caller is told, and the socket given up. */
+const CONNECT_TIMEOUT_MS = 8000;
+
 /** The relay answered something that was not a count. Its answer, not our budget. */
 export const REFUSED = { unanswered: "refused" };
 
@@ -67,8 +70,11 @@ export class Relay {
     this.onAuthRequired = null;  // async: authenticate this connection, however the page does that
   }
 
+  /** Whether the socket is open now. */
+  get connected() { return !!this.ws && this.ws.readyState === WebSocket.OPEN; }
+
   connect() {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) return Promise.resolve();
+    if (this.connected) return Promise.resolve();
     if (this.opening) return this.opening;
     // A socket still closing is replaced before its close event lands, and that event no longer
     // speaks for this relay: what was outstanding on it fails now, not at its own timeout.
@@ -82,7 +88,11 @@ export class Relay {
       this.authed = false;
       const settle = (fn) => { if (settled) return; settled = true; clearTimeout(timer); this.opening = null; fn(); };
       const fail = (e) => settle(() => reject(e));
-      const timer = setTimeout(() => fail(new Error("relay connect timeout")), 8000);
+      const timer = setTimeout(() => {
+        fail(new Error("relay connect timeout"));
+        // Or it opens later, on a page that has already dialled its replacement.
+        try { ws.close(); } catch (e) {}
+      }, CONNECT_TIMEOUT_MS);
       ws.onopen = () => settle(resolve);
       ws.onerror = () => fail(new Error("relay connection failed"));
       ws.onclose = () => {

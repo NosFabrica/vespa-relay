@@ -147,3 +147,13 @@ injected reader, socket and extension, so its one-prompt and refusal rules are t
 `urlstate.js` holds both directions of the url as pure functions over the view's values, plus
 the one flag that stops a restore pushing what it restores; the tests that grepped app.js for
 `p.set("sort"` now write a url and read it back.
+
+**Whatever waits on the extension belongs to a session, and one prompt serves every waiter.** A
+prompt can stay open for minutes, across a dropped socket, a sign-out and another account's
+sign-in. A re-AUTH answered after sign-out once signed the reader straight back in, because the
+changed challenge read as a reconnect and was signed again; five reads after a dropped socket
+opened five prompts; and a private group list decrypted for one account was handed to the next.
+`signin.js` counts sessions and drops what an older one was waiting for, and `owngroups.js` drops a
+decrypt whose lock is no longer the one on hand. A refused re-AUTH downgrades to the unranked
+corpus as a refused first attempt does, since the alternative is a prompt per keystroke. A socket
+that went away is not a refusal: it throws, and the next read tries again.

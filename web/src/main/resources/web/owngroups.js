@@ -48,7 +48,7 @@ export class OwnGroups {
     try {
       evs = await this.read({ kinds: [10009], authors: [who], limit: 1 });
     } catch (e) { return this.list && this.owner === who ? this.list : []; }
-    if (evs.complete !== true) return [];
+    if (evs.complete !== true || this.who() !== who) return [];
     this.list = ownGroups(evs[0]);
     this.lock = sealed(evs[0]);
     this.owner = who;
@@ -75,8 +75,11 @@ export class OwnGroups {
     if (!this.lock || !who) return [];
     if (this.asking) return this.asking;
     const lock = this.lock;
-    this.asking = (async () => privateGroups(await this.nostr()[lock.scheme].decrypt(who, lock.content)))()
+    // The lock is this reader's: once it is gone, so is whoever this dialog was asking.
+    const current = () => this.lock === lock;
+    const asking = (async () => privateGroups(await this.nostr()[lock.scheme].decrypt(who, lock.content)))()
       .then((rows) => {
+        if (!current()) return [];
         // Cached even when empty, so the reader is not re-prompted to learn that.
         this.secret = rows;
         this.lock = null;
@@ -85,14 +88,16 @@ export class OwnGroups {
       })
       .catch(() => {
         // Refused, dismissed or failed: the lock stays, and only a click asks again.
-        this.denied = true;
+        if (current()) this.denied = true;
         return [];
       })
       .finally(() => {
+        if (this.asking !== asking) return;
         this.asking = null;
         this.unlocked();
       });
-    return this.asking;
+    this.asking = asking;
+    return asking;
   }
 
   /** The picker's "unlock" row, clicked: the reader asking for the dialog back. */
