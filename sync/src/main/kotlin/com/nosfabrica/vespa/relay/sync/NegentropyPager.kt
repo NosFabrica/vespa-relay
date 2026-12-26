@@ -195,34 +195,38 @@ internal class ClientWindowSync(
         val wire = waivers.onWire(url, window)
         val gate = wantIdFor(window)
         if (!fetchesOwnIds(url, wire)) {
-            return client.negentropySync(
-                relay = url,
-                filter = wire,
-                idleTimeoutMs = idleTimeoutMs,
-                localIndex = local,
-                targetWindow = targetWindow,
-                onUnreconcilableWindow = onUnreconcilable,
-                wantId = gate,
-                onProgress = onProgress,
-                onEvent = onEvent,
-            )
+            return client.boundedNegentropy(url, wire) {
+                client.negentropySync(
+                    relay = url,
+                    filter = wire,
+                    idleTimeoutMs = idleTimeoutMs,
+                    localIndex = local,
+                    targetWindow = targetWindow,
+                    onUnreconcilableWindow = onUnreconcilable,
+                    wantId = gate,
+                    onProgress = onProgress,
+                    onEvent = onEvent,
+                )
+            }
         }
         val named = Collections.synchronizedList(ArrayList<String>())
         val result =
-            client.negentropySync(
-                relay = url,
-                filter = wire,
-                idleTimeoutMs = idleTimeoutMs,
-                localIndex = local,
-                targetWindow = targetWindow,
-                onUnreconcilableWindow = onUnreconcilable,
-                wantId = { id ->
-                    if (gate?.invoke(id) != false) named += id
-                    false
-                },
-                onProgress = onProgress,
-                onEvent = onEvent,
-            )
+            client.boundedNegentropy(url, wire) {
+                client.negentropySync(
+                    relay = url,
+                    filter = wire,
+                    idleTimeoutMs = idleTimeoutMs,
+                    localIndex = local,
+                    targetWindow = targetWindow,
+                    onUnreconcilableWindow = onUnreconcilable,
+                    wantId = { id ->
+                        if (gate?.invoke(id) != false) named += id
+                        false
+                    },
+                    onProgress = onProgress,
+                    onEvent = onEvent,
+                )
+            }
         val fetched = fetchWaived(url, window, wire, named.toList(), onEvent)
         return NegentropySyncResult(result.needCount, result.haveCount, result.downloaded + fetched, result.windows, result.peerCap, result.skipped - named.size)
     }

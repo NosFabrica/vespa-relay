@@ -71,7 +71,10 @@ internal class ClientRetractionReads(
         url: NormalizedRelayUrl,
         filter: Filter,
         local: List<IdAndTime>,
-    ): NegentropyIdDiff = client.negentropyReconcileIds(url, waivers.onWire(url, filter), local, idleTimeoutMs = NEG_IDLE_MS)
+    ): NegentropyIdDiff =
+        waivers.onWire(url, filter).let { wire ->
+            client.boundedNegentropy(url, wire) { client.negentropyReconcileIds(url, wire, local, idleTimeoutMs = NEG_IDLE_MS) }
+        }
 
     override suspend fun fetchIds(
         url: NormalizedRelayUrl,

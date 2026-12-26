@@ -62,7 +62,8 @@ internal class UpstreamPush(
      */
     private val peerHeld: suspend (SyncUpstream, List<IdAndTime>) -> Int? = { up, local ->
         try {
-            client.negentropyReconcileIds(up.url, waivers.onWire(up.url, up.filter), local, idleTimeoutMs = NEG_IDLE_MS).let { local.size - it.haveIds.size + it.needIds.size }
+            val wire = waivers.onWire(up.url, up.filter)
+            client.boundedNegentropy(up.url, wire) { client.negentropyReconcileIds(up.url, wire, local, idleTimeoutMs = NEG_IDLE_MS) }.let { local.size - it.haveIds.size + it.needIds.size }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -72,7 +73,8 @@ internal class UpstreamPush(
     },
     /** One url's push against the pass's snapshot; quartz's group unless a test stands in. */
     private val pushGroup: suspend (SyncUpstream, List<IdAndTime>) -> NegentropyStoreSync.GroupResult = { up, local ->
-        NegentropyStoreSync(client, BookedReads(store), upOnly(intervalSec)).syncGroup(up.url, waivers.onWire(up.url, up.filter), local)
+        val wire = waivers.onWire(up.url, up.filter)
+        client.boundedNegentropy(up.url, wire) { NegentropyStoreSync(client, BookedReads(store), upOnly(intervalSec)).syncGroup(up.url, wire, local) }
     },
 ) {
     /** Holds back a push to an upstream whose set shrank too far to believe. */
