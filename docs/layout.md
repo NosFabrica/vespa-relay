@@ -263,7 +263,9 @@ relay/src/main/kotlin/com/nosfabrica/vespa/relay/
     ReplayGate.kt       SO MANY PLAIN REPLAYS AT ONCE, RELAY-WIDE — every REQ
                         that ranks nothing waits for one of
                         `REPLAY_CONCURRENCY` permits, in arrival order, taken
-                        inside the connection's search lane and held to EOSE;
+                        inside the connection's search lane and held to EOSE.
+                        One that could return over 500 rows first takes one of
+                        `REPLAY_LARGE_CONCURRENCY`, so large pages leave room;
                         past `REPLAY_QUEUE` waiting its policy refuses a new
                         REQ `rate-limited:`. A reconnect wave is that many
                         replays at once

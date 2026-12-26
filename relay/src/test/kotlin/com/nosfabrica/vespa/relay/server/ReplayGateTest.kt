@@ -34,6 +34,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.server.backend.LiveListener
 import com.vitorpamplona.quartz.nip01Core.relay.server.backend.RequestContext
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.IRelayPolicy
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.PolicyResult
+import com.vitorpamplona.quartz.nip01Core.relay.server.policies.RelayLimits
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import com.vitorpamplona.quartz.nip01Core.store.RawEvent
@@ -233,6 +234,116 @@ class ReplayGateTest {
         permit!!.release()
         assertFalse(gate.refuses(plain))
         assertEquals(1, gate.refused)
+    }
+
+    /** Asks for more rows than a small replay may return, by its limit. */
+    private fun Pair<RelaySession, MutableList<String>>.page(tag: String) = runBlocking { first.receive("""["REQ","$tag",{"kinds":[1],"#t":["$tag"],"limit":5000}]""") }
+
+    @Test
+    fun `large pages leave room for small reads, and run in arrival order among themselves`() {
+        val gate = ReplayGate(permits = 3, maxWaiting = 10, largePermits = 1)
+        val server = server(gate)
+        val sockets = List(5) { server.open() }
+        sockets.take(3).forEachIndexed { i, s -> s.page("big$i") }
+        awaitTrue { gate.waiting == 2 }
+        sockets[3].req("small0")
+        sockets[4].req("small1")
+        awaitTrue { started.size == 3 }
+        settle()
+        assertEquals(listOf("big0", "small0", "small1"), started.toList().sorted(), "one page and both small reads, with two pages waiting")
+        assertEquals(3, gate.running)
+
+        release("big0")
+        awaitTrue { started.size == 4 }
+        assertEquals("big1", started[3], "the first page waiting is the next one admitted")
+        listOf("big1", "big2", "small0", "small1").forEach(::release)
+        awaitMessage(sockets[2].second) { it.startsWith("""["EOSE","big2"]""") }
+        awaitTrue { gate.running == 0 && gate.waiting == 0 }
+        assertEquals(2, gate.waited)
+    }
+
+    @Test
+    fun `a queue full of large pages refuses the next page and no small read`() {
+        val gate = ReplayGate(permits = 2, maxWaiting = 1, largePermits = 1)
+        val server = server(gate)
+        val (a, b, c, d) = List(4) { server.open() }
+        a.page("big")
+        b.page("bigWaiting")
+        awaitTrue { gate.waiting == 1 }
+        c.page("bigRefused")
+        assertTrue(""""rate-limited:""" in awaitMessage(c.second) { it.startsWith("""["CLOSED","bigRefused"""") })
+        c.req("small")
+        awaitTrue { "small" in started }
+        // Every permit is held now: the small read's own queue is still empty, so it waits rather than being refused.
+        d.req("smallWaiting")
+        awaitTrue { gate.waiting == 2 }
+        assertEquals(1, gate.refused)
+        listOf("big", "bigWaiting", "small", "smallWaiting").forEach(::release)
+        awaitMessage(d.second) { it.startsWith("""["EOSE","smallWaiting"]""") }
+    }
+
+    @Test
+    fun `a large page closed while waiting for either permit holds neither`() {
+        val gate = ReplayGate(permits = 2, maxWaiting = 10, largePermits = 1)
+        val server = server(gate)
+        val (a, b, c) = List(3) { server.open() }
+        a.req("small0")
+        b.req("small1")
+        awaitTrue { gate.running == 2 }
+        // The first takes the large permit and waits for an ordinary one; the second waits for the large one.
+        c.page("big0")
+        awaitTrue { gate.waiting == 1 }
+        c.page("big1")
+        awaitTrue { gate.waiting == 2 }
+        runBlocking { c.first.receive("""["CLOSE","big1"]""") }
+        awaitTrue { gate.waiting == 1 }
+        runBlocking { c.first.receive("""["CLOSE","big0"]""") }
+        awaitTrue { gate.waiting == 0 }
+
+        listOf("small0", "small1").forEach(::release)
+        awaitTrue { gate.running == 0 }
+        c.page("after")
+        awaitTrue { "after" in started }
+        a.req("small2")
+        awaitTrue { gate.running == 2 }
+        listOf("after", "small2").forEach(::release)
+        awaitTrue { gate.running == 0 }
+        assertFalse("big0" in started || "big1" in started)
+    }
+
+    @Test
+    fun `a replay is large by the most rows it could return as this relay serves it`() {
+        val gate = ReplayGate(permits = 4, largePermits = 1, limits = RelayLimits(maxLimit = 5_000, defaultLimit = 500))
+        val ids = List(600) { "%064x".format(it) }
+
+        fun large(vararg filters: Filter): Boolean {
+            val held = gate.tryEnter(listOf(Filter(limit = 5_000)))
+            assertTrue(held != null)
+            return (gate.tryEnter(filters.toList()).also { it?.release() } == null).also { held.release() }
+        }
+        assertFalse(large(Filter(kinds = listOf(1))), "no limit is served the default one")
+        assertTrue(large(Filter(limit = 501)))
+        assertTrue(large(Filter(limit = 300), Filter(limit = 300)), "a REQ's filters add up")
+        assertFalse(large(Filter(ids = ids.take(500), limit = 5_000)))
+        assertTrue(large(Filter(ids = ids, limit = 5_000)))
+        assertFalse(large(Filter(authors = ids.take(250), kinds = listOf(0, 10002), limit = 5_000)), "one event per author and replaceable kind")
+        assertTrue(large(Filter(authors = ids.take(250), kinds = listOf(0, 1), limit = 5_000)))
+        assertTrue(large(Filter(ids = emptyList(), authors = emptyList(), kinds = emptyList(), limit = 5_000)), "an empty list bounds nothing")
+        assertFalse(ReplayGate(permits = 4, largePermits = 1, limits = RelayLimits(maxLimit = 100)).let { g -> g.tryEnter(listOf(Filter(limit = 5_000))) != null && g.tryEnter(listOf(Filter(limit = 5_000))) == null }, "MAX_LIMIT bounds it")
+    }
+
+    @Test
+    fun `REPLAY_LARGE_CONCURRENCY caps large pages, and none when it is 0 or no lower than REPLAY_CONCURRENCY`() {
+        val page = listOf(Filter(limit = 5_000))
+
+        fun admitted(env: Map<String, String>): Int = replayGateFromEnv(env).let { gate -> generateSequence { gate.tryEnter(page) }.take(1_000).count() }
+        assertEquals(ReplayGate.DEFAULT_LARGE_PERMITS, admitted(emptyMap()))
+        assertEquals(3, admitted(mapOf("REPLAY_LARGE_CONCURRENCY" to "3")))
+        assertEquals(10, admitted(mapOf("REPLAY_CONCURRENCY" to "10", "REPLAY_LARGE_CONCURRENCY" to "0")))
+        assertEquals(10, admitted(mapOf("REPLAY_CONCURRENCY" to "10", "REPLAY_LARGE_CONCURRENCY" to "10")))
+        assertEquals(2, admitted(mapOf("REPLAY_CONCURRENCY" to "4")), "unset, at most half of a small gate")
+        assertEquals(1, admitted(mapOf("REPLAY_CONCURRENCY" to "1")), "one permit is not split")
+        assertFailsWith<IllegalStateException> { replayGateFromEnv(mapOf("REPLAY_LARGE_CONCURRENCY" to "-1")) }
     }
 
     @Test

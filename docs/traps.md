@@ -112,34 +112,17 @@ Moved from AGENTS.md on 2026-09-04, unchanged. This is the long form of the AGEN
   `coverage.full` on every response besides. So `page.size < ask` means the store
   had nothing older, which is exactly what `scan` reads it as.
 
-- **A MALFORMED NIP-77 FRAME WEDGES THE WHOLE RELAY, and it is one frame from
-  any client.** `negentropy-jvm`'s `ByteArrayReader.readByte()` returns `-1` at
-  end of buffer instead of throwing, so `MessageConsumer.decodeVarInt`'s
-  continuation-bit loop — `while (b and 0x80 != 0)` over a byte that is now
-  always `0xFF` — never terminates. Reproduced deterministically against the
-  library: `61` (the version byte alone) terminates; `6100`, `6101`, `61ff`,
-  `610080`, `6100ff` and every other truncated frame spin forever.
-
-  In the server that loop runs on a NETTY I/O THREAD —
-  `NegSessionRegistry.open` → `NegentropyServerSession.processMessage`, off the
-  event loop's task queue — so one `["NEG-OPEN","x",{…},"6100"]` pegs an event
-  loop at 100% and every socket bound to it stops being answered. Measured
-  here on a real corpus: one frame, `cpu=1,388,930ms` on
-  `eventLoopGroupProxy-3-1` in the thread dump, and a FRESH connection asking a
-  perfectly valid REQ got no answer at all. Only a restart clears it. Read
-  gating does not help — `include:spam` is enough to reach the parser.
-
-  Two consequences worth knowing before you debug the symptom. **A relay that
-  answers `/stats.json` in 24ms while websocket reads hang is this**, not
-  Vespa, not load: check `jcmd <pid> Thread.print` for a RUNNABLE thread in
-  `MessageConsumer.decodeVarInt`. And **the operator switch is
-  `NEG_MAX_SESSIONS_PER_CONNECTION=0`** — measured: quartz refuses the
-  NEG-OPEN with `NOTICE too many concurrent NEG requests` BEFORE the payload is
-  parsed, and the relay keeps serving. The real fix is one line upstream
-  (`readByte` must throw, or `decodeVarInt` must check `available()`), and it
-  belongs there rather than in a guard here: any pre-validation short of
-  re-implementing the parser misses it — `6100` ends in a byte whose
-  continuation bit is CLEAR and still loops.
+- **A malformed NIP-77 frame wedged the whole relay until kmp-negentropy 1.3.0.**
+  The library's `readByte()` returned `-1` at end of buffer, so `decodeVarInt`
+  never left its continuation-bit loop: one `["NEG-OPEN","x",{…},"6100"]` pegged
+  a thread and every socket on it, until a restart. With the version pinned now
+  every truncated, over-long or random frame we sent (2026-12-26: about 30 crafted
+  ones, each as NEG-OPEN and as NEG-MSG, 6,600 random) was answered
+  `NEG-ERR` or `NEG-MSG` and the connection kept serving. If an older pin ever returns, the shape is a relay
+  whose `/stats.json` answers while websocket reads hang and a RUNNABLE thread in
+  `MessageConsumer.decodeVarInt`, and `NEG_MAX_SESSIONS_PER_CONNECTION=0` refuses
+  a NEG-OPEN before its payload is parsed. Never guard it here: `6100` ends in a
+  byte whose continuation bit is clear and still looped.
 
 - **A backticked test name with a NON-ASCII character in it can crash the
   Kotlin compiler, in a phase that reports no source line.** A test named

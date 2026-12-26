@@ -39,6 +39,7 @@ import com.vitorpamplona.quartz.nip11RelayInfo.Nip11RelayInformation
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationStopPreparing
 import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.ServerReady
 import io.ktor.server.application.createApplicationPlugin
@@ -164,6 +165,8 @@ fun serveRelay(
     }
     return embeddedServer(Netty, configure = engine) {
         monitor.subscribe(ServerReady) { onReady() }
+        // Raised before Ktor stops the event loops, which would take the sockets with them.
+        monitor.subscribe(ApplicationStopPreparing) { closeNativeWebSockets(relay) }
         monitor.subscribe(ApplicationStopped) { ktorFanout.close() }
         installPageDefaults()
 

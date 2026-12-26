@@ -64,10 +64,10 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 
 /** Ktor's HTTP/1.1 handlers, in the order its channel initializer adds them; an upgraded socket keeps none. */
 private val KTOR_HTTP1_HANDLERS = listOf("readTimeout", "continue", "timeout", "http1")
@@ -103,6 +103,9 @@ internal fun ChannelPipeline.installNativeWebSocket(
 ) {
     if (get(KTOR_HTTP1) != null) addBefore(KTOR_HTTP1, "nostrUpgrade", NativeWebSocketUpgrade(relay, inbound, onionLocation, compression))
 }
+
+/** Tells every native websocket of [relay] it is going away (1001), and returns at once: nothing waits for the clients. */
+internal fun closeNativeWebSockets(relay: NostrRelayServer) = EventLoopSessions.goAway(relay)
 
 /**
  * How the native transport reads: [frames] bounds a message, [maxMessageLength] is the engine's, which a
@@ -279,6 +282,14 @@ private class EventLoopSessions(
     // A copy, since a tick can close a connection and so leave this set mid-walk.
     private fun tick() = sessions.toTypedArray().forEach { isolated(it) { tick() } }
 
+    private fun goAway(relay: NostrRelayServer) {
+        try {
+            loop.execute { sessions.toTypedArray().forEach { isolated(it) { goAway(relay) } } }
+        } catch (_: RejectedExecutionException) {
+            // The server stopped first, and its sockets with it.
+        }
+    }
+
     /** One session's failure ends that connection; it never escapes into the shared task, which a periodic one would not survive. */
     private inline fun isolated(
         session: NativeWebSocketSession,
@@ -295,6 +306,8 @@ private class EventLoopSessions(
         private val byLoop = ConcurrentHashMap<EventLoop, EventLoopSessions>()
 
         fun of(loop: EventLoop): EventLoopSessions = byLoop.computeIfAbsent(loop, ::EventLoopSessions)
+
+        fun goAway(relay: NostrRelayServer) = byLoop.values.forEach { it.goAway(relay) }
     }
 }
 
@@ -486,7 +499,7 @@ private class NativeWebSocketSession(
     /** Commands read and not yet run: a String, or an [OversizedMessage]. */
     private val inbox = Channel<Any>(Channel.UNLIMITED)
     private val inboxDepth = AtomicInteger()
-    private val inboxChars = AtomicLong()
+    private val inboxChars = QueuedChars(PROCESS_INBOUND)
 
     /** OKs this connection is owed: an EVENT or AUTH read and not yet answered, which a store may answer late. */
     private val oksOwed = AtomicInteger()
@@ -534,9 +547,11 @@ private class NativeWebSocketSession(
                 try {
                     for (item in inbox) {
                         val length = charsOf(item)
-                        val chars = inboxChars.addAndGet(-length.toLong())
+                        val chars = inboxChars.add(-length.toLong())
                         val crossedChars = chars <= RESUME_READS_AT_CHARS && chars + length > RESUME_READS_AT_CHARS
-                        if (inboxDepth.decrementAndGet() == RESUME_READS_AT || crossedChars) channel.eventLoop().execute(resumeReads)
+                        val depth = inboxDepth.decrementAndGet()
+                        if (depth == RESUME_READS_AT || crossedChars || (depth == 0 && !channel.config().isAutoRead)) channel.eventLoop().execute(resumeReads)
+                        queuedChars.awaitRoom()
                         session.receive(if (item is OversizedMessage) refusable(item) else item as String)
                     }
                 } catch (e: CancellationException) {
@@ -575,7 +590,7 @@ private class NativeWebSocketSession(
             }
 
             is PingWebSocketFrame -> {
-                ctx.writeAndFlush(PongWebSocketFrame(msg.content()))
+                pong(msg.content())
             }
 
             is CloseWebSocketFrame -> {
@@ -588,19 +603,29 @@ private class NativeWebSocketSession(
         }
     }
 
+    /** The latest ping's payload while the socket takes no writes; answered when it does. */
+    private var owedPong: ByteBuf? = null
+
+    /** A ping passed over for a later one needs no pong (RFC 6455 §5.5.3), so a client that pings and never reads costs one. */
+    private fun pong(payload: ByteBuf) {
+        if (channel.isWritable) return context.writeAndFlush(PongWebSocketFrame(payload)).let { }
+        owedPong?.release()
+        owedPong = payload
+    }
+
     /** A command for the reader, counted before it is queued: the reader may take it, and count it out, at once. */
     private fun queue(item: Any) {
         lastHeard = System.nanoTime()
         val length = charsOf(item)
         val owesOk = owesOk(if (item is OversizedMessage) item.head else item as String)
-        val chars = inboxChars.addAndGet(length.toLong())
+        val chars = inboxChars.add(length.toLong())
         val depth = inboxDepth.incrementAndGet()
         if (owesOk) oksOwed.incrementAndGet()
         if (inbox.trySend(item).isFailure) {
-            inboxChars.addAndGet(-length.toLong())
+            inboxChars.add(-length.toLong())
             inboxDepth.decrementAndGet()
             if (owesOk) oksOwed.decrementAndGet()
-        } else if (depth >= PAUSE_READS_AT || chars >= PAUSE_READS_AT_CHARS) {
+        } else if (pausesReads(depth, chars)) {
             pauseReads()
         }
     }
@@ -648,7 +673,7 @@ private class NativeWebSocketSession(
     /** On the event loop, where reads are also paused, so the two never cross: reads resume once the backlog is short. */
     private val resumeReads =
         Runnable {
-            if (!closing && inboxDepth.get() <= RESUME_READS_AT && inboxChars.get() <= RESUME_READS_AT_CHARS) resumeReadsNow()
+            if (!closing && resumesReads(inboxDepth.get(), inboxChars.held())) resumeReadsNow()
         }
 
     /** Ends this connection after an unexpected failure in its own work. */
@@ -785,6 +810,10 @@ private class NativeWebSocketSession(
     override fun channelWritabilityChanged(ctx: ChannelHandlerContext) {
         if (channel.isWritable) {
             unwritableSince = IDLE
+            owedPong?.let {
+                owedPong = null
+                pong(it)
+            }
             drain()
         } else if (unwritableSince == IDLE) {
             unwritableSince = nowMs()
@@ -792,17 +821,19 @@ private class NativeWebSocketSession(
         ctx.fireChannelWritabilityChanged()
     }
 
+    /** How long a held message may take: less while the process holds too much input. */
+    private fun messageDeadlineMs(): Long = if (PROCESS_INBOUND.exhausted()) minOf(PRESSED_STALL_MS, inbound.openMessageDeadlineMs) else inbound.openMessageDeadlineMs
+
     /** A message whose bytes are held has been arriving for longer than the deadline, pings or not. */
     private fun heldTooLong(): Boolean {
         val since = decoder.holdingSince
         if (since == InboundFrameDecoder.IDLE || pausedSince != IDLE) return false
-        return (System.nanoTime() - since) / 1_000_000 >= inbound.openMessageDeadlineMs
+        return (System.nanoTime() - since) / 1_000_000 >= messageDeadlineMs()
     }
 
     private fun stalled(): Boolean {
-        if (queuedChars.held() <= MAX_OUTGOING_CHARS) return false
         val since = unwritableSince
-        return since != IDLE && nowMs() - since >= WRITER_STALL_MS
+        return since != IDLE && queuedChars.stalled(nowMs() - since, MAX_OUTGOING_CHARS, WRITER_STALL_MS)
     }
 
     private fun disconnectSlowConsumer() {
@@ -823,7 +854,7 @@ private class NativeWebSocketSession(
         deflate?.tick()
         if (endingSince != IDLE) return closeWhenAnswered()
         if (heldTooLong()) {
-            val seconds = inbound.openMessageDeadlineMs / 1_000
+            val seconds = messageDeadlineMs() / 1_000
             return endInput(
                 NoticeMessage("error: a message took over $seconds s to arrive; closing").toJson(),
                 CloseWebSocketFrame(WebSocketCloseStatus.POLICY_VIOLATION, "message not finished within $seconds s"),
@@ -859,6 +890,13 @@ private class NativeWebSocketSession(
                 endInput(
                     NoticeMessage("error: a message over $maxBytes bytes is past this relay's websocket limit; closing").toJson(),
                     CloseWebSocketFrame(WebSocketCloseStatus.MESSAGE_TOO_BIG, "message over $maxBytes bytes"),
+                )
+            }
+
+            cause is CorruptedWebSocketFrameException && cause.closeStatus() == WebSocketCloseStatus.TRY_AGAIN_LATER -> {
+                endInput(
+                    NoticeMessage("error: this relay holds too many unfinished messages; try again").toJson(),
+                    CloseWebSocketFrame(WebSocketCloseStatus.TRY_AGAIN_LATER, cause.message),
                 )
             }
 
@@ -920,13 +958,23 @@ private class NativeWebSocketSession(
         channel.eventLoop().schedule({ channel.close() }, CLOSE_GRACE_MS, TimeUnit.MILLISECONDS)
     }
 
+    /** What is queued, as far as the socket takes it, then the close: [from] is shutting down and waits for nothing. */
+    fun goAway(from: NostrRelayServer) {
+        if (relay !== from || closing) return
+        drain()
+        sendClose(CloseWebSocketFrame(WebSocketCloseStatus.ENDPOINT_UNAVAILABLE, "relay shutting down"))
+    }
+
     private fun end() {
         if (!ended.compareAndSet(false, true)) return
         closing = true
         loop.leave(this)
         outbox.clear()
         queuedChars.release()
+        inboxChars.release()
         releasePendingLive()
+        owedPong?.release()
+        owedPong = null
         endingClose?.release()
         endingClose = null
         deflate?.end()

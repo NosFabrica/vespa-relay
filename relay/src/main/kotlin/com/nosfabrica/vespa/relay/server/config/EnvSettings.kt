@@ -225,14 +225,22 @@ fun searchExpansionFromEnv(env: Map<String, String>): SearchExpansionLimits {
 fun searchConcurrencyPerConnectionFromEnv(env: Map<String, String>): Int = env.strictInt("SEARCH_CONCURRENCY_PER_CONNECTION", 0..Int.MAX_VALUE) ?: SearchGate.DEFAULT_PERMITS
 
 /**
- * `REPLAY_CONCURRENCY` and `REPLAY_QUEUE`: plain REQ replays the whole relay runs against the store at once, and
- * how many may wait for a turn before a new REQ is refused `rate-limited:`; see `ReplayGate`. 0 replays turns it off.
+ * `REPLAY_CONCURRENCY`, `REPLAY_LARGE_CONCURRENCY` and `REPLAY_QUEUE`: plain REQ replays the whole relay runs against
+ * the store at once, how many of them may be large pages, and how many may wait for a turn before a new REQ is refused
+ * `rate-limited:`; see `ReplayGate`. 0 replays turns it off.
  */
-fun replayGateFromEnv(env: Map<String, String>): ReplayGate =
-    ReplayGate(
-        permits = env.strictInt("REPLAY_CONCURRENCY", 0..MAX_REPLAY_CONCURRENCY) ?: ReplayGate.DEFAULT_PERMITS,
+fun replayGateFromEnv(
+    env: Map<String, String>,
+    limits: RelayLimits = relayLimitsFromEnv(env),
+): ReplayGate {
+    val permits = env.strictInt("REPLAY_CONCURRENCY", 0..MAX_REPLAY_CONCURRENCY) ?: ReplayGate.DEFAULT_PERMITS
+    return ReplayGate(
+        permits = permits,
         maxWaiting = env.strictInt("REPLAY_QUEUE", 0..MAX_REPLAY_QUEUE) ?: ReplayGate.DEFAULT_WAITING,
+        largePermits = env.strictInt("REPLAY_LARGE_CONCURRENCY", 0..MAX_REPLAY_CONCURRENCY) ?: ReplayGate.defaultLargePermits(permits),
+        limits = limits,
     )
+}
 
 /**
  * `PUBLISH_IN_FLIGHT_PER_CONNECTION`: publishes one connection may have unanswered before its reader waits for an

@@ -218,6 +218,43 @@ between them is missed by both, and every joiner must share the observer and
 `AcceptPartial`; that wants the measurement first. The defaults (128, 8,192)
 are not measured.
 
+**Large pages have their own, smaller share of the replay permits.** First come,
+first served let whoever asked for the most rows hold every permit: on a private
+Vespa with four cores (2026-12-26, 12,000 notes), 32 clients asking for four
+pages of 5,000 rows each held all 128, and a one-id REQ beside them took from
+9 s to over 20 s. A replay that could return over 500 rows (`ReplayGate.LARGE_ROWS`,
+what a REQ naming no `limit` gets) now takes one of `REPLAY_LARGE_CONCURRENCY`
+first and an ordinary permit second; the other way round it would hold an
+ordinary one while it waits. The size is judged from the filters, never from
+what the store finds, since the permit is needed before the read. The two sizes
+have a queue bound each, or a queue full of large pages would refuse the small
+REQs the split is for. Medians of a one-id REQ and of a 50-row feed beside the
+pages, two runs each, and the pages answered in the 40 s given:
+
+| large at once | one id | 50 rows | pages of 128 |
+|---|---|---|---|
+| no cap | over 20 s, 9.1 s | over 20 s, 12.9 s | 0, 128 |
+| 32 | 167, 102 ms | 3.7, 2.3 s | 81, 128 |
+| 16 | 91, 60 ms | 871, 456 ms | 128, 128 |
+| 8 | 42, 35 ms | 188, 240 ms | 128, 128 |
+| 4 | 23, 96 ms | 100, 325 ms | 128, 101 |
+
+With 100 clients, no cap left the one-id REQ over 20 s in both runs and answered
+259 and 186 pages of 400 in 70 s; 8 answered it in 24-29 ms and all 400 pages in
+50-56 s, 16 in 26-29 ms and 40-46 s. So the cap costs the large pages nothing
+here: the engine renders on four threads, and more pages at once only share them.
+8 is the default for the 50-row feed. A larger machine may want more; that is
+unmeasured. The cap also bounds the heap: with 3 KB events, 100 clients without
+it ended the relay (`-Xmx700m`) or, given a larger heap, Vespa's container
+(1,536 MB), each with an `OutOfMemoryError`; at 8 both stayed up.
+
+What it does not do is share turns between clients. 50 sockets opening, sending
+five REQs and leaving, over and over, still hold another client's one-id REQ for
+5-9 s when each asks for 500 rows, as before; when each asks for 5,000 it was
+8 s to over 30 s and is now 0.3-0.7 s. Vespa finishes a search whose caller has
+gone, and the permit is already free. Keeping it until the search ends was tried
+and was worse: the other client was not answered within 30 s.
+
 **A REQ's stored rows are served partial while a Vespa node is down.** With one
 content node offline every engine answer is `non-ideal-state` below 100%, and
 the store refused them all, so every REQ and NIP-50 search closed with "PARTIAL
@@ -353,6 +390,28 @@ transports). The page's rows are on the heap already when they are queued, so
 the bound adds no memory a REQ could not already cost; the character budget and
 the 30s stall still close a client that stopped reading.
 
+**What the process holds for all its connections is bounded too, each way.** A
+connection's own bounds times the connections it takes to exhaust a heap is not
+many: on a 700 MB heap (2026-12-26, `-Xmx700m`) 60 clients sending commands
+and never reading the answers killed the relay in 40 s, each under its 16M
+characters, 150 publishers of 130 KB events in under 11 s, each inbox under its
+own, and 1,500 uploads of 700 KB, none finished, in seconds. Each direction now
+has a budget of an eighth of the heap in characters. Over the outbound one
+(`PROCESS_OUTBOUND`) a connection with 64K characters unread has its next
+command wait, which stops what it can add at once, and one that reads nothing
+for 5 s is a slow consumer whatever it holds. Over the inbound one
+(`PROCESS_INBOUND`, commands waiting and messages arriving) a connection is read
+only when it has nothing waiting, and a message is held 5 s instead of two
+minutes; at twice it, a message that needs more room is refused 1013, since 5 s
+of loopback uploads was still a heap. Under its budgets the relay behaves as it
+did. The same three runs then ended with the relay up and answering.
+
+**A client that pings and never reads is owed one pong.** The native transport
+wrote a pong for every ping, and a pong is not a queued frame, so nothing
+counted them: ten sockets writing pings killed the same relay in 10 s. While the
+socket takes no writes only the latest ping's payload is kept, and answered when
+it does (RFC 6455 5.5.3 asks for no more).
+
 **A message the engine cannot take is answered by id, and on the native
 transport it is read without being held.** The websocket cap was the engine's
 length at three bytes per character (786,432 with the default 256 KiB), and it
@@ -364,8 +423,10 @@ peaked at 7.2 MB of buffers (the cumulation, doubled past 4 MiB, plus its copy)
 before the decoded string, and a fragmented message held just under the cap
 with a ping every 30 s stayed pinned for good. So `InboundFrameDecoder`
 replaces Netty's decoder and aggregator: it makes the same checks with the same
-close codes, copies a frame's payload as it arrives into a buffer of its exact
-size, and once a message passes the engine's length in bytes (past which quartz
+close codes, copies a frame's payload as it arrives into a buffer that doubles
+up to its exact size (reserving the declared size from the header let 600
+sockets of 14 bytes each kill a 700 MB relay), and once a message passes the
+engine's length in bytes (past which quartz
 would refuse it whatever its characters) it stops holding it and scans it a
 byte at a time for the top-level event id, as quartz's `eventIdOfFrame` reads
 it, keeping only the first 64 KiB. Quartz then gets that head padded past its

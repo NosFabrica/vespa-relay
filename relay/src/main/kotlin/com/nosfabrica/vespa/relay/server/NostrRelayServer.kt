@@ -56,6 +56,7 @@ import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import com.vitorpamplona.quartz.nip01Core.store.IdAndTime
 import com.vitorpamplona.quartz.nip01Core.store.RawEvent
 import com.vitorpamplona.quartz.nip01Core.store.StoreQueryContext
+import com.vitorpamplona.quartz.nip42RelayAuth.RelayAuthEvent
 import com.vitorpamplona.quartz.nip77Negentropy.NegentropySettings
 import com.vitorpamplona.quartz.nip86RelayManagement.server.BanListPolicy
 import com.vitorpamplona.quartz.nip86RelayManagement.server.BanStore
@@ -130,7 +131,8 @@ class NostrRelayServer(
                     if (readOnly) ReadOnlyPolicy() else null,
                     banStore?.let(::BanListPolicy),
                     if (pubkeyAllow.isNotEmpty() || pubkeyDeny.isNotEmpty()) PubkeyAllowDenyPolicy(pubkeyAllow, pubkeyDeny) else null,
-                    if (kindAllow.isNotEmpty() || kindDeny.isNotEmpty()) KindAllowDenyPolicy(kindAllow, kindDeny) else null,
+                    // An AUTH event sent as an EVENT is ephemeral, and NIP-42 has no relay broadcast one: always denied.
+                    KindAllowDenyPolicy(kindAllow, kindDeny + RelayAuthEvent.KIND),
                     if (rejectFutureSeconds > 0) RejectFutureEventsPolicy(rejectFutureSeconds) else null,
                     // After the final refusals, so `auth-required:` is heard only where signing in changes the answer.
                     ProtectedEventPolicy(),
@@ -254,6 +256,7 @@ internal class ObserverBackend(
     private val coldChecks: ColdAuthorChecks = ColdAuthorChecks(),
     /** Taken inside the connection's search lane, so a reader waiting on its own lane holds no relay-wide permit. */
     private val replays: ReplayGate = ReplayGate(0),
+    private val outage: StoreOutage = StoreOutage(),
 ) : LiveSubscriptionBackend {
     /** Quartz's REQ path: [inner]'s registration, its replay run like [queryRaw]'s and its live events held to the gate. */
     override fun openSubscription(
@@ -500,7 +503,7 @@ internal class ObserverBackend(
         maxEntries: Int,
     ): IStorage? =
         if (filters.all { ReadShape.of(it).answersEveryConnectionAlike }) {
-            inner.sealedNegentropyStorage(filters, maxEntries)
+            outage.unnamed { inner.sealedNegentropyStorage(filters, maxEntries) }
         } else {
             ranked(ctx) { inner.sealedNegentropyStorage(ctx, filters, maxEntries) }
         }
@@ -513,8 +516,7 @@ internal class ObserverBackend(
         observer?.let { onObserver?.invoke(it) }
         val asked: CoroutineContext = observer?.let { StoreQueryContext(setOf(it)) } ?: EmptyCoroutineContext
         val bounded = ReadTimeLimit.of(ctx.policy)?.limit?.let { asked + ReadDeadline(it) } ?: asked
-        if (bounded === EmptyCoroutineContext) return block()
-        return withContext(bounded) { block() }
+        return outage.unnamed { if (bounded === EmptyCoroutineContext) block() else withContext(bounded) { block() } }
     }
 
     /**

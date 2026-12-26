@@ -49,6 +49,9 @@ internal class InboundLimits(
     val headBytes: Int = HEAD_BYTES,
 )
 
+/** Reserved for a message from its header alone; past it, room is made as its bytes arrive. */
+private const val FIRST_HOLD_BYTES = 16_384L
+
 /** Kept of a streamed message: room for a frame's label and sub id, or an event's id read late. */
 internal const val HEAD_BYTES = 65_536
 
@@ -62,7 +65,7 @@ internal class OversizedMessage(
 
 /**
  * RFC 6455 frames in, whole messages out, replacing Netty's decoder and aggregator: each check and
- * close code is theirs, but a frame's payload is copied as it arrives into a buffer of its exact size,
+ * close code is theirs, but a frame's payload is copied as it arrives into a buffer that grows with it,
  * and a message past [InboundLimits.streamPastBytes] is scanned and dropped instead of held.
  * One per connection, on its event loop.
  */
@@ -70,6 +73,8 @@ internal class InboundFrameDecoder(
     private val limits: InboundLimits,
     // Set when permessage-deflate was agreed: RSV1 marks a compressed message on its first frame (RFC 7692 6.1).
     private val inflaters: InflaterPool? = null,
+    // This connection's share of the bytes the process holds for messages still arriving.
+    private val held: QueuedChars = QueuedChars(PROCESS_INBOUND),
 ) : ChannelInboundHandlerAdapter() {
     private val compressed = inflaters != null
 
@@ -144,7 +149,16 @@ internal class InboundFrameDecoder(
             }
         } finally {
             msg.release()
+            countHeld()
         }
+    }
+
+    private var counted = 0
+
+    private fun countHeld() {
+        val now = message?.capacity() ?: 0
+        if (now != counted) held.add((now - counted).toLong())
+        counted = now
     }
 
     private fun readHeader(
@@ -290,14 +304,8 @@ internal class InboundFrameDecoder(
         ctx: ChannelHandlerContext,
         length: Long,
     ): Sink {
-        val held = message
-        // A whole message's buffer is its exact size; a fragmented one grows, never past streamPastBytes. On the heap,
-        // so its string is decoded from the array itself, without the copy a direct buffer needs first.
-        if (held == null) {
-            message = ctx.alloc().heapBuffer(length.toInt(), heldAtMost())
-        } else {
-            held.ensureWritable(length.toInt())
-        }
+        // On the heap, so its string is decoded from the array itself, without the copy a direct buffer needs first.
+        if (message == null) message = ctx.alloc().heapBuffer(length.coerceAtMost(FIRST_HOLD_BYTES).toInt(), heldAtMost())
         return Sink.HOLD
     }
 
@@ -326,7 +334,7 @@ internal class InboundFrameDecoder(
             }
 
             Sink.HOLD -> {
-                holdBytes(buf, n)
+                if (!holdBytes(ctx, buf, n)) return
             }
 
             Sink.SCAN -> {
@@ -348,22 +356,48 @@ internal class InboundFrameDecoder(
         if (payloadRead == payloadLength) endFrame(ctx)
     }
 
+    /**
+     * Room for [n] bytes that have arrived: a header's declared length costs its sender nothing, so it reserves nothing.
+     * Doubled up to a whole message's exact size, or without one a fragmented message's, never past streamPastBytes.
+     * False when the process has none left, which refuses the message.
+     */
+    private fun growFor(
+        ctx: ChannelHandlerContext,
+        to: ByteBuf,
+        n: Int,
+    ): Boolean {
+        val need = to.writerIndex() + n
+        if (need <= to.capacity()) return true
+        if (held.noRoom()) return noRoom(ctx)
+        val most = if (fin && opcode != OPCODE_CONT) payloadLength else heldAtMost().toLong()
+        to.capacity(maxOf(to.capacity() * 2L, need.toLong()).coerceAtMost(most).toInt())
+        return true
+    }
+
+    private fun noRoom(ctx: ChannelHandlerContext): Boolean {
+        violation(ctx, "too much input held", WebSocketCloseStatus.TRY_AGAIN_LATER)
+        return false
+    }
+
     /** Copied in still masked; every whole 8-byte word from the frame's start is unmasked now, the rest at its end. */
     private fun holdBytes(
+        ctx: ChannelHandlerContext,
         from: ByteBuf,
         n: Int,
-    ) {
+    ): Boolean {
         val to = message!!
         val at = to.writerIndex()
+        if (!growFor(ctx, to, n)) return false
         if (!to.hasArray()) {
             to.writeBytes(from, n)
             unmask(to, at, n, mask, (at - frameStart) and 3)
             unmaskedTo = at + n
-            return
+            return true
         }
         from.readBytes(to.array(), to.arrayOffset() + at, n)
         to.writerIndex(at + n)
         unmaskedTo = unmaskWords(to.array(), to.arrayOffset(), unmaskedTo, at + n, mask)
+        return true
     }
 
     /** The bytes past the frame's last whole word, once it has all arrived. */
@@ -423,7 +457,7 @@ internal class InboundFrameDecoder(
         }
     }
 
-    /** False once the message inflates past the cap, which refuses it. */
+    /** False once the message inflates past the cap, or past the room there is, which refuses it. */
     private fun takeInflated(
         ctx: ChannelHandlerContext,
         bytes: ByteArray,
@@ -440,8 +474,9 @@ internal class InboundFrameDecoder(
         if (scanning != null) {
             scanning.feed(bytes, 0, n)
         } else {
-            val held = message ?: ctx.alloc().heapBuffer(n, heldAtMost()).also { message = it }
-            held.writeBytes(bytes, 0, n)
+            if (inflatedBytes > FIRST_HOLD_BYTES && held.noRoom()) return noRoom(ctx)
+            val into = message ?: ctx.alloc().heapBuffer(n, heldAtMost()).also { message = it }
+            into.writeBytes(bytes, 0, n)
         }
         return true
     }
@@ -535,6 +570,7 @@ internal class InboundFrameDecoder(
         control = null
         scanner = null
         holdingSince = IDLE
+        countHeld()
     }
 
     override fun handlerRemoved(ctx: ChannelHandlerContext) = release()
