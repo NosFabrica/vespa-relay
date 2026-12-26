@@ -141,6 +141,21 @@ class UnreadAnswersTest {
     }
 
     @Test
+    fun `on Ktor the parts of an unfinished message count, and are refused at twice the process's inbound budget`() {
+        withRawRelay(native = false) { ws ->
+            val before = PROCESS_INBOUND.queued()
+            ws.send("[\"EVENT\"".toByteArray() + ByteArray(100_000) { 'x'.code.toByte() }, opcode = 1, fin = false)
+            val deadline = System.nanoTime() + 5_000_000_000
+            while (PROCESS_INBOUND.queued() < before + 100_000 && System.nanoTime() < deadline) Thread.sleep(10)
+            assertTrue(PROCESS_INBOUND.queued() >= before + 100_000, "a part is held uncounted")
+            pressed(PROCESS_INBOUND, times = 2) {
+                ws.send(ByteArray(1_000) { 'x'.code.toByte() }, opcode = 0, fin = false)
+                assertEquals(1013, ws.untilClose().last().closeCode)
+            }
+        }
+    }
+
+    @Test
     fun `at twice the process's inbound budget a large message is refused and a small one served`() {
         withRawRelay(native = true) { ws ->
             pressed(PROCESS_INBOUND, times = 2) {

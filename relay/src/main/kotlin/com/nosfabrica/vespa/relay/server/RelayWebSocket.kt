@@ -83,14 +83,14 @@ internal class ProcessBudget(
  * What is queued to the process's connections: an eighth of the heap in characters, a quarter of it in bytes at worst
  * (UTF-16). No one page the relay agreed to serve is cut for its size ([outboundFrameCap]), but many slow readers would
  * together exhaust the heap: past this a connection's commands wait on its unread answers ([QueuedChars.awaitRoom]), and
- * one holding more than [MAX_OUTGOING_CHARS], or reading nothing for [PRESSED_STALL_MS], is a slow consumer.
+ * one holding more than [MAX_OUTGOING_CHARS], reading nothing for [PRESSED_STALL_MS], or reading too little of it ([QueuedChars.hoards]), is a slow consumer.
  */
 internal val PROCESS_OUTBOUND = ProcessBudget(Runtime.getRuntime().maxMemory() / 8)
 
 /**
  * What the process's connections have sent and the relay has not run, commands waiting and messages still arriving, by
  * the same share of the heap. Past it a connection is read only once it has nothing waiting ([pausesReads]), and a
- * message is held for [PRESSED_STALL_MS] at most; at twice it, one that needs more room is refused with its connection.
+ * message is held for [PRESSED_STALL_MS] at most; at twice it, one that needs more room is refused with its connection. Ktor's transport has no deadline for a message.
  */
 internal val PROCESS_INBOUND = ProcessBudget(Runtime.getRuntime().maxMemory() / 8)
 
@@ -130,6 +130,29 @@ internal class QueuedChars(
         stallMs: Long,
     ): Boolean = (waitedMs >= stallMs && held() > own) || (waitedMs >= PRESSED_STALL_MS && overBudget(0))
 
+    private var hoardingSince = 0L
+    private var hoardedThen = NOT_HOARDING
+
+    /**
+     * Asked every second or so: the process has been over its [budget] for [WRITER_STALL_MS] and this connection, over
+     * [UNREAD_AT_PRESSURE_CHARS] throughout, has not given back half of what it held. A client reading a trickle never
+     * stalls, and a few of them would otherwise keep every other connection under the rules for a shortage.
+     */
+    @Synchronized
+    fun hoards(nowMs: Long): Boolean {
+        if (held <= UNREAD_AT_PRESSURE_CHARS || !budget.exhausted()) {
+            hoardedThen = NOT_HOARDING
+            return false
+        }
+        if (hoardedThen != NOT_HOARDING) {
+            if (nowMs - hoardingSince < WRITER_STALL_MS) return false
+            if (held > hoardedThen / 2) return true
+        }
+        hoardingSince = nowMs
+        hoardedThen = held
+        return false
+    }
+
     /** Before a command runs: while the process is over its budget, a client's next answers wait for it to read these. */
     suspend fun awaitRoom() {
         while (overBudget(UNREAD_AT_PRESSURE_CHARS)) delay(ROOM_CHECK_MS)
@@ -142,6 +165,10 @@ internal class QueuedChars(
         released = true
         budget.add(-held)
         held = 0
+    }
+
+    private companion object {
+        const val NOT_HOARDING = -1L
     }
 }
 
@@ -249,7 +276,7 @@ fun Route.nostrRelay(
         // A client that stops reading may send nothing more, so the stall is also looked for between offers.
         val watchdog =
             launch {
-                while (isActive && !outQueue.slowConsumer()) delay(STALL_CHECK_MS)
+                while (isActive && !outQueue.slowConsumer() && !outQueue.hoards()) delay(STALL_CHECK_MS)
                 if (isActive) disconnectSlowConsumer()
             }
         val inbox = KtorInbox()
@@ -289,6 +316,7 @@ fun Route.nostrRelay(
             pinger.cancel()
             reader.cancel()
             writer.cancel()
+            inbox.release()
         }
     }
 }
@@ -339,6 +367,10 @@ private suspend fun WebSocketSession.readFrames(
                         text = frame is Frame.Text
                     }
                     size += frame.data.size
+                    if (text && !inbox.holdPart(frame.data.size, size)) {
+                        outgoing.send(Frame.Close(CloseReason(CloseReason.Codes.TRY_AGAIN_LATER, "too many unfinished messages")))
+                        return
+                    }
                     if (size > maxBytes) {
                         outgoing.send(Frame.Close(CloseReason(CloseReason.Codes.TOO_BIG, "message over $maxBytes bytes")))
                         return
@@ -347,7 +379,10 @@ private suspend fun WebSocketSession.readFrames(
                     if (frame.fin) {
                         val joined = parts.singleOrNull() ?: ByteArray(size.toInt()).also { all -> val _ = parts.fold(0) { at, p -> p.copyInto(all, at).let { at + p.size } } }
                         parts = null
-                        if (text) inbox.put(String(joined, Charsets.UTF_8))
+                        if (text) {
+                            inbox.joined(size)
+                            inbox.put(String(joined, Charsets.UTF_8))
+                        }
                     }
                 }
             }
@@ -383,6 +418,20 @@ private class KtorInbox {
 
     fun silentFor(): Long = if (paused) 0 else (System.nanoTime() - lastHeard) / 1_000_000
 
+    /** Counts [bytes] more of a message still arriving, [soFar] of it in all; false when the process has no room for it. */
+    fun holdPart(
+        bytes: Int,
+        soFar: Long,
+    ): Boolean {
+        val _ = held.add(bytes.toLong())
+        return soFar <= FIRST_HOLD_BYTES || !held.noRoom()
+    }
+
+    /** The message those parts made is whole, and counted from here as a command. */
+    fun joined(bytes: Long) {
+        held.add(-bytes)
+    }
+
     suspend fun put(command: String) {
         held.add(command.length.toLong())
         depth.incrementAndGet()
@@ -408,8 +457,10 @@ private class KtorInbox {
     fun close() {
         commands.close()
         resumed.close()
-        held.release()
     }
+
+    /** Once nothing runs the commands left either: until then they are still held. */
+    fun release() = held.release()
 }
 
 /**
@@ -446,6 +497,8 @@ internal class OutboundQueue(
     }
 
     suspend fun awaitRoom() = queuedChars.awaitRoom()
+
+    fun hoards(): Boolean = !closed && queuedChars.hoards(nowMs())
 
     /** [stalled], or holding more than its character budget while the process is over its own ([ProcessBudget]). */
     fun slowConsumer(): Boolean = !closed && (stalled() || queuedChars.overBudget(maxChars))

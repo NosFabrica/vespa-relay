@@ -627,6 +627,8 @@ private class NativeWebSocketSession(
             if (owesOk) oksOwed.decrementAndGet()
         } else if (pausesReads(depth, chars)) {
             pauseReads()
+            // Over the process's budget one command pauses reads, and the reader may have taken it before they did.
+            resumeReads.run()
         }
     }
 
@@ -841,6 +843,7 @@ private class NativeWebSocketSession(
         closing = true
         channel.eventLoop().execute {
             outbox.clear()
+            queuedChars.release()
             releasePendingLive()
             channel.writeAndFlush(CloseWebSocketFrame(WebSocketCloseStatus.TRY_AGAIN_LATER, "slow consumer: outbound buffer full"))
             channel.eventLoop().schedule({ channel.close() }, CLOSE_GRACE_MS, TimeUnit.MILLISECONDS)
@@ -850,7 +853,7 @@ private class NativeWebSocketSession(
     /** Once a second on the event loop: catches a queue a writability change missed, a stall, paused reads and a silent peer. */
     fun tick() {
         if (closing) return
-        if (stalled() || queuedChars.overBudget(MAX_OUTGOING_CHARS)) return disconnectSlowConsumer()
+        if (stalled() || queuedChars.overBudget(MAX_OUTGOING_CHARS) || queuedChars.hoards(nowMs())) return disconnectSlowConsumer()
         deflate?.tick()
         if (endingSince != IDLE) return closeWhenAnswered()
         if (heldTooLong()) {
@@ -950,6 +953,7 @@ private class NativeWebSocketSession(
         closing = true
         endingClose = null
         outbox.clear()
+        queuedChars.release()
         releasePendingLive()
         context.writeAndFlush(close).addListener {
             val duplex = channel as? DuplexChannel
@@ -962,6 +966,7 @@ private class NativeWebSocketSession(
     fun goAway(from: NostrRelayServer) {
         if (relay !== from || closing) return
         drain()
+        stopInput()
         sendClose(CloseWebSocketFrame(WebSocketCloseStatus.ENDPOINT_UNAVAILABLE, "relay shutting down"))
     }
 

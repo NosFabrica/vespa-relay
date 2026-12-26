@@ -50,7 +50,7 @@ internal class InboundLimits(
 )
 
 /** Reserved for a message from its header alone; past it, room is made as its bytes arrive. */
-private const val FIRST_HOLD_BYTES = 16_384L
+internal const val FIRST_HOLD_BYTES = 16_384L
 
 /** Kept of a streamed message: room for a frame's label and sub id, or an event's id read late. */
 internal const val HEAD_BYTES = 65_536

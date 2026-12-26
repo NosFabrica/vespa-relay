@@ -162,6 +162,30 @@ class OutboundQueueTest {
             writer.cancel()
         }
 
+    /** A client that reads a trickle never stalls: a few of them would hold the process over its budget for as long as they liked. */
+    @Test
+    fun `past the process budget a connection must read half of what it holds in thirty seconds`() {
+        val budget = ProcessBudget(limitChars = 1_000_000)
+        val chars = QueuedChars(budget)
+        chars.add(900_000)
+        assertFalse(chars.hoards(0), "the process is under its budget")
+        budget.add(900_000)
+        assertFalse(chars.hoards(100_000), "the first look only starts the clock")
+        assertFalse(chars.hoards(100_000 + WRITER_STALL_MS - 1))
+        chars.add(-500_000)
+        assertFalse(chars.hoards(100_000 + WRITER_STALL_MS), "slow, and still reading")
+        chars.add(-100_000)
+        assertFalse(chars.hoards(100_000 + 2 * WRITER_STALL_MS - 1))
+        assertTrue(chars.hoards(100_000 + 2 * WRITER_STALL_MS), "a quarter of it in thirty seconds")
+        budget.add(-900_000)
+        assertFalse(chars.hoards(100_000 + 2 * WRITER_STALL_MS), "the shortage is over")
+        budget.add(900_000)
+        assertFalse(chars.hoards(100_000 + 3 * WRITER_STALL_MS), "and a new one starts a new clock")
+        chars.release()
+        assertFalse(chars.hoards(100_000 + 9 * WRITER_STALL_MS))
+        assertEquals(900_000, budget.queued())
+    }
+
     @Test
     fun `raised limits do not unbound the frame count`() {
         assertEquals(MAX_OUTGOING_FRAMES, outboundFrameCap(RelayLimits(maxFilters = 1_000, maxLimit = Int.MAX_VALUE)))

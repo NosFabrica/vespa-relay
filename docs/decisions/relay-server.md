@@ -399,7 +399,9 @@ own, and 1,500 uploads of 700 KB, none finished, in seconds. Each direction now
 has a budget of an eighth of the heap in characters. Over the outbound one
 (`PROCESS_OUTBOUND`) a connection with 64K characters unread has its next
 command wait, which stops what it can add at once, and one that reads nothing
-for 5 s is a slow consumer whatever it holds. Over the inbound one
+for 5 s is a slow consumer whatever it holds, as is one that in 30 s has not
+read half of what it held: a client reading a trickle never stalls, and a few
+of them would keep the process short for as long as they liked. Over the inbound one
 (`PROCESS_INBOUND`, commands waiting and messages arriving) a connection is read
 only when it has nothing waiting, and a message is held 5 s instead of two
 minutes; at twice it, a message that needs more room is refused 1013, since 5 s
