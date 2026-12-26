@@ -107,13 +107,13 @@ class SweepRecordsTest {
             val plainStore = newStore()
             val plain = RelayVerdictRecord(plainStore, signer)
             seed(plainStore, plain)
-            val plainCalls = StoreCalls()
+            val plainCalls = StoreCalls("router")
             val plainRead = withContext(plainCalls) { sweep(plain) }
 
             val sweptStore = newStore()
             val swept = RelayVerdictRecord(sweptStore, signer)
             seed(sweptStore, swept)
-            val sweptCalls = StoreCalls()
+            val sweptCalls = StoreCalls("router")
             swept.beginSweep()
             val sweptRead =
                 try {

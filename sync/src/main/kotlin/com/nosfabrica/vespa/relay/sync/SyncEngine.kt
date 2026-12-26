@@ -28,9 +28,11 @@ import com.nosfabrica.vespa.relay.config.RouterConfig
 import com.nosfabrica.vespa.relay.fold.StoredFold
 import com.nosfabrica.vespa.relay.ingest.AddressVersion
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
+import com.nosfabrica.vespa.relay.ingest.IngestRates
 import com.nosfabrica.vespa.relay.ingest.ParseAudit
 import com.nosfabrica.vespa.relay.ingest.RelayWriter
 import com.nosfabrica.vespa.relay.ingest.StoreWriter
+import com.nosfabrica.vespa.relay.ingest.reading
 import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
 import com.nosfabrica.vespa.relay.peers.PeerClient
 import com.nosfabrica.vespa.relay.peers.RelaySockets
@@ -113,7 +115,7 @@ class SyncEngine(
     newestVersions: (suspend (Int, List<String>) -> Map<String, AddressVersion>)? = null,
     private val progress: SyncProgress = SyncProgress(),
     /** Installed on this engine's scope, so every store call made from a coroutine of ours books itself. */
-    private val storeCalls: StoreCalls = StoreCalls(),
+    private val storeCalls: StoreCalls = StoreCalls("router"),
     /**
      * Where the mirror's writes go: ingest's batches and the retraction audit's deletes. [store]
      * stays the read side in either mode. Closed with the engine.
@@ -175,7 +177,7 @@ class SyncEngine(
     private val blockedDrops = blockedIds?.let(::BlockedDrops)
     private val refusals =
         RouterRefusalSink(refusedIds, healQueue, refusedIds.enabled, healingPossible, forwarded = writer is RelayWriter, blocked = { blockedDrops?.drops(it) == true })
-    private val ingest = IngestPipeline(store, config.ingestTuning(), audit, servingPressure = null, scope, knownIds, newestVersions, refusals, writer = writer, bootName = "sync: ingest")
+    private val ingest = IngestPipeline(store, config.ingestTuning(), audit, servingPressure = null, scope, "router", knownIds, newestVersions, refusals, writer = writer, bootName = "sync: ingest")
     private val healer = Healer(client, store, healQueue, writeCaps, refusedIds, servingPressure)
 
     /** What the upstreams say when they refuse. Attached to the client this engine owns, so released in [close]. */
@@ -421,26 +423,14 @@ class SyncEngine(
     /** One reading of every counter the health line and the document share. */
     private fun readHealth(rates: IngestRates): HealthReading {
         val rt = Runtime.getRuntime()
-        val (rate, arriving) = rates.next(ingest.accepted.get() + ingest.rejected.get(), ingest.submitted.get(), System.currentTimeMillis())
-        val depth = ingest.queued.get()
         return HealthReading(
             heapUsedMb = (rt.totalMemory() - rt.freeMemory()) / 1_048_576,
             heapMaxMb = rt.maxMemory() / 1_048_576,
-            queueDepth = depth,
-            queueCapacity = ingest.capacity,
-            bottleneck = bottleneckOf(ingest.wedged(), depth, ingest.capacity, rate),
-            arrivingPerSec = arriving,
-            eventsPerSec = rate,
+            ingest = ingest.reading(rates, storeCalls),
             connected = client.connectedRelaysFlow().value.size,
             fatals = fatals.get(),
             retracted = retraction.deleted.get(),
             pressure = pressure?.describe(),
-            ingestWorkers = ingest.workerCount,
-            ingestWorkersRunning = ingest.workersRunning(),
-            lostToStore = ingest.lostToStore.get(),
-            inBatch = ingest.inBatch(),
-            oldestBatchSec = ingest.oldestBatchMs() / 1000,
-            oldestStoreCall = storeCalls.describeOldest(),
         )
     }
 
@@ -448,9 +438,9 @@ class SyncEngine(
     private fun healthDocument(r: HealthReading): SyncProgress.Health {
         val load = peers.socketLoad()
         return SyncProgress.Health(
-            bottleneck = r.bottleneck,
-            eventsPerSec = r.eventsPerSec,
-            arrivingPerSec = r.arrivingPerSec,
+            bottleneck = r.ingest.bottleneck,
+            eventsPerSec = r.ingest.eventsPerSec,
+            arrivingPerSec = r.ingest.arrivingPerSec,
             heapUsedMb = r.heapUsedMb,
             heapMaxMb = r.heapMaxMb,
             sockets = r.connected,

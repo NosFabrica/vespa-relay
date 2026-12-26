@@ -56,6 +56,7 @@ class IngestProbeFailureTest {
                     audit = null,
                     servingPressure = null,
                     scope = scope,
+                    logPrefix = "router",
                     knownIds = knownIds,
                     newestVersions = newestVersions,
                     probeTimeoutMs = probeTimeoutMs,

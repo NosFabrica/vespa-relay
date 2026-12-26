@@ -101,7 +101,7 @@ class WidthRescueLiveProbe {
                             trusted = false,
                         ),
                     )
-                val ingest = IngestPipeline(store, IngestTuning(concurrency = 2, batch = 64), null, null, scope, null, null)
+                val ingest = IngestPipeline(store, IngestTuning(concurrency = 2, batch = 64), null, null, scope, "router", null, null)
                 ingest.start()
                 val processors = Processors()
                 val pool =

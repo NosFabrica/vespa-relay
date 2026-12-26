@@ -73,7 +73,7 @@ class EphemeralFeedBlockTest {
                 }
             val store = NostrSemanticsStore(refusing, relay = relayUrl)
             val scope = CoroutineScope(Job())
-            val pipeline = IngestPipeline(store, relayIngestFromEnv(emptyMap()).tuning!!, audit = null, servingPressure = null, scope = scope, knownIds = inner::existingIds).also { it.start() }
+            val pipeline = IngestPipeline(store, relayIngestFromEnv(emptyMap()).tuning!!, audit = null, servingPressure = null, scope = scope, logPrefix = "relay", knownIds = inner::existingIds).also { it.start() }
             val server = NostrRelayServer(store, relayUrl, requireReadLens = false, ingest = pipeline)
 
             val now = System.currentTimeMillis() / 1000

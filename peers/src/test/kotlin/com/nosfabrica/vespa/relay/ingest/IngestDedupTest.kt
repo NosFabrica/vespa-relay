@@ -87,6 +87,7 @@ class IngestDedupTest {
                     audit = null,
                     servingPressure = null,
                     scope = scope,
+                    logPrefix = "router",
                     knownIds = if (probe) index::existingIds else null,
                     newestVersions =
                         if (!probe) {

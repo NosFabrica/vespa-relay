@@ -118,8 +118,7 @@ class VisitPoolLiveProbe {
                         null,
                         null,
                         scope,
-                        null,
-                        null,
+                        "router",
                     )
                 ingest.start()
                 val refused = RefusedIds.disabled()

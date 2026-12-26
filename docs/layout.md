@@ -399,7 +399,9 @@ sync/src/main/kotlin/com/nosfabrica/vespa/relay/
     PoolStatus.kt         the pool's rows on /stats.json: in-flight, live,
                           prime units, limits, schedule, phase flush
     HealthLine.kt         the once-a-minute health line, worded from one
-                          reading by functions a test can call
+                          reading by functions a test can call; its ingest
+                          half is :peers' IngestHealth.kt, which the relay's
+                          LaneHealth.kt words too
     Guards.kt             repeatEvery and shutdownStep: a loop that logs a bad
                           tick and carries on, a shutdown step that cannot
                           skip the next

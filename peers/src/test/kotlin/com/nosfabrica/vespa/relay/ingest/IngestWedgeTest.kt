@@ -28,6 +28,7 @@ import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -77,6 +78,7 @@ class IngestWedgeTest {
                     audit = null,
                     servingPressure = null,
                     scope = scope,
+                    logPrefix = "router",
                     wedgeAfterMs = 50,
                 )
             // Behind a slow upstream every worker can be held with the queue nearly empty.
@@ -102,6 +104,7 @@ class IngestWedgeTest {
                     audit = null,
                     servingPressure = null,
                     scope = scope,
+                    logPrefix = "router",
                     wedgeAfterMs = 50,
                 )
             // One event for two workers: one is held, the other sits on the channel.
@@ -126,6 +129,7 @@ class IngestWedgeTest {
                     audit = null,
                     servingPressure = null,
                     scope = scope,
+                    logPrefix = "router",
                     refusals = FailsOnce(),
                 )
             pipeline.start()
@@ -136,6 +140,48 @@ class IngestWedgeTest {
 
             assertEquals(1, pipeline.workersRunning(), "the worker must outlive the fault")
             assertTrue(pipeline.rejectionBreakdown().contains("ingest fault"), pipeline.rejectionBreakdown())
+            scope.cancel()
+            pipeline.close()
+        }
+
+    /** A timeout inside the store's client throws the same type a shutdown does; only the worker's own cancellation ends it. */
+    @Test
+    fun `a write cancelled from inside the store costs its events, never the worker`() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            val real = NostrSemanticsStore(InMemoryEventIndex(), relayUrl)
+            val cancelling = AtomicBoolean(true)
+            val store =
+                object : IEventStore by real {
+                    override suspend fun batchInsert(events: List<Event>): List<IEventStore.InsertOutcome> = if (cancelling.get()) throw CancellationException("the client's own timeout") else real.batchInsert(events)
+                }
+            val pipeline = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 8), null, null, scope, "router")
+            pipeline.start()
+            val outcomes = Collections.synchronizedList(ArrayList<IEventStore.InsertOutcome>())
+            pipeline.submit(note(0), skipVerify = true) { outcomes += it }
+            settle("the cancelled write to be answered") { outcomes.size == 1 }
+            cancelling.set(false)
+            pipeline.submit(note(1), skipVerify = true) { outcomes += it }
+            settle("the next event to be written") { outcomes.size == 2 }
+
+            assertTrue(outcomes[0] is IEventStore.InsertOutcome.Failed, "${outcomes[0]}")
+            assertEquals(IEventStore.InsertOutcome.Accepted, outcomes[1])
+            assertEquals(1, pipeline.workersRunning())
+            assertEquals(pipeline.submitted.get(), pipeline.accepted.get() + pipeline.rejected.get(), "an event was lost from the counts")
+            scope.cancel()
+            pipeline.close()
+        }
+
+    @Test
+    fun `a callback that throws a cancellation costs its own delivery, never the worker`() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            val pipeline = IngestPipeline(NostrSemanticsStore(InMemoryEventIndex(), relayUrl), IngestTuning(concurrency = 1, batch = 8), null, null, scope, "router")
+            pipeline.start()
+            pipeline.submit(note(0), skipVerify = true) { throw CancellationException("the publisher's session is gone") }
+            settle("the first event to be written") { pipeline.accepted.get() == 1L }
+            pipeline.submit(note(1), skipVerify = true)
+            settle("the next event to be written") { pipeline.accepted.get() == 2L }
             scope.cancel()
             pipeline.close()
         }
@@ -153,6 +199,7 @@ class IngestWedgeTest {
                     audit = null,
                     servingPressure = null,
                     scope = scope,
+                    logPrefix = "router",
                     refusals = BreaksWorker(),
                     onWorkerStopped = { worker, cause -> stopped.complete(worker to cause) },
                 )

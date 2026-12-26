@@ -21,6 +21,7 @@
 package com.nosfabrica.vespa.relay.ingest
 
 import com.nosfabrica.vespa.relay.util.BootClock
+import com.nosfabrica.vespa.relay.util.repeatEvery
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.DEFAULT_STREAM_IN_FLIGHT_BYTES
@@ -40,7 +41,6 @@ import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import com.vitorpamplona.quartz.nip01Core.store.RejectionReason
 import com.vitorpamplona.quartz.nip42RelayAuth.RelayAuthEvent
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -200,24 +200,15 @@ class RelayWriter(
      * that stops resolving (the relay's container down, on compose) sends straight to five minutes.
      * A dial already in flight is left to finish.
      */
-    private suspend fun redial() {
-        while (true) {
-            delay(redialMs)
-            // A dial that throws must not end the loop, nor reach the scope it runs in.
-            try {
-                val socket = client.getOrCreateRelay(dial)
-                if (!socket.isConnected()) {
-                    // So the client's own redial after the next failure starts from a second, too.
-                    socket.resetBackoff()
-                    socket.connectAndSyncFiltersIfDisconnected(ignoreRetryDelays = true)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                System.err.println("$process: redialling the relay at ${dial.url} failed: ${e.message}")
+    private suspend fun redial() =
+        repeatEvery(redialMs, "redialling the relay at ${dial.url}", process) {
+            val socket = client.getOrCreateRelay(dial)
+            if (!socket.isConnected()) {
+                // So the client's own redial after the next failure starts from a second, too.
+                socket.resetBackoff()
+                socket.connectAndSyncFiltersIfDisconnected(ignoreRetryDelays = true)
             }
         }
-    }
 
     /**
      * Events still waiting on an answer from the relay. Between batches it should be zero: an OK,

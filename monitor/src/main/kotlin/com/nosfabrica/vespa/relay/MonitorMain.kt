@@ -114,7 +114,7 @@ fun main() {
     val configUrl = ReadOnlyStore.awaitSchema(env, boot.vespaUrl, boot.storeTuning, process = "monitor")
     val store = ReadOnlyStore.open(env, boot.vespaUrl, boot.relayUrl, configUrl, boot.storeTuning, process = "monitor")
 
-    val storeCalls = StoreCalls(logPrefix = LOG)
+    val storeCalls = StoreCalls(LOG)
     // From here on a pass runs on pool threads; one killed by an OutOfMemoryError must say so.
     val fatals = AtomicLong().also { watchForFatals("monitor", it) }
     keyChecked.await()

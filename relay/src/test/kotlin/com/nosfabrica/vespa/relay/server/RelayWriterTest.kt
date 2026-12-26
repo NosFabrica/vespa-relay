@@ -149,7 +149,7 @@ class RelayWriterTest {
         // The lane as RelayMain builds it, a verifying pipeline, rather than this class's recorder.
         val laneStore = NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl)
         val laneScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-        val lane = IngestPipeline(laneStore, IngestTuning(concurrency = 1, batch = 100), audit = null, servingPressure = null, scope = laneScope).also(IngestPipeline::start)
+        val lane = IngestPipeline(laneStore, IngestTuning(concurrency = 1, batch = 100), audit = null, servingPressure = null, scope = laneScope, logPrefix = "relay").also(IngestPipeline::start)
         val verifying = NostrRelayServer(laneStore, relayUrl, mirrorLane = MirrorLane(relayKey.pubKey, lane))
         val laneServer = serveRelay(relay = verifying, port = 0, nip11 = Nip11Info(), wait = false)
         val lanePort =

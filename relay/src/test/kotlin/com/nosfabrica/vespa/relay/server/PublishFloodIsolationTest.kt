@@ -79,7 +79,7 @@ class PublishFloodIsolationTest {
             }
         val store = NostrSemanticsStore(slow, relay = relayUrl)
         val scope = CoroutineScope(Job())
-        val pipeline = IngestPipeline(store, relayIngestFromEnv(emptyMap()).tuning!!, audit = null, servingPressure = null, scope = scope, knownIds = inner::existingIds).also { it.start() }
+        val pipeline = IngestPipeline(store, relayIngestFromEnv(emptyMap()).tuning!!, audit = null, servingPressure = null, scope = scope, logPrefix = "relay", knownIds = inner::existingIds).also { it.start() }
         return Relay(inner, pipeline, NostrRelayServer(store, relayUrl, requireReadLens = false, ingest = pipeline), scope)
     }
 

@@ -86,7 +86,7 @@ class AuditScheduleTest {
             reads = ClientRetractionReads(NostrClient(BasicOkHttpWebSocket.Builder { okhttp3.OkHttpClient() }, scope)),
             store = store,
             bands = bands,
-            ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1), null, null, scope, null, null),
+            ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1), null, null, scope, "router", null, null),
             refusedIds = RefusedIds.disabled(),
         )
     }

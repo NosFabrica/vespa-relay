@@ -99,7 +99,7 @@ class IngestByteBudgetTest {
             val scope = CoroutineScope(Job())
             val first = note(1)
             // A queue far from half full by count, and a budget the first event alone spends.
-            val pipeline = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1, queue = 1_024, queueBytes = approxHeapBytes(first)), null, null, scope)
+            val pipeline = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1, queue = 1_024, queueBytes = approxHeapBytes(first)), null, null, scope, "router")
             pipeline.start()
             pipeline.submit(first, skipVerify = true, origin = IngestOrigin(relay))
             withTimeout(5_000) { writing.await() }
@@ -136,7 +136,7 @@ class IngestByteBudgetTest {
             val scope = CoroutineScope(Job())
             val first = note(1)
             // A budget the first event alone fills.
-            val pipeline = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1, queue = 16, queueBytes = approxHeapBytes(first)), null, null, scope)
+            val pipeline = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1, queue = 16, queueBytes = approxHeapBytes(first)), null, null, scope, "router")
             pipeline.start()
             val heard = mutableListOf<IEventStore.InsertOutcome>()
             pipeline.submit(first, skipVerify = false) { synchronized(heard) { heard.add(it) } }

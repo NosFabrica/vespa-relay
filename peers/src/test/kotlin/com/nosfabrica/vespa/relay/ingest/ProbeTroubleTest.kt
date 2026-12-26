@@ -30,7 +30,7 @@ class ProbeTroubleTest {
     @Test
     fun `a failing probe pauses for longer each time, up to a ceiling, and a success ends the pauses`() {
         var clock = 0L
-        val trouble = ProbeTrouble("id", firstPauseMs = 1_000, maxPauseMs = 4_000, now = { clock })
+        val trouble = ProbeTrouble("id", "router", firstPauseMs = 1_000, maxPauseMs = 4_000, now = { clock })
         val boom = IllegalStateException("store down")
 
         assertTrue(trouble.ready())

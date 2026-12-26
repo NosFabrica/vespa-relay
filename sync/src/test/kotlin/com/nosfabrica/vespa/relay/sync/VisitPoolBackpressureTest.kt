@@ -216,7 +216,7 @@ class VisitPoolBackpressureTest {
         /** Never started unless [gated], so nothing drains it and filling it parks every submit after. */
         // Gated: a small queue, since the gated tests fill and drain it on every page.
         val ingest =
-            IngestPipeline(if (gated) gatedStore else store, IngestTuning(concurrency = 1, batch = WORKER_BATCH, queue = if (gated) GATED_QUEUE else null), null, null, scope, null, null)
+            IngestPipeline(if (gated) gatedStore else store, IngestTuning(concurrency = 1, batch = WORKER_BATCH, queue = if (gated) GATED_QUEUE else null), null, null, scope, "router", null, null)
                 .also {
                     pipeline = it
                     if (gated) it.start()

@@ -80,6 +80,7 @@ class IngestOutcomesTest {
                     audit = null,
                     servingPressure = null,
                     scope = scope,
+                    logPrefix = "router",
                     knownIds = index::existingIds,
                     newestVersions = { kind, authors ->
                         index
@@ -115,7 +116,7 @@ class IngestOutcomesTest {
     fun `a publish racing shutdown is answered once, as quartz's queue answers it`() =
         runBlocking {
             val scope = CoroutineScope(Job())
-            val pipeline = IngestPipeline(NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl), IngestTuning(concurrency = 1, batch = 8), null, null, scope)
+            val pipeline = IngestPipeline(NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl), IngestTuning(concurrency = 1, batch = 8), null, null, scope, "router")
             pipeline.closeIntake()
             val heard = mutableListOf<IEventStore.InsertOutcome>()
             pipeline.submit(note(1), skipVerify = false) { heard.add(it) }

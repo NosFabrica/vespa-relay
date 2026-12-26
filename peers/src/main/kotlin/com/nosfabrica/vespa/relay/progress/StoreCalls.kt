@@ -41,13 +41,13 @@ import kotlin.coroutines.CoroutineContext
  * a scope carrying this element is untracked, never misattributed.
  */
 class StoreCalls(
+    /** The owning process's log prefix on [warnSlow]'s lines. */
+    private val logPrefix: String,
     /** How long a call runs before [warnSlow] names it, in millis; 0 warns about nothing. */
     private val slowAfterMs: Long = DEFAULT_SLOW_AFTER_MS,
     /** How long before a call still running is named again. */
     private val rewarnAfterMs: Long = DEFAULT_REWARN_AFTER_MS,
     private val now: () -> Long = System::currentTimeMillis,
-    /** The owning process's log prefix on [warnSlow]'s lines. */
-    private val logPrefix: String = "router",
 ) : AbstractCoroutineContextElement(StoreCalls) {
     /** One call in flight: one call our code is suspended in, which may fan out inside the store. */
     class Call(
@@ -343,6 +343,7 @@ class StoreCalls(
         /** `SYNC_STORE_SLOW_SEC` and `SYNC_STORE_REWARN_SEC`, refused rather than defaulted when not numbers. */
         fun fromEnv(env: Map<String, String>): StoreCalls =
             StoreCalls(
+                logPrefix = "router",
                 slowAfterMs = seconds(env, "SYNC_STORE_SLOW_SEC", DEFAULT_SLOW_AFTER_MS),
                 rewarnAfterMs = seconds(env, "SYNC_STORE_REWARN_SEC", DEFAULT_REWARN_AFTER_MS),
             )
@@ -386,12 +387,6 @@ class StoreCalls(
 
         /** A bare id probe, which carries no filter. */
         fun ids(count: Int): String = "$count id(s)"
-
-        /** The version probe: one kind against a chunk of authors. */
-        fun authorsOfKind(
-            kind: Int,
-            authors: Int,
-        ): String = "kind $kind, $authors author(s)"
 
         /** How many events a write is carrying. */
         fun events(count: Int): String = "$count event(s)"
