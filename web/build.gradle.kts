@@ -19,8 +19,8 @@ dependencies {
 }
 
 /**
- * The browser code's own suite, in plain node; `src/test/js/run.mjs` lists the
- * suites. Fails rather than skips when node is missing, so the build cannot go
+ * The browser code's own suite, in plain node; `src/test/js/run.mjs` runs every
+ * `*.test.mjs` beside it. Fails rather than skips when node is missing, so the build cannot go
  * green over 14,000 untested lines.
  */
 val jsTest =

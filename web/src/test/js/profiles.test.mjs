@@ -1,6 +1,7 @@
 // enrichProfiles' caching contract over a fake socket: "no profile here" may
 // be cached only when the relay finished answering. The cache is consulted
 // before every render, so a miss cached off a timed-out read is permanent.
+import "./clock.mjs";
 import assert from 'assert';
 
 globalThis.location = { protocol: "http:", host: "localhost:7787" };

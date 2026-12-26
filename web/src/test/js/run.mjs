@@ -1,11 +1,37 @@
-// The web UI's test suite: plain node, no framework, like the pages under
-// test. `./gradlew :web:jsTest` runs it as part of `build`.
-import { spawnSync } from "child_process";
-import { fileURLToPath } from "url";
+// The web UI's test suite: plain node, no framework, like the pages under test. Every
+// `*.test.mjs` beside this file runs in its own process, several at once, and prints whole.
+// `./gradlew :web:jsTest` runs it as part of `check`.
+import { spawn } from "node:child_process";
+import { readdirSync } from "node:fs";
+import { availableParallelism } from "node:os";
+import { fileURLToPath } from "node:url";
 
-let failed = 0;
-for (const t of ["nip19.test.mjs", "query.test.mjs", "groups.test.mjs", "groupnames.test.mjs", "calendar.test.mjs", "feed.test.mjs", "paging.test.mjs", "asks.test.mjs", "cards.test.mjs", "provenance.test.mjs", "providers.test.mjs", "pointers.test.mjs", "related.test.mjs", "relay.test.mjs", "lens.test.mjs", "profiles.test.mjs", "parents.test.mjs", "preload.test.mjs", "filters.test.mjs", "help.test.mjs", "keynav.test.mjs", "avatar.test.mjs", "coverage.test.mjs", "readiness.test.mjs", "verdicts.test.mjs", "sync.test.mjs", "processors.test.mjs", "paths.test.mjs", "source.test.mjs", "pulse.test.mjs", "supersede.test.mjs", "late.test.mjs", "statspage.test.mjs", "live.test.mjs", "broken.test.mjs", "urlstate.test.mjs", "owngroups.test.mjs", "signin.test.mjs", "queryparity.test.mjs"]) {
-  const r = spawnSync(process.execPath, [fileURLToPath(new URL(t, import.meta.url))], { stdio: "inherit" });
-  if (r.status !== 0) failed++;
-}
-process.exit(failed ? 1 : 0);
+const DIR = fileURLToPath(new URL("./", import.meta.url));
+/** A suite that waits for something that never comes fails by name, not by hanging the build. */
+const DEADLINE_MS = 60_000;
+
+const queue = readdirSync(DIR).filter((f) => f.endsWith(".test.mjs")).sort();
+if (!queue.length) throw new Error(`no suites in ${DIR}`);
+const total = queue.length;
+const failed = [];
+
+/** One suite; settles when it exits, its output printed in one piece. */
+const suite = (file) => new Promise((done) => {
+  const child = spawn(process.execPath, [DIR + file], { stdio: ["ignore", "pipe", "pipe"], timeout: DEADLINE_MS });
+  const out = [];
+  child.stdout.on("data", (b) => out.push(b));
+  child.stderr.on("data", (b) => out.push(b));
+  child.on("close", (code, signal) => {
+    process.stdout.write(Buffer.concat(out));
+    if (code !== 0) {
+      failed.push(file);
+      console.log(`✗ ${file} ${signal ? `was stopped (${signal}) after ${DEADLINE_MS / 1000}s` : `exited ${code}`}`);
+    }
+    done();
+  });
+});
+const worker = async () => { while (queue.length) await suite(queue.shift()); };
+await Promise.all(Array.from({ length: Math.max(2, availableParallelism()) }, worker));
+
+console.log(failed.length ? `FAILED ${failed.length} of ${total}: ${failed.join(", ")}` : `${total} suites passed`);
+process.exit(failed.length ? 1 : 0);
