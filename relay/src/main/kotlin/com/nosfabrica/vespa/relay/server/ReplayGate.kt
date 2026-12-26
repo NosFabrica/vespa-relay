@@ -66,37 +66,17 @@ class ReplayGate(
         return true
     }
 
-    /** A permit taken at once, or null when [filters] are not gated or none is free: then [through] waits for one. */
+    /** A permit taken at once, or null when [filters] are not gated or none is free: then [enter] waits for one. */
     fun tryEnter(filters: List<Filter>): Permit? {
         val slots = slots ?: return null
         if (!gates(filters) || !slots.tryAcquire()) return null
         return Permit(slots)
     }
 
-    /**
-     * Runs [block] holding a permit: [held] if [tryEnter] took one, else one waited for here. Released at the
-     * first of the wrapped [onEose] firing or [block] leaving; a cancel while waiting leaves nothing held.
-     */
-    suspend fun <T> through(
-        filters: List<Filter>,
-        held: Permit?,
-        onEose: () -> Unit,
-        block: suspend (onEose: () -> Unit) -> T,
-    ): T {
-        val slots = slots
-        if (slots == null || !gates(filters)) return block(onEose)
-        val permit = held ?: waitFor(slots)
-        try {
-            return block {
-                permit.release()
-                onEose()
-            }
-        } finally {
-            permit.release()
-        }
-    }
-
-    private suspend fun waitFor(slots: Semaphore): Permit {
+    /** A permit waited for in turn, or null when [filters] are not gated; a cancel while waiting leaves nothing held. */
+    suspend fun enter(filters: List<Filter>): Permit? {
+        val slots = slots ?: return null
+        if (!gates(filters)) return null
         waitingNow.incrementAndGet()
         waitedTotal.incrementAndGet()
         try {
