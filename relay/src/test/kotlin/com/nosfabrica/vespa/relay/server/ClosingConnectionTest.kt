@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.server
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
+import io.ktor.server.engine.EmbeddedServer
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlin.test.Test
@@ -117,6 +118,17 @@ class ClosingConnectionTest {
             } finally {
                 sender.join(20_000)
             }
+        }
+    }
+
+    @Test
+    fun `a server stopping closes its websockets as going away`() {
+        lateinit var server: EmbeddedServer<*, *>
+        withRawRelay(native = true, maxFrameBytes = cap, onServer = { server = it }) { ws ->
+            ws.text("""["REQ","open",{"kinds":[1],"search":"include:spam"}]""")
+            ws.textsUntil { texts -> texts.any { it == """["EOSE","open"]""" } }
+            server.stop(0, 0)
+            assertEquals(1001, ws.untilClose().last().closeCode)
         }
     }
 

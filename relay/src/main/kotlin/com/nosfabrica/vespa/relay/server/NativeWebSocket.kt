@@ -64,6 +64,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -102,6 +103,9 @@ internal fun ChannelPipeline.installNativeWebSocket(
 ) {
     if (get(KTOR_HTTP1) != null) addBefore(KTOR_HTTP1, "nostrUpgrade", NativeWebSocketUpgrade(relay, inbound, onionLocation, compression))
 }
+
+/** Tells every native websocket of [relay] it is going away (1001), and returns at once: nothing waits for the clients. */
+internal fun closeNativeWebSockets(relay: NostrRelayServer) = EventLoopSessions.goAway(relay)
 
 /**
  * How the native transport reads: [frames] bounds a message, [maxMessageLength] is the engine's, which a
@@ -278,6 +282,14 @@ private class EventLoopSessions(
     // A copy, since a tick can close a connection and so leave this set mid-walk.
     private fun tick() = sessions.toTypedArray().forEach { isolated(it) { tick() } }
 
+    private fun goAway(relay: NostrRelayServer) {
+        try {
+            loop.execute { sessions.toTypedArray().forEach { isolated(it) { goAway(relay) } } }
+        } catch (_: RejectedExecutionException) {
+            // The server stopped first, and its sockets with it.
+        }
+    }
+
     /** One session's failure ends that connection; it never escapes into the shared task, which a periodic one would not survive. */
     private inline fun isolated(
         session: NativeWebSocketSession,
@@ -294,6 +306,8 @@ private class EventLoopSessions(
         private val byLoop = ConcurrentHashMap<EventLoop, EventLoopSessions>()
 
         fun of(loop: EventLoop): EventLoopSessions = byLoop.computeIfAbsent(loop, ::EventLoopSessions)
+
+        fun goAway(relay: NostrRelayServer) = byLoop.values.forEach { it.goAway(relay) }
     }
 }
 
@@ -942,6 +956,13 @@ private class NativeWebSocketSession(
             if (it.isSuccess && duplex != null) duplex.shutdownOutput() else channel.close()
         }
         channel.eventLoop().schedule({ channel.close() }, CLOSE_GRACE_MS, TimeUnit.MILLISECONDS)
+    }
+
+    /** What is queued, as far as the socket takes it, then the close: [from] is shutting down and waits for nothing. */
+    fun goAway(from: NostrRelayServer) {
+        if (relay !== from || closing) return
+        drain()
+        sendClose(CloseWebSocketFrame(WebSocketCloseStatus.ENDPOINT_UNAVAILABLE, "relay shutting down"))
     }
 
     private fun end() {
