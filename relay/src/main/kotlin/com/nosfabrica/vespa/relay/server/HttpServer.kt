@@ -138,7 +138,7 @@ fun serveRelay(
     val observerStats = observerStatsPage?.let { IconedPage(it, iconOverride(nip11.icon, selfIconUrl)) }
     val stats = statsPage?.let { IconedPage(it, iconOverride(nip11.icon, selfIconUrl)) }
     val trust = trustPage?.let { IconedPage(it, iconOverride(nip11.icon, selfIconUrl)) }
-    val pages = listOfNotNull(landing, observerStats, stats)
+    val pages = listOfNotNull(landing, observerStats, stats, trust)
 
     // After the pages, so the change hook can repaint the markup that links the icon.
     val info =
