@@ -1,4 +1,4 @@
-// What every module of this repo is: Kotlin on JVM 21, tested on JUnit, on our quartz pin.
+// What every module of this repo is: Kotlin on JVM 25, tested on JUnit, on our quartz pin.
 plugins {
     id("org.jetbrains.kotlin.jvm")
 }
