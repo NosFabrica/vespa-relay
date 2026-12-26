@@ -4,6 +4,7 @@
 # would invalidate the COPY layer and force a cold Gradle rebuild.
 .git
 **/build
+**/node_modules
 .gradle
 .kotlin
 *.log

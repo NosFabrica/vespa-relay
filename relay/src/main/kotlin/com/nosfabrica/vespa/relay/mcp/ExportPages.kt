@@ -26,6 +26,9 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlin.time.TimeSource
 
+/** An event's id, read without parsing it: an event's JSON has no other key, and no nested object, named `id` (nor `created_at`). */
+internal val EVENT_ID = Regex(""""id"\s*:\s*"([0-9a-f]{64})"""")
+
 /**
  * A newest-first search read a page at a time, each filter on its own `until` cursor and the filters merged as one
  * REQ would merge them: a slow reader holds a page, not the whole answer, because the next page is asked for only
@@ -40,20 +43,25 @@ internal class ExportPages(
     private val due: TimeSource.Monotonic.ValueTimeMark,
 ) {
     /** How the read stopped short, or null while it has not. */
-    var end: ReadEnd? = null
-        private set
+    private var stopped: ReadEnd? = null
+
+    /** A page came from part of the index: the read goes on, but is not whole. */
+    private var partial = false
+
+    /** How the read ended, once [next] has answered null. */
+    val end: ReadEnd get() = stopped ?: if (partial) ReadEnd.Partial else ReadEnd.Answered
 
     private val cursors = filters.map { Cursor(it) }
     private val seen = HashSet<String>()
 
-    /** The next event's JSON in the merged order, or null once every filter is read or the read stopped ([end]) and what it read is out. */
+    /** The next event's JSON in the merged order, or null once every filter is read or the read stopped ([stopped]) and what it read is out. */
     suspend fun next(): String? {
         while (true) {
             for (c in cursors) {
-                if (c.buffer.isEmpty() && !c.exhausted && end == null) fill(c)
+                if (c.buffer.isEmpty() && !c.exhausted && stopped == null) fill(c)
             }
             // Stopped: the merge can no longer order what is held against what was never read, so only the stopped filter's own rows go out.
-            if (end != null) return drained()
+            if (stopped != null) return drained()
             val best = cursors.filter { it.buffer.isNotEmpty() }.minWithOrNull(compareByDescending<Cursor> { it.buffer.first().createdAt }.thenBy { it.buffer.first().id }) ?: return null
             val row = best.buffer.removeFirst()
             if (seen.add(row.id)) return row.json
@@ -146,7 +154,7 @@ internal class ExportPages(
     ): List<Row>? {
         val left = -due.elapsedNow()
         if (!left.isPositive()) {
-            end = ReadEnd.Deadline
+            stopped = ReadEnd.Deadline
             return null
         }
         val ask =
@@ -159,9 +167,9 @@ internal class ExportPages(
                     ),
             )
         val rows = mutableListOf<Row>()
-        val stopped =
+        val ended =
             reads.req(listOf(ask), limit + PAGE_SLACK, left, PAGE_BYTES) { json ->
-                val id = ID.find(json)?.groupValues?.get(1) ?: return@req
+                val id = EVENT_ID.find(json)?.groupValues?.get(1) ?: return@req
                 val at =
                     CREATED_AT
                         .find(json)
@@ -170,9 +178,11 @@ internal class ExportPages(
                         ?.toLongOrNull() ?: return@req
                 rows += Row(at, id, json)
             }
-        if (stopped != ReadEnd.Answered) {
+        if (ended == ReadEnd.Partial) {
+            partial = true
+        } else if (ended != ReadEnd.Answered) {
             // What came before the read stopped is still the export's, in order; nothing after it is read.
-            end = stopped
+            stopped = ended
             take(c, rows.filter { it.id !in c.atUntil })
             return null
         }
@@ -189,8 +199,7 @@ internal class ExportPages(
         const val PAGE_BYTES = 64L * 1024 * 1024
         private const val PAGE_SLACK = 64
 
-        /** An event's id and `created_at`, read without parsing it: an event's JSON has no other key, and no nested object, of either name. */
-        private val ID = Regex(""""id"\s*:\s*"([0-9a-f]{64})"""")
+        /** An event's `created_at`, read as [EVENT_ID] is. */
         private val CREATED_AT = Regex(""""created_at"\s*:\s*(-?\d+)""")
     }
 }

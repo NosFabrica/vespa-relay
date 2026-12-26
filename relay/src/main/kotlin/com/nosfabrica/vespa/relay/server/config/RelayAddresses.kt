@@ -21,6 +21,7 @@
 package com.nosfabrica.vespa.relay.server.config
 
 import com.nosfabrica.vespa.relay.util.relayAliasesFromEnv
+import com.nosfabrica.vespa.relay.util.setting
 import com.nosfabrica.vespa.relay.util.strictFlag
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -54,6 +55,9 @@ class RelayAddresses(
     /** The published file's mtime, or 0 while there is no file; -1 before the first look. */
     @Volatile
     private var seenStamp: Long = -1L
+
+    /** The mtime of the file last reported unreadable, so it is said once; under the lock of [adopt]. */
+    private var unreadableStamp: Long = -1L
 
     /**
      * When the file may be looked at again. Seeded from the clock so the first look is due, and
@@ -95,16 +99,20 @@ class RelayAddresses(
         stamp: Long,
     ) {
         if (stamp == seenStamp) return
-        seenStamp = stamp
         // Gone, or never there. Keep the address held: a mount blinking does not end a hidden service.
-        if (stamp == 0L) return
-
-        val raw =
-            runCatching { Files.readString(file) }
-                .getOrNull()
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?: return
+        if (stamp == 0L) {
+            seenStamp = stamp
+            return
+        }
+        val text =
+            runCatching { Files.readString(file) }.getOrElse { e ->
+                // Not marked seen, as granting access leaves the mtime alone: tried again at every look.
+                if (unreadableStamp != stamp) announce("onion: $file cannot be read (${e.javaClass.simpleName}) — no address is taken from it until it can")
+                unreadableStamp = stamp
+                return
+            }
+        seenStamp = stamp
+        val raw = text.trim().ifEmpty { return }
 
         val url = RelayUrlNormalizer.normalizeOrNull(raw)
         if (url == null) {
@@ -138,9 +146,8 @@ private const val LOOK_INTERVAL_MS = 1_000L
  */
 fun relayAddressesFromEnv(env: Map<String, String>): RelayAddresses {
     val onion =
-        env["RELAY_ONION_URL"]
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
+        env
+            .setting("RELAY_ONION_URL")
             ?.let {
                 setOf(
                     RelayUrlNormalizer.normalizeOrNull(it)
@@ -151,9 +158,8 @@ fun relayAddressesFromEnv(env: Map<String, String>): RelayAddresses {
     val declared = onion + relayAliasesFromEnv(env)
 
     val hostnameFile =
-        env["RELAY_ONION_HOSTNAME_FILE"]
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
+        env
+            .setting("RELAY_ONION_HOSTNAME_FILE")
             ?.let { Paths.get(it) }
 
     return RelayAddresses(

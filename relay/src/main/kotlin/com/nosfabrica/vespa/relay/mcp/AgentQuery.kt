@@ -137,7 +137,7 @@ internal class AgentQuery(
                 }
             text =
                 OBSERVER_NPUB.replaceOutsideQuotes(text) { m ->
-                    val hex = SearchBox.npubHex(m.groupValues[2]) ?: throw Refused("observer:${m.groupValues[2]} is not a valid npub; check it, or give the 64-character hex key.")
+                    val hex = Nip19.npubHex(m.groupValues[2]) ?: throw Refused("observer:${m.groupValues[2]} is not a valid npub; check it, or give the 64-character hex key.")
                     "${m.groupValues[1]}observer:$hex"
                 }
             text = PERSON_KEY.replaceOutsideQuotes(text) { m -> m.groupValues[1] + m.groupValues[2] + (personNpub(m.groupValues[2], m.groupValues[3]) ?: m.groupValues[3]) }
@@ -205,7 +205,7 @@ internal class AgentQuery(
             prefix: String,
             value: String,
         ): String? {
-            val hex = SearchBox.nprofileHex(value) ?: value.lowercase().takeIf { prefix.equals("from:", ignoreCase = true) && Hex.isHexKey(it) }
+            val hex = Nip19.nprofileHex(value) ?: value.lowercase().takeIf { prefix.equals("from:", ignoreCase = true) && Hex.isHexKey(it) }
             return hex?.let { NPub.create(it) }
         }
 

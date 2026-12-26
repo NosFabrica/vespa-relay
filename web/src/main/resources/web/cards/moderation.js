@@ -17,10 +17,9 @@
 // The group or room is the byline's pill wherever an `h` names it, so no card repeats it.
 
 import { esc, clip, HEX64 } from "../shared/format.js";
-import { shortNote } from "../shared/nip19.js";
 import {
-  register, registerRow, registerNamedPeople, shell, titleHtml, bodyHtml, personLink, noteHref,
-  tagsOf, tagOf, oneLine, plural, peopleOf, firstPerson,
+  register, registerRow, registerNamedPeople, shell, titleHtml, bodyHtml, personLink, tagsOf, tagOf,
+  oneLine, plural, peopleOf, firstPerson, monoText, noteLink,
 } from "./base.js";
 
 /**
@@ -52,7 +51,7 @@ function hideMessageCard(ev, opts) {
   const shown = ids.slice(0, opts && opts.full ? 24 : 3);
   const inner =
     `<div class="result-body">hides ${shown.length
-      ? shown.map((id) => `<a class="mono" href="${noteHref(id)}">${esc(shortNote(id))}</a>`).join(", ") +
+      ? shown.map((id) => noteLink(id)).join(", ") +
         (ids.length > shown.length ? ` <span class="muted-note">and ${ids.length - shown.length} more</span>` : "")
       : "a message"}</div>` +
     bodyHtml(opts, moderationReason(ev.content), 300, true);
@@ -108,7 +107,7 @@ function groupRolesCard(ev, opts) {
       ? `<dl class="props">${shown.map(([n, d]) => `<dt>${esc(clip(n, 40))}</dt><dd>${d ? esc(clip(d, 160)) : "—"}</dd>`).join("")}</dl>`
       : "") +
     (roles.length > shown.length ? `<div class="muted-note">…and ${roles.length - shown.length} more</div>` : "");
-  return shell(ev, opts, inner, [["group", tagOf(ev, "d") ? `<span class="mono">${esc(clip(tagOf(ev, "d"), 40))}</span>` : null]]);
+  return shell(ev, opts, inner, [["group", monoText(tagOf(ev, "d"), 40)]]);
 }
 
 /** 33534 — a NIP-43 relay role: a label members can hold, and what it means. Its hue is not drawn. */
@@ -120,7 +119,7 @@ function relayRoleCard(ev, opts) {
     `<div class="result-body muted">a role on this relay</div>` +
     bodyHtml(opts, tagOf(ev, "description"), 300);
   return shell(ev, opts, inner, [
-    ["id", tagOf(ev, "d") ? `<span class="mono">${esc(clip(tagOf(ev, "d"), 40))}</span>` : null],
+    ["id", monoText(tagOf(ev, "d"), 40)],
     ["order", order === null ? null : esc(order)],
   ]);
 }
@@ -159,7 +158,7 @@ function archivalCard(ev, opts) {
     bodyHtml(opts, ev.content, 300);
   return shell(ev, opts, inner, [
     ["consent", consentOf(ev) ? esc(clip(consentOf(ev), 20)) : null],
-    ["request", request ? `<a class="mono" href="${noteHref(request)}">${esc(shortNote(request))}</a>` : null],
+    ["request", request ? noteLink(request) : null],
   ]);
 }
 
@@ -178,7 +177,7 @@ function approvalCard(ev, opts) {
   const inner =
     `<div class="result-body">${ev.kind === 46030 ? "approves" : "denies"} a workflow step</div>` +
     bodyHtml(opts, ev.content, 300);
-  return shell(ev, opts, inner, [["approval", token ? `<span class="mono">${esc(clip(token, 20))}</span>` : null]]);
+  return shell(ev, opts, inner, [["approval", monoText(token, 20)]]);
 }
 
 register([43], hideMessageCard);

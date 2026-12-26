@@ -106,20 +106,6 @@ assert.ok(
   "the restore must hand the page to runFull(), or a deep link opens at page one",
 );
 
-// Exhaustion is decided on the relay's count, not on what survived the page's own de-duplication.
-const drainedCalls = [...app.matchAll(/drained\(\{[^}]*\}/gs)];
-assert.strictEqual(drainedCalls.length, 2, "app.js decides exhaustion in two places: the first answer and each widening");
-for (const c of drainedCalls) {
-  assert.ok(/got: found\.got/.test(c[0]), `drained() must be given the relay's own count: ${c[0].replace(/\s+/g, " ").slice(0, 90)}`);
-}
-
-// requestId is what every in-flight lookup checks itself against; bumping it drops their answers.
-const preload = app.slice(app.indexOf("async function preload()"));
-assert.ok(
-  !/requestId\+\+/.test(preload.slice(0, preload.indexOf("\n}\n"))),
-  "preload() must not invalidate the answer it is extending",
-);
-
 // The pager is redrawn with the cards, so a listener bound to a button dies with the page it turned.
 assert.ok(/closest\("\.pg"\)/.test(app), "the pager's clicks must be delegated off the list");
 assert.ok(/\.pg \{/.test(css), "…and app.css must style what it draws");

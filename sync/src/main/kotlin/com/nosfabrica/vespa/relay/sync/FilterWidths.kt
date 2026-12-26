@@ -40,8 +40,9 @@ internal class FilterWidths {
     fun capFor(url: NormalizedRelayUrl): Int? = caps[url]
 
     /**
-     * Reads a refusal. True only when a new, strictly narrower cap was learned, the caller's
-     * signal to re-walk the leg; a repeat of a cap already held is a refusal for another reason.
+     * Reads a refusal. True when the cap now held is narrower than the width just asked, the
+     * caller's signal to re-walk the leg in chunks: learned here, or by another stream's visit
+     * while this ask was out. The next ask is within the cap, so the re-walks converge.
      */
     fun learn(
         url: NormalizedRelayUrl,
@@ -51,16 +52,8 @@ internal class FilterWidths {
         val cap = said?.let { capFrom(it, kindsAsked) } ?: return false
         if (cap >= kindsAsked) return false
         // One atomic step: two learners racing must leave the narrower cap, never the later one.
-        var narrowed = false
-        caps.compute(url) { _, was ->
-            if (was != null && was <= cap) {
-                was
-            } else {
-                narrowed = true
-                cap
-            }
-        }
-        return narrowed
+        caps.merge(url, cap, ::minOf)
+        return true
     }
 
     /**

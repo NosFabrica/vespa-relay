@@ -63,6 +63,7 @@ import java.net.http.HttpResponse
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -122,8 +123,7 @@ class ReplayGateTest {
         val server = server(gate)
         val sockets = List(4) { server.open() }
         sockets.forEachIndexed { i, s -> s.req("r$i") }
-        awaitTrue { started.size == 2 }
-        settle()
+        awaitTrue { started.size == 2 && gate.waiting == 2 }
         assertEquals(listOf("r0", "r1"), started.toList(), "two permits, so two replays reach the store, the first two sent")
         assertEquals(2, gate.running)
         assertEquals(2, gate.waiting, "the other two connections wait, though each sent only one REQ")
@@ -257,7 +257,8 @@ class ReplayGateTest {
         sockets[3].req("small0")
         sockets[4].req("small1")
         awaitTrue { started.size == 3 }
-        settle()
+        // Long enough for a replay that was going to reach the store to have reached it.
+        Thread.sleep(200)
         assertEquals(listOf("big0", "small0", "small1"), started.toList().sorted(), "one page and both small reads, with two pages waiting")
         assertEquals(3, gate.running)
 
@@ -406,25 +407,59 @@ class ReplayGateTest {
         assertEquals(0, replayGateFromEnv(mapOf("REPLAY_CONCURRENCY" to "0")).rankedPermits)
     }
 
+    /** Every read leaves [answer] behind at the engine when its caller goes, and none is answered before that. */
+    private fun abandoning(
+        answer: Job,
+        reading: CompletableDeferred<Unit>,
+    ): IEventStore {
+        suspend fun read(): Nothing {
+            currentCoroutineContext()[AbandonedReads]!!.add(answer)
+            reading.complete(Unit)
+            awaitCancellation()
+        }
+        return object : IEventStore by inner {
+            override suspend fun rawQuery(
+                filters: List<Filter>,
+                onEach: (RawEvent) -> Unit,
+            ) = read()
+
+            override suspend fun count(filters: List<Filter>): Int = read()
+        }
+    }
+
     @Test
-    fun `a permit is held for a client that left until the engine is done with its read`(): Unit =
+    fun `a client that left keeps its permit until the engine is done, and neither its lane nor the pressure sample`(): Unit =
         runBlocking(Dispatchers.Default) {
-            val gate = ReplayGate(permits = 1)
-            val answer = Job()
-            val reading = CompletableDeferred<Unit>()
-            val read =
-                launch {
-                    gate.through(1, gate.needOf(listOf(Filter(limit = 1))), null, {}) {
-                        currentCoroutineContext()[AbandonedReads]!!.add(answer)
-                        reading.complete(Unit)
-                        awaitCancellation()
-                    }
+            val search = listOf(Filter(kinds = listOf(1), search = "alpha"))
+            for (count in listOf(false, true)) {
+                val answer = Job()
+                val reading = CompletableDeferred<Unit>()
+                val store = abandoning(answer, reading)
+                val ingest = IngestQueue(store, SupervisorJob())
+                val gate = ReplayGate(permits = 2, rankedPermits = 1)
+                val lanes = SearchGate(1)
+                val now = AtomicLong()
+                val pressure = ServingPressure(clockMs = now::get)
+                val backend = ObserverBackend(LiveEventStore(store, ingest), pressure = pressure, gate = lanes, replays = gate)
+                val opened = backend.openSubscription(context(1), search, LiveListener { _, _ -> })
+                val read = launch { if (count) backend.count(context(1), search) else opened.replayRaw({}, {}) }
+                try {
+                    withTimeout(10_000) { reading.await() }
+                    assertEquals(1 to 1, gate.running to lanes.lanesOpen)
+                    read.cancelAndJoin()
+
+                    assertEquals(1, gate.running, "the client is gone, its search is not (count=$count)")
+                    assertEquals(0, lanes.lanesOpen, "its connection's next search waits for the permit alone (count=$count)")
+                    now.addAndGet(60_000)
+                    assertTrue(pressure.meanMs() <= 1, "no client is waiting on it (count=$count)")
+                    answer.complete()
+                    assertEquals(0, gate.running, "count=$count")
+                } finally {
+                    answer.complete()
+                    opened.cancel()
+                    ingest.close()
                 }
-            reading.await()
-            read.cancelAndJoin()
-            assertEquals(1, gate.running, "the caller is gone, its search is not")
-            answer.complete()
-            assertEquals(0, gate.running)
+            }
         }
 
     @Test
@@ -444,7 +479,7 @@ class ReplayGateTest {
     @Test
     fun `the pressure endpoint reports the replay gate`() {
         val relay = NostrRelayServer(store, relayUrl, replays = ReplayGate(permits = 3))
-        val http = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), pressure = ServingPressure(), wait = false)
+        val http = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), reports = RelayReports(pressure = ServingPressure()), wait = false)
         try {
             val port =
                 runBlocking {
@@ -467,7 +502,7 @@ class ReplayGateTest {
             assertEquals(setOf("running", "waiting", "waited", "refused"), replays.keys)
             assertTrue(replays.values.all { it.jsonPrimitive.long == 0L }, body)
         } finally {
-            http.stop(0, 0)
+            http.stopNow()
             relay.close()
         }
     }
@@ -479,27 +514,12 @@ class ReplayGateTest {
             override val authenticatedUsers = emptySet<String>()
         }
 
-    /** Long enough for a replay that was going to reach the store to have reached it. */
-    private fun settle() = Thread.sleep(200)
-
     private fun awaitTrue(condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 10_000
         while (!condition()) {
             if (System.currentTimeMillis() > deadline) fail("timed out; started $started")
             Thread.sleep(10)
         }
-    }
-
-    private fun awaitMessage(
-        out: List<String>,
-        match: (String) -> Boolean,
-    ): String {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            synchronized(out) { out.firstOrNull(match) }?.let { return it }
-            Thread.sleep(20)
-        }
-        fail("timed out waiting for a matching relay message; got: $out")
     }
 
     private companion object {

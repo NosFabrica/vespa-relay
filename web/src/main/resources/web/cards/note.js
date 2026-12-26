@@ -2,9 +2,11 @@
 // a profile-shaped JSON content) and the NIP-29 group record (39000).
 
 import { esc, HEX64 } from "../shared/format.js";
-import { shortNote } from "../shared/nip19.js";
 import { avatarHtml } from "../shared/avatar.js";
-import { register, registerRow, shell, bodyHtml, replyLine, extLink, noteHref, tagOf, tagsOf, jsonContent, clipIf, titleHtml, groupHref } from "./base.js";
+import {
+  register, registerRow, shell, bodyHtml, replyLine, extLink, noteHref, tagOf, tagsOf, jsonContent,
+  clipIf, titleHtml, groupHref, noteLink,
+} from "./base.js";
 
 /** A note, with who it answers above the text when it is a reply. */
 function noteCard(ev, opts) {
@@ -19,7 +21,7 @@ function highlightCard(ev, opts) {
   const sourceEvent = tagOf(ev, "e");
   const props = [];
   if (sourceUrl) props.push(["source", extLink(sourceUrl)]);
-  else if (sourceEvent && HEX64.test(sourceEvent)) props.push(["source", `<a class="mono" href="${noteHref(sourceEvent)}">${esc(shortNote(sourceEvent))}</a>`]);
+  else if (sourceEvent && HEX64.test(sourceEvent)) props.push(["source", noteLink(sourceEvent)]);
   const inner =
     (quote ? `<blockquote class="quote">${esc(quote)}</blockquote>` : "") +
     (comment ? bodyHtml(opts, comment, 300) : "");

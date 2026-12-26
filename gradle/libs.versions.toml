@@ -6,7 +6,8 @@ app = "0.1.0"
 # quartz's JitPack group onto it (build-logic); a bump is checked with `./gradlew :relay:dependencies
 # --configuration runtimeClasspath`: one quartz module, any `com.github.vitorpamplona.quartz` line arrowed onto it.
 quartz = "2.35.0"
-# Not done until the store's integration gate has run against this commit (AGENTS.md, Commands).
+# A bump also rewrites gradle/verification-metadata.xml, and is not done until the store's integration
+# gate has run against this commit: the steps are in dependency-pins.md.
 vespaEventStore = "b5968bd7046a"
 coroutines = "1.11.0"
 serialization = "1.13.0"
@@ -22,9 +23,9 @@ quartz = { module = "com.vitorpamplona.quartz:quartz", version.ref = "quartz" }
 # JitPack caches per group spelling (NosFabrica / nosfabrica): try both, then a longer hash.
 vespa-eventstore-store = { module = "com.github.nosfabrica.vespa-eventstore:store", version.ref = "vespaEventStore" }
 kotlinx-coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
-ktor-server-websockets = { module = "io.ktor:ktor-server-websockets", version.ref = "ktor" }
 ktor-server-cors = { module = "io.ktor:ktor-server-cors", version.ref = "ktor" }
 ktor-server-compression = { module = "io.ktor:ktor-server-compression", version.ref = "ktor" }
 ktor-server-test-host = { module = "io.ktor:ktor-server-test-host", version.ref = "ktor" }

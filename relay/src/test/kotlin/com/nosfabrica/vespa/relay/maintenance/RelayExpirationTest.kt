@@ -23,34 +23,79 @@ package com.nosfabrica.vespa.relay.maintenance
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.vitorpamplona.quartz.nip01Core.core.Event
-import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
+import com.vitorpamplona.quartz.nip01Core.store.IEventStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 class RelayExpirationTest {
     private val relayUrl = RelayUrlNormalizer.normalize("ws://localhost:7777")
     private val signer = NostrSignerSync()
 
+    @Volatile private var now = 1_700_000_000L
+    private val index = InMemoryEventIndex()
+    private val store = NostrSemanticsStore(index, relayUrl, { now })
+
+    /** [store], counting its sweeps; the first [failures] of them throw. */
+    private inner class Counted(
+        private val failures: List<Exception> = emptyList(),
+    ) : IEventStore by store {
+        val sweeps = AtomicInteger()
+
+        override suspend fun deleteExpiredEvents() {
+            failures.getOrNull(sweeps.getAndIncrement())?.let { throw it }
+            store.deleteExpiredEvents()
+        }
+    }
+
+    private fun note(
+        content: String,
+        expires: Long? = null,
+    ) = signer.sign<Event>(now, 1, expires?.let { arrayOf(arrayOf("expiration", "$it")) } ?: emptyArray(), content)
+
     @Test
-    fun `sweepOnce prunes without touching live events`() =
+    fun `sweepOnce prunes what has expired and nothing else`(): Unit =
         runBlocking {
-            // The store refuses already-expired inserts, and its own deletion is tested upstream.
-            val store = NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl)
-            val kept = signer.sign<Event>(1_700_000_000L, 1, emptyArray(), "stays")
-            store.insert(kept)
+            // The store refuses an event already expired, so its clock moves instead.
+            val expiring = note("goes", expires = now + 60)
+            val later = note("stays for now", expires = now + 3_600)
+            val kept = note("stays")
+            store.batchInsert(listOf(expiring, later, kept))
+            now += 120
+            assertNotNull(index.get(expiring.id), "still in the index until a sweep")
 
             ExpirationSweeper(store, intervalSeconds = 3_600).sweepOnce()
 
-            assertEquals(1, store.count(Filter(ids = listOf(kept.id))), "non-expiring event should remain")
+            assertNull(index.get(expiring.id))
+            assertNotNull(index.get(later.id))
+            assertNotNull(index.get(kept.id))
         }
 
     @Test
-    fun `a non-positive interval never starts the loop`() {
-        val store = NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl)
-        // close() is safe with nothing launched.
-        ExpirationSweeper(store, intervalSeconds = 0).start().close()
-    }
+    fun `the loop sweeps at once and again after a failed sweep or a stray cancellation`() =
+        runBlocking {
+            val counted = Counted(failures = listOf(CancellationException("a stray cancellation, not a shutdown"), IllegalStateException("vespa is away")))
+            ExpirationSweeper(counted, intervalSeconds = 1).start().use {
+                withTimeout(10_000) { while (counted.sweeps.get() < 3) delay(20) }
+            }
+            val stopped = counted.sweeps.get()
+            delay(1_200)
+            assertEquals(stopped, counted.sweeps.get(), "close ends it")
+        }
+
+    @Test
+    fun `a non-positive interval never starts the loop`() =
+        runBlocking {
+            val counted = Counted()
+            ExpirationSweeper(counted, intervalSeconds = 0).start().use { delay(200) }
+            assertEquals(0, counted.sweeps.get(), "a started loop sweeps at once")
+        }
 }

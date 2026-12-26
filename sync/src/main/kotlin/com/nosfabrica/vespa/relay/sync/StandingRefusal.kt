@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.sync
 
+import com.nosfabrica.vespa.relay.peers.Refusal
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.PagedFetchResult
 
 /**
@@ -32,23 +33,14 @@ internal object StandingRefusal {
         end: PagedFetchResult.End,
         said: String?,
     ): Boolean {
-        if (said != null && OUR_LOAD.containsMatchIn(said)) return false
+        val refusal = said?.let(Refusal::ofAsk)
         return when (end) {
             // Ended after quartz answered the challenge: our identity is the one it will not take.
-            PagedFetchResult.End.AUTH_REQUIRED -> true
+            PagedFetchResult.End.AUTH_REQUIRED -> refusal != Refusal.TRANSIENT
 
-            PagedFetchResult.End.CLOSED -> said != null && (POLICY.containsMatchIn(said) || KIND_REFUSED.containsMatchIn(said))
+            PagedFetchResult.End.CLOSED -> refusal == Refusal.POLICY || refusal == Refusal.AUTH
 
             else -> false
         }
     }
-
-    /** NIP-01's machine-readable prefixes for a refusal of what was asked. */
-    private val POLICY = Regex("^\\s*(restricted|blocked|invalid|invalid-filter|unsupported|auth-required):", RegexOption.IGNORE_CASE)
-
-    /** The same refusal under a prefix that means nothing, as `error: … kind not allowed: 1984`. */
-    private val KIND_REFUSED = Regex("\\bkinds?\\b.*\\bnot (allowed|supported|served)\\b", RegexOption.IGNORE_CASE)
-
-    /** Answers to how much we ask, whatever their prefix: `blocked: already 50 subscriptions from this IP`. */
-    private val OUR_LOAD = Regex("rate|too many|subscriptions|slow down|try again|later", RegexOption.IGNORE_CASE)
 }

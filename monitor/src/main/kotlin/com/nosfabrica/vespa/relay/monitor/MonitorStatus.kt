@@ -23,7 +23,8 @@ package com.nosfabrica.vespa.relay.monitor
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.progress.StatusPlane
 import com.nosfabrica.vespa.relay.progress.StatusVocabulary
-import com.nosfabrica.vespa.relay.progress.StoreCalls
+import com.nosfabrica.vespa.relay.store.StoreCalls
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -52,7 +53,7 @@ class MonitorStatus(
         val rows = processors.snapshot()
         val progress =
             buildJsonObject {
-                putJsonArray("processors") { rows.forEach { add(Processors.published(it)) } }
+                put("processors", JsonArray(rows.map { it.document() }))
                 storeCalls?.let { put("store", it.snapshot().document()) }
             }
         // Absent, not empty, when no pass has registered a row: a card of zeroes reads as a failing monitor.
@@ -71,12 +72,12 @@ class MonitorStatus(
             put("generatedAt", Instant.ofEpochMilli(startedMs).toString())
             put(
                 "scope",
-                "What this router has decided about the relay urls it discovers — which are one server wearing " +
+                "What this monitor has decided about the relay urls it discovers — which are one server wearing " +
                     "several addresses, which cannot answer the same question twice, which do not answer the " +
                     "question that was asked, which are graded prime, and which are unreachable. NOT what the mirror is doing with them: that is the sync service's page.",
             )
             put("timezone", "UTC")
-            put("counted", "Counted over the relay urls this router discovers, not over its corpus.")
+            put("counted", "Counted over the relay urls this monitor discovers, not over its corpus.")
             relayUrl?.let { put("relay", it) }
             putJsonObject("tiers") {
                 putJsonObject(TIER) {

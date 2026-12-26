@@ -35,7 +35,7 @@ class ModuleBoundariesTest {
     private val compileScopes = setOf("api", "implementation", "compileOnly", "runtimeOnly")
 
     /** …and the ones that put it on the test classpath only. */
-    private val testScopes = setOf("testImplementation", "testCompileOnly", "testRuntimeOnly")
+    private val testScopes = setOf("testImplementation", "testCompileOnly", "testRuntimeOnly", "testFixtures", "testFixturesImplementation", "testFixturesApi")
 
     private fun projectDeps(module: String): List<Pair<String, String>> =
         PROJECT_DEP
@@ -113,7 +113,7 @@ class ModuleBoundariesTest {
     @Test
     fun `web never opens the store`() {
         val offenders =
-            listOf("main", "test").flatMap { set ->
+            Repo.SOURCE_SETS.flatMap { set ->
                 importedPackages("web", set).filter { it.startsWith(STORE) }
             }
 
@@ -124,11 +124,38 @@ class ModuleBoundariesTest {
     fun `common never takes quartz's relay client`() {
         // :common is what the serving relay also reads. Talking to other relays is :peers.
         val offenders =
-            listOf("main", "test").flatMap { set ->
+            Repo.SOURCE_SETS.flatMap { set ->
                 importedPackages("common", set).filter { it.startsWith(CLIENT) || it.startsWith(SOCKETS) }
             }
 
         assertTrue(offenders.isEmpty(), "the relay client belongs to :peers:\n" + offenders.joinToString("\n"))
+    }
+
+    /** The modules [module]'s main sources can reach, through every project dependency behind it. */
+    private fun reached(module: String): Set<String> {
+        val seen = mutableSetOf<String>()
+
+        fun walk(at: String) {
+            projectDeps(at).forEach { (scope, target) -> if (scope in compileScopes && seen.add(target)) walk(target) }
+        }
+        walk(module)
+        return seen
+    }
+
+    @Test
+    fun `the serving relay dials nobody`() {
+        // Its publishes take :ingest's path. A route to :peers brings the relay client, Tor and the router's HOCON with it.
+        assertEquals(setOf("common", "web", "ingest"), reached("relay"), ":relay's main sources stay clear of :peers")
+        val offenders =
+            listOf("relay", "ingest").flatMap { module ->
+                Repo
+                    .imports(module, "main")
+                    .filter { name -> OUTBOUND.any(name::startsWith) }
+                    .map { ":$module imports $it" }
+            }
+        assertTrue(offenders.isEmpty(), "talking to other relays is :peers:\n" + offenders.joinToString("\n"))
+        val declared = listOf("relay", "ingest").filter { OUTBOUND_LIBRARY.containsMatchIn(Repo.buildFile(it)) }
+        assertTrue(declared.isEmpty(), "$declared declare OkHttp or HOCON for their main sources")
     }
 
     @Test
@@ -176,14 +203,14 @@ class ModuleBoundariesTest {
                 projectDeps(module).mapNotNull { (scope, target) ->
                     // Named, not defaulted: bucketing an unrecognised scope as "test" is how a
                     // `compileOnly(project(…))` used in main got reported as reaching nothing.
-                    val set =
+                    val sets =
                         when (scope) {
-                            in compileScopes -> "main"
-                            in testScopes -> "test"
+                            in compileScopes -> listOf("main")
+                            in testScopes -> listOf("test", "testFixtures", "probe")
                             else -> error("unknown dependency scope `$scope(project(\":$target\"))` in :$module — put it in one of the two buckets")
                         }
-                    val reached = importedPackages(module, set).intersect(owned(target))
-                    "$scope(project(\":$target\")) in :$module, imported by nothing in src/$set".takeIf { reached.isEmpty() }
+                    val reached = sets.flatMap { importedPackages(module, it) }.intersect(owned(target))
+                    "$scope(project(\":$target\")) in :$module, imported by nothing in src/${sets.joinToString(" or src/")}".takeIf { reached.isEmpty() }
                 }
             }
 
@@ -205,7 +232,7 @@ class ModuleBoundariesTest {
     fun `every package belongs to one module`() {
         val owners = mutableMapOf<String, MutableSet<String>>()
         Repo.modules.forEach { module ->
-            (Repo.packages(module, "main") + Repo.packages(module, "test")).forEach {
+            Repo.SOURCE_SETS.flatMap { Repo.packages(module, it) }.forEach {
                 owners.getOrPut(it) { mutableSetOf() } += module
             }
         }
@@ -225,7 +252,7 @@ class ModuleBoundariesTest {
     fun `the root package holds one entrypoint per process and nothing else`() {
         val stray =
             Repo.modules.flatMap { module ->
-                listOf("main", "test").flatMap { set ->
+                Repo.SOURCE_SETS.flatMap { set ->
                     Repo
                         .sources(module, set)
                         .filter { f -> ROOT_PACKAGE.containsMatchIn(f.readText()) && !f.name.endsWith("Main.kt") }
@@ -242,6 +269,11 @@ class ModuleBoundariesTest {
         const val ENGINE = "$STORE.engine"
         const val CLIENT = "com.vitorpamplona.quartz.nip01Core.relay.client"
         const val SOCKETS = "com.vitorpamplona.quartz.nip01Core.relay.sockets"
+
+        /** What dialling a relay or reading the router's config takes. */
+        val OUTBOUND = listOf(CLIENT, SOCKETS, "okhttp3", "com.typesafe.config")
+
+        val OUTBOUND_LIBRARY = Regex("""^\s+(api|implementation|compileOnly|runtimeOnly)\(libs\.(okhttp|typesafe\.config)\)""", RegexOption.MULTILINE)
         val ROOT_PACKAGE = Regex("""^package $ROOT$""", RegexOption.MULTILINE)
         val PROJECT_DEP = Regex("""(\w+)\(project\(":([A-Za-z0-9_-]+)"\)\)""")
 
@@ -254,10 +286,10 @@ class ModuleBoundariesTest {
                 "common:pulse/PulseDocument.kt" to
                     setOf("$ENGINE.client.EngineResources", "$ENGINE.metrics.CostLedger", "$ENGINE.metrics.IngestStats"),
                 "common:pulse/StoreMetricsLog.kt" to setOf("$ENGINE.metrics.CostLedger", "$ENGINE.metrics.IngestStats"),
-                "common:pulse/TrustDocument.kt" to setOf("$ENGINE.metrics.DegradedReads"),
+                "relay:server/TrustDocument.kt" to setOf("$ENGINE.metrics.DegradedReads"),
                 // EngineReads.group's own parameter type: the store's facade names it.
                 "relay:maintenance/StatsVespa.kt" to setOf("$ENGINE.query.EventQuery"),
-                "peers:ingest/IngestPipeline.kt" to
+                "ingest:ingest/BatchAdmission.kt" to
                     setOf("$ENGINE.async.QUERY_FANOUT", "$ENGINE.async.mapBounded", "$ENGINE.metrics.IngestStats"),
                 "sync:sync/SyncEngine.kt" to setOf("$ENGINE.metrics.IngestStats"),
             )

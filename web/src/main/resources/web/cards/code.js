@@ -5,10 +5,11 @@
 // 30621 project, which is a named set of NIP-34 repositories.
 
 import { esc, clip, titleOf, summaryOf, mdExcerpt, HEX64 } from "../shared/format.js";
-import { shortNote, shortAddr } from "../shared/nip19.js";
+import { shortAddr } from "../shared/nip19.js";
 import {
-  register, registerRow, shell, bodyHtml, replyLine, extLink, eventHref, addrHref, personLink, registerNamedPeople,
-  tagOf, tagsOf, tagsWhere, multiTag, clipIf, chipRow, hashtagHref, uniquePubkeys, plural, refRows,
+  register, registerRow, shell, bodyHtml, replyLine, extLink, personLink, registerNamedPeople, tagOf,
+  tagsOf, tagsWhere, multiTag, clipIf, chipRow, hashtagHref, uniquePubkeys, plural, refRows,
+  addrLink, monoText, noteLink,
 } from "./base.js";
 
 // ---- what a git event belongs to ------------------------------------------
@@ -37,9 +38,7 @@ const repoName = (ev) => {
 function repoLine(ev, opts) {
   const a = repoAddr(ev);
   if (!a || (opts && opts.within === a)) return "";
-  const href = addrHref(a);
-  const label = repoName(ev);
-  return `<div class="repo-line">in ${href ? `<a href="${href}">${esc(label)}</a>` : `<span class="mono">${esc(label)}</span>`}</div>`;
+  return `<div class="repo-line">in ${addrLink(a, repoName(ev))}</div>`;
 }
 
 // ---- code blocks -----------------------------------------------------------
@@ -258,7 +257,7 @@ function coverNoteCard(ev, opts) {
   const inner =
     repoLine(ev, opts) +
     `<div class="result-body">covers ${esc(coveredNoun(ev))}` +
-    (root ? ` <a class="mono" href="${eventHref(root[1], { relay: root[2] })}">${esc(shortNote(root[1]))}</a>` : "") +
+    (root ? ` ${noteLink(root[1], { relay: root[2] })}` : "") +
     (author && author !== ev.pubkey ? ` by ${personLink(author)}` : "") +
     `</div>` +
     // Markdown, so the preview is its first prose run (mdExcerpt); the permalink keeps it whole.
@@ -281,7 +280,7 @@ function gitStatusCard(ev, opts) {
   const inner =
     repoLine(ev, opts) +
     `<div class="result-body">${pill(s.label, `lead ${s.tone}`, s.full)}` +
-    (t ? ` on <a class="mono" href="${eventHref(t[1], { relay: t[2] })}">${esc(shortNote(t[1]))}</a>` : "") +
+    (t ? ` on ${noteLink(t[1], { relay: t[2] })}` : "") +
     `</div>` +
     bodyHtml(opts, ev.content, 400) +
     (opts && opts.full && es.length > 1
@@ -431,7 +430,7 @@ function projectCard(ev, opts) {
     bodyHtml(opts, tagOf(ev, "description"), 400) +
     `<div class="result-body muted">${esc(plural(repos.length, "repository", "repositories"))}</div>` +
     refRows(repos.map((a) => ({ kind: "a", value: a, label: a.split(":").slice(2).join(":") })), opts);
-  return shell(ev, opts, inner, [["channel", tagOf(ev, "buzz-channel") ? `<span class="mono">${esc(clip(tagOf(ev, "buzz-channel"), 40))}</span>` : null]]);
+  return shell(ev, opts, inner, [["channel", monoText(tagOf(ev, "buzz-channel"), 40)]]);
 }
 
 register([1337], snippetCard);

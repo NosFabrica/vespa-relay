@@ -20,17 +20,20 @@
  */
 package com.nosfabrica.vespa.relay.monitor
 
+import com.nosfabrica.vespa.relay.config.MonitorConfig
 import com.nosfabrica.vespa.relay.fold.RelayAliases
 import com.nosfabrica.vespa.relay.peers.TorTransport
 import com.nosfabrica.vespa.relay.util.fmtDuration
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip66RelayMonitor.reachability.Unreachability
+import com.vitorpamplona.quartz.utils.okhttp.PublicOnlyDns
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Dns
 import java.io.EOFException
 import java.io.IOException
 import java.net.InetAddress
@@ -120,8 +123,10 @@ enum class TlsAnswer {
 internal class ReachabilityProbe(
     private val tor: TorTransport?,
     /** Its own threads, sized to the dials it guards, so blocking connects never queue on the shared IO pool. */
-    threads: Int = AliasFolding.DEFAULT_DIAL_CONCURRENCY,
+    threads: Int = MonitorConfig.DEFAULT_DIAL_CONCURRENCY,
     private val resolve: (String) -> Array<InetAddress> = InetAddress::getAllByName,
+    /** Urls looked up past [resolve], by the system's resolver: the operator named them, wherever they are. */
+    private val anywhere: Set<NormalizedRelayUrl> = emptySet(),
     /** Opens a socket to one address within the timeout, or throws why not. */
     private val connect: (InetSocketAddress, Int) -> Socket = ::openSocket,
     private val clock: () -> Long = System::currentTimeMillis,
@@ -155,8 +160,14 @@ internal class ReachabilityProbe(
 
     private val threadCount = threads
 
+    /** Apart, because two urls of one host may be looked up under different rules. */
+    private data class Remembered(
+        val target: DialTarget,
+        val anywhere: Boolean,
+    )
+
     /** Host and port -> an answer no claim is signed on, and when it was had; every pass of a sweep asks the same hosts. */
-    private val lately = ConcurrentHashMap<DialTarget, Pair<Reach, Long>>()
+    private val lately = ConcurrentHashMap<Remembered, Pair<Reach, Long>>()
 
     /**
      * Whether to dial, and when not, whose side the reason is on. One fresh lookup and connect:
@@ -166,9 +177,12 @@ internal class ReachabilityProbe(
     suspend fun reach(url: NormalizedRelayUrl): Reach {
         if (tor?.routes(url) == true) return if (withContext(io) { tor.socksAnswers() }) Reach.REACHABLE else Reach.TRANSPORT_DOWN
         val target = DialTarget.of(url) ?: return Reach.REACHABLE
-        lately[target]?.let { (answer, atMs) -> if (clock() - atMs < reuseMs) return answer }
-        return probe(target).also { answer -> if (answer in REUSABLE) remember(target, answer) }
+        val key = Remembered(target, url in anywhere)
+        lately[key]?.let { (answer, atMs) -> if (clock() - atMs < reuseMs) return answer }
+        return probe(target, resolverOf(url)).also { answer -> if (answer in REUSABLE) remember(key, answer) }
     }
+
+    private fun resolverOf(url: NormalizedRelayUrl): (String) -> Array<InetAddress> = if (url in anywhere) InetAddress::getAllByName else resolve
 
     /** Held by whichever caller is evicting; the rest insert without waiting for it. */
     private val evicting = AtomicBoolean(false)
@@ -178,7 +192,7 @@ internal class ReachabilityProbe(
      * so the scan runs once per that many inserts: a forgotten host is only asked again.
      */
     private fun remember(
-        key: DialTarget,
+        key: Remembered,
         answer: Reach,
     ) {
         if (lately.size >= maxRemembered && evicting.compareAndSet(false, true)) {
@@ -200,10 +214,13 @@ internal class ReachabilityProbe(
     }
 
     /** One lookup and connect, on the probe's own threads. */
-    private suspend fun probe(target: DialTarget): Reach {
+    private suspend fun probe(
+        target: DialTarget,
+        resolve: (String) -> Array<InetAddress>,
+    ): Reach {
         val addresses =
             try {
-                lookup(target.host) ?: return Reach.UNEXPLAINED
+                lookup(target.host, resolve) ?: return Reach.UNEXPLAINED
             } catch (e: IOException) {
                 return lookupFailed(e)
             }
@@ -215,7 +232,10 @@ internal class ReachabilityProbe(
     }
 
     /** [host]'s addresses, or null when the resolver did not answer within [lookupMs] of starting, or never got a thread: our side, never proof. */
-    private suspend fun lookup(host: String): Array<InetAddress>? {
+    private suspend fun lookup(
+        host: String,
+        resolve: (String) -> Array<InetAddress>,
+    ): Array<InetAddress>? {
         if (!awaitThread()) return null
         val answer = CompletableDeferred<Array<InetAddress>>()
         try {
@@ -262,7 +282,7 @@ internal class ReachabilityProbe(
         val target = DialTarget.of(url) ?: return TlsAnswer.UNCHECKED
         val addresses =
             try {
-                lookup(target.host) ?: return TlsAnswer.UNCHECKED
+                lookup(target.host, resolverOf(url)) ?: return TlsAnswer.UNCHECKED
             } catch (_: IOException) {
                 return TlsAnswer.UNCHECKED
             }
@@ -337,6 +357,11 @@ internal class ReachabilityProbe(
          * never reused, since `dead` is signed on it, nor our own side, which is a moment.
          */
         private val REUSABLE = setOf(Reach.REACHABLE, Reach.UNANSWERED)
+
+        /** [host]'s addresses, or a throw where one is not public: the dial refuses the same names, and no claim is signed on either. */
+        internal fun publicAddresses(host: String): Array<InetAddress> = PUBLIC_DNS.lookup(host).toTypedArray()
+
+        private val PUBLIC_DNS = PublicOnlyDns(Dns.SYSTEM)
 
         /** The longest a [REUSABLE] answer stands, whatever the sweep. */
         internal const val REUSE_MS = 60L * 60 * 1000

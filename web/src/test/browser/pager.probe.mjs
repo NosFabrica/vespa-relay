@@ -160,7 +160,7 @@ await t("the deepest page this view follows a ranking to", async () => {
   if (!/400 results deep/.test(note)) throw new Error("no note saying WHY it stopped: " + note);
 });
 
-// settlePage() corrects the state behind a page that does not exist; the repaint must follow.
+// Pager.settle() corrects the state behind a page that does not exist; the repaint must follow.
 await page.goto("http://localhost:7799/?q=test&page=99");
 await page.waitForSelector(".result", { timeout: 8000 }).catch(() => {});
 await t("a url past the end of the answer lands on the last page there is", async () => {

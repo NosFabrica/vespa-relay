@@ -25,8 +25,8 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -45,12 +45,14 @@ class TailAdvanceTest {
             .distinct()
             .single()
 
+    private val clock = AtomicLong(System.currentTimeMillis())
+
     private fun withTail(test: suspend (PoolFixture, VisitPool) -> Unit): Unit =
         runBlocking {
             val scope = CoroutineScope(SupervisorJob())
             try {
                 val fixture = PoolFixture(scope, listOf(PoolFixture.stream("live", url, Filter(kinds = listOf(1)))))
-                val pool = fixture.pool()
+                val pool = fixture.pool(timing = VisitTiming(nowMs = clock::get))
                 pool.start()
                 fixture.awaitTail()
                 test(fixture, pool)
@@ -64,8 +66,7 @@ class TailAdvanceTest {
         withTail { fixture, pool ->
             val opened = sinceOf(fixture)!!
             // A delivery a second or more after the open is what moves the edge.
-            delay(1_100)
-            val deliveredAt = System.currentTimeMillis() / 1000
+            val deliveredAt = clock.addAndGet(90_000) / 1000
             fixture.deliverers.values
                 .single()
                 .invoke(PoolFixture.event(1, deliveredAt))
@@ -73,15 +74,14 @@ class TailAdvanceTest {
 
             val since = sinceOf(fixture)!!
             assertTrue(since > opened, "the stored since moved past the open's ($since vs $opened)")
-            assertTrue(since >= deliveredAt - VisitPool.TAIL_OVERLAP_SECONDS, "up to the delivery, less the overlap")
-            assertTrue(since <= deliveredAt - VisitPool.TAIL_OVERLAP_SECONDS + 1, "and never past it")
+            assertEquals(deliveredAt - TailBook.OVERLAP_SECONDS, since, "up to the delivery, less the overlap")
         }
 
     @Test
     fun `a tail that delivered nothing keeps asking from its open`() =
         withTail { fixture, pool ->
             val opened = sinceOf(fixture)
-            delay(1_100)
+            clock.addAndGet(90_000)
             pool.advanceTails()
 
             assertEquals(opened, sinceOf(fixture), "silence proves nothing about the gap, so the reconnect still asks for it")

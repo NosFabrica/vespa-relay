@@ -25,6 +25,7 @@ import com.nosfabrica.vespa.eventstore.engine.EventIndex
 import com.nosfabrica.vespa.eventstore.engine.client.EngineRefusesWrites
 import com.nosfabrica.vespa.eventstore.engine.doc.EventDoc
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
+import com.nosfabrica.vespa.relay.ingest.DropProbes
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.server.config.relayIngestFromEnv
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -39,7 +40,6 @@ import kotlinx.coroutines.withTimeout
 import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /**
  * The whole publish path (session, policies, LiveEventStore, the relay's default ingest pipeline,
@@ -73,7 +73,7 @@ class EphemeralFeedBlockTest {
                 }
             val store = NostrSemanticsStore(refusing, relay = relayUrl)
             val scope = CoroutineScope(Job())
-            val pipeline = IngestPipeline(store, relayIngestFromEnv(emptyMap()).tuning!!, audit = null, servingPressure = null, scope = scope, knownIds = inner::existingIds).also { it.start() }
+            val pipeline = IngestPipeline(store, relayIngestFromEnv(emptyMap()).tuning!!, audit = null, servingPressure = null, scope = scope, logPrefix = "relay", probes = DropProbes(knownIds = inner::existingIds)).also { it.start() }
             val server = NostrRelayServer(store, relayUrl, requireReadLens = false, ingest = pipeline)
 
             val now = System.currentTimeMillis() / 1000
@@ -116,17 +116,4 @@ class EphemeralFeedBlockTest {
                 pipeline.close()
             }
         }
-
-    private fun awaitMessage(
-        out: List<String>,
-        timeoutMs: Long = 10_000,
-        match: (String) -> Boolean,
-    ): String {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            synchronized(out) { out.firstOrNull(match) }?.let { return it }
-            Thread.sleep(20)
-        }
-        fail("timed out waiting for a matching relay message; got: $out")
-    }
 }

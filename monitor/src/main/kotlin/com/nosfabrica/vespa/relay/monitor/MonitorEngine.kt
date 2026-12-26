@@ -24,13 +24,12 @@ import com.nosfabrica.vespa.relay.config.MonitorConfig
 import com.nosfabrica.vespa.relay.config.RelayDiscoveryConfig
 import com.nosfabrica.vespa.relay.fold.RelayAliases
 import com.nosfabrica.vespa.relay.ingest.StoreWriter
-import com.nosfabrica.vespa.relay.peers.DialGate
 import com.nosfabrica.vespa.relay.peers.PeerClient
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Sockets
 import com.nosfabrica.vespa.relay.peers.probeIdleMs
 import com.nosfabrica.vespa.relay.progress.Processors
-import com.nosfabrica.vespa.relay.progress.StoreCalls
+import com.nosfabrica.vespa.relay.store.StoreCalls
 import com.nosfabrica.vespa.relay.util.BootClock
 import com.nosfabrica.vespa.relay.util.OurRelay
 import com.nosfabrica.vespa.relay.util.nowSeconds
@@ -71,6 +70,8 @@ class MonitorEngine(
     private val writer: StoreWriter,
     /** Other urls that reach this relay (`RELAY_ALIASES`): never measured, like the store's own. */
     private val relayAliases: Set<NormalizedRelayUrl> = emptySet(),
+    /** How long the first sweep waits after the boot. */
+    startupDelayMs: Long = AliasMonitor.DEFAULT_STARTUP_DELAY_MS,
 ) {
     private val client = peers.client
     private val tor = peers.tor
@@ -78,7 +79,7 @@ class MonitorEngine(
     /** Decided once for the start gate and the `off` rows, so they cannot disagree. */
     private val hasSources = sources != null
 
-    private val sweepSeconds = settings.sweepSeconds
+    private val sweepMs = settings.sweepSeconds * 1000L
 
     /** How often a pass's unwritten verdicts are replayed, for the scheduler and the lines that promise it. */
     private val retryMs = AliasMonitor.DEFAULT_RETRY_MS
@@ -95,11 +96,16 @@ class MonitorEngine(
     private val stabilityRow = processors.of(STABILITY_PROCESSOR)
     private val fitnessRow = processors.of(FITNESS_PROCESSOR)
 
-    /** Of [urls], those carrying a fitness grade of ours taken within the last sweep period. */
-    private suspend fun recentlyGraded(urls: Collection<NormalizedRelayUrl>): Set<NormalizedRelayUrl> = CandidateSet.gradedSince(record, urls, nowSeconds() - sweepSeconds)
-
-    /** Of [urls], those fitness is still backing off from after a deferral. */
-    private fun backingOff(urls: Collection<NormalizedRelayUrl>): Set<NormalizedRelayUrl> = fitness.backingOff(urls)
+    /** The guard in front of every dial, asked by name before a socket opens. */
+    private val reachability =
+        ReachabilityProbe(
+            tor,
+            threads = settings.dialConcurrency,
+            // A stranger's list can name a private address: neither dialled nor claimed about, unless the operator named it too.
+            resolve = ReachabilityProbe::publicAddresses,
+            anywhere = settings.privateRelays,
+            reuseMs = minOf(ReachabilityProbe.REUSE_MS, sweepMs),
+        )
 
     /** The three passes' probe: same transport and timeout budget, only the target depth differs. */
     private fun probeOver(target: Int) =
@@ -107,14 +113,12 @@ class MonitorEngine(
             probeIdleMs(url, tor, connectionTimeoutMs)
         }
 
-    private val probe = ReachabilityProbe(tor, threads = settings.dialConcurrency, reuseMs = minOf(ReachabilityProbe.REUSE_MS, sweepSeconds * 1000L))
-
     /** What the passes measure. */
     private val world =
         CandidateSet(
             store,
             sources,
-            probe,
+            reachability,
             monitorAuthors = deadVerdictSigners(signer.pubKey, sources),
             self = signer.pubKey,
             tor = tor,
@@ -159,17 +163,15 @@ class MonitorEngine(
         FitnessPass(
             record = record,
             probe = probeOver(FitnessPass.FITNESS_TARGET),
-            client = client,
+            negOpen = NegOpen.over(client),
             progress = fitnessRow,
             // The per-url transport, so a `.onion` document is fetched inside the circuit; one per dial the gate admits.
             document = RelayDocument(peers::httpFor, concurrency = gate.permits),
-            tor = tor,
+            route = DialRoute(tor, reach = world::reach, tlsCheck = reachability::tls),
             gate = gate,
-            tlsCheck = probe::tls,
             world = { world.known },
-            sweepMs = sweepSeconds * 1000L,
+            sweepMs = sweepMs,
             retryMs = retryMs,
-            reach = world::reach,
             sockets = sockets,
         )
 
@@ -177,7 +179,8 @@ class MonitorEngine(
         AliasMonitor(
             listOf(folding, consistencyPass, fitness),
             scope,
-            intervalMs = sweepSeconds * 1000L,
+            startupDelayMs = startupDelayMs,
+            intervalMs = sweepMs,
             source = world,
             retryEveryMs = retryMs,
             // Stability then fitness, so a first `prime` waits on the stability answer; the fold
@@ -194,28 +197,20 @@ class MonitorEngine(
 
     init {
         // The derivation's numbers on every row that shares it, as suppliers rather than copies.
-        sourceRow.counts { derivationCounts(withCandidates = true) }
-        foldRow.counts { derivationCounts(withCandidates = false) }
-        stabilityRow.counts { derivationCounts(withCandidates = false) }
-    }
-
-    /**
-     * One row's share of the last derivation, read once so a sweep publishing meanwhile cannot tear
-     * `sourced = excluded + heldOutDead + candidates`. Nothing before the first: zeros would read as a measurement.
-     */
-    private fun derivationCounts(withCandidates: Boolean): List<Processors.Count> {
-        val d = world.lastDerivation ?: return emptyList()
-        return listOfNotNull(
-            Processors.Count("sourced", d.sourced.toLong()),
-            Processors.Count("excluded", d.excluded.toLong()),
-            Processors.Count("heldOutDead", d.heldOutDead.toLong()),
-            Processors.Count("candidates", d.candidates.toLong()).takeIf { withCandidates },
-            Processors.Count("recordedOnly", d.recordedOnly.toLong()),
-        )
+        sourceRow.counts { world.counts(withCandidates = true) }
+        foldRow.counts { world.counts(withCandidates = false) }
+        stabilityRow.counts { world.counts(withCandidates = false) }
     }
 
     /** How many candidate urls a current `dead` verdict of ours holds out of the passes. */
     fun heldOutDead(): Int = world.lastDerivation?.heldOutDead ?: 0
+
+    /** This plane's own status document, over its own [Processors]. */
+    fun status(
+        everySeconds: Long,
+        relayUrl: String?,
+        storeCalls: StoreCalls? = null,
+    ): MonitorStatus = MonitorStatus(processors, everySeconds, relayUrl, storeCalls)
 
     /** Runs the passes if there is anything for them to work on; returns whether they were started. */
     fun start(): Boolean {
@@ -244,6 +239,12 @@ class MonitorEngine(
         return true
     }
 
+    /** Of [urls], those carrying a fitness grade of ours taken within the last sweep period. */
+    private suspend fun recentlyGraded(urls: Collection<NormalizedRelayUrl>): Set<NormalizedRelayUrl> = CandidateSet.gradedSince(record, urls, nowSeconds() - settings.sweepSeconds)
+
+    /** Of [urls], those fitness is still backing off from after a deferral. */
+    private fun backingOff(urls: Collection<NormalizedRelayUrl>): Set<NormalizedRelayUrl> = fitness.backingOff(urls)
+
     /**
      * Retires the verdicts this monitor signed that it would no longer sign: stale epochs and
      * legacy `s` grades. A paged walk of the whole graded corpus, so it runs off the boot path.
@@ -253,22 +254,15 @@ class MonitorEngine(
         // never on a row that is `off`, which this runs beside.
         val row = fitnessRow.takeIf { hasSources }
         row?.phase(Processors.RETIRING)
-        guarded("stale-epoch verdicts, legacy `s` grades and grades about ourselves") { FitnessRetirement.retireStale(store, record, signer.pubKey, row, ourselves = OurRelay(setOfNotNull(store.relay) + relayAliases)) }
+        try {
+            FitnessRetirement.retireStale(store, record, signer.pubKey, row, ourselves = OurRelay(setOfNotNull(store.relay) + relayAliases))
+        } catch (e: Exception) {
+            // Contained: only this coroutine's own cancellation ends the boot.
+            currentCoroutineContext().ensureActive()
+            System.err.println("monitor: could not retire stale-epoch verdicts, legacy `s` grades and grades about ourselves: ${e.javaClass.simpleName}: ${e.message}")
+        }
         row?.clearMeasuring()
         row?.phase(Processors.STARTING)
-    }
-
-    /** One boot retraction, its failure logged and contained; only this coroutine's own cancellation ends the boot. */
-    private suspend fun guarded(
-        what: String,
-        retire: suspend () -> Unit,
-    ) {
-        try {
-            retire()
-        } catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
-            System.err.println("monitor: could not retire $what: ${e.javaClass.simpleName}: ${e.message}")
-        }
     }
 
     companion object {
@@ -297,11 +291,4 @@ class MonitorEngine(
 
         const val FITNESS_PROCESSOR = "fitness"
     }
-
-    /** This plane's own status document, over its own [Processors]. */
-    fun status(
-        everySeconds: Long,
-        relayUrl: String?,
-        storeCalls: StoreCalls? = null,
-    ): MonitorStatus = MonitorStatus(processors, everySeconds, relayUrl, storeCalls)
 }

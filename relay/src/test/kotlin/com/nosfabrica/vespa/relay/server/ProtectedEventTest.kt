@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.server
 
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
+import com.nosfabrica.vespa.relay.ingest.DropProbes
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.server.config.relayIngestFromEnv
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -39,7 +40,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /**
  * NIP-70: an event carrying `["-"]` may only be published by its author. "The default behavior of a
@@ -53,7 +53,7 @@ class ProtectedEventTest {
     private val index = InMemoryEventIndex()
     private val store = NostrSemanticsStore(index, relay = relayUrl)
     private val scope = CoroutineScope(Job())
-    private val pipeline = IngestPipeline(store, relayIngestFromEnv(emptyMap()).tuning!!, audit = null, servingPressure = null, scope = scope, knownIds = index::existingIds).also { it.start() }
+    private val pipeline = IngestPipeline(store, relayIngestFromEnv(emptyMap()).tuning!!, audit = null, servingPressure = null, scope = scope, logPrefix = "relay", probes = DropProbes(knownIds = index::existingIds)).also { it.start() }
     private val server = NostrRelayServer(store, relayUrl, requireReadLens = false, ingest = pipeline)
 
     private val author = NostrSignerSync()
@@ -134,16 +134,4 @@ class ProtectedEventTest {
                 session.close()
             }
         }
-
-    private fun awaitMessage(
-        out: List<String>,
-        match: (String) -> Boolean,
-    ): String {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            synchronized(out) { out.firstOrNull(match) }?.let { return it }
-            Thread.sleep(20)
-        }
-        fail("timed out waiting for a matching relay message; got: $out")
-    }
 }

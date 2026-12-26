@@ -21,7 +21,7 @@
 // apart cannot test it.
 //
 //   node relay/tools/fetch-observer-corpus.mjs /tmp/obs <observer-hex> [relay]
-//   ./gradlew :relay:test --tests '*ObserverTrustListIT*' \
+//   ./gradlew :relay:probe --tests '*ObserverTrustListIT*' \
 //       -DitVespa=http://localhost:8080 -DitCorpus=/tmp/obs
 import { mkdirSync, writeFileSync } from "node:fs";
 

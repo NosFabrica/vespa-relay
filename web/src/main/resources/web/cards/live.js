@@ -5,16 +5,14 @@
 import { esc, clip, titleOf, summaryOf, imageOf, HEX64 } from "../shared/format.js";
 import { shortAddr } from "../shared/nip19.js";
 import {
-  register, registerRow, registerNamedPeople, shell, titleHtml, bodyHtml, personLink, addrHref, extLink,
-  videoEmbed, coverBanner, coverThumb, chipRow, topicsOf, hashtagHref, relayAddress, oneLine, multiTag,
-  tagOf, tagsOf, tagsWhere, clipIf, fmtTs, plural,
+  register, registerRow, registerNamedPeople, shell, titleHtml, bodyHtml, personLink, extLink,
+  videoEmbed, coverBanner, coverThumb, chipRow, topicsOf, hashtagHref, relayAddress, oneLine,
+  multiTag, tagOf, tagsOf, tagsWhere, clipIf, fmtTs, plural, addrLink, monoText,
 } from "./base.js";
 
 /** A 30311 address as a link, or its short form when it cannot be encoded. */
 function streamLink(addr) {
-  if (!addr) return null;
-  const href = addrHref(addr);
-  return href ? `<a href="${href}">${esc(clip(shortAddr(addr), 60))}</a>` : `<span class="mono">${esc(clip(shortAddr(addr), 60))}</span>`;
+  return addr ? addrLink(addr) : null;
 }
 
 /** The streams a raid names: `a` tags pointing at a 30311, which is what makes one an end of a raid. */
@@ -138,7 +136,7 @@ function roomCard(ev, opts) {
     ["people", shown.length ? shown.map(person).join(", ") + andMore(people, shown) : null],
     ["endpoint", full ? extLink(tagOf(ev, "endpoint")) : null],
     ["relays", relaysShown.length
-      ? relaysShown.map((r) => `<span class="mono">${esc(clip(r, 60))}</span>`).join(" · ") + andMore(relays, relaysShown)
+      ? relaysShown.map((r) => monoText(r, 60)).join(" · ") + andMore(relays, relaysShown)
       : null],
   ]);
 }
@@ -174,10 +172,9 @@ function calendarCard(ev, opts) {
 function rsvpCard(ev, opts) {
   const status = (tagOf(ev, "status") || "").toLowerCase();
   const target = tagOf(ev, "a");
-  const href = target ? addrHref(target) : null;
   const inner =
     `<div class="result-body">${status ? `<span class="status-pill ${esc(status)}">${esc(status)}</span> ` : ""}` +
-    `${target ? `for ${href ? `<a href="${href}">${esc(shortAddr(target))}</a>` : esc(shortAddr(target))}` : "rsvp"}</div>` +
+    `${target ? `for ${addrLink(target)}` : "rsvp"}</div>` +
     bodyHtml(opts, ev.content, 300);
   return shell(ev, opts, inner, [
     ["free/busy", tagOf(ev, "fb") ? esc(tagOf(ev, "fb")) : null],

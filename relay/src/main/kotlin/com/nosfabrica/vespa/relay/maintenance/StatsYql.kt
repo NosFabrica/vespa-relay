@@ -98,6 +98,7 @@ internal object StatsYql {
     /** The UTC hour-of-day of `created_at`, 0–23. */
     const val HOUR = "time.hourofday(created_at)"
 
+    private const val DAY_SECONDS = 86_400L
     private const val WEEK_SECONDS = 604_800L
 
     /** Epoch second 0 back to the preceding Monday. */
@@ -120,6 +121,18 @@ internal object StatsYql {
             .toLocalDate()
             .toString()
     }
+
+    /** The start of the first of the [days] UTC days ending with [now]'s, so a series' first bucket is a whole day. */
+    fun daysEndingAt(
+        now: Long,
+        days: Int,
+    ): Long = now - now.mod(DAY_SECONDS) - (days - 1) * DAY_SECONDS
+
+    /** The Monday that starts the first of the [weeks] [WEEK] buckets ending with [now]'s. */
+    fun weeksEndingAt(
+        now: Long,
+        weeks: Int,
+    ): Long = now - (now + WEEK_SHIFT).mod(WEEK_SECONDS) - (weeks - 1) * WEEK_SECONDS
 
     /** Calendar months as one sortable integer, `year * 12 + month`; [isoMonth] alone knows the encoding. */
     const val MONTH = "time.year(created_at) * 12 + time.monthofyear(created_at)"
@@ -211,12 +224,6 @@ internal object StatsYql {
 
     /** The whole corpus. */
     val ALL = Scope()
-
-    /**
-     * A bare aggregate with no grouping level, `all(output(max(created_at)))`, fails with HTTP 500;
-     * only `count()` works at that level. Wrap anything else in a `group(...) each(...)`.
-     */
-    const val NO_BARE_AGGREGATES = "group(...) each(output(...)) — see NO_BARE_AGGREGATES"
 
     /** One kind, every signing time. */
     fun ofKind(kind: Int) = Scope(kinds = listOf(kind))

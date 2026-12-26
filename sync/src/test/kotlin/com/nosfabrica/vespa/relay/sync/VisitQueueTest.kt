@@ -25,13 +25,18 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -43,14 +48,15 @@ import kotlin.test.assertTrue
  * The rotation invariants. Each visit announces itself and waits to be
  * released, so the interleavings under test are staged, not hoped for.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class VisitQueueTest {
     private val url = RelayUrlNormalizer.normalize("wss://a.example")
 
     @Test
     fun `disarming a revisit lets the next completion arm the cadence the url now has`() =
-        runBlocking {
+        runTest {
             // The delay is read once, when the timer is armed.
-            val scope = CoroutineScope(SupervisorJob())
+            val scope = backgroundScope
             val q = VisitQueue<NormalizedRelayUrl>(scope)
             val entered = Channel<Unit>(Channel.UNLIMITED)
             val tailed = AtomicInteger(1)
@@ -64,26 +70,22 @@ class VisitQueueTest {
                     entered.send(Unit)
                 }
             }
-            try {
-                withTimeout(10_000) {
-                    q.offer(url)
-                    entered.receive()
-                    // Visit one is done and an hour-long timer is armed.
-                    delay(200)
-                    assertEquals(1, visits.get())
+            withTimeout(10_000) {
+                q.offer(url)
+                entered.receive()
+                // Visit one is done and an hour-long timer is armed.
+                runCurrent()
+                assertEquals(1, visits.get())
 
-                    // Eviction: the cadence is now the short one.
-                    tailed.set(0)
-                    q.disarm(url)
-                    q.offer(url)
-                    entered.receive()
+                // Eviction: the cadence is now the short one.
+                tailed.set(0)
+                q.disarm(url)
+                q.offer(url)
+                entered.receive()
 
-                    // The completion after eviction arms the untailed cadence.
-                    entered.receive()
-                    assertEquals(3, visits.get())
-                }
-            } finally {
-                scope.cancel()
+                // The completion after eviction arms the untailed cadence.
+                entered.receive()
+                assertEquals(3, visits.get())
             }
         }
 
@@ -97,6 +99,8 @@ class VisitQueueTest {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             val q = VisitQueue<NormalizedRelayUrl>(scope)
             val entered = Channel<Unit>(Channel.UNLIMITED)
+            val second = RelayUrlNormalizer.normalize("wss://b.example")
+            val third = RelayUrlNormalizer.normalize("wss://c.example")
             val inArmRevisit = Channel<Unit>(Channel.UNLIMITED)
             val release = java.util.concurrent.CountDownLatch(1)
             val armCalls = AtomicInteger()
@@ -112,7 +116,10 @@ class VisitQueueTest {
                             }
                             3_600_000L
                         },
-                    ) { entered.send(Unit) }
+                    ) { key ->
+                        entered.send(Unit)
+                        if (key != url) awaitCancellation()
+                    }
                 }
             }
             try {
@@ -125,12 +132,13 @@ class VisitQueueTest {
                     // Worker B visits and arms the url, winning the slot A is about to ask for.
                     q.offer(url)
                     entered.receive()
-                    while (armCalls.get() < 2) delay(10)
-                    delay(100)
-
-                    // A asks, and loses.
+                    // B has armed once it draws again, and it parks in its next visit; A asks after that, and loses.
+                    q.offer(second)
+                    entered.receive()
                     release.countDown()
-                    delay(300)
+                    // Both workers mid-visit: whatever A did about its timer is done.
+                    q.offer(third)
+                    entered.receive()
 
                     // Two worker loops plus the one timer that won. `isCompleted`, not `isActive`:
                     // a LAZY job never started is New, which `isActive` would hide.
@@ -148,20 +156,24 @@ class VisitQueueTest {
         }
 
     @Test
-    fun `disarming a url with nothing armed is a no-op`() =
-        runBlocking {
-            val scope = CoroutineScope(SupervisorJob())
-            try {
-                VisitQueue<NormalizedRelayUrl>(scope).disarm(url)
-            } finally {
-                scope.cancel()
-            }
+    fun `disarming a url with nothing armed leaves its next visit and revisit alone`() =
+        runTest {
+            val q = VisitQueue<NormalizedRelayUrl>(backgroundScope)
+            val visits = AtomicInteger()
+            backgroundScope.launch { q.visitLoop(stillWanted = { true }, revisitDelayMs = { 1_000L }) { visits.incrementAndGet() } }
+
+            q.disarm(url)
+            q.offer(url)
+            runCurrent()
+            assertEquals(1, visits.get())
+            advanceTimeBy(1_001)
+            assertEquals(2, visits.get())
         }
 
     @Test
     fun `a requeue during a visit is parked and re-sent the moment it finishes`() =
-        runBlocking {
-            val scope = CoroutineScope(SupervisorJob())
+        runTest {
+            val scope = backgroundScope
             val q = VisitQueue<NormalizedRelayUrl>(scope)
             val entered = Channel<Unit>(Channel.UNLIMITED)
             val release = Channel<Unit>(Channel.UNLIMITED)
@@ -175,29 +187,25 @@ class VisitQueueTest {
                     }
                 }
             }
-            try {
-                withTimeout(10_000) {
-                    q.offer(url)
-                    entered.receive()
-                    // A rebuild wants the running url again; the second worker draws it and parks it.
-                    assertTrue(q.offer(url), "a running url can be wanted again")
-                    delay(200)
-                    assertEquals(1, visits.get(), "the collision must not start a second concurrent visit")
-                    release.send(Unit)
-                    // The parked requeue comes back as the next visit, not after the revisit timer.
-                    entered.receive()
-                    release.send(Unit)
-                    assertEquals(2, visits.get())
-                }
-            } finally {
-                scope.cancel()
+            withTimeout(10_000) {
+                q.offer(url)
+                entered.receive()
+                // A rebuild wants the running url again; the second worker draws it and parks it.
+                assertTrue(q.offer(url), "a running url can be wanted again")
+                runCurrent()
+                assertEquals(1, visits.get(), "the collision must not start a second concurrent visit")
+                release.send(Unit)
+                // The parked requeue comes back as the next visit, not after the revisit timer.
+                entered.receive()
+                release.send(Unit)
+                assertEquals(2, visits.get())
             }
         }
 
     @Test
     fun `offering a waiting url twice is one visit`() =
-        runBlocking {
-            val scope = CoroutineScope(SupervisorJob())
+        runTest {
+            val scope = backgroundScope
             val q = VisitQueue<NormalizedRelayUrl>(scope)
             val visits = AtomicInteger()
             assertTrue(q.offer(url))
@@ -207,21 +215,14 @@ class VisitQueueTest {
                     visits.incrementAndGet()
                 }
             }
-            try {
-                withTimeout(10_000) {
-                    while (visits.get() < 1) delay(10)
-                    delay(200)
-                    assertEquals(1, visits.get())
-                }
-            } finally {
-                scope.cancel()
-            }
+            runCurrent()
+            assertEquals(1, visits.get())
         }
 
     @Test
     fun `a url nobody wants any more dies quietly, on the visit and on the requeue`() =
-        runBlocking {
-            val scope = CoroutineScope(SupervisorJob())
+        runTest {
+            val scope = backgroundScope
             val q = VisitQueue<NormalizedRelayUrl>(scope)
             val visits = AtomicInteger()
             scope.launch {
@@ -229,25 +230,21 @@ class VisitQueueTest {
                     visits.incrementAndGet()
                 }
             }
-            try {
-                q.offer(url)
-                delay(300)
-                assertEquals(0, visits.get(), "a dropped url is drawn, skipped, and never revisited")
-            } finally {
-                scope.cancel()
-            }
+            q.offer(url)
+            advanceTimeBy(1_000)
+            assertEquals(0, visits.get(), "a dropped url is drawn, skipped, and never revisited")
         }
 
     @Test
     fun `two units on one relay run at the same time, the same unit never twice`() =
-        runBlocking {
+        runTest {
             // Admission is per key, and the key is a (relay, stream) pair.
             data class Unit2(
                 val url: String,
                 val stream: String,
             )
 
-            val scope = CoroutineScope(SupervisorJob())
+            val scope = backgroundScope
             val q = VisitQueue<Unit2>(scope)
             val entered = Channel<Unit2>(Channel.UNLIMITED)
             val release = Channel<Unit>(Channel.UNLIMITED)
@@ -266,32 +263,28 @@ class VisitQueueTest {
                     }
                 }
             }
-            try {
-                val content = Unit2("wss://a.example/", "content")
-                q.offer(content)
-                q.offer(Unit2("wss://a.example/", "indexers"))
-                withTimeout(5_000) {
-                    assertEquals(
-                        setOf(content, Unit2("wss://a.example/", "indexers")),
-                        setOf(entered.receive(), entered.receive()),
-                        "one relay, two streams, both visiting at once",
-                    )
-                }
-                assertEquals(2, running.get())
-
-                assertTrue(q.offer(content), "wanting it again is allowed while it runs")
-                repeat(20) { delay(10) }
-                assertEquals(2, running.get(), "still two — the third draw parked")
-                assertEquals(2, peak.get(), "and never ran a third visit at all")
-
-                // The park is a promise, not a drop: finishing re-offers it.
-                release.send(Unit)
-                release.send(Unit)
-                withTimeout(5_000) { assertEquals(content, entered.receive(), "the parked unit runs as soon as its own visit ends") }
-                release.send(Unit)
-            } finally {
-                scope.cancel()
+            val content = Unit2("wss://a.example/", "content")
+            q.offer(content)
+            q.offer(Unit2("wss://a.example/", "indexers"))
+            withTimeout(5_000) {
+                assertEquals(
+                    setOf(content, Unit2("wss://a.example/", "indexers")),
+                    setOf(entered.receive(), entered.receive()),
+                    "one relay, two streams, both visiting at once",
+                )
             }
+            assertEquals(2, running.get())
+
+            assertTrue(q.offer(content), "wanting it again is allowed while it runs")
+            runCurrent()
+            assertEquals(2, running.get(), "still two — the third draw parked")
+            assertEquals(2, peak.get(), "and never ran a third visit at all")
+
+            // The park is a promise, not a drop: finishing re-offers it.
+            release.send(Unit)
+            release.send(Unit)
+            withTimeout(5_000) { assertEquals(content, entered.receive(), "the parked unit runs as soon as its own visit ends") }
+            release.send(Unit)
         }
 
     @Test

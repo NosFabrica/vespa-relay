@@ -6,8 +6,8 @@
 
 import { esc, clip, titleOf, summaryOf, OPAQUE_D } from "../shared/format.js";
 import {
-  register, registerRow, shell, titleHtml, bodyHtml, extLink, safeUrl,
-  tagOf, tagsOf, oneLine, fmtDuration, fmtTs, plural, addrHref,
+  register, registerRow, shell, titleHtml, bodyHtml, extLink, safeUrl, tagOf, tagsOf, oneLine,
+  fmtDuration, fmtTs, plural, addrHref, monoText,
 } from "./base.js";
 
 // ---- 1301 / 33401, the workouts --------------------------------------------
@@ -183,7 +183,7 @@ function birdCard(ev, opts) {
   return shell(ev, opts, inner, [
     ["species", first && safeUrl(first.ref) ? extLink(first.ref, "Wikidata") : null],
     // The `g` is a geohash: a place, at whatever precision the publisher chose to give.
-    ["where", tagOf(ev, "g") ? `<span class="mono">${esc(clip(tagOf(ev, "g"), 24))}</span>` : null],
+    ["where", monoText(tagOf(ev, "g"), 24)],
   ]);
 }
 
@@ -212,8 +212,8 @@ function roadReportCard(ev, opts) {
     bodyHtml(opts, summaryOf(ev), 200, true) +
     bodyHtml(opts, ev.content, 300);
   return shell(ev, opts, inner, [
-    ["where", where ? `<span class="mono">${esc(clip(where, 40))}</span>` : null],
-    ["geohash", tagOf(ev, "g") ? `<span class="mono">${esc(clip(tagOf(ev, "g"), 24))}</span>` : null],
+    ["where", monoText(where, 40)],
+    ["geohash", monoText(tagOf(ev, "g"), 24)],
     // A report is only about now: NIP-40 gives it a window and the type decides how long it means anything.
     ["expires", tagOf(ev, "expiration") ? esc(clip(fmtTs(tagOf(ev, "expiration")), 60)) : null],
   ]);
@@ -229,12 +229,12 @@ function ps1SaveCard(ev, opts) {
     titleHtml(opts, tagOf(ev, "title") || oneLine(tagOf(ev, "filename")) || titleOf(ev), 140) +
     `<div class="result-body muted">one memory-card block</div>`;
   return shell(ev, opts, inner, [
-    ["file", tagOf(ev, "filename") ? `<span class="mono">${esc(clip(tagOf(ev, "filename"), 40))}</span>` : null],
-    ["card", tagOf(ev, "m") ? `<span class="mono">${esc(clip(tagOf(ev, "m"), 40))}</span>` : null],
+    ["file", monoText(tagOf(ev, "filename"), 40)],
+    ["card", monoText(tagOf(ev, "m"), 40)],
     ["block", tagOf(ev, "block") ? esc(clip(tagOf(ev, "block"), 12)) : null],
     ["region", tagOf(ev, "region") ? esc(clip(tagOf(ev, "region"), 24)) : null],
     ["in a chain", tagOf(ev, "state") ? esc(clip(tagOf(ev, "state"), 24)) : null],
-    ["hash", tagOf(ev, "x") ? `<span class="mono">${esc(clip(tagOf(ev, "x"), 20))}</span>` : null],
+    ["hash", monoText(tagOf(ev, "x"), 20)],
   ]);
 }
 

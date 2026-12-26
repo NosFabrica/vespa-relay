@@ -20,6 +20,9 @@
  */
 package com.nosfabrica.vespa.relay.sync
 
+import com.nosfabrica.vespa.relay.ingest.IngestRates
+import com.nosfabrica.vespa.relay.ingest.IngestReading
+import com.nosfabrica.vespa.relay.ingest.bottleneckOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -27,25 +30,30 @@ import kotlin.test.assertTrue
 
 /** What the health line says about each state of the process, and that a quiet one raises no alarm. */
 class HealthLineTest {
-    private val calm =
-        HealthReading(
-            heapUsedMb = 512,
-            heapMaxMb = 4_096,
+    private val ingest =
+        IngestReading(
             queueDepth = 10,
             queueCapacity = 4_096,
             bottleneck = "mixed",
             arrivingPerSec = 40,
             eventsPerSec = 38,
-            connected = 120,
-            fatals = 0,
-            retracted = 0,
-            pressure = null,
-            ingestWorkers = 2,
-            ingestWorkersRunning = 2,
+            workers = 2,
+            workersRunning = 2,
             lostToStore = 0,
             inBatch = 1,
             oldestBatchSec = 0,
             oldestStoreCall = null,
+        )
+
+    private val calm =
+        HealthReading(
+            heapUsedMb = 512,
+            heapMaxMb = 4_096,
+            ingest = ingest,
+            connected = 120,
+            fatals = 0,
+            retracted = 0,
+            pressure = null,
         )
 
     @Test
@@ -57,16 +65,16 @@ class HealthLineTest {
 
     @Test
     fun `a wedged queue points at the store and names the call it is stuck in`() {
-        val line = healthLine(calm.copy(bottleneck = "wedged", queueDepth = 4_096, inBatch = 2, oldestBatchSec = 300, oldestStoreCall = "ingest write 290s"))
+        val line = healthLine(calm.copy(ingest = ingest.copy(bottleneck = "wedged", queueDepth = 4_096, inBatch = 2, oldestBatchSec = 300, oldestStoreCall = "ingest write 290s")))
         assertTrue("NOT DRAINING" in line && "2/2 worker(s) in a batch, the oldest for 300s" in line, line)
         assertTrue(line.contains("Longest store call: ingest write 290s"), line)
-        val noCall = healthLine(calm.copy(bottleneck = "wedged", oldestStoreCall = null))
+        val noCall = healthLine(calm.copy(ingest = ingest.copy(bottleneck = "wedged", oldestStoreCall = null)))
         assertTrue("held somewhere other than the store" in noCall, "and says so when no store call explains it: $noCall")
     }
 
     @Test
     fun `a pipeline wedged by a stopped worker blames the worker, not the store`() {
-        val line = healthLine(calm.copy(bottleneck = "wedged", ingestWorkersRunning = 1, inBatch = 0))
+        val line = healthLine(calm.copy(ingest = ingest.copy(bottleneck = "wedged", workersRunning = 1, inBatch = 0)))
         assertTrue("NOT DRAINING" in line && "1 of 2 worker(s) stopped" in line, line)
         assertFalse("store stopped answering" in line, line)
     }
@@ -75,7 +83,7 @@ class HealthLineTest {
     fun `the failures that lose data or capacity are each named`() {
         val line =
             healthLine(
-                calm.copy(heapUsedMb = 3_900, fatals = 1, retracted = 7, ingestWorkersRunning = 1, lostToStore = 3, pressure = "relay reads 140ms"),
+                calm.copy(heapUsedMb = 3_900, fatals = 1, retracted = 7, ingest = ingest.copy(workersRunning = 1, lostToStore = 3), pressure = "relay reads 140ms"),
             )
         for (said in listOf("AT THE CEILING", "1 FATAL error(s)", "7 record(s) DELETED", "1 of 2 ingest worker(s) HAVE STOPPED", "3 event(s) FAILED to reach the store", "relay reads 140ms")) {
             assertTrue(said in line, "missing '$said': $line")

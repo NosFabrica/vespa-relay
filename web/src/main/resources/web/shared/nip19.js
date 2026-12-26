@@ -96,18 +96,6 @@ export function answers(ev, p) {
 }
 
 /**
- * Whether [ev]'s id is the NIP-01 hash of its own content, so nothing was altered under it.
- * Null where WebCrypto is missing, as on a plain-http page.
- */
-export async function idHolds(ev) {
-  const subtle = globalThis.crypto && globalThis.crypto.subtle;
-  if (!subtle || !ev) return null;
-  const ser = JSON.stringify([0, ev.pubkey, ev.created_at, ev.kind, ev.tags, ev.content]);
-  const h = await subtle.digest("SHA-256", new TextEncoder().encode(ser));
-  return bytesToHex([...new Uint8Array(h)]) === ev.id;
-}
-
-/**
  * An `a` tag's `kind:pubkey:d` as an naddr, or null when the tag is malformed. The TLV length
  * is one byte, so a `d` over 255 UTF-8 bytes has no encoding.
  */

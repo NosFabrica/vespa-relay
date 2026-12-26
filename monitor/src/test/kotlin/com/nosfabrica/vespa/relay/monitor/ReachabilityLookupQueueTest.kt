@@ -26,6 +26,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.net.InetAddress
 import java.net.Socket
 import java.net.UnknownHostException
@@ -45,13 +46,16 @@ class ReachabilityLookupQueueTest {
     @Test
     fun `a live host's lookup is not charged the wait behind other hosts' slow lookups`(): Unit =
         runBlocking {
+            val bothHeld = CountDownLatch(2)
+            val release = CountDownLatch(1)
             val probe =
                 ReachabilityProbe(
                     tor = null,
                     threads = 2,
                     resolve = { host ->
                         if (host.startsWith("dead")) {
-                            Thread.sleep(3_000)
+                            bothHeld.countDown()
+                            release.await()
                             throw UnknownHostException("$host: Temporary failure in name resolution")
                         }
                         arrayOf(InetAddress.getByAddress(host, byteArrayOf(127, 0, 0, 1)))
@@ -62,10 +66,13 @@ class ReachabilityLookupQueueTest {
                 )
             // Two dead names take both lookup threads, as a sweep's dead relays do.
             val dead = (1..2).map { async(Dispatchers.Default) { probe.reach(url("wss://dead$it.example")) } }
-            delay(200)
-            val live = probe.reach(url("wss://live.example"))
+            withContext(Dispatchers.IO) { bothHeld.await() }
+            val live = async(Dispatchers.Default) { probe.reach(url("wss://live.example")) }
+            // Longer than a lookup's own budget, all of it spent in the queue.
+            delay(1_500)
+            release.countDown()
             dead.awaitAll()
-            assertEquals(Reach.REACHABLE, live, "the resolver answered live.example at once; only the queue was slow")
+            assertEquals(Reach.REACHABLE, live.await(), "the resolver answered live.example at once; only the queue was slow")
         }
 
     @Test

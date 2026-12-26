@@ -31,7 +31,6 @@ import java.util.Collections
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /**
  * A Trusted List's title is searchable, which holds only while the quartz this repo forces on the
@@ -121,17 +120,5 @@ class TrustedListSearchTest {
             synchronized(out) { out.none { it.startsWith("""["EVENT","$subId",""") } },
             "$subId matched something it should not have: $out",
         )
-    }
-
-    private fun awaitMessage(
-        out: List<String>,
-        match: (String) -> Boolean,
-    ): String {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            synchronized(out) { out.firstOrNull(match) }?.let { return it }
-            Thread.sleep(20)
-        }
-        fail("timed out waiting for a matching relay message; got: $out")
     }
 }

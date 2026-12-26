@@ -1,0 +1,15 @@
+{
+  // The pages are plain JavaScript; this reads them for calls and fields that do not exist.
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "types": []
+  },
+  "include": ["src/main/resources/web/**/*.js", "page.d.ts"]
+}

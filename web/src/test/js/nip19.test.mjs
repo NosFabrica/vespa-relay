@@ -1,6 +1,6 @@
 import assert from 'assert';
 import { createHash } from 'crypto';
-const { npub, noteId, naddr: mintAddr, nevent: mintEvent, shortAddr, pubkeyParam, nip19Parse, answers, idHolds } =
+const { npub, noteId, naddr: mintAddr, nevent: mintEvent, shortAddr, pubkeyParam, nip19Parse, answers } =
   await import(new URL("../../main/resources/web/shared/nip19.js", import.meta.url));
 
 // A test-side bech32+TLV encoder, independent of the page's decoder so the two check each other.
@@ -21,7 +21,6 @@ const tlv = (entries) => entries.flatMap(([t, v]) => [t, v.length, ...v]);
 const utf8 = (s) => [...new TextEncoder().encode(s)];
 
 const pk = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
-const id = "b".repeat(63) + "1"; // hex chars only
 const idHex = "abcdef0123456789".repeat(4);
 
 assert.deepStrictEqual(nip19Parse(npub(pk)), { type: "npub", pubkey: pk, raw: npub(pk) });
@@ -128,9 +127,6 @@ assert.strictEqual(pubkeyParam("npub1qqqq"), null);
   assert.ok(!answers({ kind: 1, pubkey: author }, nip19Parse(npub(author))), "a profile link wants the kind 0");
   assert.ok(!answers({ kind: 0, pubkey: other }, nip19Parse(npub(author))));
 
-  assert.strictEqual(await idHolds(note), true, "the id is the NIP-01 hash of the event");
-  assert.strictEqual(await idHolds({ ...note, content: "tampered" }), false, "content altered under a real id");
-  assert.strictEqual(await idHolds({ ...note, pubkey: other }), false, "an author swapped under a real id");
 }
 
 console.log("nip19: all assertions passed");

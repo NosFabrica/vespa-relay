@@ -31,6 +31,7 @@ import com.nosfabrica.vespa.relay.peers.Fact
 import com.nosfabrica.vespa.relay.peers.RelayDiscovery
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.util.OurRelay
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -69,7 +70,7 @@ class SyncableRelaysTest {
             Filter(
                 kinds = listOf(30166),
                 authors = authors.takeIf { it.isNotEmpty() },
-                tags = mapOf(RelayVerdictRecord.LABEL_TAG to listOf(verdict)),
+                tags = mapOf(VerdictCodec.LABEL_TAG to listOf(verdict)),
             ),
         maxAgeSeconds = maxAgeSeconds,
     )
@@ -190,7 +191,7 @@ class SyncableRelaysTest {
                             arrayOf(
                                 "l",
                                 "prime",
-                                RelayVerdictRecord.FITNESS_NAMESPACE,
+                                VerdictCodec.FITNESS_NAMESPACE,
                                 "measured under rules we have since changed",
                                 nowSeconds().toString(),
                                 "0",
@@ -256,10 +257,10 @@ class SyncableRelaysTest {
                         30166,
                         arrayOf(
                             arrayOf("d", good.url),
-                            arrayOf("l", "prime", RelayVerdictRecord.FITNESS_NAMESPACE, "old rules", nowSeconds().toString(), "0"),
+                            arrayOf("l", "prime", VerdictCodec.FITNESS_NAMESPACE, "old rules", nowSeconds().toString(), "0"),
                             // `l` is shared ground, so owning the tag name would delete a foreign label.
                             arrayOf("l", "CA", "countryCode"),
-                            arrayOf("same-as", "wss://canonical.example", "fold evidence", nowSeconds().toString(), RelayVerdictRecord.FOLD_EPOCH),
+                            arrayOf("same-as", "wss://canonical.example", "fold evidence", nowSeconds().toString(), VerdictCodec.FOLD_EPOCH),
                         ),
                         "",
                     ),
@@ -298,7 +299,7 @@ class SyncableRelaysTest {
                             arrayOf("d", good.url),
                             // `syncable`, not `prime`: the fixture is what the old build signed.
                             arrayOf("s", "syncable", "answered at a settled anchor", nowSeconds().toString(), "1"),
-                            arrayOf("same-as", "wss://canonical.example", "fold evidence", nowSeconds().toString(), RelayVerdictRecord.FOLD_EPOCH),
+                            arrayOf("same-as", "wss://canonical.example", "fold evidence", nowSeconds().toString(), VerdictCodec.FOLD_EPOCH),
                         ),
                         "",
                     ),
@@ -394,7 +395,7 @@ class SyncableRelaysTest {
                         30166,
                         arrayOf(
                             arrayOf("d", good.url),
-                            arrayOf("l", "prime", RelayVerdictRecord.FITNESS_NAMESPACE, "old rules", nowSeconds().toString(), "0"),
+                            arrayOf("l", "prime", VerdictCodec.FITNESS_NAMESPACE, "old rules", nowSeconds().toString(), "0"),
                             arrayOf("s", "syncable", "answered", nowSeconds().toString(), "1"),
                         ),
                         "",

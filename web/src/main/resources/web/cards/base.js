@@ -73,8 +73,20 @@ export const selfHref = (ev) => {
   return ev && HEX64.test(ev.id || "") ? noteHref(ev.id) : null;
 };
 
+/** An event as a link under its short note id; [hints] as eventHref takes them. */
+export const noteLink = (id, hints) => `<a class="mono" href="${eventHref(id, hints)}">${esc(shortNote(id))}</a>`;
+
+/** An addressable event as a link under [label], or that label in mono where it cannot be encoded. */
+export const addrLink = (addr, label = shortAddr(addr), max = 60) => {
+  const href = addrHref(addr);
+  return href ? `<a href="${href}">${esc(clip(label, max))}</a>` : monoText(label, max);
+};
+
+/** A value with no page of its own, such as a hash or a url, cut at [max]; null for none. */
+export const monoText = (v, max) => (v ? `<span class="mono">${esc(clip(String(v), max))}</span>` : null);
+
 // ---- tag access -----------------------------------------------------------
-// `Array.isArray` on every entry: a hint-fetched event is rendered before anything has verified its tags.
+// `Array.isArray` on every entry: a renderer is total over any event, a malformed one included.
 export const tagsOf = (ev, name) => ((ev && ev.tags) || []).filter((t) => Array.isArray(t) && t[0] === name);
 /** Every value of every tag with this name; `["clone", <url>, <url>]` and repeats alike. */
 export const multiTag = (ev, name) => tagsOf(ev, name).flatMap((t) => t.slice(1)).filter((v) => typeof v === "string" && v);
@@ -437,7 +449,7 @@ export const extLink = (url, label) => {
   const safe = safeUrl(url);
   return safe
     ? `<a href="${esc(safe)}" target="_blank" rel="noopener noreferrer">${esc(label || safe)}</a>`
-    : `<span class="mono">${esc(clip(String(url), 120))}</span>`;
+    : monoText(url, 120);
 };
 
 /** A list of relay rows; full mode shows all, preview the first few. */
@@ -496,14 +508,12 @@ export function refRows(refs, opts) {
   const row = (r) => {
     const named = oneLine(r.label);
     if (r.kind === "e") {
-      if (!HEX64.test(r.value)) return `<span class="mono">${esc(clip(r.value, 40))}</span>`;
+      if (!HEX64.test(r.value)) return monoText(r.value, 40);
       return named
         ? `<a href="${noteHref(r.value)}">${esc(clip(named, 60))}</a>`
-        : `<a class="mono" href="${noteHref(r.value)}">${esc(shortNote(r.value))}</a>`;
+        : noteLink(r.value);
     }
-    const href = addrHref(r.value);
-    const label = esc(clip(named || shortAddr(r.value), 60));
-    return href ? `<a href="${href}">${label}</a>` : `<span class="mono">${label}</span>`;
+    return addrLink(r.value, named || undefined);
   };
   // A ref's `level` indents it under the one above: the class, never a style attribute, because
   // the number is a stranger's. The parser clamps it, so only these classes can be asked for.

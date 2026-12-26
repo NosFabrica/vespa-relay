@@ -1,6 +1,6 @@
 # Sync engine decisions
 
-The history behind `sync/.../{SyncEngine,SyncBands,NegentropyPager,NegentropyDrops,
+The history behind `sync/.../{SyncEngine,SyncBands,AskLedger,NegentropyPager,NegentropyDrops,
 SweepState,RosterBuilder,RetractionAudit}.kt`, moved out of the source so the
 code reads on its own. One paragraph per decision; `git log -L` on the
 function finds the commit.
@@ -204,7 +204,22 @@ durably, through the band recorded on top of it. Returning quartz's
 `downloaded == 0 && ...`, and a walk over several width chunks let one chunk
 that delivered mask a later one that was turned away.
 
-**`complete` is `refusedWindows == 0`, not an empty stack.** A sweep that
+**The cursor claims a window when the store has its events, not when they are
+submitted.** Submitted events still in the queue at a shutdown are answered
+`SHUTTING_DOWN`, and a cursor already past them made the next audit skip that
+ground and record it verified. Each window has its own `IngestAcks`, and windows
+are claimed in order as they are answered. The sweep does not wait between
+windows: it looks at the answers it has, and waits only when it stops, once, up
+to the first window the store leaves unanswered.
+
+**An incomplete sweep keeps its cursor.** One refused window dropped it, so every
+audit walked the whole leg again. Held, the next audit starts at the first window
+that was not claimed. If that window is never served, the ground above it would
+never be compared again, so the claim carries `begunAt` and is dropped once that
+is past the staleness bound. An audit whose cursor did not move and that was
+refused a window backs off like any incomplete audit (`noteIncompleteAudit`).
+
+**`complete` is no refused and no unstored window, not an empty stack.** A sweep that
 walked every window and was refused on one reached the end and said true,
 so the band settled over ground no REQ had been served for and every later
 audit was told there was nothing to find. The stack being empty means the
@@ -324,11 +339,11 @@ relay the same filter start at different moments and stop at different
 depths; sharing the cursor let a stream inherit ground it had not compared.
 The cost is at most one window walked twice.
 
-**Pre-stream cursors are a migration shim, drained by first ask.** The flat
-key never said which stream wrote it. `claim` runs from `advance` too, so it
-merges rather than puts, or a window just finished on another coroutine is
-dropped. Delete the map, `claim`, and the flat branches in `load` and
-`snapshot` together.
+**Pre-stream cursors are dropped, not claimed.** The flat key never said which
+stream wrote it, so a shim handed each to the first stream to ask. A cursor goes
+stale on its own clock whoever holds it, so the shim could only ever save the
+rest of one sweep, and it is gone with the status page's unnamed groups. A file
+that still holds one loses that cursor and nothing else.
 
 **The stale-after knob keeps a default; the re-fetch period does not.** Both
 read the same env var once. This one decides whether an interrupted sweep
@@ -356,10 +371,21 @@ a list to find its own stream's; the tail listener did it per event, so a
 relay three streams want walked all three streams' asks three times per
 message delivered.
 
-**Shared authors are read off every ask, not the scan branch.** An
-author-bound stream filter fanned to N relays by a verdict source ran its
-retraction audits with an empty shared set, and one relay's answer could
-retract what its siblings still served.
+**Shared authors are read off everything a stream names, ahead of the gate.**
+Read off the scan branch alone, an author-bound filter fanned to N relays by a
+verdict source had an empty shared set. Read off the built roster, a provider's
+second relay that the gate held out was not there to count, so the one relay
+still asked could retract what the other served. Fold first, so two names of
+one server are not two relays. This relay counts as one sibling under all its
+names, and a url folded onto it or a pin taken out of `urls` counts with it:
+dropped before the count, a provider publishing both here and at one other relay
+read as that relay's alone, and its silence deleted what was published here. An
+`exclude` naming this relay does not hide it, since it only repeats that we are
+not dialled. A relay a source stops naming counts for two
+days more (`NAMED_FOR_SECONDS`): a scan the store answered short looks the same
+as an edited list. That memory is not persisted; right after a restart only
+`ShrinkGuard` stands behind a short first scan. Computed for retracting streams
+alone, since nothing else reads it and an outbox stream names every author.
 
 **The gate is cached on the per-source clock.** Re-derived every roster tick
 it ignored its own `refreshSeconds`: an extra indexed query a minute for a
@@ -420,7 +446,7 @@ the completed reconcile, not the download.
 its clock where it was, so a relay that never answered one by-id chunk in full
 had the whole audit (store snapshot, reconcile, delete pass) re-run at every
 attempt spacing instead of once per period, and at once after every restart,
-since the attempt stamps live in memory. `SyncBands.noteIncompleteAudit`
+since the attempt stamps live in memory. `AskLedger.noteIncompleteAudit`
 counts the short audits in a row and doubles the spacing per one, capped at
 the audit's own period; the count is persisted (`#incompleteAudits`) and ends
 on the next verified record. It claims no coverage: the band stays unverified.
@@ -429,10 +455,14 @@ on the next verified record. It claims no coverage: the band stays unverified.
 whose hook returns true in a result list; `fetchIds` hands each event on as it
 arrives and reads only `doneReasons`, so it returns false.
 
-**No size guard on the delete.** A provider that retracts a subject usually
-does so because the subject turned out to be a scammer, exactly the score
-that must not survive; the completed reconcile is what makes an empty answer
-trustworthy.
+**The size guard on the delete is one tenth, and it gates the band too.** A
+provider that retracts a subject usually does so because the subject turned
+out to be a scammer, exactly the score that must not survive, so there was no
+guard at all until a lensed peer was seen answering like a mass retraction
+(visit-pool.md, "An answer that shrank past belief"). The guard ran after the
+band was recorded, so an answer nothing would act on still marked the whole
+past reconciled: the catch-up skipped it and the page called it complete. Now
+one verdict licenses both, and a withheld audit backs off like a short one.
 
 **A walk cut short records only what meets the band.** A paged walk is
 newest-first, so one the relay cut after delivering events read only from its

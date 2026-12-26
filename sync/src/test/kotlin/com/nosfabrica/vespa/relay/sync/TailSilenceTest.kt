@@ -28,23 +28,26 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
  * A relay that keeps the socket up and sends nothing must not hold a live tail for hours: past
- * [VisitPool.TAIL_SILENCE_CLOSE_MS] without an event the tail closes, and the unit is visited again.
+ * [TailBook.SILENCE_CLOSE_MS] without an event the tail closes, and the unit is visited again.
  */
 class TailSilenceTest {
     private val url = RelayUrlNormalizer.normalize("wss://live.example")
+
+    private val clock = AtomicLong(System.currentTimeMillis())
 
     private fun withTail(test: suspend (PoolFixture, VisitPool) -> Unit): Unit =
         runBlocking {
             val scope = CoroutineScope(SupervisorJob())
             try {
                 val fixture = PoolFixture(scope, listOf(PoolFixture.stream("live", url, Filter(kinds = listOf(1)))))
-                val pool = fixture.pool()
+                val pool = fixture.pool(timing = VisitTiming(nowMs = clock::get))
                 pool.start()
                 fixture.awaitTail()
                 test(fixture, pool)
@@ -59,7 +62,8 @@ class TailSilenceTest {
             val silentSub = fixture.tails.keys.single()
             val walksBefore = fixture.asked.size
 
-            pool.closeSilentTails(System.currentTimeMillis() + VisitPool.TAIL_SILENCE_CLOSE_MS)
+            clock.addAndGet(TailBook.SILENCE_CLOSE_MS)
+            pool.closeSilentTails()
 
             assertTrue(!fixture.tails.containsKey(silentSub), "the silent subscription is closed")
             withTimeout(10_000) {
@@ -73,15 +77,15 @@ class TailSilenceTest {
     @Test
     fun `a tail that delivered within the window stays open`() =
         withTail { fixture, pool ->
-            val start = System.currentTimeMillis()
             val sub = fixture.tails.keys.single()
-            delay(1_100)
+            clock.addAndGet(1_000)
             fixture.deliverers.values
                 .single()
                 .invoke(PoolFixture.event(1, System.currentTimeMillis() / 1000))
 
             // Past the window since the open, inside it since the delivery.
-            pool.closeSilentTails(start + VisitPool.TAIL_SILENCE_CLOSE_MS + 500)
+            clock.addAndGet(TailBook.SILENCE_CLOSE_MS - 500)
+            pool.closeSilentTails()
 
             assertEquals(setOf(sub), fixture.tails.keys, "the delivering tail is untouched")
             assertEquals(0L, fixture.counts()["liveSilenced"] ?: 0L)

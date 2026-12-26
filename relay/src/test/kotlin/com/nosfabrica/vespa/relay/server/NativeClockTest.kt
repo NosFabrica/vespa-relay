@@ -62,7 +62,7 @@ class NativeClockTest {
         // Seventy whole frames and half of one more: the relay pauses reads past 64 commands with that half held.
         val last = frames.last()
         val first = frames.dropLast(1).fold(ByteArray(0)) { acc, f -> acc + f } + last.copyOf(last.size / 2)
-        withRawRelay(native = true, ingest = SlowIngest(100), openMessageDeadlineMs = 2_000, soTimeoutMs = 20_000) { ws ->
+        withRawRelay(ingest = SlowIngest(100), openMessageDeadlineMs = 2_000, soTimeoutMs = 20_000) { ws ->
             val out = ws.socket.getOutputStream()
             out.write(first)
             out.flush()
@@ -79,7 +79,7 @@ class NativeClockTest {
     fun `a frame still arriving keeps its connection alive past the silence timeout`() {
         val id = "5".repeat(64)
         val frame = wireFrame("""["EVENT",{"id":"$id","content":"${"s".repeat(300_000)}"}]""".toByteArray())
-        withRawRelay(native = true, keepalive = Keepalive(pingPeriodMs = 1_000, silenceTimeoutMs = 2_000), soTimeoutMs = 10_000) { ws ->
+        withRawRelay(keepalive = Keepalive(pingPeriodMs = 1_000, silenceTimeoutMs = 2_000), soTimeoutMs = 10_000) { ws ->
             val out = ws.socket.getOutputStream()
             // Four seconds for one frame, twice the silence timeout, and no pong: only its bytes say the client is there.
             val step = frame.size / 100 + 1

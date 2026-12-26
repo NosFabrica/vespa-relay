@@ -20,10 +20,6 @@
  */
 package com.nosfabrica.vespa.relay.monitor
 
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.NETWORK_CLEARNET
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.NETWORK_TOR
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.RETRYING_WRITES
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.STAGE_WITHDRAW
 import com.nosfabrica.vespa.relay.peers.RelayFacts
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.TorTransport
@@ -270,4 +266,17 @@ internal class FitnessWrites(
 
     /** NIP-66's `n`, from the same predicate the dial uses. */
     private fun network(url: NormalizedRelayUrl): String = if (tor?.routes(url) == true) NETWORK_TOR else NETWORK_CLEARNET
+
+    companion object {
+        /** NIP-66's network values this monitor can honestly write. */
+        const val NETWORK_CLEARNET = "clearnet"
+
+        const val NETWORK_TOR = "tor"
+
+        /** The record edit that takes a waiting url's `prime` back. */
+        const val STAGE_WITHDRAW = "prime withdrawn"
+
+        /** The row's phase while it replays them. */
+        const val RETRYING_WRITES = "retrying writes"
+    }
 }

@@ -26,12 +26,15 @@ import com.nosfabrica.vespa.eventstore.ReadDeadline
 import com.nosfabrica.vespa.eventstore.ScoredSearch
 import com.nosfabrica.vespa.eventstore.TrustChain
 import com.nosfabrica.vespa.eventstore.engine.EventIndex
+import com.nosfabrica.vespa.eventstore.engine.ServedDegraded
+import com.nosfabrica.vespa.eventstore.engine.client.PartialAnswer
 import com.nosfabrica.vespa.eventstore.engine.doc.EventDoc
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.eventstore.engine.query.EventQuery
 import com.nosfabrica.vespa.eventstore.engine.query.EventYql
 import com.nosfabrica.vespa.relay.maintenance.StatsQueries
 import com.nosfabrica.vespa.relay.maintenance.StatsYql
+import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.server.NostrRelayServer
 import com.nosfabrica.vespa.relay.server.ScoredProfileSearch
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
@@ -116,6 +119,9 @@ class RelayMcpTest {
         /** Reads of [STALLED_KIND] that reached the engine, so hold every slot their call took. */
         val stalled = AtomicInteger()
 
+        /** Part of the cluster is unreachable: a read that takes part of the index is served from it and marked, and any other fails. */
+        @Volatile var down = false
+
         override suspend fun get(id: String) = inner.get(id)
 
         override suspend fun put(doc: EventDoc) = inner.put(doc)
@@ -128,6 +134,10 @@ class RelayMcpTest {
                 awaitCancellation()
             }
             if ((query.search != null || query.ranking != null) && query.ranking != EventYql.RANK_UNRANKED) observers += query.observer
+            if (down) {
+                if (!query.acceptsPartial) throw PartialAnswer("vespa searched only 75% of the corpus (non-ideal-state)", "non-ideal-state")
+                ServedDegraded.markCurrent()
+            }
             query.limit?.let { asked -> largestAsk.accumulateAndGet(asked, ::maxOf) }
             return inner.search(query).also {
                 reads.incrementAndGet()
@@ -210,6 +220,7 @@ class RelayMcpTest {
         trustChain: (suspend (String) -> TrustChain?)? = null,
         profiles: ScoredProfileSearch? = null,
         slowSearch: Duration = RelayMcp.SLOW_SEARCH,
+        pressure: ServingPressure? = null,
         config: McpConfig =
             McpConfig(
                 concurrency = concurrency,
@@ -234,6 +245,7 @@ class RelayMcpTest {
         trustChain = trustChain,
         profiles = profiles,
         slowSearch = slowSearch,
+        pressure = pressure,
         log = {},
     )
 
@@ -1076,6 +1088,157 @@ class RelayMcpTest {
             assertTrue(failed.isError() && "the name searched" !in failed.text(), failed.text())
             search = { _, _, _ -> awaitCancellation() }
             assertContains(client.call("people_find", """{"query":"jack"}""", path = path).text(), "did not answer")
+        }
+
+    @Test
+    fun `a read of part of the index is never called complete, and one that finds nothing there is an error`(): Unit =
+        testApplication {
+            val relay = relay()
+            publish(relay, note(alice, "held here"))
+            serving(mcp(relay))
+            index.down = true
+            val some = client.call("events_search", """{"query":"include:spam"}""").answer()
+            assertEquals(1, some["returned"]!!.jsonPrimitive.int, "what the rest of the index holds is served")
+            assertFalse(some["complete"]!!.jsonPrimitive.boolean)
+            assertContains(some.notes(), "Part of the relay's index did not answer")
+            val none = client.call("events_search", """{"query":"include:spam","kinds":[30023]}""")
+            assertTrue(none.isError() && "Part of the relay's index" in none.text(), none.text())
+
+            val got = client.call("events_get", """{"ids":["${note(alice, "held here").id}","${"d".repeat(64)}"]}""").answer()
+            assertFalse(got["complete"]!!.jsonPrimitive.boolean)
+            assertContains(got.notes(), "may still be here")
+            assertFalse("does not hold" in got.notes(), "nobody can say what the unreachable part holds: ${got.notes()}")
+        }
+
+    @Test
+    fun `an export read from part of the index says so on its last line, paged or ranked, with every event it did read`(): Unit =
+        testApplication {
+            val relay = relay()
+            val notes = (1..60).map { note(alice, "exported $it", at = 1_764_000_000L + it) }
+            publish(relay, *notes.toTypedArray())
+            serving(mcp(relay))
+            index.down = true
+            for (query in listOf("include:spam", "exported include:spam")) {
+                val export = client.get("/mcp/search?q=${URLEncoder.encode(query, Charsets.UTF_8)}&limit=60")
+                val lines = export.bodyAsText().lines().filter { it.isNotEmpty() }
+                assertEquals(notes.map { it.id }.toSet(), lines.dropLast(1).map { Event.fromJson(it).id }.toSet(), "$query: the pages after the first are read too")
+                val last = Json.parseToJsonElement(lines.last()).jsonObject
+                assertTrue(last["truncated"]!!.jsonPrimitive.boolean, "$query: ${lines.last()}")
+                assertContains(last["reason"]!!.jsonPrimitive.content, "partial:")
+            }
+            assertEquals(HttpStatusCode.ServiceUnavailable, client.get("/mcp/search?q=include%3Aspam&kinds=30023").status, "nothing found is no empty file")
+        }
+
+    @Test
+    fun `people_find over part of the index says a match may be missing and never that nobody matches`(): Unit =
+        testApplication {
+            val relay = relay()
+            publish(relay, note(alice, """{"name":"jack"}""", kind = 0))
+            var hits = listOf(ScoredSearch.Hit(alice.pubKey, 3.0))
+            serving(
+                mcp(relay, profiles = { _, _, _ ->
+                    // The store marks the caller's own report, so a read of the store is what marks it here.
+                    store.rawQuery(listOf(Filter(kinds = listOf(0)))) {}
+                    ScoredSearch(hits, house)
+                }),
+            )
+            val path = "/mcp/${NPub.create(house)}"
+            assertFalse("notes" in client.call("people_find", """{"query":"jack"}""", path = path).answer())
+            index.down = true
+            val some = client.call("people_find", """{"query":"jack"}""", path = path).answer()
+            assertEquals(1, some.rows("people").size)
+            assertContains(some.notes(), "a better match")
+            hits = emptyList()
+            val none = client.call("people_find", """{"query":"jack"}""", path = path)
+            assertTrue(none.isError() && "Part of the relay's index" in none.text(), none.text())
+            assertFalse("Nobody" in none.text())
+        }
+
+    @Test
+    fun `one event of any size takes its own row's room and never the whole answer`(): Unit =
+        testApplication {
+            val relay = relay(RelayLimits(maxMessageLength = 4 * 1024 * 1024, maxContentLength = 4 * 1024 * 1024, maxLimit = 5_000, defaultLimit = 500))
+            val long = "x".repeat(100_000)
+            val small = note(alice, "small", at = 1_764_000_000L)
+            val tagged = note(alice, "tagged", at = 1_764_000_003L, tags = arrayOf(arrayOf("t", long)))
+            val addressed = note(alice, "addressed", at = 1_764_000_002L, tags = arrayOf(arrayOf("d", long)), kind = 30_023)
+            val wordy = note(alice, long, at = 1_764_000_001L)
+            publish(relay, small, tagged, addressed, wordy)
+            serving(mcp(relay))
+            for (format in listOf("compact", "full")) {
+                val result = client.call("events_search", """{"query":"include:spam","format":"$format"}""", version = "2025-06-18")
+                val a = result.answer()
+                assertEquals(listOf(tagged, addressed, wordy, small).map { it.id }, a.rows("results").map { it.string("id") }, format)
+                assertTrue(result.text().length <= ANSWER_CHARS / 2)
+                assertNull(a.rows("results")[1]["address"], "an address cut would be another event's")
+                assertEquals(format == "full", "too large for this answer" in a.notes(), format)
+                assertEquals(if (format == "full") listOf(small.id) else emptyList(), a.rows("results").filter { "event" in it }.map { it.string("id") })
+            }
+            val got = client.call("events_get", """{"ids":["${addressed.id}","${tagged.id}"],"replies":2,"observer":"include:spam"}""", version = "2025-06-18")
+            assertEquals(listOf(addressed.id, tagged.id), got.answer().rows("results").map { it.string("id") }, "neither the row nor what was asked fills the answer")
+            assertTrue(got.text().length <= ANSWER_CHARS / 2)
+        }
+
+    @Test
+    fun `a people search and a grouping count as reads the mirror yields to, and a failed one as none`(): Unit =
+        testApplication {
+            val relay = relay()
+            publish(relay, note(alice, "counted"))
+            val pressure = ServingPressure()
+            var fails = false
+            val grouping =
+                object : StatsQueries {
+                    override suspend fun group(
+                        pipeline: String,
+                        scope: StatsYql.Scope,
+                        source: EngineReads.Source,
+                    ): JsonObject = if (fails) error("down") else JsonObject(emptyMap())
+                }
+            serving(mcp(relay, groupings = grouping, pressure = pressure, profiles = { _, _, _ -> if (fails) error("down") else ScoredSearch(emptyList(), house) }))
+            val people = """{"query":"jack","observer":"$house"}"""
+            val grouped = """{"query":"include:spam","kinds":[1],"group_by":"kind","since":"2025-11-01","until":"2025-11-30"}"""
+            client.call("people_find", people).answer()
+            assertEquals(1, pressure.sampleCount())
+            client.call("events_count", grouped).answer()
+            assertEquals(2, pressure.sampleCount())
+            fails = true
+            assertTrue(client.call("people_find", people).isError())
+            assertTrue(client.call("events_count", grouped).isError())
+            assertEquals(2, pressure.sampleCount())
+        }
+
+    @Test
+    fun `a request's id is a string or a number, and any other is refused without being repeated`(): Unit =
+        testApplication {
+            serving(mcp())
+
+            suspend fun ping(id: String): JsonObject = Json.parseToJsonElement(client.post("/mcp") { setBody("""{"jsonrpc":"2.0","id":$id,"method":"ping"}""") }.bodyAsText()).jsonObject
+            for (id in listOf("7", "-1", "\"a\"", "\"\"")) assertEquals(id, ping(id).also { assertTrue("result" in it, "$it") }["id"].toString())
+            for (id in listOf("null", "true", "{}", "[1]", "[[1]]")) {
+                val refused = ping(id)
+                assertEquals("null", refused["id"].toString())
+                assertEquals(-32600, refused["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
+            }
+        }
+
+    @Test
+    fun `a call to a tool this server does not have is a protocol error in both eras`(): Unit =
+        testApplication {
+            serving(mcp())
+            val meta = """"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"""
+            val modern =
+                client.post("/mcp") {
+                    header("MCP-Protocol-Version", "2026-07-28")
+                    header("Mcp-Method", "tools/call")
+                    header("Mcp-Name", "events_delete")
+                    setBody("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"events_delete",$meta}}""")
+                }
+            for (reply in listOf(client.rpc("tools/call", """{"name":"events_delete"}"""), modern)) {
+                val body = Json.parseToJsonElement(reply.bodyAsText()).jsonObject
+                assertNull(body["result"])
+                assertEquals(-32602, body["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
+                assertContains(body["error"]!!.jsonObject["message"]!!.jsonPrimitive.content, "events_search", message = "and names the tools there are")
+            }
         }
 
     @Test

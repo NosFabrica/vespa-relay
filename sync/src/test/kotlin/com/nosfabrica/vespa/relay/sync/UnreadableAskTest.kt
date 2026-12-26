@@ -118,6 +118,8 @@ class UnreadableAskTest {
                 "invalid-filter: only wallet kinds are allowed",
                 "blocked: invalid query, must have 'h', 'e' or 'a' tag",
                 "restricted: members only",
+                "blocked: this relay is moderated",
+                "restricted: operated for its members",
                 "auth-required: please authenticate",
             )
         for (said in standing) assertTrue(StandingRefusal.of(closed, said), said)
@@ -128,6 +130,8 @@ class UnreadableAskTest {
                 "rate-limited: too many subscriptions",
                 "blocked: already 50 subscriptions from this IP",
                 "invalid: too many kinds (max 10)",
+                "ERROR: read bandwidth budget exhausted",
+                "blocked: slow down, try again later",
                 "error: the relay could not respond fast enough",
                 "error: an event was too large to deliver",
                 "error: scraper, /pocket-db/src/lib.rs:782:48",
@@ -147,11 +151,11 @@ class UnreadableAskTest {
         val relay = ScriptedRelay("restricted: this relay only serves kind 30078 and 5", PagedFetchResult.End.CLOSED)
 
         assertTrue(visit(bands, relay).asked.isNotEmpty())
-        assertNull(bands.unreadable(stream.name, url, mutes), "one refusal is not believed")
+        assertNull(bands.asks.unreadable(stream.name, url, mutes), "one refusal is not believed")
         assertEquals(1, refetchRow(bands).neverRun)
 
         assertTrue(visit(bands, relay).asked.isNotEmpty())
-        val verdict = assertNotNull(bands.unreadable(stream.name, url, mutes), "the second makes it policy")
+        val verdict = assertNotNull(bands.asks.unreadable(stream.name, url, mutes), "the second makes it policy")
         assertEquals("restricted: this relay only serves kind 30078 and 5", verdict.said)
 
         val third = visit(bands, relay)
@@ -168,11 +172,11 @@ class UnreadableAskTest {
         val bands = SyncBands(null)
         val limited = ScriptedRelay("rate-limited: too many subscriptions", PagedFetchResult.End.CLOSED)
         repeat(3) { assertTrue(visit(bands, limited).asked.isNotEmpty()) }
-        assertNull(bands.unreadable(stream.name, url, mutes))
+        assertNull(bands.asks.unreadable(stream.name, url, mutes))
 
         val quiet = ScriptedRelay(null, PagedFetchResult.End.IDLE)
         repeat(3) { assertTrue(visit(bands, quiet).asked.isNotEmpty()) }
-        assertNull(bands.unreadable(stream.name, url, mutes))
+        assertNull(bands.asks.unreadable(stream.name, url, mutes))
     }
 
     @Test
@@ -184,7 +188,7 @@ class UnreadableAskTest {
         visit(bands, relay)
         relay.end = PagedFetchResult.End.CLOSED
         visit(bands, relay)
-        assertNull(bands.unreadable(stream.name, url, mutes), "the relay served it in between, so this refusal is the first")
+        assertNull(bands.asks.unreadable(stream.name, url, mutes), "the relay served it in between, so this refusal is the first")
     }
 
     @Test
@@ -192,11 +196,11 @@ class UnreadableAskTest {
         val file = File(Files.createTempDirectory("unreadable").toFile(), "sync-cursors.json")
         val at = System.currentTimeMillis() / 1000
         SyncBands(file).use { bands ->
-            repeat(SyncBands.STRIKES_BEFORE_UNREADABLE) { bands.noteUnreadable(stream.name, url, mutes, "the relay closed the subscription", "restricted: members only", at) }
+            repeat(AskLedger.STRIKES_BEFORE_UNREADABLE) { bands.asks.noteUnreadable(stream.name, url, mutes, "the relay closed the subscription", "restricted: members only", at) }
         }
         SyncBands(file).use { bands ->
-            assertNotNull(bands.unreadable(stream.name, url, mutes, at), "a restart does not ask twice more to learn it again")
-            assertNull(bands.unreadable(stream.name, url, mutes, at + SyncBands.UNREADABLE_TTL_SECONDS), "a policy can change, so it is asked again")
+            assertNotNull(bands.asks.unreadable(stream.name, url, mutes, at), "a restart does not ask twice more to learn it again")
+            assertNull(bands.asks.unreadable(stream.name, url, mutes, at + AskLedger.UNREADABLE_TTL_SECONDS), "a policy can change, so it is asked again")
         }
     }
 }

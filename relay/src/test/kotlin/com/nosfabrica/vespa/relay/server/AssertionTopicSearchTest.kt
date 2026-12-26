@@ -31,7 +31,6 @@ import java.util.Collections
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /**
  * `t` tags reach the search index on a 30382 Contact Card and on no other NIP-85 kind, because
@@ -120,17 +119,5 @@ class AssertionTopicSearchTest {
             session.receive("""["EVENT",${event.toJson()}]""")
             awaitMessage(out) { it.startsWith("""["OK","${event.id}",true""") }
         }
-    }
-
-    private fun awaitMessage(
-        out: List<String>,
-        match: (String) -> Boolean,
-    ): String {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            synchronized(out) { out.firstOrNull(match) }?.let { return it }
-            Thread.sleep(20)
-        }
-        fail("timed out waiting for a matching relay message; got: $out")
     }
 }

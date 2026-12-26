@@ -1,6 +1,6 @@
 # Ingest decisions
 
-The history behind `peers/.../ingest/` (`IngestPipeline`, `BisectingInsert`,
+The history behind `ingest/.../ingest/` (`IngestPipeline`, `BisectingInsert`,
 `ProbeGate`, `ParseAudit`, and the `refused/` filters), moved out of the source
 so the code reads on its own. One paragraph per decision; `git log -L` on the
 function finds the commit.
@@ -14,11 +14,14 @@ the process silent at 2% CPU with Vespa idle. Giving the workers their own
 thread pool was the first attempt and did not hold on its own, since the
 store's loop body reaches for `Dispatchers.IO` regardless.
 
-**`queued` is incremented before the send and taken back on failure.** A
+**`queued` is incremented before the send, and only the channel takes it back.** A
 post-send increment lost the race with a worker that took the event and
 decremented first, and the health line read `ingest queue -1/4096`. The
-rollback is in a `finally` because `send` also throws `CancellationException`
-on shutdown.
+rollback cannot sit in `submit`: a `send` cancelled between its resume and its
+next step throws although a worker holds the event, so a `finally` there gave
+the slot and the bytes back twice. The channel's `onUndeliveredElement` runs
+exactly when no worker will take the event, so it undoes the counts and answers
+the submitter (`IngestHandoffTest`).
 
 **`submitted` counts arrivals, `accepted + rejected` counts the drain.**
 Staging sat with the queue pinned at 16,400 of 16,400, `bottleneck: ingest`
@@ -106,6 +109,12 @@ signatures. Copies that share a checked id share their content, so the leader
 speaks for the group, and its signature check skips the hash it already paid:
 the common case costs what it did. A trusted stream's copy leads unhashed and
 is hashed only before it is reported.
+
+**A cancellation that is not the worker's own is a failure like any other.** A
+timeout inside the store's client, or a publisher's session ending inside its
+callback, throws the same `CancellationException` a shutdown does. Rethrown, it
+ended the worker without a log line, and nothing restarts one. Each catch now asks
+whether the worker itself is cancelled, and otherwise books a failed write.
 
 **A batch pass that throws loses its batch, not its worker.** The worker loop
 was guarded only by its caller, so a `StackOverflowError` from the parse audit
@@ -642,6 +651,10 @@ and they answer after the ids went over the wire. So the relay writes each (id, 
 to `BlockedLedger` before the erase, and `BlockedIndex` adds them to the set the reconcile compares:
 the fingerprints agree and nothing is listed. The order matters both ways: recorded before erased, and
 the store read before the ledger, so an id moving from one to the other is seen in at least one.
+
+**The relay's records are synced to the device; the sync's are not.** The relay erases next, so an id
+still in the page cache at a power cut is gone from both, and the sync downloads it again. What the sync
+records or copies it can learn again, and it records one id at a time on the ingest path.
 
 **The ledger is files, not Vespa documents.** Keeping the ids in Vespa would keep most of what the ban
 was meant to free, and the relay is the index's only writer. One append-only file per author, day and

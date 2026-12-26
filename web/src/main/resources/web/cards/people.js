@@ -1,13 +1,13 @@
 // The graph family: who somebody follows, which relays they read, and this
 // relay's own working kinds, 10040 observer declarations and 30382 score cards.
 
-import { esc, clip, titleOf, summaryOf, HEX64 } from "../shared/format.js";
+import { esc, titleOf, summaryOf, HEX64 } from "../shared/format.js";
 import { shortNote, shortNpub, shortAddr } from "../shared/nip19.js";
 import { relayAddress } from "../shared/relayurl.js";
 import { displayName, profiles } from "../shared/profiles.js";
 import {
-  register, registerRow, registerPeopleGrid, shell, bodyHtml, peopleGrid, peopleOf, personLink, noteHref,
-  addrHref, relayRows, tagsOf, tagsWhere, tagOf, clipIf, plural,
+  register, registerRow, registerPeopleGrid, shell, bodyHtml, peopleGrid, peopleOf, personLink,
+  noteHref, addrHref, relayRows, tagsOf, tagsWhere, tagOf, clipIf, plural, monoText,
 } from "./base.js";
 
 /** 3 — the follow list: a count and the first faces and names, not 800 rows. */
@@ -83,7 +83,7 @@ function scoreCard(ev, opts) {
 /** The thing an assertion is about, named the way its kind defines it. */
 function subjectLinkFor(kind, subject) {
   if (!subject) return "(no subject)";
-  if (kind === 30385) return `<span class="mono">${esc(clip(subject, 80))}</span>`;
+  if (kind === 30385) return monoText(subject, 80);
   if (kind === 30383 && HEX64.test(subject)) {
     return `<a class="mono" href="${noteHref(subject)}">${esc(subjectName(kind, subject))}</a>`;
   }

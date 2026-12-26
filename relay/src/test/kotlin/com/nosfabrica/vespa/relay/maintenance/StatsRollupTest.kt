@@ -21,12 +21,21 @@
 package com.nosfabrica.vespa.relay.maintenance
 
 import com.nosfabrica.vespa.eventstore.EngineReads
+import com.nosfabrica.vespa.relay.web.StatsSnapshot
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -46,6 +55,8 @@ class StatsRollupTest {
     private class FakeQueries(
         private val spans: String = SPAN_BY_KIND,
         private val failing: Set<String> = emptySet(),
+        /** Refused with a CancellationException nobody cancelled. */
+        private val cancelling: Set<String> = emptySet(),
     ) : StatsQueries {
         data class Ask(
             val pipeline: String,
@@ -61,6 +72,7 @@ class StatsRollupTest {
             source: EngineReads.Source,
         ): JsonObject {
             asked += Ask(pipeline, scope, source)
+            if (pipeline in cancelling) throw CancellationException("the client gave up on `$pipeline`")
             if (pipeline in failing) error("vespa 400 — refused `$pipeline`")
             val body =
                 when {
@@ -198,6 +210,24 @@ class StatsRollupTest {
         }
     }
 
+    // ---- the windows ---------------------------------------------------------
+
+    /** NOW is Friday 2027-01-15 08:00 UTC: a window cut at that time of day would draw its first bucket short. */
+    @Test
+    fun `every daily and weekly series starts on its first bucket's boundary and has as many as it says`() {
+        runBlocking {
+            val queries = FakeQueries()
+            val _ = rollup(queries).compute()
+
+            fun starts(of: (String) -> Boolean) = queries.asked.filter { it.where.since != null && of(it.pipeline) }.map { Instant.ofEpochSecond(it.where.since!!).toString() }
+            val daily = starts { StatsYql.DAY in it }
+            // Two for activity (events and authors), one for the zaps, one for the kinds.
+            assertEquals(List(4) { "2026-12-17T00:00:00Z" }, daily, "thirty days, today's the last")
+            assertEquals(List(2) { "2026-07-20T00:00:00Z" }, starts { StatsYql.WEEK in it }, "twenty-six weeks from a Monday, this one the last")
+            assertEquals("2026-07-20", StatsYql.isoWeekStart(((Instant.parse("2026-07-20T00:00:00Z").epochSecond + 259_200) / 604_800).toString()))
+        }
+    }
+
     // ---- what a failure costs ------------------------------------------------
 
     /** A failure's own message can quote a host or a body; the public document carries only its class. */
@@ -214,6 +244,24 @@ class StatsRollupTest {
             }
         }
     }
+
+    @Test
+    fun `a query cancelled from within is that query's failure, and a pass that breaks does not end the passes`(): Unit =
+        runBlocking {
+            val corpus = rollup(FakeQueries(cancelling = setOf(StatsYql.TOTAL))).compute()["corpus"]!!.jsonObject
+            assertEquals("failed", corpus["status"]!!.jsonPrimitive.content)
+
+            val asks = AtomicInteger()
+            val breaking = StatsRollup(FakeQueries(), relayUrl = "wss://relay.example", nowSeconds = { if (asks.getAndIncrement() == 0) throw CancellationException("not a shutdown") else NOW })
+            val snapshot = StatsSnapshot()
+            val scope = CoroutineScope(SupervisorJob())
+            launchStatsRollup(scope, breaking, snapshot, everySeconds = 1)
+            try {
+                withTimeout(10_000) { while (snapshot.served() == null) delay(20) }
+            } finally {
+                scope.cancel()
+            }
+        }
 
     /** Which queries can afford the fast cadence is a measurement; a slow refusal is its own problem. */
     @Test

@@ -26,6 +26,7 @@ import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.TorSettings
 import com.nosfabrica.vespa.relay.peers.TorTransport
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -85,11 +86,9 @@ class FitnessGuardTest {
                         fallbackPage = 40,
                         idleMs = { 20L },
                     ),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen.over(EmptyNostrClient()),
                 progress = Processors().of("fitness"),
-                tor = tor,
-                tlsCheck = { tlsCheck(it) },
-                reach = { reach(it) },
+                route = DialRoute(tor = tor, reach = { reach(it) }, tlsCheck = { tlsCheck(it) }),
             ).measure(RunKind.SWEEP, urls)
             urls.associateWith { gradeOf(store, it) }
         }
@@ -112,6 +111,21 @@ class FitnessGuardTest {
         val graded = grades(onions + clearnet, reach = { if (tor.routes(it)) Reach.TRANSPORT_DOWN else Reach.REACHABLE }, tor = tor) { null }
         assertTrue(onions.all { graded[it] == null }, "our proxy being down was signed onto a hidden service")
         assertTrue(clearnet.all { graded[it] == Verdict.PRIME.value }, "Tor being down must not count as our clearnet dials failing")
+    }
+
+    @Test
+    fun `a Tor proxy that hangs signs nothing onto the hidden services behind it`() {
+        // Its port answers, so every onion is dialled, and every one times out inside it.
+        val tor = TorTransport(TorSettings(socksHost = "127.0.0.1", socksPort = 1, routeAll = false, connectTimeoutSec = 5, maxSockets = 4), OkHttpClient())
+        val onions = (0 until 5).map { RelayUrlNormalizer.normalize("ws://vespa${it}examplehiddenserviceaddressthatisnotrealabcdefghijklmn.onion") }
+        val clearnet = urls("clear", 10)
+        val hung = grades(onions + clearnet, tor = tor) { if (tor.routes(it)) "timeout" else null }
+        assertTrue(onions.all { hung[it] == null }, "our proxy hanging was signed onto a hidden service")
+        assertTrue(clearnet.all { hung[it] == Verdict.PRIME.value })
+
+        // One onion answering is Tor working, and the silence of the rest is theirs.
+        val working = grades(onions + clearnet, tor = tor) { if (it in onions.drop(1)) "timeout" else null }
+        assertTrue(onions.drop(1).all { working[it] == Verdict.SILENT.value })
     }
 
     @Test
@@ -243,6 +257,6 @@ class FitnessGuardTest {
             .query<Event>(
                 Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey), tags = mapOf("d" to listOf(url.url))),
             ).flatMap { it.tags.toList() }
-            .firstOrNull { it.size >= 3 && it[0] == "l" && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE }
+            .firstOrNull { it.size >= 3 && it[0] == "l" && it[2] == VerdictCodec.FITNESS_NAMESPACE }
             ?.get(1)
 }

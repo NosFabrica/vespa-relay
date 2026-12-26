@@ -21,20 +21,20 @@
 package com.nosfabrica.vespa.relay.monitor
 
 import com.nosfabrica.vespa.relay.peers.RelayFacts
-import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** The grade vocabulary and its tag are a wire contract; a rename needs a [RelayVerdictRecord.FITNESS_EPOCH] bump. */
+/** The grade vocabulary and its tag are a wire contract; a rename needs a [VerdictCodec.FITNESS_EPOCH] bump. */
 class FitnessVocabularyTest {
     @Test
     fun `prime is the only admitting value, spelled exactly as streams filter for it`() {
         assertEquals("prime", Verdict.PRIME.value)
         assertEquals(
             1,
-            RelayVerdictRecord.LABEL_TAG.length,
+            VerdictCodec.LABEL_TAG.length,
             "the grade must stay on a single-letter tag — only those are indexed, and it is the one tag streams filter on",
         )
     }
@@ -42,14 +42,14 @@ class FitnessVocabularyTest {
     @Test
     fun `the grade does not squat a tag the rest of the network has already spent`() {
         // `s` is the relay's software to every other NIP-66 monitor.
-        assertEquals("l", RelayVerdictRecord.LABEL_TAG)
-        assertEquals("L", RelayVerdictRecord.LABEL_NAMESPACE_TAG)
-        assertEquals(RelayFacts.SOFTWARE_TAG, RelayVerdictRecord.LEGACY_STATUS_TAG, "`s` means software now, which is why the writer must own it")
+        assertEquals("l", VerdictCodec.LABEL_TAG)
+        assertEquals("L", VerdictCodec.LABEL_NAMESPACE_TAG)
+        assertEquals(RelayFacts.SOFTWARE_TAG, VerdictCodec.LEGACY_STATUS_TAG, "`s` means software now, which is why the writer must own it")
     }
 
     @Test
     fun `the namespace names the judgement rather than the deployment that makes it`() {
-        val namespace = RelayVerdictRecord.FITNESS_NAMESPACE
+        val namespace = VerdictCodec.FITNESS_NAMESPACE
         assertEquals("relay.fitness", namespace)
         for (ours in listOf("vespa", "nosfabrica", "brainstorm", "sync")) {
             assertTrue(!namespace.contains(ours), "the namespace must not name us: `$ours` is in `$namespace`")

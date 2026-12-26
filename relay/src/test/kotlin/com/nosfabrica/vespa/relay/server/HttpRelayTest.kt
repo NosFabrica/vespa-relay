@@ -116,10 +116,7 @@ class HttpRelayTest {
                 nip11 = Nip11Info(),
                 httpRelay = if (commands) HttpRelay(gate, deadlineMs, origins = { listOf(origin, onion) }, bodyTimeoutMs = bodyTimeoutMs) else null,
                 admin = admin,
-                landingPage = page,
-                observerStatsPage = page,
-                statsPage = page,
-                trustPage = page,
+                pages = RelayPages(landing = page, observerStats = page, stats = page, trust = page),
                 wait = false,
             )
         try {
@@ -132,7 +129,7 @@ class HttpRelayTest {
                 }
             block("http://127.0.0.1:$port")
         } finally {
-            server.stop(0, 0)
+            server.stopNow()
         }
     }
 
@@ -437,14 +434,16 @@ class HttpRelayTest {
     }
 
     @Test
-    fun `an icon changed over NIP-86 re-themes every page`() {
-        serving(admin = admin(), page = """<head><link rel="icon" href="./web/favicon.svg" /></head>""") { base ->
-            val icon = "https://cdn.example/logo.png"
-            val change = """{"method":"changerelayicon","params":["$icon"]}"""
-            assertEquals(200, post(base, change, authorization = token(change), contentType = "application/nostr+json+rpc").status)
+    fun `changerelayicon re-themes every page`() {
+        val page = "<head>\n<link rel=\"icon\" href=\"./web/favicon.svg\" />\n</head>\n"
+        serving(admin = admin(), page = page) { base ->
+            val rpc = """{"method":"changerelayicon","params":["https://cdn.example/logo.png"]}"""
+            val changed = post(base, rpc, authorization = token(rpc), contentType = "application/nostr+json+rpc")
+            assertEquals(200, changed.status, changed.body)
             for (path in listOf("/", "/observer_stats.html", "/stats.html", "/trust.html")) {
-                val html = client.send(HttpRequest.newBuilder(URI(base + path)).header("Accept", "text/html").build(), HttpResponse.BodyHandlers.ofString()).body()
-                assertContains(html, icon, message = path)
+                val served = client.send(HttpRequest.newBuilder(URI(base + path)).build(), HttpResponse.BodyHandlers.ofString())
+                assertEquals(200, served.statusCode(), path)
+                assertContains(served.body(), "https://cdn.example/logo.png", message = path)
             }
         }
     }

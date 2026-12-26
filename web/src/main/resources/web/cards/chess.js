@@ -11,8 +11,8 @@
 
 import { esc, clip } from "../shared/format.js";
 import {
-  register, registerRow, registerNamedPeople, shell, titleHtml, bodyHtml, personLink, tagOf,
-  oneLine, firstPerson,
+  register, registerRow, registerNamedPeople, shell, titleHtml, bodyHtml, personLink, tagOf, oneLine,
+  firstPerson, monoText,
 } from "./base.js";
 import { codeBlock } from "./code.js";
 
@@ -78,8 +78,8 @@ function moveCard(ev, opts) {
     `<div class="result-body">plays <b>${esc(clip(moveLine(ev) || "a move", 40))}</b>${vs ? ` against ${personLink(vs)}` : ""}</div>` +
     bodyHtml(opts, ev.content, 300);
   return shell(ev, opts, inner, [
-    ["game", tagOf(ev, "game_id") ? `<span class="mono">${esc(clip(tagOf(ev, "game_id"), 40))}</span>` : null],
-    ["position", opts && opts.full && tagOf(ev, "fen") ? `<span class="mono">${esc(clip(tagOf(ev, "fen"), 100))}</span>` : null],
+    ["game", monoText(tagOf(ev, "game_id"), 40)],
+    ["position", opts && opts.full ? monoText(tagOf(ev, "fen"), 100) : null],
   ]);
 }
 
@@ -90,7 +90,7 @@ function drawOfferCard(ev, opts) {
     `<div class="result-body">offers a draw${vs ? ` to ${personLink(vs)}` : ""}</div>` +
     bodyHtml(opts, ev.content, 300);
   return shell(ev, opts, inner, [
-    ["game", tagOf(ev, "d") ? `<span class="mono">${esc(clip(tagOf(ev, "d"), 40))}</span>` : null],
+    ["game", monoText(tagOf(ev, "d"), 40)],
   ]);
 }
 

@@ -205,7 +205,7 @@ class ConsistencyReportTest {
         }
 
     @Test
-    fun `a credential refusal ends the ladder instead of paying for a second pair`() =
+    fun `a relay that refuses our key on every shape is asked each once and says so`() =
         runBlocking {
             val processors = Processors()
             val dials = AtomicInteger()
@@ -217,7 +217,39 @@ class ConsistencyReportTest {
 
             assertEquals(0, gate.measure(RunKind.SWEEP, listOf(steady)))
             assertEquals("refused our auth", reasonOf(processors))
-            assertEquals(2, dials.get(), "the pair, and not the kinds fallback behind it")
+            assertEquals(2 * AliasProbe.SHAPES.size, dials.get(), "one pair per shape: it may gate one and serve another")
+        }
+
+    @Test
+    fun `a connection gone silent after refusing our key ends the paired ladder`() =
+        runBlocking {
+            val asked = ConcurrentHashMap.newKeySet<String>()
+            val gate =
+                pass(Processors().of("consistency")) { _, _, _, kinds ->
+                    asked += AliasProbe.shapeOf(kinds)
+                    if (kinds == null) AliasProbe.Page(emptyList(), authRefused = true) else AliasProbe.Page(null)
+                }
+
+            assertEquals(0, gate.measure(RunKind.SWEEP, listOf(steady)))
+            assertEquals(2, asked.size, "asked a silent connection another shape: $asked")
+        }
+
+    @Test
+    fun `a relay is judged on whichever shape it serves, as the fitness pass grades it`() =
+        runBlocking {
+            // Fitness signs `prime` through kinds 0 here, so the gate has to have asked it too.
+            val refusals = listOf(AliasProbe.Page(emptyList(), authRefused = true), AliasProbe.Page(emptyList(), refusal = "blocked: profiles only"))
+            for (refusal in refusals) {
+                val store = newStore()
+                val drift = AtomicInteger()
+                val gate =
+                    pass(Processors().of("consistency"), store) { _, want, _, kinds ->
+                        if (kinds == AliasProbe.PROFILE_KINDS) AliasProbe.Page(corpus(80).drop(drift.getAndAdd(40)).take(want)) else refusal
+                    }
+
+                assertEquals(1, gate.measure(RunKind.SWEEP, listOf(shuffler)))
+                assertEquals(setOf(shuffler), RelayVerdictRecord(store, signer).load(listOf(shuffler)).inconsistent)
+            }
         }
 
     @Test

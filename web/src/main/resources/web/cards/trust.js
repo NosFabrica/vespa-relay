@@ -2,10 +2,9 @@
 // of view. One renderer for four kinds; the kind decides which tag holds the members.
 
 import { esc, titleOf } from "../shared/format.js";
-import { shortAddr, shortNote } from "../shared/nip19.js";
 import {
-  register, registerRow, registerPeopleGrid, shell, peopleGrid, peopleOf,
-  noteHref, addrHref, tagOf, tagsOf, plural,
+  register, registerRow, registerPeopleGrid, shell, peopleGrid, peopleOf, tagOf, tagsOf, plural,
+  addrLink, noteLink,
 } from "./base.js";
 
 /** Keyed by kind, never sniffed: a 30393 carries `p` tags (its `observer`) that are not members. */
@@ -37,11 +36,8 @@ function memberRows(ev, opts) {
     const v = t[1];
     const score = scoreOf(t);
     const mark = score == null ? "" : ` <span class="member-score" title="the score this publisher assigned">${score}</span>`;
-    if (ev.kind === 30393) return `<li><a class="mono" href="${noteHref(v)}">${esc(shortNote(v))}</a>${mark}</li>`;
-    if (ev.kind === 30394) {
-      const href = addrHref(v);
-      return `<li>${href ? `<a href="${href}">${esc(shortAddr(v))}</a>` : `<span class="mono">${esc(v)}</span>`}${mark}</li>`;
-    }
+    if (ev.kind === 30393) return `<li>${noteLink(v)}${mark}</li>`;
+    if (ev.kind === 30394) return `<li>${addrLink(v)}${mark}</li>`;
     return `<li><span class="mono">${esc(v)}</span>${mark}</li>`;
   });
   if (!cells.length) return "";

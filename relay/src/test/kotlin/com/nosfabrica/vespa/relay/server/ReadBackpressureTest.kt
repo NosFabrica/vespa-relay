@@ -29,7 +29,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
-/** A connection whose commands run slower than they arrive stops being read, on either transport, and is read again. */
+/** A connection whose commands run slower than they arrive stops being read, and is read again. */
 class ReadBackpressureTest {
     private val limits = relayLimitsFromEnv(mapOf("MAX_MESSAGE_LENGTH" to "1048576", "MAX_CONTENT_LENGTH" to "1048576"))
     private val signer = NostrSignerSync()
@@ -59,23 +59,20 @@ class ReadBackpressureTest {
 
     @Test
     fun `a publisher that outruns its commands is held back, then read to the end`() {
-        for (native in listOf(true, false)) {
-            val transport = if (native) "native" else "ktor"
-            val pauses = InboundReads.pauses.get()
-            val resumes = InboundReads.resumes.get()
-            val ingest = GatedIngest()
-            withRawRelay(native, limits, ingest = ingest, soTimeoutMs = 60_000) { ws ->
-                val writer = Thread { val _ = runCatching { for (e in events) ws.text("""["EVENT",${e.toJson()}]""") } }.apply { start() }
-                // 36M characters against a 16M-character budget, none run: reads must pause however fast either side is.
-                val until = System.nanoTime() + 60_000_000_000L
-                while (InboundReads.pauses.get() == pauses && System.nanoTime() < until) Thread.sleep(50)
-                assertTrue(InboundReads.pauses.get() > pauses, "$transport: reads never paused")
-                ingest.open()
-                val texts = ws.textsUntil { seen -> seen.count { it.startsWith("[\"OK\"") } == events.size }
-                writer.join(10_000)
-                assertTrue(InboundReads.resumes.get() > resumes, "$transport: reads never resumed")
-                assertTrue(texts.count { it.startsWith("[\"OK\"") && ",true," in it } == events.size, "$transport: every EVENT answered")
-            }
+        val pauses = InboundReads.pauses.get()
+        val resumes = InboundReads.resumes.get()
+        val ingest = GatedIngest()
+        withRawRelay(limits, ingest = ingest, soTimeoutMs = 60_000) { ws ->
+            val writer = Thread { val _ = runCatching { for (e in events) ws.text("""["EVENT",${e.toJson()}]""") } }.apply { start() }
+            // 36M characters against a 16M-character budget, none run: reads must pause however fast either side is.
+            val until = System.nanoTime() + 60_000_000_000L
+            while (InboundReads.pauses.get() == pauses && System.nanoTime() < until) Thread.sleep(50)
+            assertTrue(InboundReads.pauses.get() > pauses, "reads never paused")
+            ingest.open()
+            val texts = ws.textsUntil { seen -> seen.count { it.startsWith("[\"OK\"") } == events.size }
+            writer.join(10_000)
+            assertTrue(InboundReads.resumes.get() > resumes, "reads never resumed")
+            assertTrue(texts.count { it.startsWith("[\"OK\"") && ",true," in it } == events.size, "every EVENT answered")
         }
     }
 }

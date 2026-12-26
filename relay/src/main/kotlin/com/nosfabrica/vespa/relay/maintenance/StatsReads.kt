@@ -1,0 +1,93 @@
+/*
+ * Copyright (c) 2026 NosFabrica
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of
+ * this software and associated documentation files (the "Software"), to deal in
+ * the Software without restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+ * Software, and to permit persons to whom the Software is furnished to do so,
+ * subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ * FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+ * AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+package com.nosfabrica.vespa.relay.maintenance
+
+internal suspend fun StatsQueries.longsByGroup(
+    pipeline: String,
+    scope: StatsYql.Scope = StatsYql.ALL,
+): Map<String, Long> {
+    val root = group(pipeline, scope)
+    return StatsYql
+        .topGroups(root)
+        .mapNotNull { g ->
+            val value = StatsYql.valueOf(g) ?: return@mapNotNull null
+            val count = StatsYql.aggOf(g, "count()") ?: return@mapNotNull null
+            value to count
+        }.toMap()
+}
+
+/** A two-level pipeline: outer value -> inner label -> count. The inner labels go through [decode]. */
+internal suspend fun StatsQueries.nestedBuckets(
+    pipeline: String,
+    scope: StatsYql.Scope,
+    decode: (String) -> String?,
+): Map<String, Map<String, Long>> {
+    val root = group(pipeline, scope)
+    return StatsYql
+        .topGroups(root)
+        .mapNotNull { outer ->
+            val key = StatsYql.valueOf(outer) ?: return@mapNotNull null
+            val inner =
+                StatsYql
+                    .childGroups(outer)
+                    .mapNotNull { g ->
+                        val label = StatsYql.valueOf(g)?.let(decode) ?: return@mapNotNull null
+                        val count = StatsYql.aggOf(g, "count()") ?: return@mapNotNull null
+                        label to count
+                    }.toMap()
+            key to inner
+        }.toMap()
+}
+
+/**
+ * A bucketed pipeline, rekeyed by [decode]; a bucket the decoder rejects is dropped, so a
+ * changed format loses points visibly instead of scrambling an axis.
+ */
+internal suspend fun StatsQueries.bucketed(
+    pipeline: String,
+    scope: StatsYql.Scope,
+    decode: (String) -> String?,
+    distinct: Boolean,
+): Map<String, Long> {
+    val root = group(pipeline, scope)
+    return StatsYql
+        .topGroups(root)
+        .mapNotNull { g ->
+            val label = StatsYql.valueOf(g)?.let(decode) ?: return@mapNotNull null
+            val count = (if (distinct) StatsYql.distinctCountOf(g) else StatsYql.aggOf(g, "count()")) ?: return@mapNotNull null
+            label to count
+        }.toMap()
+}
+
+internal suspend fun StatsQueries.spansByGroup(
+    pipeline: String,
+    scope: StatsYql.Scope = StatsYql.ALL,
+): Map<String, Pair<Long, Long>> {
+    val root = group(pipeline, scope)
+    return StatsYql
+        .topGroups(root)
+        .mapNotNull { g ->
+            val value = StatsYql.valueOf(g) ?: return@mapNotNull null
+            val first = StatsYql.aggOf(g, "min(created_at)") ?: return@mapNotNull null
+            val last = StatsYql.aggOf(g, "max(created_at)") ?: return@mapNotNull null
+            value to (first to last)
+        }.toMap()
+}

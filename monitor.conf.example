@@ -204,3 +204,10 @@ fastLaneSeconds = 120
 # answers — a stall once blamed on this width was a CPU-bound scan per
 # connect (#154), which more dials would only have made worse.
 dialConcurrency = 100
+
+# Relays on your own network (a private address, split-horizon DNS, a mesh)
+# that the monitor may measure. A relay list is a stranger's text, so any other
+# url that resolves to a private address is neither dialled nor graded, and a
+# stream gated on `prime` never mirrors it. The mirror needs its own `peers`
+# entry for the same url in sync.conf. The verdict is public, url included.
+# privateRelays = [ "ws://relay.lan:7777" ]

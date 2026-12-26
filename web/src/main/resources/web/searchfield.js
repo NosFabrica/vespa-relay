@@ -7,8 +7,9 @@ import { npub, shortNpub, shortNote, shortAddr } from "./shared/nip19.js";
 import { esc, clip } from "./shared/format.js";
 import { profiles, displayName, enrichProfiles } from "./shared/profiles.js";
 import { avatarHtml } from "./shared/avatar.js";
-import { tokenize, mentionAt, dateAt, groupAt, drawable, ymd, scopeIds } from "./shared/query.js";
+import { mentionAt, dateAt, groupAt, drawable, ymd, scopeIds } from "./shared/query.js";
 import { where as groupWhere } from "./shared/groups.js";
+import { markActive } from "./shared/listbox.js";
 import { groupName, knowsGroup, enrichGroupNames } from "./shared/groupnames.js";
 import {
   DOW, dayLabel, midnight, monthGrid, quickPicks, sameMonth, shiftDays, shiftMonths, typedMonth,
@@ -100,8 +101,7 @@ export function mountSearchField(el, list, { lookup, lookupGroup, unlockGroups, 
         ? document.caretPositionFromPoint(e.clientX, e.clientY)
         : null;
     if (!r) return null;
-    const node = r.startContainer ?? r.offsetNode;
-    const offset = r.startOffset ?? r.offset;
+    const [node, offset] = "startContainer" in r ? [r.startContainer, r.startOffset] : [r.offsetNode, r.offset];
     if (!node || !(node === el || el.contains(node))) return null;
     return indexOf(node, offset);
   }
@@ -369,21 +369,6 @@ export function mountSearchField(el, list, { lookup, lookupGroup, unlockGroups, 
       </div>`;
   }
 
-  /** Which row is highlighted, as a class flip on existing rows. */
-  function markActive(scroll) {
-    const rows = list.querySelectorAll(".popup-item");
-    rows.forEach((r, i) => {
-      const on = i === active;
-      r.classList.toggle("active", on);
-      r.setAttribute("aria-selected", String(on));
-    });
-    const row = rows[active];
-    if (!row) { el.removeAttribute("aria-activedescendant"); return; }
-    el.setAttribute("aria-activedescendant", row.id);
-    // Only when the keyboard moved it; scrollIntoView scrolls every scrollable ancestor.
-    if (scroll) row.scrollIntoView({ block: "nearest" });
-  }
-
   /** `rows` null means "still asking"; an empty array means "asked, none". */
   function renderList(rows) {
     if (!mention) return;
@@ -397,7 +382,7 @@ export function mountSearchField(el, list, { lookup, lookupGroup, unlockGroups, 
     else body = rows.map(rowHtml).join("");
     list.innerHTML = head + body;
     openList("listbox", "People");
-    markActive();
+    markActive(list, el, active);
     // Asked of the DOM, since a note is also a non-empty body.
     if (list.querySelector(".popup-item")) fillScores();
   }
@@ -406,7 +391,7 @@ export function mountSearchField(el, list, { lookup, lookupGroup, unlockGroups, 
     const rows = liveRows();
     if (!rows.length) return;
     active = (active + delta + rows.length) % rows.length;
-    markActive(true);
+    markActive(list, el, active, { scroll: true });
   }
 
   /**
@@ -503,7 +488,7 @@ export function mountSearchField(el, list, { lookup, lookupGroup, unlockGroups, 
     // The action's index is the count of group rows above it.
     list.innerHTML = head + body + lockHtml(rows ? rows.length : 0);
     openList("listbox", "Groups");
-    markActive();
+    markActive(list, el, active);
   }
 
   /**
@@ -721,7 +706,7 @@ export function mountSearchField(el, list, { lookup, lookupGroup, unlockGroups, 
     updateToken();
     onEdit && onEdit();
   }
-  el.addEventListener("paste", (e) => insertPlain(e, (e.clipboardData || window.clipboardData).getData("text/plain")));
+  el.addEventListener("paste", (e) => insertPlain(e, e.clipboardData.getData("text/plain")));
   el.addEventListener("drop", (e) => insertPlain(e, e.dataTransfer && e.dataTransfer.getData("text/plain"), dropIndex(e)));
 
   /**

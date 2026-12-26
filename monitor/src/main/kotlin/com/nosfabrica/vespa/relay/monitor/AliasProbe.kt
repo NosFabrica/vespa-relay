@@ -54,8 +54,8 @@ class AliasProbe(
     private val retriesTimeouts: (NormalizedRelayUrl) -> Boolean = { false },
 ) {
     /**
-     * Whether a ladder stops on [window], its first rung: our dial ran out of time and nothing
-     * answered, so the next rung is a fresh dial on the same clock. One rule for every pass's ladder.
+     * Whether a [ShapeLadder] stops on [window], its first rung: our dial ran out of time and nothing
+     * answered, so the next rung is a fresh dial on the same clock.
      */
     fun endsLadder(
         url: NormalizedRelayUrl,
@@ -80,32 +80,14 @@ class AliasProbe(
         val refusal: String? = null,
     )
 
-    /**
-     * The leader's fingerprint and the filter that produced it, so every sibling asks the same
-     * thing. The ladder is bare, then [FALLBACK_KINDS], then [RelayAliases.GROUP_METADATA_KINDS],
-     * and a rung is earned only by a refusal: a url silent on both first rungs is not asked again.
-     */
+    /** The leader's fingerprint and the filter that produced it, so every sibling asks the same thing. */
     suspend fun leaderPrint(
         url: NormalizedRelayUrl,
         anchor: Long,
     ): Attempt {
-        var silent = 0
-        // A refused credential is not a refused filter, and one shape refusing our key leaves the others to ask.
-        var authRefused = false
-        for (shape in SHAPES) {
-            val window = window(url, anchor, shape)
-            if (!window.ids.isNullOrEmpty()) return Attempt(Leader(window.ids, shape, window.drained), spoke = true)
-            // Silence after refusing us is the connection gone quiet: each further shape would wait
-            // out the whole idle window.
-            if (window.ids == null && authRefused) return Attempt(null, spoke = true, authRefused = true)
-            if (window.authRefused) authRefused = true
-            // Silent on both general shapes is a url that is not there; one answer earns the rest,
-            // since a kinds walk refused beside a bare walk our transport cut is a live server.
-            if (window.ids == null) silent++
-            if (shape == FALLBACK_KINDS && silent == 2) return Attempt(null, spoke = false)
-            if (shape == SHAPES.first() && !authRefused && endsLadder(url, window)) return Attempt(null, spoke = false)
-        }
-        return Attempt(null, spoke = true, authRefused = authRefused)
+        val ladder = ShapeLadder.climb(this, url) { shape -> listOf(window(url, anchor, shape)) }
+        val leader = ladder.served?.let { rung -> rung.windows.single().let { Leader(it.ids.orEmpty(), rung.shape, it.drained) } }
+        return Attempt(leader, ladder.spoke, authRefused = leader == null && ladder.authRefused, putOff = ladder.putOff)
     }
 
     /** What one url gave up: a window, and whether the relay answered at all. */
@@ -116,9 +98,11 @@ class AliasProbe(
         val spoke: Boolean,
         /** It answered by refusing our NIP-42 key: about us, never about its window. */
         val authRefused: Boolean = false,
+        /** It turned some shape down for a passing reason, a throttle or its own trouble. */
+        val putOff: Boolean = false,
     ) {
-        /** Answered with something a fold may rest on; an auth refusal reads the same from any server. */
-        val answeredForFold: Boolean get() = spoke && !authRefused
+        /** Answered with something a fold may rest on; a refusal of our key or our load reads the same from any server. */
+        val answeredForFold: Boolean get() = spoke && !authRefused && !putOff
     }
 
     /** What a group's leader answered, and what it had to be asked to get it. */
@@ -232,7 +216,7 @@ class AliasProbe(
 
     /**
      * The second page: one ask strictly below where the first ended, and the only evidence that
-     * a relay can be walked. Null is the relay not answering. [kinds] must be the rung that
+     * a relay can be walked. Null is the relay not answering, a refusal included. [kinds] must be the rung that
      * answered, null included: page two must be page two of page one, or a drain proves nothing.
      */
     suspend fun pageBelow(
@@ -241,7 +225,10 @@ class AliasProbe(
         /** The shape the rung that answered used, unchanged; null for the bare rung. */
         kinds: List<Int>?,
     ): Compliance? {
-        val events = fetch(url, COMPLIANCE_LIMIT, until, kinds).events ?: return null
+        val page = fetch(url, COMPLIANCE_LIMIT, until, kinds)
+        val events = page.events ?: return null
+        // A CLOSED carries no events either, and is not a store that drained.
+        if (events.isEmpty() && (page.refusal != null || page.authRefused)) return null
         // No slack: this cursor is one of the relay's own timestamps minus one.
         return Compliance.of(events, COMPLIANCE_LIMIT, until, kinds, slack = 0)
     }

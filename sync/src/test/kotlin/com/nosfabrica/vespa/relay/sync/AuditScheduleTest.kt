@@ -26,9 +26,9 @@ import com.nosfabrica.vespa.relay.config.DeleteMissing
 import com.nosfabrica.vespa.relay.config.SyncDirection
 import com.nosfabrica.vespa.relay.config.SyncStream
 import com.nosfabrica.vespa.relay.config.SyncTier
-import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
-import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
+import com.nosfabrica.vespa.relay.ingest.pipelineOver
+import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.SyncCoverage
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
@@ -86,7 +86,7 @@ class AuditScheduleTest {
             reads = ClientRetractionReads(NostrClient(BasicOkHttpWebSocket.Builder { okhttp3.OkHttpClient() }, scope)),
             store = store,
             bands = bands,
-            ingest = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1), null, null, scope, null, null),
+            ingest = pipelineOver(store, IngestTuning(concurrency = 1, batch = 1), scope),
             refusedIds = RefusedIds.disabled(),
         )
     }
@@ -154,7 +154,7 @@ class AuditScheduleTest {
         // read as lapsed the moment it is asked about.
         val at = System.currentTimeMillis() / 1000
 
-        repeat(SyncBands.STRIKES_BEFORE_IMPOSSIBLE) { bands.noteCannotReconcile(s.name, a, s.filter, "", "no NEG-OPEN", at) }
+        repeat(AskLedger.STRIKES_BEFORE_IMPOSSIBLE) { bands.asks.noteCannotReconcile(s.name, a, s.filter, "", "no NEG-OPEN", at) }
 
         val row = schedule.rows(roster(a to ask(s), b to ask(s)), at)["content"]!!.single { it.job == VisitPool.POOL_NEGENTROPY }
         assertEquals(1, row.cannotRun, "the band negentropy cannot walk must say so")
@@ -170,17 +170,17 @@ class AuditScheduleTest {
         val at = System.currentTimeMillis() / 1000
 
         // `UNAVAILABLE` is also what a failed dial looks like, so a run of them is the evidence.
-        repeat(SyncBands.STRIKES_BEFORE_IMPOSSIBLE - 1) { bands.noteCannotReconcile(s.name, a, s.filter, "", "silent", at) }
+        repeat(AskLedger.STRIKES_BEFORE_IMPOSSIBLE - 1) { bands.asks.noteCannotReconcile(s.name, a, s.filter, "", "silent", at) }
         assertEquals(
             0,
             schedule.rows(roster(a to ask(s)), at)["content"]!!.single { it.job == VisitPool.POOL_NEGENTROPY }.cannotRun,
-            "gave up on ${SyncBands.STRIKES_BEFORE_IMPOSSIBLE - 1} refusal(s)",
+            "gave up on ${AskLedger.STRIKES_BEFORE_IMPOSSIBLE - 1} refusal(s)",
         )
 
-        bands.noteCannotReconcile(s.name, a, s.filter, "", "silent", at)
+        bands.asks.noteCannotReconcile(s.name, a, s.filter, "", "silent", at)
         assertEquals(1, schedule.rows(roster(a to ask(s)), at)["content"]!!.single { it.job == VisitPool.POOL_NEGENTROPY }.cannotRun)
 
-        bands.clearCannotReconcile(s.name, a, s.filter, "")
+        bands.asks.clearCannotReconcile(s.name, a, s.filter, "")
         val back = schedule.rows(roster(a to ask(s)), at)["content"]!!.single { it.job == VisitPool.POOL_NEGENTROPY }
         assertEquals(0, back.cannotRun, "a band that reconciled is ordinary work again")
         assertEquals(1, back.neverRun)
@@ -192,12 +192,12 @@ class AuditScheduleTest {
         val s = stream("content")
         val schedule = AuditSchedule(listOf(s), bands, retraction = null)
         val at = System.currentTimeMillis() / 1000
-        repeat(SyncBands.STRIKES_BEFORE_IMPOSSIBLE) { bands.noteCannotReconcile(s.name, a, s.filter, "", "silent", at) }
+        repeat(AskLedger.STRIKES_BEFORE_IMPOSSIBLE) { bands.asks.noteCannotReconcile(s.name, a, s.filter, "", "silent", at) }
 
-        val justInside = schedule.rows(roster(a to ask(s)), at + SyncBands.CANNOT_RECONCILE_TTL_SECONDS - 1)
+        val justInside = schedule.rows(roster(a to ask(s)), at + AskLedger.CANNOT_RECONCILE_TTL_SECONDS - 1)
         assertEquals(1, justInside["content"]!!.single { it.job == VisitPool.POOL_NEGENTROPY }.cannotRun)
 
-        val lapsed = schedule.rows(roster(a to ask(s)), at + SyncBands.CANNOT_RECONCILE_TTL_SECONDS)
+        val lapsed = schedule.rows(roster(a to ask(s)), at + AskLedger.CANNOT_RECONCILE_TTL_SECONDS)
         val row = lapsed["content"]!!.single { it.job == VisitPool.POOL_NEGENTROPY }
         assertEquals(0, row.cannotRun, "the verdict never expires, so a relay that gains NIP-77 is never asked again")
         assertEquals(1, row.neverRun, "and it goes back to being ordinary outstanding work")

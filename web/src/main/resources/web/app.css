@@ -262,8 +262,9 @@ label.adv-row { cursor: pointer; }
 .obslist:empty { display: none; }
 .obslist li { padding: 5px 8px; border-radius: 8px; cursor: pointer; font-size: 13px;
               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.obslist li:hover { background: var(--surface-2); }
-.obslist li.muted { color: var(--faint); cursor: default; }
+.obslist li:hover, .obslist li.active { background: var(--surface-2); }
+.obslist li.active { box-shadow: inset 2px 0 var(--accent); }
+.obslist li.muted { color: var(--faint); cursor: default; white-space: normal; }
 .switch { display: inline-flex; align-items: center; }
 #spam { position: absolute; opacity: 0; width: 0; height: 0; }
 .toggle-track { position: relative; width: 32px; height: 19px; border-radius: 10px; background: var(--border-strong); flex-shrink: 0; transition: background .15s; }

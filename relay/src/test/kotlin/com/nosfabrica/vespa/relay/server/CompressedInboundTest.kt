@@ -149,7 +149,7 @@ class CompressedInboundTest {
         val signer = NostrSignerSync()
         val small = signer.sign<Event>(1_700_000_000L, 1, emptyArray(), "compressed")
         val big = """["EVENT",{"content":"${"z".repeat(3_000_000)}","id":"$id"}]"""
-        withRawRelay(native = true, extensions = deflate) { ws ->
+        withRawRelay(extensions = deflate) { ws ->
             ws.compressed("""["EVENT",${small.toJson()}]""")
             ws.compressed(big, chunk = 1_000)
             val texts = ws.textsUntil { seen -> seen.any { it.startsWith("""["OK","${small.id}",""") } && seen.any { it.startsWith("""["OK","$id",""") } }
@@ -161,7 +161,7 @@ class CompressedInboundTest {
 
     @Test
     fun `over a socket, a compressed bomb closes 1009 after a NOTICE`() {
-        withRawRelay(native = true, extensions = deflate, maxFrameBytes = cap.toInt()) { ws ->
+        withRawRelay(extensions = deflate, maxFrameBytes = cap.toInt()) { ws ->
             val _ = runCatching { ws.compressed("""["EVENT",{"content":"${"0".repeat(64 shl 20)}"}]""", chunk = 16_384) }
             val frames = ws.untilClose()
             assertTrue(frames.any { it.opcode == 0x1 && it.text.startsWith("[\"NOTICE\"") }, "a NOTICE first")
@@ -180,7 +180,7 @@ class CompressedInboundTest {
                 "the held-message deadline" to { send("[\"EVENT\"".toByteArray(), fin = false) },
             )
         for ((way, end) in ways) {
-            withRawRelay(native = true, extensions = deflate, maxFrameBytes = cap.toInt(), openMessageDeadlineMs = 1_500, soTimeoutMs = 15_000) { ws ->
+            withRawRelay(extensions = deflate, maxFrameBytes = cap.toInt(), openMessageDeadlineMs = 1_500, soTimeoutMs = 15_000) { ws ->
                 // An OK long enough to be compressed through the socket's window opens one.
                 val e = signer.sign<Event>(1_700_000_000L, 1, emptyArray(), way)
                 ws.text("""["EVENT",${e.toJson()}]""")

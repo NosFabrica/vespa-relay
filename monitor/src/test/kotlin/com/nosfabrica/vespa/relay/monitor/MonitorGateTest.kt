@@ -21,6 +21,7 @@
 package com.nosfabrica.vespa.relay.monitor
 
 import com.nosfabrica.vespa.relay.config.MonitorConfig
+import com.nosfabrica.vespa.relay.config.MonitorConfigLoader
 import com.nosfabrica.vespa.relay.config.RouterConfigLoader
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,7 +41,7 @@ class MonitorGateTest {
     private fun withMonitorFile(
         streams: String,
         monitor: String,
-    ) = RouterConfigLoader.parse(streams.trimIndent()).copy(monitor = RouterConfigLoader.parseMonitorConf(monitor.trimIndent()))
+    ) = RouterConfigLoader.parse(streams.trimIndent()).copy(monitor = MonitorConfigLoader.parse(monitor.trimIndent()))
 
     /** The monitor block's contents, bare, as its own file carries them. */
     private val bareMonitorFile =
@@ -176,7 +177,7 @@ class MonitorGateTest {
         val cfg = withMonitorFile(streamDiscovers, "fastLaneSeconds = 60")
         assertNotNull(cfg.monitor, "the block parses — it is the declaration that is missing")
         assertNull(cfg.monitorSources())
-        val e = assertFailsWith<IllegalArgumentException> { RouterConfigLoader.refuseUndeclaredSources(cfg.monitor!!) }
+        val e = assertFailsWith<IllegalArgumentException> { MonitorConfigLoader.refuseUndeclaredSources(cfg.monitor!!) }
         assertTrue(e.message!!.contains("sources = []"), "and the boot says how to measure nothing on purpose: ${e.message}")
     }
 
@@ -185,7 +186,7 @@ class MonitorGateTest {
         val cfg = withMonitorFile(streamDiscovers, "sources = []")
         assertNotNull(cfg.monitor, "the declaration exists, so the boot has its answer")
         assertNull(cfg.monitorSources(), "and the answer is that nothing is measured")
-        RouterConfigLoader.refuseUndeclaredSources(cfg.monitor!!)
+        MonitorConfigLoader.refuseUndeclaredSources(cfg.monitor!!)
     }
 
     @Test

@@ -27,11 +27,11 @@ import com.nosfabrica.vespa.relay.fold.RelayAliases
 import com.nosfabrica.vespa.relay.fold.ServerIndex
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
-import com.vitorpamplona.quartz.nip01Core.relay.client.EmptyNostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -105,9 +105,8 @@ class SameServerTest {
     ) = FitnessPass(
         record = RelayVerdictRecord(store, signer),
         probe = probe(servers),
-        client = EmptyNostrClient(),
+        negOpen = NegOpen(reconcile = { _, _ -> }),
         progress = progress,
-        reconcile = { _, _ -> },
         world = { ServerIndex(world().toSet()) },
     )
 
@@ -125,7 +124,7 @@ class SameServerTest {
             .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey), tags = mapOf("d" to listOf(url.url))))
             .maxByOrNull { it.createdAt }
             ?.tags
-            ?.firstOrNull { it.size > 2 && it[0] == RelayVerdictRecord.LABEL_TAG && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE }
+            ?.firstOrNull { it.size > 2 && it[0] == VerdictCodec.LABEL_TAG && it[2] == VerdictCodec.FITNESS_NAMESPACE }
 
     private suspend fun primeAmong(
         store: NostrSemanticsStore,
@@ -157,7 +156,7 @@ class SameServerTest {
 
             val grade = gradeOf(store, coracleAlphaCharlie)
             assertEquals(Verdict.ALIAS.value, grade?.get(1))
-            assertEquals("folds onto ${coracleIndia.url}", grade?.get(RelayVerdictRecord.LABEL_EVIDENCE_INDEX))
+            assertEquals("folds onto ${coracleIndia.url}", grade?.get(VerdictCodec.LABEL_EVIDENCE_INDEX))
             assertEquals(0, servers.askedOf(coracleAlphaCharlie))
         }
 
@@ -170,8 +169,8 @@ class SameServerTest {
             signedEarlier(
                 store,
                 coracleAlphaCharlie,
-                arrayOf(RelayVerdictRecord.SAME_AS_TAG, coracle.url, "500 newest events, 500 shared", stamp, "2"),
-                arrayOf(RelayVerdictRecord.LABEL_TAG, Verdict.ALIAS.value, RelayVerdictRecord.FITNESS_NAMESPACE, "folds onto ${coracle.url}", stamp, "2"),
+                arrayOf(VerdictCodec.SAME_AS_TAG, coracle.url, "500 newest events, 500 shared", stamp, "2"),
+                arrayOf(VerdictCodec.LABEL_TAG, Verdict.ALIAS.value, VerdictCodec.FITNESS_NAMESPACE, "folds onto ${coracle.url}", stamp, "2"),
             )
             val both = listOf(coracle, coracleAlphaCharlie)
 
@@ -228,9 +227,8 @@ class SameServerTest {
                         page = 40,
                         fallbackPage = 40,
                     ),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen(reconcile = { _, _ -> }),
                 progress = Processors().of("fitness"),
-                reconcile = { _, _ -> },
             ).grade(RunKind.SWEEP, all)
 
             val grades = all.associateWith { gradeOf(store, it)?.get(1) }
@@ -269,18 +267,17 @@ class SameServerTest {
                         page = 40,
                         fallbackPage = 40,
                     ),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen(reconcile = { _, _ -> }),
                 progress = Processors().of("fitness"),
-                reconcile = { _, _ -> },
                 // Port 443 of the host refuses the connect; port 7777 and anything else answer.
-                reach = { if (DialTarget.of(it) == DialTarget("gone.example", 443)) Reach.PROVED_UNREACHABLE else Reach.REACHABLE },
+                route = DialRoute(reach = { if (DialTarget.of(it) == DialTarget("gone.example", 443)) Reach.PROVED_UNREACHABLE else Reach.REACHABLE }),
             ).measure(RunKind.SWEEP, listOf(root) + paths + listOf(otherPort, plain, answering))
 
             assertEquals(Verdict.DEAD.value, gradeOf(store, root)?.get(1))
             for (path in paths) {
                 val grade = gradeOf(store, path)
                 assertEquals(Verdict.DEAD.value, grade?.get(1), "${path.url} shares the socket the pre-probe proved gone")
-                assertEquals("no TCP answer at the pre-probe", grade?.get(RelayVerdictRecord.LABEL_EVIDENCE_INDEX))
+                assertEquals("no TCP answer at the pre-probe", grade?.get(VerdictCodec.LABEL_EVIDENCE_INDEX))
                 assertNull(asked[path], "the proof is the stand-in's; the path costs no dial")
             }
             // Another port is another socket, and plain ws another port: the proof says nothing of either.
@@ -298,10 +295,9 @@ class SameServerTest {
             FitnessPass(
                 record = RelayVerdictRecord(store, signer),
                 probe = probe(Servers { emptyList() }),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen(reconcile = { _, _ -> }),
                 progress = Processors().of("fitness"),
-                reconcile = { _, _ -> },
-                reach = { Reach.PROVED_UNREACHABLE },
+                route = DialRoute(reach = { Reach.PROVED_UNREACHABLE }),
             ).measure(RunKind.SWEEP, roots + paths)
 
             assertTrue((roots + paths).all { gradeOf(store, it) == null }, "a withheld proof was signed onto a path")
@@ -324,9 +320,8 @@ class SameServerTest {
                         val status = if (at == root) 403 else 404
                         AliasProbe.Page(events = null, reason = "cannot:Server Misconfigured. Exception: Expected HTTP 101 response but was '$status X'")
                     }),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen(reconcile = { _, _ -> }),
                 progress = Processors().of("fitness"),
-                reconcile = { _, _ -> },
             ).grade(RunKind.SWEEP, listOf(root) + missing)
 
             // The walled root cannot stand in, so one path does and the other waits behind it.
@@ -352,9 +347,8 @@ class SameServerTest {
                         val status = if (at == root) 503 else 404
                         AliasProbe.Page(events = null, reason = "cannot:Server Misconfigured. Exception: Expected HTTP 101 response but was '$status X'")
                     }),
-                client = EmptyNostrClient(),
+                negOpen = NegOpen(reconcile = { _, _ -> }),
                 progress = Processors().of("fitness"),
-                reconcile = { _, _ -> },
             ).grade(RunKind.SWEEP, listOf(root, missing))
 
             assertNull(asked[missing], "a held path is asked only beside a `prime` stand-in")
@@ -660,7 +654,7 @@ class SameServerTest {
                     .snapshot()
                     .single()
                     .counts
-                    .any { it.name == FitnessPass.WAITING_ON_FOLD && it.value == 1L },
+                    .any { it.name == FitnessReport.WAITING_ON_FOLD && it.value == 1L },
             )
         }
 }

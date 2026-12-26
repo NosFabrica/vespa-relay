@@ -21,7 +21,7 @@
 package com.nosfabrica.vespa.relay.mcp
 
 import com.nosfabrica.vespa.relay.maintenance.StatsQueries
-import com.nosfabrica.vespa.relay.maintenance.StatsQueryFailed
+import com.nosfabrica.vespa.relay.maintenance.StatsQueryTimedOut
 import com.nosfabrica.vespa.relay.maintenance.StatsYql
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
 import kotlinx.coroutines.CoroutineScope
@@ -162,14 +162,14 @@ internal class EventGroupings(
         scope: StatsYql.Scope,
         time: Duration,
     ): JsonObject {
-        if (!time.isPositive()) throw StatsQueryFailed("vespa did not answer: the call had no time left")
+        if (!time.isPositive()) throw StatsQueryTimedOut("vespa did not answer: the call had no time left")
         return answerWithin(time, lingerMax, background) { queries.group(pipeline, scope) }
-            ?: throw StatsQueryFailed("vespa did not answer within ${time.inWholeSeconds}s")
+            ?: throw StatsQueryTimedOut("vespa did not answer within ${time.inWholeSeconds}s")
     }
 
     /** A failure an agent can read: the store's own words stay in the relay log. */
     fun failure(e: Exception): String =
-        if (e is StatsQueryFailed && "did not answer" in (e.message ?: "")) {
+        if (e is StatsQueryTimedOut) {
             "the grouping did not finish in the time the call had (at most $TIME_LIMIT_SECONDS s); narrow the window or the kinds and try again."
         } else {
             "the grouping failed on the store's side; try again, or count without group_by."

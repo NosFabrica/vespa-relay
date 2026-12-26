@@ -34,6 +34,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
+/** An event by reference, so two connections' copies of one id are two keys. */
+internal class Sent(
+    private val event: Event,
+) {
+    override fun equals(other: Any?): Boolean = other is Sent && other.event === event
+
+    override fun hashCode(): Int = System.identityHashCode(event)
+}
+
 /**
  * A bound on each connection's publishes in flight, submitted and not yet answered. At it, that connection's reader
  * waits in its own submit, so its socket alone stops being read and no one connection fills the ingest queue every
@@ -55,15 +64,6 @@ class PublishSlots(
 
     /** Marks waiting to be claimed (or swept). */
     val pending: Int get() = marked.size
-
-    /** An event by reference, so two copies of one id are two marks. */
-    private class Sent(
-        val event: Event,
-    ) {
-        override fun equals(other: Any?): Boolean = other is Sent && other.event === event
-
-        override fun hashCode(): Int = System.identityHashCode(event)
-    }
 
     private class Mark(
         val slots: Semaphore,

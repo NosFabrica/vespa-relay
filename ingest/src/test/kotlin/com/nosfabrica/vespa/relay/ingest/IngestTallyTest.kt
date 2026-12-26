@@ -1,0 +1,51 @@
+/*
+ * Copyright (c) 2026 NosFabrica
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of
+ * this software and associated documentation files (the "Software"), to deal in
+ * the Software without restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+ * Software, and to permit persons to whom the Software is furnished to do so,
+ * subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ * FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+ * AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+package com.nosfabrica.vespa.relay.ingest
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** The counters stay bounded and add up, whatever the store's failures are worded like. */
+class IngestTallyTest {
+    @Test
+    fun `reasons past the bound share one row and lose no rejection`() {
+        val tally = IngestTally()
+        tally.reject("the usual", 5_000)
+        repeat(1_000) { tally.reject("store failed: event $it", 1) }
+        tally.reject("the usual", 1)
+
+        val rows = tally.rejectionReasons(limit = Int.MAX_VALUE)
+        assertEquals(65, rows.size, "64 reasons and the one row for the rest")
+        assertEquals("the usual" to 5_001L, rows.first(), "a known reason keeps counting past the bound")
+        assertEquals(6_001, rows.sumOf { it.second })
+        assertEquals(6_001, tally.rejected.get())
+    }
+
+    @Test
+    fun `a bad signature the writer found is one rejection, not two`() {
+        val tally = IngestTally()
+        tally.badSignatures(2)
+        tally.badSignatureElsewhere()
+        tally.reject("invalid: bad signature or id", 1)
+        assertEquals(3, tally.rejected.get())
+        assertEquals("bad signature" to 3L, tally.rejectionReasons().first())
+    }
+}

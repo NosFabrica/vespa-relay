@@ -2,8 +2,8 @@
 
 The history behind the small modules in `web/src/main/resources/web/shared/`
 (`pointers.js`, `groups.js`, `groupnames.js`, `nip19.js`, `parents.js`,
-`page.js`, `calendar.js`, `format.js`, `kinds.js`, `asks.js`, `profiles.js`,
-`nip05.js`, `keynav.js`, `lens.js`, `avatar.js`), moved out of the source so
+`page.js`, `calendar.js`, `format.js`, `verify.js`, `kinds.js`, `asks.js`, `profiles.js`,
+`relay.js`, `nip05.js`, `keynav.js`, `listbox.js`, `lens.js`, `avatar.js`), moved out of the source so
 the code reads on its own. One paragraph per decision; `git log -L` on the
 function finds the commit.
 
@@ -100,8 +100,8 @@ days and 23 hours.
 
 ## format.js
 
-**`firstTag` is total over the event.** entity.js renders what a hinted relay
-returns before handing it over for verification, and this line once iterated
+**`firstTag` is total over the event.** entity.js used to render what a hinted
+relay returned before anything had checked it, and this line once iterated
 `ev.tags` bare while base.js guarded, so an event with no tags array threw in
 70 of the 118 renderers, outside `showEntity`'s try/catch: the page stopped at
 its skeleton with the loading line still on it.
@@ -117,6 +117,33 @@ and spent its lines on `1. **Paid relays.**`. The excerpt drops what a preview
 cannot show and unwraps the rest; it emits no markup, so the call site's escape
 still covers it. The first prose run is taken because a kept heading runs
 straight into the sentence under it.
+
+## relay.js
+
+**A REQ gets thirty seconds, end to end.** This relay does not stream a search: the page arrives
+in one burst when the engine finishes, EOSE a step behind it. On staging, against the observer's
+own lens, `bitcoin` put its first EVENT on the wire at 3,162 ms and `nostr` at 12,192 ms (24 s at
+one match thread). At ten seconds the deadline expired with nothing in hand, and because a timeout
+resolves rather than throws, the page drew "nothing matched" for the most obvious word to type.
+An idle window would expire at the same instant, since no message precedes the burst. Nothing
+upstream bounds the wait either: the query profile runs Vespa's `timeout` at its maximum with
+`ranking.softtimeout.enable` false, so slow queries are slow rather than silently cut, and the
+store's http client sets no deadline. It buys the answer, not speed (vespa-eventstore#129); a
+caller that wants to say so reads `complete` on the resolved array.
+
+## verify.js
+
+**The page checks a hinted event itself.** A permalink can name the relay to ask, so whoever
+writes the link chooses the server. The card used to be drawn first and judged by this relay's
+verdict afterwards: a note with a valid id and a garbage signature sat on screen under the
+victim's name and face, below a small line saying the relay had declined it. Waiting for that
+verdict instead would tie a permalink to a relay that may be slow, and to one that may never say
+yes: `RELAY_READ_ONLY` refuses every EVENT, a genuine one included. Checking the shape, the id and
+the BIP-340 signature here costs about two milliseconds and one module loaded only when a hint is
+dialled, so there is one rule (nothing unsigned is drawn) and no "unverified" state to explain.
+
+**SHA-256 is written out.** `crypto.subtle` does not exist on a plain-http page, which is how a
+relay on a LAN is reached, and there the id check used to pass everything.
 
 ## kinds.js
 

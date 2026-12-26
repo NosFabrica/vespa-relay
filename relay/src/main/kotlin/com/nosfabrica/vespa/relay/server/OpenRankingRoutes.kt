@@ -20,6 +20,8 @@
  */
 package com.nosfabrica.vespa.relay.server
 
+import com.nosfabrica.vespa.eventstore.AcceptPartial
+import com.nosfabrica.vespa.eventstore.PartialServed
 import com.nosfabrica.vespa.eventstore.ScoredSearch
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.vitorpamplona.quartz.utils.Hex
@@ -34,8 +36,8 @@ import io.ktor.server.routing.post
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -45,6 +47,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlin.time.Duration.Companion.milliseconds
 
 /** One scored profile search: kind-0 hits with their own engine score under `observer`, and its lens. */
 typealias ScoredProfileSearch = suspend (q: String, observer: String, limit: Int) -> ScoredSearch
@@ -100,19 +103,13 @@ internal fun Route.openRanking(ore: OpenRanking) {
                 is SearchAsk.Valid -> parsed
                 is SearchAsk.Invalid -> return@post call.respondError(parsed.status, parsed.reason)
             }
-        // The flag, not the timeout's result: the timeout can land after acquire() returned and before the
-        // block does, and then withTimeoutOrNull answers null while the permit is held — leaked for good.
-        var acquired = false
-        withTimeoutOrNull(ore.slotWaitMillis) {
-            ore.slots.acquire()
-            acquired = true
-        }
-        if (!acquired) return@post call.respondError(HttpStatusCode.ServiceUnavailable, "busy: too many searches running; retry later")
+        if (!ore.slots.acquireWithin(ore.slotWaitMillis.milliseconds)) return@post call.respondError(HttpStatusCode.ServiceUnavailable, "busy: too many searches running; retry later")
         try {
             val read = ore.pressure?.begin()
+            val partly = PartialServed()
             val found =
                 try {
-                    ore.search(ask.query, ask.observer, ask.limit).also { read?.finish() }
+                    withContext(AcceptPartial + partly) { ore.search(ask.query, ask.observer, ask.limit) }.also { read?.finish() }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -125,7 +122,7 @@ internal fun Route.openRanking(ore: OpenRanking) {
                     // A no-op once finished; a failed or cancelled search is no sample, only no longer in flight.
                     read?.abandon()
                 }
-            call.answer(found, ask)
+            call.answer(found, ask, partly.served)
         } finally {
             ore.slots.release()
         }
@@ -140,9 +137,12 @@ internal fun Route.openRanking(ore: OpenRanking) {
 private suspend fun ApplicationCall.answer(
     found: ScoredSearch,
     ask: SearchAsk.Valid,
+    /** Read from part of the index: what is here is right, but better matches, or the observer's 10040, may be missing. */
+    partial: Boolean,
 ) {
     val service = found.rankService
-    if (service != null) return respondText(found.toResults(ask, service), ContentType.Application.Json)
+    if (service != null) return respondText(found.toResults(ask, service, partial), ContentType.Application.Json)
+    if (partial) return respondError(HttpStatusCode.ServiceUnavailable, "part of the index is unreachable, so the observer's trust provider list could not be read; retry later")
     val pov = ask.pov
     if (pov == null) {
         return respondError(HttpStatusCode.ServiceUnavailable, "the provider's House Observer has no trust provider list (kind 10040) naming a rank service on this relay yet; retry later")
@@ -236,11 +236,12 @@ private fun String.shown(): String {
 
 /**
  * ORE-05's `results` and `ttl`, then whose view ranked them: the `algorithm` served, the `observer`
- * whose trust weighted the match, and the `rank_service` its 10040 names (docs/decisions/relay-server.md).
+ * whose trust weighted the match, the `rank_service` its 10040 names, and `partial` when part of the index did not answer (docs/decisions/relay-server.md).
  */
 private fun ScoredSearch.toResults(
     ask: SearchAsk.Valid,
     service: String,
+    partial: Boolean,
 ): String =
     buildJsonObject {
         putJsonArray("results") {
@@ -251,10 +252,11 @@ private fun ScoredSearch.toResults(
                 }
             }
         }
-        put("ttl", RESULTS_TTL_SECONDS)
+        put("ttl", if (partial) PARTIAL_TTL_SECONDS else RESULTS_TTL_SECONDS)
         put("algorithm", if (ask.pov == null) RELEVANCE else RELEVANCE_POV)
         put("observer", ask.observer)
         put("rank_service", service)
+        if (partial) put("partial", true)
     }.toString()
 
 private const val SEARCH_PATH = "/search/pubkeys"
@@ -270,3 +272,6 @@ private val CONTROL_CHARS = Regex("[\\x00-\\x1f\\x7f]")
 private const val RELEVANCE = "relevance"
 private const val RELEVANCE_POV = "relevance-pov"
 private const val RESULTS_TTL_SECONDS = 300
+
+/** A partial answer is stale once the index is whole again. */
+private const val PARTIAL_TTL_SECONDS = 10

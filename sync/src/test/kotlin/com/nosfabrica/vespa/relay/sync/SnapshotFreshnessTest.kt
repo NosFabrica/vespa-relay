@@ -67,7 +67,7 @@ class SnapshotFreshnessTest {
         bands.record("s", b, notes, now() - 600, now() - 60, paged = true)
         assertEquals(setOf(a.url, b.url), bands.snapshot().relays("s", notes))
 
-        bands.noteCannotReconcile("s", a, notes, "tier:all", "no NIP-77")
+        bands.asks.noteCannotReconcile("s", a, notes, "tier:all", "no NIP-77")
         assertNotNull(bands.snapshot()["#cannotReconcile"])
 
         bands.dropFolded("s", listOf(b))

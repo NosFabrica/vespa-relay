@@ -40,13 +40,13 @@ class ShippedExamplesTest {
     private val example: RouterConfig =
         RouterConfigLoader
             .parse(syncOrigin = at("sync.conf.example"))
-            .copy(monitor = RouterConfigLoader.parseMonitorConf(origin = at("monitor.conf.example")))
+            .copy(monitor = MonitorConfigLoader.parse(origin = at("monitor.conf.example")))
 
     @Test
     fun `the shipped pair boots`() {
         // sync.conf.example's header copies BOTH files; the monitor process refuses one that names no sources.
         assertTrue(example.discoveryStreams().isNotEmpty(), "the shape: the streams discover their relays")
-        RouterConfigLoader.refuseUndeclaredSources(example.monitor!!)
+        MonitorConfigLoader.refuseUndeclaredSources(example.monitor!!)
         assertNotNull(example.monitorSources(), "…and the monitor half declares what it measures")
     }
 

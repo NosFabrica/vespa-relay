@@ -24,10 +24,10 @@ import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
-import com.vitorpamplona.quartz.nip01Core.relay.client.EmptyNostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -96,11 +96,9 @@ class VerdictCadenceTest {
                 FitnessPass(
                     record = RelayVerdictRecord(store, signer),
                     probe = answeringProbe(),
-                    client = EmptyNostrClient(),
-                    progress = Processors().of("fitness"),
                     // Longer than the per-url deadline, so the outer clock fires first, as in production.
-                    nip77DeadlineMs = deadlineMs() * 100,
-                    reconcile = parkingNegOpen(hits),
+                    negOpen = NegOpen(deadlineMs = deadlineMs() * 100, reconcile = parkingNegOpen(hits)),
+                    progress = Processors().of("fitness"),
                 )
 
             val captured = ByteArrayOutputStream()
@@ -141,10 +139,8 @@ class VerdictCadenceTest {
                     record = RelayVerdictRecord(store, signer),
                     // A per-url deadline out of reach, so only the NEG-OPEN's own clock can end the job.
                     probe = answeringProbe(idleMs = 60_000L),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(deadlineMs = 100L, reconcile = parkingNegOpen()),
                     progress = Processors().of("fitness"),
-                    nip77DeadlineMs = 100L,
-                    reconcile = parkingNegOpen(),
                 )
 
             withTimeout(30_000) {
@@ -153,7 +149,7 @@ class VerdictCadenceTest {
 
             assertEquals(Verdict.PRIME.value, gradeOf(store, slow))
             assertNull(
-                tagOf(store, slow, RelayVerdictRecord.NIP77_TAG),
+                tagOf(store, slow, VerdictCodec.NIP77_TAG),
                 "a NEG-OPEN our own clock cut must publish no nip77 fact in either direction",
             )
         }
@@ -184,10 +180,9 @@ class VerdictCadenceTest {
                 FitnessPass(
                     record = RelayVerdictRecord(store, signer),
                     probe = answeringProbe(),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(reconcile = { _, _ -> }),
                     progress = Processors().of("fitness"),
-                    publishDeadlineMs = 100L,
-                    reconcile = { _, _ -> },
+                    limits = WriteLimits(deadlineMs = 100L),
                 )
 
             withTimeout(30_000) {
@@ -232,12 +227,10 @@ class VerdictCadenceTest {
                 FitnessPass(
                     record = RelayVerdictRecord(recording, signer),
                     probe = answeringProbe(),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(reconcile = { _, _ -> }),
                     progress = Processors().of("fitness"),
-                    publishDeadlineMs = 100L,
                     // One write at a time, so the cursor lands on a url this test can name.
-                    writeConcurrency = 1,
-                    reconcile = { _, _ -> },
+                    limits = WriteLimits(concurrency = 1, deadlineMs = 100L),
                 )
 
             // One label for both sweeps: the resume cursor is per label.
@@ -291,12 +284,10 @@ class VerdictCadenceTest {
                 FitnessPass(
                     record = RelayVerdictRecord(recording, signer),
                     probe = answeringProbe(),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(reconcile = { _, _ -> }),
                     progress = Processors().of("fitness"),
-                    publishDeadlineMs = 100L,
                     // One write at a time, so the cursor lands on a url this test can name.
-                    writeConcurrency = 1,
-                    reconcile = { _, _ -> },
+                    limits = WriteLimits(concurrency = 1, deadlineMs = 100L),
                 )
 
             withTimeout(30_000) {
@@ -346,10 +337,9 @@ class VerdictCadenceTest {
                 FitnessPass(
                     record = RelayVerdictRecord(alternating, signer),
                     probe = answeringProbe(),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(reconcile = { _, _ -> }),
                     progress = Processors().of("fitness"),
-                    publishDeadlineMs = 100L,
-                    reconcile = { _, _ -> },
+                    limits = WriteLimits(deadlineMs = 100L),
                 )
             withTimeout(60_000) {
                 pass.measure(RunKind.SWEEP, urls)
@@ -382,10 +372,9 @@ class VerdictCadenceTest {
                 FitnessPass(
                     record = RelayVerdictRecord(counting, signer),
                     probe = answeringProbe(),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(reconcile = { _, _ -> }),
                     foldedAway = { _, urls -> urls.filter { it == alias }.associateWith { canonical } },
                     progress = Processors().of("fitness"),
-                    reconcile = { _, _ -> },
                 )
             pass.measure(RunKind.SWEEP, listOf(alias))
             assertEquals(Verdict.ALIAS.value, gradeOf(store, alias))
@@ -417,10 +406,9 @@ class VerdictCadenceTest {
                 FitnessPass(
                     record = RelayVerdictRecord(counting, signer),
                     probe = answeringProbe(),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(reconcile = { _, _ -> }),
                     foldedAway = { _, _ -> mapOf(alias to canonical) },
                     progress = Processors().of("fitness"),
-                    reconcile = { _, _ -> },
                 )
 
             withTimeout(30_000) {
@@ -449,9 +437,8 @@ class VerdictCadenceTest {
                 FitnessPass(
                     record = RelayVerdictRecord(counting, signer),
                     probe = answeringProbe(),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(reconcile = { _, _ -> }),
                     progress = Processors().of("fitness"),
-                    reconcile = { _, _ -> },
                 ).measure(RunKind.SWEEP, listOf(alias, dialled))
             }
             assertEquals(Verdict.PRIME.value, gradeOf(store, alias), "a verdict that CHANGED must be written whatever the record said")
@@ -470,10 +457,9 @@ class VerdictCadenceTest {
                 FitnessPass(
                     record = RelayVerdictRecord(store, signer),
                     probe = answeringProbe(),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(reconcile = { _, _ -> }),
                     foldedAway = { _, _ -> mapOf(alias to onto) },
                     progress = Processors().of("fitness"),
-                    reconcile = { _, _ -> },
                 )
 
             withTimeout(30_000) {
@@ -506,10 +492,8 @@ class VerdictCadenceTest {
                 FitnessPass(
                     record = RelayVerdictRecord(store, signer),
                     probe = answeringProbe(idleMs = 60_000L),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(deadlineMs = 100L, reconcile = parkingNegOpen()),
                     progress = Processors().of("fitness"),
-                    nip77DeadlineMs = 100L,
-                    reconcile = parkingNegOpen(),
                 )
             val captured = ByteArrayOutputStream()
             val realErr = System.err
@@ -528,20 +512,20 @@ class VerdictCadenceTest {
                 "a spent NEG-OPEN budget must be reported, not swallowed as `no fact`; got: $err",
             )
             assertEquals(Verdict.PRIME.value, gradeOf(store, slow))
-            assertNull(tagOf(store, slow, RelayVerdictRecord.NIP77_TAG), "a cut NEG-OPEN publishes no fact in either direction")
+            assertNull(tagOf(store, slow, VerdictCodec.NIP77_TAG), "a cut NEG-OPEN publishes no fact in either direction")
         }
 
     /** The sentence the fitness label publishes beside its grade. */
     private suspend fun evidenceOf(
         store: IEventStore,
         url: NormalizedRelayUrl,
-    ): String? = tagOf(store, url, "l")?.getOrNull(RelayVerdictRecord.LABEL_EVIDENCE_INDEX)
+    ): String? = tagOf(store, url, "l")?.getOrNull(VerdictCodec.LABEL_EVIDENCE_INDEX)
 
     /** The `measured-at` the fitness label carries. */
     private suspend fun stampOf(
         store: IEventStore,
         url: NormalizedRelayUrl,
-    ): String? = tagOf(store, url, "l")?.getOrNull(RelayVerdictRecord.LABEL_MEASURED_AT_INDEX)
+    ): String? = tagOf(store, url, "l")?.getOrNull(VerdictCodec.LABEL_MEASURED_AT_INDEX)
 
     @Test
     fun `the batch's ceiling on a store that alternates is a time budget, not a count`() =
@@ -565,13 +549,10 @@ class VerdictCadenceTest {
                 FitnessPass(
                     record = RelayVerdictRecord(alternating, signer),
                     probe = answeringProbe(),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(reconcile = { _, _ -> }),
                     progress = Processors().of("fitness"),
-                    publishDeadlineMs = 100L,
-                    publishWedgeBudgetMs = 500L,
                     // One write at a time, so the budget is wall time this test can count.
-                    writeConcurrency = 1,
-                    reconcile = { _, _ -> },
+                    limits = WriteLimits(concurrency = 1, deadlineMs = 100L, wedgeBudgetMs = 500L),
                 )
             System.setErr(PrintStream(captured, true))
             try {
@@ -601,7 +582,7 @@ class VerdictCadenceTest {
     private suspend fun gradeOf(
         store: IEventStore,
         url: NormalizedRelayUrl,
-    ): String? = tagOf(store, url, "l")?.let { if (it.size >= 3 && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE) it[1] else null }
+    ): String? = tagOf(store, url, "l")?.let { if (it.size >= 3 && it[2] == VerdictCodec.FITNESS_NAMESPACE) it[1] else null }
 
     private suspend fun tagOf(
         store: IEventStore,

@@ -50,6 +50,45 @@ class SearchGate(
     fun gates(filters: List<Filter>): Boolean = permits > 0 && filters.any { ReadShape.of(it).ranked }
 
     /**
+     * The connection's turn when [filters] rank, waited for here; null when they do not. A cancel while waiting
+     * leaves nothing held.
+     */
+    suspend fun enter(
+        ctx: RequestContext,
+        filters: List<Filter>,
+    ): Permit? {
+        if (!gates(filters)) return null
+        val id = ctx.connectionId
+        // Joined and left under the map's own lock, so a lane is dropped by its last reader and never resurrected empty.
+        val lane = lanes.compute(id) { _, l -> (l ?: Lane(permits)).also { it.users++ } }!!
+        try {
+            lane.slots.acquire()
+        } catch (e: Throwable) {
+            leave(id)
+            throw e
+        }
+        return Permit(id, lane.slots)
+    }
+
+    private fun leave(id: Long) {
+        lanes.computeIfPresent(id) { _, l -> l.takeIf { --it.users > 0 } }
+    }
+
+    /** One ranked read's turn on its connection, given back once however many times it is asked. */
+    inner class Permit internal constructor(
+        private val id: Long,
+        private val slots: Semaphore,
+    ) {
+        private val held = AtomicBoolean(true)
+
+        fun release() {
+            if (!held.compareAndSet(true, false)) return
+            slots.release()
+            leave(id)
+        }
+    }
+
+    /**
      * Runs [block] under the connection's lane when [filters] rank. The permit is released at the
      * first of the wrapped [onEose] firing or [block] leaving.
      */
@@ -59,31 +98,14 @@ class SearchGate(
         onEose: () -> Unit,
         block: suspend (onEose: () -> Unit) -> T,
     ): T {
-        if (!gates(filters)) return block(onEose)
-        val id = ctx.connectionId
-        // Joined and left under the map's own lock, so a lane is dropped by its last reader and never resurrected empty.
-        val lane = lanes.compute(id) { _, l -> (l ?: Lane(permits)).also { it.users++ } }!!
-        val leave = { lanes.computeIfPresent(id) { _, l -> l.takeIf { --it.users > 0 } } }
-        try {
-            lane.slots.acquire()
-        } catch (e: Throwable) {
-            val _ = leave()
-            throw e
-        }
-        val held = AtomicBoolean(true)
-        val release = {
-            if (held.compareAndSet(true, false)) {
-                lane.slots.release()
-                val _ = leave()
-            }
-        }
+        val permit = enter(ctx, filters) ?: return block(onEose)
         try {
             return block {
-                release()
+                permit.release()
                 onEose()
             }
         } finally {
-            release()
+            permit.release()
         }
     }
 

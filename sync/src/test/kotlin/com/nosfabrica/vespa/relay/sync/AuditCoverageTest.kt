@@ -99,7 +99,7 @@ class AuditCoverageTest {
         bands.audited(0, now)
 
         assertTrue(bands.reaches(a - day), "a week verified says nothing about what lies before the catch-up's floor")
-        assertNotNull(bands.verifiedAt(stream.name, url, filter, SyncTier.bandIdOf(stream.negentropySchedule, tiles[0].first)), "the band's clock still moves")
+        assertNotNull(bands.asks.verifiedAt(stream.name, url, filter, SyncTier.bandIdOf(stream.negentropySchedule, tiles[0].first)), "the band's clock still moves")
     }
 
     @Test

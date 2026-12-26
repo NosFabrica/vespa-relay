@@ -87,4 +87,29 @@ function rig({ decrypt = async () => PLAIN, answer = () => list() } = {}) {
   ok("an extension that cannot open the scheme is told apart from one that said no");
 }
 
+for (const reply of ["opened", "refused"]) {
+  const dialogs = [];
+  const t = rig({ decrypt: () => new Promise((yes, no) => dialogs.push({ opened: () => yes(PLAIN), refused: () => no(new Error("denied")) })) });
+  await t.groups.candidates();
+  const asked = t.groups.unlock();
+  await Promise.resolve();
+  t.who = B;
+  await t.groups.candidates();
+  dialogs[0][reply]();
+  assert.deepEqual(await asked, []);
+  assert.deepEqual(t.groups.opened(), [], "one reader's private groups never reach the next");
+  assert.deepEqual(t.groups.lockState(), { state: "asking" }, "…whose own lock is untouched");
+  assert.ok(t.groups.shouldAsk(), "…and still openable");
+  assert.equal(t.unlocked, 0, "a dialog nobody is waiting on redraws nothing");
+}
+{
+  let land;
+  const t = rig({ answer: () => new Promise((r) => { land = () => r(list()); }) });
+  const read = t.groups.candidates();
+  t.who = B;
+  land();
+  assert.deepEqual(await read, [], "a list that lands after the reader changed is not the new reader's");
+}
+ok("a dialog or a read left over from another account changes nothing");
+
 console.log("owngroups: one read per reader, one prompt per lock");

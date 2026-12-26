@@ -7,8 +7,8 @@
 // read declares `include:spam`, which is what LensRequiredPolicy asks of an anonymous one.
 //
 //   node relay/tools/fetch-verdicts.mjs wss://search.brainstorm.world/ /tmp/v30166.jsonl
-//   ./gradlew :monitor:test --tests '*MonitorProfileProbe*' -DprofileProbe=true \
-//       -DprofileRecords=/tmp/v30166.jsonl -DprofileOut=/tmp/profile -DprofileHosts=1500 -PtestHeap=6g --rerun -i
+//   ./gradlew :monitor:probe --tests '*MonitorProfileProbe*' -DprofileProbe=true \
+//       -DprofileRecords=/tmp/v30166.jsonl -DprofileOut=/tmp/profile -DprofileHosts=1500 -PtestHeap=6g -i
 import { createWriteStream } from "node:fs";
 
 const [RELAY, OUT, AUTHOR] = process.argv.slice(2);

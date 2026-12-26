@@ -44,10 +44,11 @@ import java.util.concurrent.ConcurrentHashMap
  * `LiveEventStore`, so a mirrored event is fanned out to live subscribers like any other.
  *
  * Quartz hands the store an EVENT without its connection, so the lane is chosen by a tag: [policy]
- * runs per connection, LAST in the stack, and tags an accepted event's id when its connection
+ * runs per connection, LAST in the stack, and tags an accepted event when its connection
  * has signed in as [relayPubkey]; [LanedIngest] claims the tag on the submit that follows, in the
- * same coroutine. A tag is claimed exactly once, since `LiveEventStore` hands every event to its
- * ingest. An EVENT sent before the AUTH completes simply takes the client lane: same rules,
+ * same coroutine. The tag is the event instance ([Sent]), so a client's copy of the id cannot
+ * claim the sync's. A tag is claimed exactly once, since `LiveEventStore` hands every event to
+ * its ingest. An EVENT sent before the AUTH completes simply takes the client lane: same rules,
  * another queue.
  */
 class MirrorLane(
@@ -55,16 +56,16 @@ class MirrorLane(
     /** The mirror's own pipeline. */
     val ingest: EventIngest,
 ) {
-    private val tagged: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val tagged: MutableSet<Sent> = ConcurrentHashMap.newKeySet()
 
     /** A fresh per-connection tagging policy; it must be the stack's last, so a tag means accepted. */
     fun policy(): IRelayPolicy = Tagger()
 
     /** True once per tagged event: whether [event] goes to [ingest]. */
-    internal fun claim(event: Event): Boolean = tagged.remove(event.id)
+    internal fun claim(event: Event): Boolean = tagged.remove(Sent(event))
 
     /** Whether [event] is tagged for [ingest], without claiming it. */
-    internal fun carries(event: Event): Boolean = event.id in tagged
+    internal fun carries(event: Event): Boolean = Sent(event) in tagged
 
     /** [ingest] for what this lane tagged, [clients] for everything else. */
     fun over(clients: EventIngest): EventIngest = LanedIngest(clients, this)
@@ -81,7 +82,7 @@ class MirrorLane(
 
         override fun accept(cmd: EventCmd): PolicyResult<EventCmd> {
             // Read live: the AUTH may land after the connection opened.
-            if (connection?.authenticatedUsers?.contains(relayPubkey) == true) tagged.add(cmd.event.id)
+            if (connection?.authenticatedUsers?.contains(relayPubkey) == true) tagged.add(Sent(cmd.event))
             return PolicyResult.Accepted(cmd)
         }
     }

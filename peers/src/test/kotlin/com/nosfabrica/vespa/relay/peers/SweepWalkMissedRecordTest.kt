@@ -66,7 +66,7 @@ class SweepWalkMissedRecordTest {
     private suspend fun midWalk(): Pair<IEventStore, RelayVerdictRecord> {
         val now = nowSeconds()
         val inner = NostrSemanticsStore(InMemoryEventIndex(), relay = relay)
-        val consistency = arrayOf(RelayVerdictRecord.SELF_CONSISTENT_TAG, "true", "stored sweeps ago", (now - 3_600).toString(), RelayVerdictRecord.CONSISTENCY_EPOCH)
+        val consistency = arrayOf(VerdictCodec.SELF_CONSISTENT_TAG, "true", "stored sweeps ago", (now - 3_600).toString(), VerdictCodec.CONSISTENCY_EPOCH)
         // The subject's record, older than everything else, so the walk reaches it on its second page.
         inner.insert(
             signer.sign(EventTemplate<Event>(now - 10_000, RelayDiscoveryEvent.KIND, arrayOf(arrayOf("d", subject.url), consistency), "")),
@@ -84,8 +84,8 @@ class SweepWalkMissedRecordTest {
                     arrayOf(
                         arrayOf("d", subject.url),
                         consistency,
-                        arrayOf("l", "prime", RelayVerdictRecord.FITNESS_NAMESPACE, "answered", (now - 100).toString(), RelayVerdictRecord.FITNESS_EPOCH),
-                        arrayOf("L", RelayVerdictRecord.FITNESS_NAMESPACE),
+                        arrayOf("l", "prime", VerdictCodec.FITNESS_NAMESPACE, "answered", (now - 100).toString(), VerdictCodec.FITNESS_EPOCH),
+                        arrayOf("L", VerdictCodec.FITNESS_NAMESPACE),
                     ),
                     "",
                 ),
@@ -112,7 +112,7 @@ class SweepWalkMissedRecordTest {
                     .maxBy { it.createdAt }
                     .tags
                     .map { it[0] }
-            assertTrue(RelayVerdictRecord.SELF_CONSISTENT_TAG in tags, "the edit signed a fresh record over one the walk missed, dropping a verdict stored long ago: $tags")
+            assertTrue(VerdictCodec.SELF_CONSISTENT_TAG in tags, "the edit signed a fresh record over one the walk missed, dropping a verdict stored long ago: $tags")
             assertTrue("l" in tags, "the edit dropped the fitness grade that landed during the walk: $tags")
         }
 

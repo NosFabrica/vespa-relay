@@ -20,10 +20,14 @@
  */
 package com.nosfabrica.vespa.relay.server
 
+import com.nosfabrica.vespa.relay.util.MAX_RELAY_URL_LENGTH
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.relay.commands.toRelay.AuthCmd
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.OptionalAuthPolicy
+import com.vitorpamplona.quartz.nip01Core.relay.server.policies.PolicyResult
 import com.vitorpamplona.quartz.nip42RelayAuth.RelayAuthEvent
+import com.vitorpamplona.quartz.nip42RelayAuth.tags.RelayTag
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -42,6 +46,14 @@ class MultiAddressAuthPolicy(
      * notice is paid once per identity per connection, for at most [MAX_TOLD] identities.
      */
     private val told = HashSet<String>()
+
+    /** Quartz normalizes every `relay` tag to compare it, so one too long to be ours is refused unread. */
+    override fun accept(cmd: AuthCmd): PolicyResult<AuthCmd> =
+        if (cmd.event.tags.any { it.size > 1 && it[0] == RelayTag.TAG_NAME && it[1].length > MAX_RELAY_URL_LENGTH }) {
+            PolicyResult.Rejected("invalid: relay url too long")
+        } else {
+            super.accept(cmd)
+        }
 
     /**
      * Quartz's post-verification hook, before the `OK` goes out. Must not block (the client waits

@@ -26,13 +26,13 @@ import com.nosfabrica.vespa.relay.config.SyncDirection
 import com.nosfabrica.vespa.relay.config.SyncStream
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
+import com.nosfabrica.vespa.relay.ingest.pipelineOver
 import com.nosfabrica.vespa.relay.ingest.refused.IngestOrigin
-import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
-import com.nosfabrica.vespa.relay.peers.Sockets
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.sync.heal.HealQueue
 import com.nosfabrica.vespa.relay.sync.heal.Healer
 import com.nosfabrica.vespa.relay.sync.heal.WriteCapability
+import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.PagedFetchResult
@@ -72,6 +72,8 @@ class VisitPoolBackpressureTest {
         private val scope: CoroutineScope,
         private val end: PagedFetchResult.End,
         private val handsAnEvent: Boolean,
+        /** Whether a hook of ours is parked in the queue. */
+        private val parked: () -> Boolean,
         /** What the queue does while the page is out: fills to the brim, or nothing. */
         private val meanwhile: suspend () -> Unit,
     ) : RelayReads {
@@ -87,9 +89,9 @@ class VisitPoolBackpressureTest {
             pages.incrementAndGet()
             meanwhile()
             if (handsAnEvent) {
-                scope.launch { onEvent(event(pages.get())) }
-                // Long enough for the hook to reach the queue and park in it.
-                delay(HOOK_SETTLE_MS)
+                val hook = scope.launch { onEvent(event(pages.get())) }
+                // Until the event is in the queue, or its hook parked in front of it.
+                withTimeout(5_000) { while (!hook.isCompleted && !parked()) delay(5) }
             }
             return PagedFetchResult(0, end)
         }
@@ -141,10 +143,10 @@ class VisitPoolBackpressureTest {
             if (reServes) onEvent(event(parked + SAME_SECOND, event(parked).createdAt))
             h.fillIngest()
             h.scope.launch { onEvent(event(parked)) }
-            delay(HOOK_SETTLE_MS)
+            h.awaitParked()
             // The store catches up while the walk waits, as it does after a burst.
             h.scope.launch {
-                delay(HOOK_SETTLE_MS)
+                h.awaitWalkPaused()
                 h.ingest.start()
             }
             val end = if (delivered.isEmpty()) PagedFetchResult.End.UNPAGEABLE else PagedFetchResult.End.IDLE
@@ -165,12 +167,6 @@ class VisitPoolBackpressureTest {
         }
     }
 
-    private object NoSockets : Sockets {
-        override fun claim(url: NormalizedRelayUrl) = Unit
-
-        override fun release(url: NormalizedRelayUrl) = Unit
-    }
-
     private class Harness(
         end: PagedFetchResult.End,
         handsAnEvent: Boolean = true,
@@ -186,7 +182,7 @@ class VisitPoolBackpressureTest {
          * Started at once over a store that writes only while [open]: the test decides when the
          * queue drains and how far ([drainTo]), and can make it stall again afterwards.
          */
-        gated: Boolean = false,
+        private val gated: Boolean = false,
     ) {
         val scope = CoroutineScope(SupervisorJob())
         val store = NostrSemanticsStore(InMemoryEventIndex())
@@ -199,12 +195,18 @@ class VisitPoolBackpressureTest {
         @Volatile
         private var drainLevel = 0
 
+        /** The worker has taken its batch and waits at the closed gate, so it takes nothing more off the queue. */
+        @Volatile
+        private var workerHeld = false
+
         private var pipeline: IngestPipeline
 
         private val gatedStore =
             object : IEventStore by store {
                 override suspend fun batchInsert(events: List<Event>): List<IEventStore.InsertOutcome> {
+                    workerHeld = true
                     open.first { it }
+                    workerHeld = false
                     val written = store.batchInsert(events)
                     // Closed from in here, after each batch: a test polling the depth from outside
                     // overshoots by however many batches a poll interval lets through.
@@ -216,7 +218,7 @@ class VisitPoolBackpressureTest {
         /** Never started unless [gated], so nothing drains it and filling it parks every submit after. */
         // Gated: a small queue, since the gated tests fill and drain it on every page.
         val ingest =
-            IngestPipeline(if (gated) gatedStore else store, IngestTuning(concurrency = 1, batch = WORKER_BATCH, queue = if (gated) GATED_QUEUE else null), null, null, scope, null, null)
+            pipelineOver(if (gated) gatedStore else store, IngestTuning(concurrency = 1, batch = WORKER_BATCH, queue = if (gated) GATED_QUEUE else null), scope)
                 .also {
                     pipeline = it
                     if (gated) it.start()
@@ -231,11 +233,11 @@ class VisitPoolBackpressureTest {
         }
 
         val relay =
-            StalledRelay(scope, end, handsAnEvent) {
+            StalledRelay(scope, end, handsAnEvent, parked = { ingest.parkedOn(streams.single().urls.single()) > 0 }) {
                 if (fillsDuringThePage) fillIngest()
                 if (parksAForeignProducer) {
                     scope.launch { ingest.submit(event(FOREIGN), skipVerify = true, origin = IngestOrigin(streams.single().urls.single())) }
-                    delay(HOOK_SETTLE_MS)
+                    awaitParked()
                 }
             }
 
@@ -258,7 +260,7 @@ class VisitPoolBackpressureTest {
             val client = NostrClient(BasicOkHttpWebSocket.Builder { okhttp3.OkHttpClient() }, scope)
             val bands = SyncBands(null)
             VisitPool(
-                reads = reads,
+                asks = RelayAsks(reads),
                 bands = bands,
                 ingest = ingest,
                 pager =
@@ -275,7 +277,7 @@ class VisitPoolBackpressureTest {
                 streams = streams,
                 progress = processors.of("visits"),
                 workers = 1,
-                pauseLimitMs = pauseLimitMs,
+                timing = VisitTiming(pauseLimitMs = pauseLimitMs),
             )
         }
 
@@ -293,10 +295,25 @@ class VisitPoolBackpressureTest {
             onEvent: suspend (Event) -> Unit,
             make: (Int) -> Event,
         ) {
-            val url = streams.single().urls.single()
+            // A drain the walk resumed in the middle of ends first, or it would take this flood too.
+            open.first { !it }
             scope.launch { repeat(ingest.capacity + FLOOD_SPARE) { onEvent(make(it)) } }
-            withTimeout(5_000) { while (ingest.parkedOn(url) < 1) delay(5) }
+            awaitParked()
         }
+
+        /** Until a hook of ours is parked in the full queue for good: a gated worker still to take its batch would let it in. */
+        suspend fun awaitParked() {
+            val url = streams.single().urls.single()
+            withTimeout(5_000) { while (ingest.parkedOn(url) < 1 || (gated && !(workerHeld && ingest.queued.get() > ingest.capacity))) delay(5) }
+        }
+
+        private fun walkPaused(): Boolean = pool.inFlightFor(streams.single().name).relays.any { it.stage == Stage.PAUSED }
+
+        /** Until the walk has read its page as our stall and is waiting for the queue. */
+        suspend fun awaitWalkPaused() = withTimeout(5_000) { while (!walkPaused()) delay(5) }
+
+        /** Until a paused walk has given the queue up. */
+        suspend fun awaitPauseOver() = withTimeout(5_000) { while (walkPaused()) delay(5) }
 
         suspend fun countsAfterTheVisit(): Map<String, Long> = countsOnce { (it["visitsRun"] ?: 0L) >= 1L && (it["abortedVisits"] ?: 0L) >= 1L }
 
@@ -485,7 +502,8 @@ class VisitPoolBackpressureTest {
             val n = asked.size
             h.floodUntilParked(onEvent) { event(PAGE_BASE * n + it, createdAt) }
             h.scope.launch {
-                delay(HOOK_SETTLE_MS)
+                // A walk that ends instead of pausing never needs the drain.
+                h.awaitWalkPaused()
                 h.drainTo(0)
             }
             return PagedFetchResult(2, PagedFetchResult.End.IDLE)
@@ -586,7 +604,7 @@ class VisitPoolBackpressureTest {
                     gated = true,
                     readsOf = {
                         OneStallRelay(it, delivered = 0) {
-                            delay(HOOK_SETTLE_MS)
+                            h!!.awaitWalkPaused()
                             h!!.drainTo(h!!.ingest.capacity * 7 / 10)
                         }
                     },
@@ -617,7 +635,8 @@ class VisitPoolBackpressureTest {
                     readsOf = {
                         OneStallRelay(it, delivered = 2) {
                             // After the pause ran out: enough for the walk's own events to be stored, not for headroom.
-                            delay(1_500)
+                            h!!.awaitWalkPaused()
+                            h!!.awaitPauseOver()
                             h!!.drainTo(h!!.ingest.capacity * 9 / 10)
                         }.also { r -> relay = r }
                     },
@@ -655,21 +674,20 @@ class VisitPoolBackpressureTest {
     fun `refusedOutright and stalledByUs agree on which endings are refusals at all`() {
         // Every ending a stall can be mistaken for is one that aborts; the converse is false.
         for (end in PagedFetchResult.End.entries) {
-            if (VisitPool.stalledByUs(end)) {
-                assertTrue(VisitPool.refusedOutright(PagedFetchResult(0, end)), "$end")
+            if (WalkEnding.stalledByUs(end)) {
+                assertTrue(WalkEnding.refusedOutright(PagedFetchResult(0, end)), "$end")
             }
         }
         assertEquals(
             setOf(PagedFetchResult.End.IDLE, PagedFetchResult.End.UNPAGEABLE),
             PagedFetchResult.End.entries
-                .filter { VisitPool.stalledByUs(it) }
+                .filter { WalkEnding.stalledByUs(it) }
                 .toSet(),
         )
     }
 
     companion object {
         private const val KIND = 1
-        private const val HOOK_SETTLE_MS = 300L
         private const val FILL_BASE = 1_000_000
         private const val FOREIGN = 2_000_000
         private const val PAGE_BASE = 3_000_000

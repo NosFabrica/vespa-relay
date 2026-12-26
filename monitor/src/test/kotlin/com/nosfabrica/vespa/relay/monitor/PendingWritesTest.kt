@@ -24,11 +24,11 @@ import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
-import com.vitorpamplona.quartz.nip01Core.relay.client.EmptyNostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -42,6 +42,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -100,11 +101,10 @@ class PendingWritesTest {
                 page = 40,
                 fallbackPage = 40,
             ),
-        client = EmptyNostrClient(),
+        negOpen = NegOpen(reconcile = { _, _ -> }),
         progress = Processors().of("fitness"),
-        // Long enough that a loaded test JVM is not mistaken for a wedged store.
-        publishDeadlineMs = 2_000L,
-        reconcile = { _, _ -> },
+        // Long enough that a loaded test JVM is not mistaken for a wedged store where the clock is real.
+        limits = WriteLimits(deadlineMs = 2_000L),
     )
 
     private suspend fun FitnessPass.sweep(urls: List<NormalizedRelayUrl>) = withTimeout(60_000) { measure(RunKind.SWEEP, urls) }
@@ -117,13 +117,13 @@ class PendingWritesTest {
             .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey), tags = mapOf("d" to listOf(url.url))))
             .maxByOrNull { it.createdAt }
             ?.tags
-            ?.firstOrNull { it.size > 2 && it[0] == RelayVerdictRecord.LABEL_TAG && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE }
+            ?.firstOrNull { it.size > 2 && it[0] == VerdictCodec.LABEL_TAG && it[2] == VerdictCodec.FITNESS_NAMESPACE }
 
     private val servers = (0 until 5).map { url("wss://busy$it.example/") }
 
     @Test
     fun `verdicts the store would not take land once it answers, without dialling again`() =
-        runBlocking {
+        runTest {
             val store = BusyWrites(NostrSemanticsStore(InMemoryEventIndex(), relay = null))
             val pass = fitness(store)
 
@@ -140,7 +140,7 @@ class PendingWritesTest {
 
     @Test
     fun `a batch the store stopped keeps its withdrawals and lands them later`() =
-        runBlocking {
+        runTest {
             val inner = NostrSemanticsStore(InMemoryEventIndex(), relay = null)
             val root = url("wss://indexer.coracle.social/")
             val path = url("wss://indexer.coracle.social/alpha-charlie")
@@ -161,7 +161,7 @@ class PendingWritesTest {
 
     @Test
     fun `a replay whose read never answers gives up and keeps its writes for the next retry`() =
-        runBlocking {
+        runTest {
             val store = BusyWrites(NostrSemanticsStore(InMemoryEventIndex(), relay = null))
             val pass = fitness(store)
             pass.sweep(servers)
@@ -177,7 +177,7 @@ class PendingWritesTest {
 
     @Test
     fun `a write queued for a url the sweep no longer names never lands`() =
-        runBlocking {
+        runTest {
             val store = BusyWrites(NostrSemanticsStore(InMemoryEventIndex(), relay = null))
             val pass = fitness(store)
             pass.sweep(servers)
@@ -198,17 +198,18 @@ class PendingWritesTest {
             pass.sweep(servers.take(1))
             val measured = nowSeconds()
 
-            delay(2_100)
+            // The stamp is whole seconds off the wall clock, so a later one is a second later.
+            delay(1_100)
             store.wedged = false
             pass.flushPending()
 
-            val stamp = gradeOf(store, servers.first())!![RelayVerdictRecord.LABEL_MEASURED_AT_INDEX].toLong()
+            val stamp = gradeOf(store, servers.first())!![VerdictCodec.LABEL_MEASURED_AT_INDEX].toLong()
             assertTrue(stamp <= measured, "stamped $stamp, measured by $measured")
         }
 
     @Test
     fun `a fresh measurement replaces a write still waiting`() =
-        runBlocking {
+        runTest {
             val store = BusyWrites(NostrSemanticsStore(InMemoryEventIndex(), relay = null))
             val pass = fitness(store)
             pass.sweep(servers)
@@ -221,9 +222,9 @@ class PendingWritesTest {
 
     @Test
     fun `a batch that refuses to publish keeps the writes still waiting`() =
-        runBlocking {
+        runTest {
             val store = BusyWrites(NostrSemanticsStore(InMemoryEventIndex(), relay = null))
-            val dark = (0 until FitnessPass.GUARD_FLOOR).map { url("wss://dark$it.example/") }.toSet()
+            val dark = (0 until GUARD_FLOOR).map { url("wss://dark$it.example/") }.toSet()
             val pass = fitness(store, dark = { it in dark })
             pass.sweep(servers)
 
@@ -237,7 +238,7 @@ class PendingWritesTest {
 
     @Test
     fun `a queued prime is never written over a stability refusal that came after it`() =
-        runBlocking {
+        runTest {
             val inner = NostrSemanticsStore(InMemoryEventIndex(), relay = null)
             val store = BusyWrites(inner)
             val pass = fitness(store)

@@ -650,7 +650,7 @@ class RelayDiscoveryTest {
         }
 
     @Test
-    fun `exclude and the caller's skip set are the only things dropped`() =
+    fun `exclude is the only thing dropped`() =
         runBlocking {
             val store = NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl)
             store.insert(
@@ -669,9 +669,8 @@ class RelayDiscoveryTest {
                         source(10002, selects = listOf(select(tag = "r", where = marker("write")))),
                         exclude = setOf("wss://popular.example"),
                     ),
-                    skip = setOf(RelayUrlNormalizer.normalize("wss://quiet.example")),
                 )
-            assertEquals(listOf("wss://lonely.example/"), kept.map { it.url.url })
+            assertEquals(listOf("wss://lonely.example/", "wss://quiet.example/"), kept.map { it.url.url })
         }
 
     @Test
@@ -889,7 +888,7 @@ class RelayDiscoveryTest {
     ): Event =
         monitor.sign(
             RelayDiscoveryEvent.build(RelayUrlNormalizer.normalize(url), "", nowSeconds()) {
-                add(arrayOf(RelayVerdictRecord.LABEL_TAG, "dead", RelayVerdictRecord.FITNESS_NAMESPACE, "nothing answered", measuredAt.toString(), epoch))
+                add(arrayOf(VerdictCodec.LABEL_TAG, "dead", VerdictCodec.FITNESS_NAMESPACE, "nothing answered", measuredAt.toString(), epoch))
             },
         )
 
@@ -899,9 +898,9 @@ class RelayDiscoveryTest {
             val monitor = NostrSignerInternal(KeyPair())
             val store = NostrSemanticsStore(InMemoryEventIndex(), relay = relayUrl)
             val day = 86_400L
-            store.insert(resignedDead(monitor, "wss://long-ago.example", nowSeconds() - 10 * day, RelayVerdictRecord.FITNESS_EPOCH))
+            store.insert(resignedDead(monitor, "wss://long-ago.example", nowSeconds() - 10 * day, VerdictCodec.FITNESS_EPOCH))
             store.insert(resignedDead(monitor, "wss://old-rules.example", nowSeconds(), "0"))
-            store.insert(resignedDead(monitor, "wss://dead-now.example", nowSeconds(), RelayVerdictRecord.FITNESS_EPOCH))
+            store.insert(resignedDead(monitor, "wss://dead-now.example", nowSeconds(), VerdictCodec.FITNESS_EPOCH))
 
             assertEquals(
                 setOf(RelayUrlNormalizer.normalize("wss://dead-now.example")),

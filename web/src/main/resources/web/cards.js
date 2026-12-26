@@ -90,7 +90,7 @@ export function rowOf(ev) {
 export function popupRow(ev, idx) {
   const { pic, name, sub } = rowOf(ev);
   return `
-    <div class="popup-item" data-idx="${idx}" role="option">
+    <div class="popup-item" id="popup-opt-${idx}" data-idx="${idx}" role="option" aria-selected="false">
       ${avatarHtml(pic, ev.pubkey)}
       <div class="row-main">
         <div class="row-name">${esc(clip(name, 80))}</div>

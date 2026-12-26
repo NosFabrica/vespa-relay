@@ -1,7 +1,7 @@
 # Router config decisions
 
-The history behind `peers/.../config/RouterConfig.kt`, `RouterConfigLoader.kt`
-and `RelaySourceConfig.kt`, moved out of the source so the code reads on its
+The history behind `peers/.../config/RouterConfig.kt`, `RelaySourceConfig.kt`,
+the two loaders and their parsers, moved out of the source so the code reads on its
 own. One paragraph per decision; `git log -L` on the declaration finds the
 commit.
 
@@ -127,8 +127,9 @@ stream-level replacement.
 **`maxAgeSeconds` is unbounded by default and inferred from nothing.** A NIP-65
 relay list is timeless (replaceable, newest version is the truth); a monitor's
 verdict is a measurement that goes stale. Which of those a filter asks for is
-the operator's knowledge, so `DEFAULT_MAX_AGE_SECONDS` is a documented number
-to reach for, not one the loader applies by tag name. It bounds the event's
+the operator's knowledge, so 14 hours (two default sweeps plus slack, so one
+missed sweep empties no relay list) is the number to reach for on a verdict
+read, not one the loader applies by tag name. It bounds the event's
 own `created_at`, which for a monitor record is the last re-check; before the
 passive NIP-66 writer went away, a 30166's `created_at` tracked the last time
 we opened a socket to the relay, and the bound meant nothing.
@@ -199,3 +200,20 @@ into one. Silently decoding an `npub1` would make the block "mostly NIP-01",
 the worst of both. Bech32 belongs to the settings that are ours to define,
 where the checksum is a free guard on a typed value. An `nsec1` is called out
 by name because it is a private key in a file people commit.
+
+**The mirror does not know that `l` is the tag or `prime` the value.** A gate is a filter, so another monitor's vocabulary, or
+something that is no monitor at all, needs a different filter and no code. A default tag, a refusal of other values, an
+inferred freshness bound and a "this source vouches for itself" rule were each tried and removed. The loader keys only on
+what NIP-66 fixes about kind 30166: the url is in `d`, and the author is a monitor.
+
+**Admitting widens and holding out forecloses, so they have different defaults.** A verdict source without `authors` is
+unscoped, since what it admits is still dialled and measured. The `dead` hold-out is bound to our signer and the monitors the
+config names: one stranger's record would otherwise keep a relay from ever being measured again. A fallback to our own key
+for sources was removed, because it emptied every roster when `RELAY_NSEC` rotated.
+
+**An ungated scan is a boot warning, not an error.** The rule that refused one had to decide which tag and value constitute a
+vouching, and that is the operator's to say. It is a deliberate downgrade of a safety check, bought for gates the router
+does not have to understand.
+
+**A `filter { }` block takes raw hex keys.** It is a NIP-01 filter, copied out of a REQ and pasted into one, so an `npub1…`
+in it is refused rather than decoded. Bech32 belongs to the settings that are ours to define.

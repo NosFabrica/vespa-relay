@@ -2,7 +2,7 @@
 // queue, healer and push, the monitor's fold, stability gate and fitness pass. A chip
 // explains itself out of the document's own `terms`, never out of a copy in this file.
 
-import { el, fmt, fmtDur, short, shownOf } from "./page.js";
+import { el, fmt, fmtDur, short } from "./page.js";
 import { HELD_SHOWN, STUCK_PASS_SEC, funnelOf, heldOf, measuringOf, probeProgress, stageDeltas } from "./sync.js";
 
 /** The glossary the document ships, set by the card before anything below draws. */

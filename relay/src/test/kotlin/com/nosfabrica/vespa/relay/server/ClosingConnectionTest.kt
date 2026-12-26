@@ -47,7 +47,7 @@ class ClosingConnectionTest {
     @Test
     fun `commands read before a message past the cap are answered before the close`() {
         val events = (0 until 20).map { signer.sign<Event>(1_700_000_000L + it, 1, emptyArray(), "before $it") }
-        withRawRelay(native = true, maxFrameBytes = cap) { ws ->
+        withRawRelay(maxFrameBytes = cap) { ws ->
             // One write: twenty EVENTs, then a frame that passes the cap.
             val wire = ByteArrayOutputStream()
             val raw = RawWebSocket(ws.socket, ws.port)
@@ -78,7 +78,7 @@ class ClosingConnectionTest {
     @Test
     fun `OKs a store gives after the message past the cap still precede the close`() {
         val events = (0 until 5).map { signer.sign<Event>(1_700_000_000L + it, 1, emptyArray(), "late $it") }
-        withRawRelay(native = true, maxFrameBytes = cap, ingest = LateIngest(2_500), soTimeoutMs = 15_000) { ws ->
+        withRawRelay(maxFrameBytes = cap, ingest = LateIngest(2_500), soTimeoutMs = 15_000) { ws ->
             for (e in events) ws.text("""["EVENT",${e.toJson()}]""")
             ws.socket.getOutputStream().apply {
                 write(header(cap + 1L))
@@ -95,7 +95,7 @@ class ClosingConnectionTest {
     fun `the NOTICE and the close reach a client still sending`() {
         val events = (0 until 300).map { signer.sign<Event>(1_700_000_000L + it, 1, emptyArray(), "queued $it") }
         // A small window and no reading: the relay's answers wait in its own send queue, ahead of the NOTICE.
-        withRawRelay(native = true, maxFrameBytes = cap, soTimeoutMs = 15_000, receiveBufferBytes = 4_096) { ws ->
+        withRawRelay(maxFrameBytes = cap, soTimeoutMs = 15_000, receiveBufferBytes = 4_096) { ws ->
             for (e in events) ws.text("""["EVENT",${e.toJson()}]""")
             Thread.sleep(1_000)
             val out = ws.socket.getOutputStream()
@@ -124,7 +124,7 @@ class ClosingConnectionTest {
     @Test
     fun `a server stopping closes its websockets as going away`() {
         lateinit var server: EmbeddedServer<*, *>
-        withRawRelay(native = true, maxFrameBytes = cap, onServer = { server = it }) { ws ->
+        withRawRelay(maxFrameBytes = cap, onServer = { server = it }) { ws ->
             ws.text("""["REQ","open",{"kinds":[1],"search":"include:spam"}]""")
             ws.textsUntil { texts -> texts.any { it == """["EOSE","open"]""" } }
             server.stop(0, 0)
@@ -134,7 +134,7 @@ class ClosingConnectionTest {
 
     @Test
     fun `a client that ignores the close is cut off`() {
-        withRawRelay(native = true, maxFrameBytes = cap, soTimeoutMs = 20_000) { ws ->
+        withRawRelay(maxFrameBytes = cap, soTimeoutMs = 20_000) { ws ->
             val out = ws.socket.getOutputStream()
             out.write(header(cap + 1L))
             out.flush()

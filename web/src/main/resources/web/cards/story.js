@@ -5,9 +5,9 @@
 // opens. The reference client draws them as buttons; here they are the list of ways on.
 
 import { esc, clip, titleOf, summaryOf, imageOf } from "../shared/format.js";
-import { shortAddr } from "../shared/nip19.js";
 import {
-  register, registerRow, shell, titleHtml, bodyHtml, refRows, addrHref, tagOf, tagsOf, oneLine, plural,
+  register, registerRow, shell, titleHtml, bodyHtml, refRows, tagOf, tagsOf, oneLine, plural,
+  addrLink, coverBanner, coverThumb,
 } from "./base.js";
 
 /** The ways out of a scene: the label the story wrote, and the scene it opens. */
@@ -20,7 +20,7 @@ function sceneCard(ev, opts) {
   const img = imageOf(ev);
   const full = opts && opts.full;
   const inner =
-    (full && img ? `<div class="embed"><img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-broken="frame" /></div>` : "") +
+    (full ? coverBanner(img) : "") +
     `<div class="result-main">
       <div class="text">
         ${titleHtml(opts, titleOf(ev), 140)}
@@ -28,7 +28,7 @@ function sceneCard(ev, opts) {
         ${bodyHtml(opts, ev.content, full ? 0 : 400)}
         ${options.length ? `<div class="result-body">${esc(plural(options.length, "way on", "ways on"))}</div>` : ""}
       </div>
-      ${!full && img ? `<img class="thumb cover" src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-broken="self" />` : ""}
+      ${full ? "" : coverThumb(img)}
     </div>` +
     refRows(options, opts);
   return shell(ev, opts, inner);
@@ -37,9 +37,7 @@ function sceneCard(ev, opts) {
 /** Where a reader has got to: the scene the state points at, linked. */
 function sceneLink(ev, name) {
   const addr = tagOf(ev, name);
-  if (!addr) return null;
-  const href = addrHref(addr);
-  return href ? `<a href="${href}">${esc(clip(shortAddr(addr), 60))}</a>` : `<span class="mono">${esc(clip(shortAddr(addr), 60))}</span>`;
+  return addr ? addrLink(addr) : null;
 }
 
 /** 30298 — one reader's place in one story: which story, how far, and whether they finished. */

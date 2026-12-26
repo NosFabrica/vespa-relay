@@ -59,7 +59,7 @@ class WebSocketProtocolTest {
         code: Int,
         what: String,
         send: RawWebSocket.() -> Unit,
-    ) = withRawRelay(native = true) { ws ->
+    ) = withRawRelay { ws ->
         ws.send()
         val close = ws.untilClose(withinMs = 5_000).last()
         assertEquals(code, close.closeCode, "$what: ${close.closeReason}")
@@ -97,7 +97,7 @@ class WebSocketProtocolTest {
 
     @Test
     fun `a client's close is answered with its own code`() {
-        withRawRelay(native = true) { ws ->
+        withRawRelay { ws ->
             ws.send(byteArrayOf(0x03, 0xE8.toByte()), opcode = 0x8)
             assertEquals(1000, ws.untilClose(withinMs = 5_000).last().closeCode)
         }

@@ -74,9 +74,9 @@ looks like) are exactly what it can hand you.
   `Accept: application/nostr+json`). These are the same pages this repo builds,
   filled with numbers a local store will never reach: on 2026-08-14
   `/stats.json` reported 125 kinds, 132.4M kind 1, 28.7M kind 30382, 28.5M
-  kind 0, and `/pressure` `{"meanMs":863,"samples":20}`. Chart tiers there are
-  minutes old by design (`counters` every 60s, `charts` every 900s), so a
-  `generatedAt` in the past is the tiering working, not a stale relay.
+  kind 0, and `/pressure` `{"meanMs":863,"samples":20}`. The document there is
+  minutes old by design (one pass every 900s), so a `generatedAt` in the past is
+  the schedule working, not a stale relay.
 
 **To simulate an observer, rank through
 `460c25e682fda7832b52d1f22d3d22b3176d972f60dcdc3212ed8c92ef85065c`.** It is a
@@ -172,12 +172,17 @@ container carries the large limit because the negentropy id snapshots live
 there; check the machine's total against those three limits when the profile is
 on (Tor's rounds to nothing).
 
-**The JVMs run as uid 10001, not root.** The image owns `/var/lib/vespa-relay`
-for that user, so a named volume works as is; a bind mount over it (compose's
-`${PARSE_AUDIT_LOCAL_DIR:-./.audit}`) must be writable by that uid, once:
-`sudo chown -R 10001:10001 ./.audit`. Until it is, every state file (bands,
-sweeps, the FTS cursor, the ban lists) fails to save and says so on stderr.
-A Kubernetes deployment sets `fsGroup: 10001` on the pod instead.
+**The JVMs run as uid 10001, not root,** with no capability and no way to gain
+one. The image owns `/var/lib/vespa-relay` for that user, so a named volume
+works as is. Compose bind-mounts `${PARSE_AUDIT_LOCAL_DIR:-./.audit}` over it,
+which Docker creates as root, so a one-shot `state-init` container makes it
+writable before the three processes start: what root owns goes to uid 10001,
+a directory of any other owner keeps it and is opened to group 10001. It stops
+the `up` with the command to run when it cannot (a root-squashed NFS mount). Under
+plain `docker run`, `sudo chown -R 10001:10001` the directory once; a Kubernetes
+deployment sets `fsGroup: 10001` on the pod. A directory that uid cannot write
+loses every state file (bands, sweeps, the FTS cursor, the ban lists), each
+failure on stderr.
 
 **Boot.** A restart over a running Vespa (measured on a 4-CPU host, from the
 relay's container start): the relay answers a REQ at ~3 s and the sync stores
@@ -261,14 +266,15 @@ things about it are not obvious and each cost a config that would not start:
 **Clients-first crosses the process boundary by HTTP.** The relay measures
 client read latency into `ServingPressure` and serves the mean on
 `GET /pressure`; the sync process polls it (`SYNC_PRESSURE_URL`) and yields
-ingest between batches past the threshold. Three failed polls reset the
+its repairs past the threshold, while the relay yields its mirror lane on the
+same mean. Three failed polls reset the
 throttle — a relay that is down has no clients to protect — and both the feed
 being off and the feed being lost are said out loud in the sync log. A relay
 that is up but unread is the same case: past a minute with no read in flight
 and none finished, the mean halves every 30 seconds, so a slow burst followed
-by silence cannot hold ingest back for good. A read that hangs is the opposite
+by silence cannot hold either back for good. A read that hangs is the opposite
 case: while one is in flight the mean holds, and past the threshold it counts
-at its age, so a stalled store throttles ingest before any read returns.
+at its age, so a stalled store throttles both before any read returns.
 
 **The ORE search backend is public and opt-in.** With `ORE_ENABLED` the relay
 answers `POST /search/pubkeys` for Brainstorm's server, which proxies its own

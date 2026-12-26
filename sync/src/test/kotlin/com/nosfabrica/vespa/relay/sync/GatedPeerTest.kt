@@ -26,10 +26,10 @@ import com.nosfabrica.vespa.relay.config.DeleteMissing
 import com.nosfabrica.vespa.relay.config.SyncDirection
 import com.nosfabrica.vespa.relay.config.SyncStream
 import com.nosfabrica.vespa.relay.config.SyncUpstream
-import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
-import com.nosfabrica.vespa.relay.ingest.refused.RefusedIds
+import com.nosfabrica.vespa.relay.ingest.pipelineOver
 import com.nosfabrica.vespa.relay.peers.GatedResponder
+import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -156,7 +156,7 @@ class GatedPeerTest {
             val (walked, got) = pageThroughSignIn(router)
             assertEquals(1, peer.auths.get(), "signed in on the hint")
             assertEquals(cards.size, got.size, "and served what it held back")
-            assertTrue(VisitPool.readToTheEnd(walked), "the walk is not an AUTH_REQUIRED abort: ${walked.end}")
+            assertTrue(WalkEnding.readToTheEnd(walked), "the walk is not an AUTH_REQUIRED abort: ${walked.end}")
             assertTrue(!router.waivers.waives(url), "no waiver was named")
         }
 
@@ -192,7 +192,7 @@ class GatedPeerTest {
                 ClientRetractionReads(router.client, router.waivers),
                 store,
                 SyncBands(null),
-                IngestPipeline(store, IngestTuning(concurrency = 1, batch = 16), null, null, scope, null, null).also { it.start() },
+                pipelineOver(store, IngestTuning(concurrency = 1, batch = 16), scope).also { it.start() },
                 RefusedIds.disabled(),
             )
         router.client.keepConnected(url)

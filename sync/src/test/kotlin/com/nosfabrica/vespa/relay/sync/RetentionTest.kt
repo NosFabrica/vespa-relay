@@ -58,9 +58,9 @@ class RetentionTest {
 
         bands.retain(owned(kept.url), t0 + ttl)
         assertNull(bands.band("s", left, notes), "its bands went")
-        assertNull(bands.verifiedAt("s", left, notes), "and its audit clock")
+        assertNull(bands.asks.verifiedAt("s", left, notes), "and its audit clock")
         assertNotNull(bands.band("s", kept, notes), "the owned unit kept everything")
-        assertNotNull(bands.verifiedAt("s", kept, notes))
+        assertNotNull(bands.asks.verifiedAt("s", kept, notes))
     }
 
     @Test

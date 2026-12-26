@@ -26,8 +26,8 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -47,13 +47,14 @@ class VisitPoolQuietTest {
                     sharedAuthors = emptyMap(),
                 )
             // Each ask is answered, empty, well inside the idle window; together they outlast the quiet limit.
+            val clock = AtomicLong(System.currentTimeMillis())
             val fixture =
                 PoolFixture(scope, listOf(stream), answer = { _, _ ->
-                    delay(15)
+                    clock.addAndGet(15)
                     PagedFetchResult(0, PagedFetchResult.End.DRAINED)
                 })
             try {
-                fixture.pool(quietGiveUpMs = 200, roster = { roster }).start()
+                fixture.pool(timing = VisitTiming(quietGiveUpMs = 200, nowMs = clock::get), roster = { roster }).start()
                 fixture.awaitTail()
                 assertEquals(40, fixture.asked.size, "every ask was asked")
                 assertEquals(0L, fixture.counts()["abortedGaveUp"], "and none of the answers read as silence")

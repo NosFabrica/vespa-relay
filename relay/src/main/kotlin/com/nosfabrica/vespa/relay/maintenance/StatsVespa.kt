@@ -39,9 +39,14 @@ internal interface StatsQueries {
 }
 
 /** A failed statistic whose message is safe to publish: our own words and pipeline, never the engine's. */
-internal class StatsQueryFailed(
+internal open class StatsQueryFailed(
     message: String,
 ) : IllegalStateException(message)
+
+/** A statistic nobody waited out: a narrower one may answer. */
+internal class StatsQueryTimedOut(
+    message: String,
+) : StatsQueryFailed(message)
 
 /**
  * What `/stats.json` may say about [e]: a [StatsQueryFailed]'s own message, otherwise only the
@@ -80,9 +85,9 @@ internal class StatsVespa(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                failed("the store's grouping read failed (${e::class.simpleName})", pipeline, scope, if (logDetail) e.toString() else e::class.simpleName.orEmpty())
+                failed("the store's grouping read failed (${e::class.simpleName})", pipeline, scope, if (logDetail) e.toString() else e::class.simpleName.orEmpty(), ::StatsQueryFailed)
             }
-        return root ?: failed("vespa did not answer within $requestTimeout", pipeline, scope, "timed out")
+        return root ?: failed("vespa did not answer within $requestTimeout", pipeline, scope, "timed out", ::StatsQueryTimedOut)
     }
 
     private fun failed(
@@ -90,9 +95,10 @@ internal class StatsVespa(
         pipeline: String,
         scope: StatsYql.Scope,
         detail: String,
+        failure: (String) -> StatsQueryFailed,
     ): Nothing {
         System.err.println("stats: $summary for `$pipeline` over $scope — ${detail.take(500)}")
-        throw StatsQueryFailed("$summary for `$pipeline` over $scope (engine detail in the relay log)")
+        throw failure("$summary for `$pipeline` over $scope (engine detail in the relay log)")
     }
 
     companion object {

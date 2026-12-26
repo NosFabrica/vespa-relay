@@ -1,5 +1,6 @@
 // What the `group:<id>` pill may draw over an id: a name only where the sources agree on one,
 // and an absence cached only when the relay finished answering.
+import "./clock.mjs";
 import assert from "assert";
 import { readFileSync } from "node:fs";
 

@@ -46,6 +46,7 @@ class StaticUrlsOurselvesTest {
 
         assertEquals(listOf("wss://other.example/"), streams.getValue("pinned").urls.map { it.url }, "matched by host, whatever the path")
         assertEquals(listOf("wss://other.example/"), streams.getValue("untouched").urls.map { it.url })
+        assertEquals(setOf("pinned"), SyncEngine.streamsNaming(config, ours), "still counted as a relay its authors are at")
     }
 
     @Test

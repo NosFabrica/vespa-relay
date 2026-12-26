@@ -57,7 +57,7 @@ class ServingPressureTest {
         feed(p, 5_000, 60)
 
         assertTrue(p.backoffMs() > 0, "reads are slow, the mirror must give way")
-        assertTrue(p.describe()!!.contains("yielding"))
+        assertTrue(p.describe()!!.contains("repairs yielding"), "only the sync prints this, and its ingest does not yield")
     }
 
     @Test

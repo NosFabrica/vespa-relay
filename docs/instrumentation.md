@@ -17,6 +17,10 @@ Reach for it first.
   that has stopped answering and for a fan-out that has gone quiet. The `in`
   half (`arrivingPerSec` on the page, `IngestPipeline.submitted` differenced)
   is what tells them apart.
+- **`relay: publish ingest …`, `relay: mirror lane ingest …`** (once a minute,
+  the relay, only in trouble): a write lane that is `wedged`, lost a worker, has
+  held one batch for a minute, or lost events to the store since the last line.
+  A full queue alone is not trouble. Silence means both lanes write.
 - **`boot:` lines** (stderr, both processes) — `boot: +NNNms <step>`, the
   milliseconds since the OS started the process, at every step a boot waits
   on: settings read, Vespa serving the schema, store open, the relay accepting
@@ -252,8 +256,8 @@ Reach for it first.
   MCP_ENABLED=true MAX_LIMIT=20000 DEFAULT_LIMIT=500`). Every call names its lens, through
   `/mcp/<npub>` of `-DmcpLiveObserver` (the House by default) or an `observer:` token, since the
   server has no default; a bare `/mcp` read naming none is checked to be refused.
-  `./gradlew :relay:test --tests '*McpLiveProbe*' -DmcpLiveUrl=http://localhost:7778
-  -DmcpLiveVespa=http://localhost:8080 --rerun -i`. What that run found is in
+  `./gradlew :relay:probe --tests '*McpLiveProbe*' -DmcpLiveUrl=http://localhost:7778
+  -DmcpLiveVespa=http://localhost:8080 -i`. What that run found is in
   [decisions/mcp.md](decisions/mcp.md).
 - **`DeepRerankCostBench`** — what a ranked page costs at several `ranking.rerankCount`
   depths, timed against the engine directly (no relay), and how far each depth's order
@@ -263,15 +267,12 @@ Reach for it first.
   -DdeepRerankLimit=20000 -DdeepRerankDepths=1000,5000,20000`.
 - **`IngestCostBench`** — what one arriving event costs ingest, split by the
   verdict it ends on, end to end through the real pipeline against a real
-  Vespa. It lives in `:peers` with the pipeline it measures — this said
-  `:sync:test` for a while, which matches no test and reports BUILD SUCCESSFUL
-  having run nothing. Skipped unless `BENCH_VESPA_URL` names a live engine:
-  `BENCH_VESPA_URL=http://localhost:8080 BENCH_N=20000 ./gradlew :peers:test
-  --tests '*IngestCostBench*' -PtestHeap=6g --rerun-tasks -i` (Gradle treats env
-  vars as invisible, so without `--rerun-tasks` a second run is silently
-  UP-TO-DATE and prints the FIRST run's numbers).
+  Vespa. It lives in `:ingest` with the pipeline it measures. Skipped unless
+  `BENCH_VESPA_URL` names a live engine:
+  `BENCH_VESPA_URL=http://localhost:8080 BENCH_N=20000 ./gradlew :ingest:probe
+  --tests '*IngestCostBench*' -PtestHeap=6g -i`.
 
-  **`-PtestHeap` is not optional at six figures.** The test task takes Gradle's
+  **`-PtestHeap` is not optional at six figures.** The probe task takes Gradle's
   512m default, and a `BENCH_N=100000` corpus — the events, plus a `NostrSignerSync`
   per author — is several GB. It is opt-in rather than the default because no
   unit test needs it and every CI box would pay for it.

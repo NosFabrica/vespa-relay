@@ -24,6 +24,7 @@ import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.fold.RelayAliases
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
+import com.nosfabrica.vespa.relay.peers.VerdictCodec
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -95,11 +96,9 @@ class PublishDeadlineTest {
                                 fallbackPage = 40,
                                 idleMs = { tinyIdleMs },
                             ),
-                        client = EmptyNostrClient(),
+                        negOpen = NegOpen(reconcile = { _, _ -> }),
                         progress = Processors().of("fitness"),
-                        publishDeadlineMs = 100L,
-                        writeConcurrency = concurrency,
-                        reconcile = { _, _ -> },
+                        limits = WriteLimits(concurrency = concurrency, deadlineMs = 100L),
                     )
                 withTimeout(30_000) {
                     pass.measure(RunKind.SWEEP, answering)
@@ -149,10 +148,9 @@ class PublishDeadlineTest {
                             fallbackPage = 40,
                             idleMs = { tinyIdleMs },
                         ),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen(reconcile = { _, _ -> }),
                     progress = Processors().of("fitness"),
-                    publishDeadlineMs = 200L,
-                    reconcile = { _, _ -> },
+                    limits = WriteLimits(deadlineMs = 200L),
                 )
             val captured = ByteArrayOutputStream()
             val realErr = System.err
@@ -169,7 +167,7 @@ class PublishDeadlineTest {
             val graded =
                 inner
                     .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey)))
-                    .count { event -> event.tags.any { it.size >= 3 && it[0] == "l" && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE } }
+                    .count { event -> event.tags.any { it.size >= 3 && it[0] == "l" && it[2] == VerdictCodec.FITNESS_NAMESPACE } }
             assertEquals(23, graded)
             val err = captured.toString()
             assertTrue("7 earned verdict(s) NOT written" in err, err)
@@ -196,9 +194,9 @@ class PublishDeadlineTest {
                             fallbackPage = 40,
                             idleMs = { tinyIdleMs },
                         ),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = handle,
-                    publishDeadlineMs = 100L,
+                    limits = WriteLimits(deadlineMs = 100L),
                 )
 
             // The assertion is the call completing at all.
@@ -255,7 +253,7 @@ class PublishDeadlineTest {
                             fallbackPage = 40,
                             idleMs = { tinyIdleMs },
                         ),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     foldedAway = { _, urls -> urls.filter { it in folded }.associateWith { canonical } },
                     progress = handle,
                 )
@@ -319,9 +317,9 @@ class PublishDeadlineTest {
                             fallbackPage = 40,
                             idleMs = { tinyIdleMs },
                         ),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = Processors().of("fitness"),
-                    publishDeadlineMs = 100L,
+                    limits = WriteLimits(deadlineMs = 100L),
                 )
 
             // The report line is the only place "published" exists.
@@ -374,9 +372,9 @@ class PublishDeadlineTest {
                             fallbackPage = 40,
                             idleMs = { tinyIdleMs },
                         ),
-                    client = EmptyNostrClient(),
+                    negOpen = NegOpen.over(EmptyNostrClient()),
                     progress = Processors().of("fitness"),
-                    publishDeadlineMs = 100L,
+                    limits = WriteLimits(deadlineMs = 100L),
                 )
 
             withTimeout(30_000) {
@@ -387,7 +385,7 @@ class PublishDeadlineTest {
             val graded =
                 inner
                     .query<Event>(Filter(kinds = listOf(RelayDiscoveryEvent.KIND), authors = listOf(signer.pubKey)))
-                    .count { event -> event.tags.any { it.size >= 3 && it[0] == "l" && it[2] == RelayVerdictRecord.FITNESS_NAMESPACE } }
+                    .count { event -> event.tags.any { it.size >= 3 && it[0] == "l" && it[2] == VerdictCodec.FITNESS_NAMESPACE } }
             assertEquals(7, graded, "the writes around a straggler must land; only the straggler's verdict waits for the next pass")
         }
 }

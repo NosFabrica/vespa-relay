@@ -132,7 +132,7 @@ const grade = (value, evidence, at, epoch = FITNESS_EPOCH) => ["l", value, FITNE
   const [superseded] = groupByHost([self("wss://b.example/x", NOW, "1")], NOW);
   assert.equal(superseded.cleared, 0);
   assert.equal(superseded.expired, 1);
-  assert.equal(summarise([aged, superseded], NOW).silent, 0, "a retired verdict is not the same as never having looked");
+  assert.equal(summarise([aged, superseded]).silent, 0, "a retired verdict is not the same as never having looked");
   ok("a cleared verdict is counted as expired when the router has retired it");
 }
 
@@ -158,7 +158,7 @@ const grade = (value, evidence, at, epoch = FITNESS_EPOCH) => ["l", value, FITNE
   assert.equal(first.urls[0].url, "wss://h.example/", "shortest first puts the pathless url where it belongs");
   assert.equal(second.host, "other.example");
 
-  const sum = summarise([first, second], NOW);
+  const sum = summarise([first, second]);
   assert.equal(sum.hosts, 2);
   assert.equal(sum.urls, 6);
   assert.equal(sum.folded, 2);
@@ -177,7 +177,7 @@ const grade = (value, evidence, at, epoch = FITNESS_EPOCH) => ["l", value, FITNE
     rec("wss://steady.example/", [consistent("true", "s", NOW - TTL_SECONDS - 1)]),
   ];
   const groups = groupByHost(events, NOW);
-  const sum = summarise(groups, NOW);
+  const sum = summarise(groups);
   assert.equal(sum.unstable, 1, "only the refusal the router still acts on may count as a refusal");
   assert.equal(sum.stable, 0, "an aged-out 'consistent' is re-measured, not trusted");
   const urls = groups.flatMap((g) => g.urls);
@@ -217,7 +217,7 @@ const grade = (value, evidence, at, epoch = FITNESS_EPOCH) => ["l", value, FITNE
   assert.equal(survivor.url, "wss://a.example/lantern");
   assert.equal(group.urls[0], survivor, "the survivor leads its own group");
   // Inferred, so it carries no verdict by construction and is not silent.
-  const sum = summarise([group], NOW);
+  const sum = summarise([group]);
   assert.equal(sum.silent, 0);
   assert.equal(sum.inferred, 1);
   ok("a survivor with no record of its own is inferred from the folds that point at it");
@@ -236,7 +236,7 @@ const grade = (value, evidence, at, epoch = FITNESS_EPOCH) => ["l", value, FITNE
 
 {
   assert.deepEqual(groupByHost([], NOW), []);
-  assert.deepEqual(summarise([], NOW), {
+  assert.deepEqual(summarise([]), {
     hosts: 0, urls: 0, folded: 0, cleared: 0, expired: 0, silent: 0, stable: 0, unstable: 0, inferred: 0, graded: 0, prime: 0,
     primeTor: 0,
   });
@@ -304,7 +304,7 @@ const grade = (value, evidence, at, epoch = FITNESS_EPOCH) => ["l", value, FITNE
     rec("wss://dead.example/", [grade("dead", "no answer through the circuit", NOW), ["n", NETWORK_TOR]]),
     // Prime over Tor a month ago, which is a url the router is re-measuring.
     rec("wss://aged.example/", [grade(PRIME, "e", NOW - TTL_SECONDS - 1), ["n", NETWORK_TOR]]),
-  ], NOW), NOW);
+  ], NOW));
   assert.equal(sum.prime, 3);
   assert.equal(sum.primeTor, 2, "a clearnet prime is not counted, and a routed clearnet host is");
   assert.ok(sum.primeTor <= sum.prime, "the split can never exceed what it splits");
@@ -314,20 +314,20 @@ const grade = (value, evidence, at, epoch = FITNESS_EPOCH) => ["l", value, FITNE
 {
   // An onion address has no other transport, and older records carry no `n`.
   const bare = `wss://${"w".repeat(56)}.onion/`;
-  const sum = summarise(groupByHost([rec(bare, [grade(PRIME, "e", NOW)])], NOW), NOW);
+  const sum = summarise(groupByHost([rec(bare, [grade(PRIME, "e", NOW)])], NOW));
   assert.equal(sum.primeTor, 1);
   // The reverse is not inferred: a clearnet host with no `n` is not a claim of Tor.
-  const quiet = summarise(groupByHost([rec("wss://quiet.example/", [grade(PRIME, "e", NOW)])], NOW), NOW);
+  const quiet = summarise(groupByHost([rec("wss://quiet.example/", [grade(PRIME, "e", NOW)])], NOW));
   assert.equal(quiet.primeTor, 0, "silence about the transport is not a claim of one");
   ok("an onion with no network tag counts as Tor; a clearnet host with none does not");
 }
 
 {
   // `silent` must look past the fold and the stability tag: most urls are graded alone.
-  const graded = summarise(groupByHost([rec("wss://a.example/", [grade("dead", "no TCP answer", NOW)])], NOW), NOW);
+  const graded = summarise(groupByHost([rec("wss://a.example/", [grade("dead", "no TCP answer", NOW)])], NOW));
   assert.equal(graded.silent, 0, "the monitor looked at this url and wrote down what it found");
   assert.equal(graded.graded, 1);
-  const nothing = summarise(groupByHost([rec("wss://b.example/", [["n", "clearnet"]])], NOW), NOW);
+  const nothing = summarise(groupByHost([rec("wss://b.example/", [["n", "clearnet"]])], NOW));
   assert.equal(nothing.silent, 1, "a record with no verdict of any kind is still silent");
   ok("a url carrying a grade is not counted as one the monitor has never looked at");
 }

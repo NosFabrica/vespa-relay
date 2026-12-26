@@ -18,18 +18,17 @@ relay's side.
 | `strfry.sh` | the same step against strfry, as a reference | as `cpu.sh`, plus RSS |
 
 `VAR=value` arguments are the relay's environment over the defaults in `lib.sh`. So a switch, a JVM flag or a
-JDK is one argument: `NATIVE_WEBSOCKET=true`, `"JAVA_TOOL_OPTIONS=-Xms4g -Xmx4g -XX:+UseParallelGC"`,
+JDK is one argument: `"JAVA_TOOL_OPTIONS=-Xms4g -Xmx4g -XX:+UseParallelGC"`,
 `JAVA_HOME=/opt/jdk-25`. `RELAY_HOME` picks the build (default `relay/build/install/vespa-relay`, from
 `./gradlew :relay:installDist`). `BENCH_OUT` is where logs, histograms and recordings go.
 
 ```bash
 ./gradlew :relay:installDist
 VESPA_MEM_LIMIT=6g docker compose up -d vespa
-relay/tools/live-bench/cpu.sh NATIVE_WEBSOCKET=true
+relay/tools/live-bench/cpu.sh
 cat > /tmp/variants <<'EOF'
-ktor     |
-native   | NATIVE_WEBSOCKET=true
-parallel | NATIVE_WEBSOCKET=true | JAVA_TOOL_OPTIONS=-Xms4g -Xmx4g -XX:+UseParallelGC
+default  |
+parallel | JAVA_TOOL_OPTIONS=-Xms4g -Xmx4g -XX:+UseParallelGC
 EOF
 relay/tools/live-bench/compare.sh /tmp/variants 2
 ```

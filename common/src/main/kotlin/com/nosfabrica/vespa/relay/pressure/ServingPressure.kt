@@ -32,7 +32,7 @@ import kotlin.math.pow
  * ended for [QUIET_GRACE_MS], and a read in flight past the threshold counts at its age.
  */
 class ServingPressure(
-    /** Above this mean read latency (ms), ingest starts yielding. */
+    /** Above this mean read latency (ms), the work that reads this starts yielding. */
     private val thresholdMs: Long = DEFAULT_THRESHOLD_MS,
     private val maxBackoffMs: Long = 2_000,
     /** Monotonic milliseconds. */
@@ -122,7 +122,7 @@ class ServingPressure(
     }
 
     /**
-     * How long ingest should wait before its next batch: zero while reads are healthy or
+     * How long the caller should wait before its next batch or repair: zero while reads are healthy or
      * under-sampled, then the overshoot.
      */
     fun backoffMs(): Long {
@@ -132,10 +132,10 @@ class ServingPressure(
         return (mean - thresholdMs).coerceAtMost(maxBackoffMs)
     }
 
-    /** For the health line: whether ingest is currently yielding, and by how much. */
+    /** For the sync's health line, whose repairs yield by this much; null while reads are healthy. */
     fun describe(): String? {
         val backoff = backoffMs()
-        return if (backoff <= 0) null else "reads ${meanMs()}ms — ingest yielding ${backoff}ms/batch"
+        return if (backoff <= 0) null else "reads ${meanMs()}ms — repairs yielding ${backoff}ms each"
     }
 
     companion object {

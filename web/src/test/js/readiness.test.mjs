@@ -216,6 +216,10 @@ const statusOf = (v, key) => v.chain.find((l) => l.key === key)?.status;
 
   // Prepending `wss://` to a string that already has a scheme yields a url whose host is "https".
   assert.equal(normalizeRelay("https://relay.damus.io"), null);
+  assert.equal(normalizeRelay("mailto:someone@relay.damus.io"), null);
+  assert.equal(normalizeRelay("relay.damus.io:7777"), "wss://relay.damus.io:7777", "a port is not a scheme");
+  assert.equal(normalizeRelay("relay.damus.io:7777/inbox"), "wss://relay.damus.io:7777/inbox");
+  assert.equal(normalizeRelay("localhost:7777"), null);
   assert.equal(normalizeRelay("http://localhost:7778"), null, "the url in the corpus this rule was written for");
   assert.match(whyNotDialable("https://relay.damus.io"), /wss:\/\/relay\.damus\.io/, "and the reason offers the fix");
 

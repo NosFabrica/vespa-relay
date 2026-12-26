@@ -8,10 +8,10 @@
 import { esc, clip, titleOf, summaryOf, imageOf, HEX64 } from "../shared/format.js";
 import {
   register, registerRow, shell, titleHtml, bodyHtml, replyLine, emojiGrid, chipRow, hashtagHref,
-  extLink, relayRows, refRows, imetas, tagOf, tagsOf, topicsOf, clipIf, audioEmbed, noteHref,
-  fmtBytes, fmtDuration, plural, faceStrip, jsonContent, oneLine, personLink, addrHref, registerNamedPeople,
+  extLink, relayRows, refRows, imetas, tagOf, tagsOf, topicsOf, clipIf, audioEmbed, fmtBytes,
+  fmtDuration, plural, faceStrip, jsonContent, oneLine, personLink, addrHref, registerNamedPeople,
+  monoText, noteLink,
 } from "./base.js";
-import { shortNote } from "../shared/nip19.js";
 
 /** The file a single-file card is about: its first imeta, read whole, never fields across several. */
 const EMPTY = Object.freeze(Object.create(null));
@@ -264,7 +264,7 @@ function pieceIndexCard(ev, opts) {
     ["file", extLink(tagOf(ev, "r"))],
     ["type", tagOf(ev, "type") ? esc(tagOf(ev, "type")) : null],
     ["size", fmtBytes(size) || (size ? esc(clip(size, 40)) : null)],
-    ["hash", hash ? `<span class="mono">${esc(clip(hash, 20))}</span>` : null],
+    ["hash", monoText(hash, 20)],
   ]);
 }
 
@@ -273,7 +273,7 @@ const fileFacts = (ev) => [
   ["type", tagOf(ev, "m") ? esc(clip(tagOf(ev, "m"), 40)) : null],
   ["size", fmtBytes(tagOf(ev, "size"))],
   ["dimensions", tagOf(ev, "dim") ? esc(clip(tagOf(ev, "dim"), 24)) : null],
-  ["hash", tagOf(ev, "x") ? `<span class="mono">${esc(clip(tagOf(ev, "x"), 20))}</span>` : null],
+  ["hash", monoText(tagOf(ev, "x"), 20)],
 ];
 
 /**
@@ -303,7 +303,7 @@ function galleryCard(ev, opts) {
   const inner =
     (url ? mediaFrame(frameStyle(tagOf(ev, "dim"), opts), pictureImg({ url, alt: tagOf(ev, "alt") })) : "") +
     bodyHtml(opts, summaryOf(ev) || ev.content, 200) +
-    (from ? `<div class="result-body">from <a class="mono" href="${noteHref(from)}">${esc(shortNote(from))}</a></div>` : "");
+    (from ? `<div class="result-body">from ${noteLink(from)}</div>` : "");
   return shell(ev, opts, inner, fileFacts(ev));
 }
 
@@ -350,7 +350,7 @@ function torrentCard(ev, opts) {
       : "") +
     chipRow(topicsOf(ev), opts, hashtagHref);
   return shell(ev, opts, inner, [
-    ["info hash", tagOf(ev, "btih", "x") ? `<span class="mono">${esc(clip(tagOf(ev, "btih", "x"), 40))}</span>` : null],
+    ["info hash", monoText(tagOf(ev, "btih", "x"), 40)],
     ["trackers", trackers.length ? String(trackers.length) : null],
   ]);
 }
@@ -378,7 +378,7 @@ function encryptedFileCard(ev, opts) {
     ["file", url ? extLink(url, clip(url, 60)) : null],
     ["size", fmtBytes(tagOf(ev, "size"))],
     ["dimensions", tagOf(ev, "dim") ? esc(clip(tagOf(ev, "dim"), 24)) : null],
-    ["hash", tagOf(ev, "x") ? `<span class="mono">${esc(clip(tagOf(ev, "x"), 20))}</span>` : null],
+    ["hash", monoText(tagOf(ev, "x"), 20)],
   ]);
 }
 

@@ -24,9 +24,12 @@ import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.web.HttpPatience
 import com.nosfabrica.vespa.relay.web.serveStatusSite
+import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.netty.NettyApplicationEngine
+import io.netty.buffer.ByteBufUtil
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -47,17 +50,19 @@ class StalledConnectionTest {
     private val url = RelayUrlNormalizer.normalize("ws://localhost:7777")
 
     private fun served(
-        native: Boolean = true,
         patience: HttpPatience = HttpPatience(request = SHORT, another = SHORT, reading = SHORT),
+        events: List<Event> = emptyList(),
         document: suspend () -> JsonObject = { buildJsonObject { put("ok", true) } },
         block: (port: Int) -> Unit,
     ) {
-        val relay = NostrRelayServer(NostrSemanticsStore(InMemoryEventIndex(), relay = url), url)
-        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), trustJson = document, nativeWebSocket = native, patience = patience, wait = false)
+        val store = NostrSemanticsStore(InMemoryEventIndex(), relay = url)
+        runBlocking { events.forEach { store.insert(it) } }
+        val relay = NostrRelayServer(store, url, requireReadLens = false)
+        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), reports = RelayReports(trust = document), patience = patience, wait = false)
         try {
             block(server.port())
         } finally {
-            server.stop(0, 0)
+            server.stopNow()
             relay.close()
         }
     }
@@ -172,16 +177,43 @@ class StalledConnectionTest {
             }
         }
 
+    private fun Socket.upgrade() {
+        say("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+        assertTrue("101" in readTo("\r\n\r\n"))
+    }
+
     @Test
-    fun `a quiet websocket outlives every wait, on either transport`() {
-        for (native in listOf(true, false)) {
-            served(native = native) { port ->
-                connected(port).use { socket ->
-                    socket.say("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
-                    assertTrue("101" in socket.readTo("\r\n\r\n"))
-                    socket.soTimeout = (SHORT.inWholeMilliseconds * 5).toInt()
-                    assertFalse(socket.ends(), "closed (native=$native)")
+    fun `a quiet websocket outlives every wait`() =
+        served { port ->
+            connected(port).use { socket ->
+                socket.upgrade()
+                socket.soTimeout = (SHORT.inWholeMilliseconds * 5).toInt()
+                assertFalse(socket.ends())
+            }
+        }
+
+    @Test
+    fun `a websocket that leaves its answer unread is held to the socket's own rules, not to these`() {
+        // More than the kernel takes ahead of a reader, and less than a slow websocket is closed for.
+        val signer = NostrSignerSync()
+        val events = List(12) { signer.sign<Event>(1_700_000_000L + it, 1, emptyArray(), "x".repeat(1_000_000)) }
+        served(events = events) { port ->
+            connected(port, window = 4 * 1024).use { socket ->
+                socket.upgrade()
+                socket.getOutputStream().run {
+                    write(ByteBufUtil.getBytes(clientFrame("""["REQ","s",{"kinds":[1]}]""".encodeToByteArray())))
+                    flush()
                 }
+                Thread.sleep(SHORT.inWholeMilliseconds * 5)
+                socket.receiveBufferSize = 1 shl 20
+                val text = StringBuilder()
+                val piece = ByteArray(256 * 1024)
+                while ("""["EOSE","s"]""" !in text.takeLast(64)) {
+                    val n = socket.getInputStream().read(piece)
+                    assertTrue(n >= 0, "closed after ${text.length} bytes")
+                    text.append(String(piece, 0, n, Charsets.ISO_8859_1))
+                }
+                assertTrue(text.length > 12_000_000)
             }
         }
     }
@@ -194,7 +226,7 @@ class StalledConnectionTest {
             val pipeline = site.engineConfig.channelPipelineConfig
             assertTrue(pipeline.javaClass.name.startsWith("com.nosfabrica.vespa.relay.web.HttpEngine"), pipeline.javaClass.name)
         } finally {
-            site.stop(0, 0)
+            site.stopNow()
         }
     }
 

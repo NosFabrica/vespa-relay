@@ -20,6 +20,8 @@
  */
 package com.nosfabrica.vespa.relay.sync
 
+import com.nosfabrica.vespa.relay.peers.TorTransport
+import com.nosfabrica.vespa.relay.peers.probeIdleMs
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.PagedFetchResult
@@ -119,4 +121,54 @@ internal class WaivedReads(
     ) = inner.tail(subId, url, waivers.onWire(url, filters), onEvent)
 
     override fun untail(subId: String) = inner.untail(subId)
+}
+
+/** What the ending of a walk says about the ground it covered and about who ended it. */
+internal object WalkEnding {
+    /**
+     * Whether a walk ended in a way that makes the next leg futile: nothing delivered, and
+     * an ending that is the relay declining rather than an empty page or our own limit.
+     */
+    fun refusedOutright(walked: PagedFetchResult): Boolean = walked.downloaded == 0 && !readToTheEnd(walked)
+
+    /**
+     * Whether a walk read its filter to the end: the relay drained it, or the filter's own
+     * limit stopped it. Any other ending leaves ground below the oldest event unread.
+     */
+    fun readToTheEnd(walked: PagedFetchResult): Boolean =
+        when (walked.end) {
+            PagedFetchResult.End.DRAINED, PagedFetchResult.End.LIMIT_REACHED -> true
+
+            PagedFetchResult.End.IDLE, PagedFetchResult.End.CLOSED,
+            PagedFetchResult.End.AUTH_REQUIRED, PagedFetchResult.End.CANNOT_CONNECT,
+            PagedFetchResult.End.UNPAGEABLE,
+            -> false
+        }
+
+    /**
+     * The endings a socket parked in one of our hooks can manufacture: silence, and a first
+     * page received but never counted as delivered.
+     */
+    fun stalledByUs(end: PagedFetchResult.End): Boolean =
+        when (end) {
+            PagedFetchResult.End.IDLE, PagedFetchResult.End.UNPAGEABLE -> true
+
+            PagedFetchResult.End.DRAINED, PagedFetchResult.End.LIMIT_REACHED,
+            PagedFetchResult.End.CLOSED, PagedFetchResult.End.AUTH_REQUIRED,
+            PagedFetchResult.End.CANNOT_CONNECT,
+            -> false
+        }
+}
+
+/** [inner] with the circuit's connect budget added to a walk's silence window, which starts before the dial. */
+internal class TorPatientReads(
+    private val inner: RelayReads,
+    private val tor: TorTransport?,
+) : RelayReads by inner {
+    override suspend fun page(
+        url: NormalizedRelayUrl,
+        filter: Filter,
+        idleTimeoutMs: Long,
+        onEvent: suspend (Event) -> Unit,
+    ): PagedFetchResult = inner.page(url, filter, probeIdleMs(url, tor, idleTimeoutMs), onEvent)
 }

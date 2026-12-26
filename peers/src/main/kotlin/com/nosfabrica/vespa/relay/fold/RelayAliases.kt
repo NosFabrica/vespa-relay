@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.fold
 
+import com.nosfabrica.vespa.relay.util.relayHostOf
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 
 /**
@@ -481,12 +482,7 @@ class RelayAliases(
             )
 
         /** The hostname, lowercased, without the port. */
-        fun hostOf(url: String): String {
-            val authority = afterScheme(url).substringBefore('/').substringBefore('?')
-            // An IPv6 literal keeps its brackets; only a colon after the bracket is the port separator.
-            val host = if (authority.startsWith("[")) authority.substringBefore(']') + "]" else authority.substringBefore(':')
-            return host.lowercase()
-        }
+        fun hostOf(url: String): String = relayHostOf(url)
 
         /** The path without its leading slash; empty for a bare host. */
         fun pathOf(url: String): String = afterScheme(url).substringAfter('/', "").trim('/')
@@ -520,10 +516,7 @@ class RelayAliases(
             return if (authority.startsWith("[")) authority.substringAfter(']').removePrefix(":") else authority.substringAfter(':', "")
         }
 
-        private fun hasExplicitPort(url: String): Boolean {
-            val authority = afterScheme(url).substringBefore('/')
-            return if (authority.startsWith("[")) authority.substringAfter(']').startsWith(":") else authority.contains(':')
-        }
+        private fun hasExplicitPort(url: String): Boolean = portOf(url).isNotEmpty()
 
         private fun afterScheme(url: String): String =
             when {

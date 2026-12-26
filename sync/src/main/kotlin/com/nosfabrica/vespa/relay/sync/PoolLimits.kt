@@ -38,7 +38,7 @@ internal class PoolLimits(
 ) {
     /**
      * A granted permit, releasable exactly once, because a tail's hold is released from
-     * `dropTail`, which races an eviction, a roster drop and a re-open.
+     * [TailBook.drop], which races an eviction, a roster drop and a re-open.
      */
     internal class Hold(
         /** The gate to hand the permit back to, or null for an uncapped job. */
@@ -120,7 +120,7 @@ internal class PoolLimits(
 
         /**
          * Every job a stream has a budget for, and where its number comes from. Read by [of]
-         * and by `VisitPool.limitsFor`, so a budget cannot be enforced and not shown. Ordered
+         * and by [PoolStatus.limitsFor], so a budget cannot be enforced and not shown. Ordered
          * as the page draws them.
          */
         val JOBS: List<Pair<String, (SyncStream) -> Int?>> =

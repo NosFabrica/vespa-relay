@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.mcp
 
 import com.nosfabrica.vespa.eventstore.EngineReads
 import com.nosfabrica.vespa.relay.maintenance.StatsQueries
+import com.nosfabrica.vespa.relay.maintenance.StatsQueryFailed
 import com.nosfabrica.vespa.relay.maintenance.StatsYql
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
 import kotlinx.coroutines.runBlocking
@@ -34,6 +35,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 
 /**
  * `group_by`: a grouping walks every event in scope and holds a group per value, which twice OOMed the
@@ -193,6 +195,15 @@ class EventGroupingsTest {
                         ?.toInt()
                 assertTrue((precision ?: 0) >= EventGroupings.MAX_FETCHED * 5, "${by.arg}: ${store.asked.single().first}")
             }
+        }
+
+    @Test
+    fun `only a grouping that ran out of time is told to narrow the window`(): Unit =
+        runBlocking {
+            val g = EventGroupings(Recording { groups() }) { now }
+            val outOfTime = assertFailsWith<StatsQueryFailed> { g.group(g.scope(query("", kinds = listOf(1), since = "2026-11-15"), GroupBy.DAY), GroupBy.DAY, within = Duration.ZERO) }
+            assertContains(g.failure(outOfTime), "narrow the window")
+            assertContains(g.failure(StatsQueryFailed("the engine did not answer the question asked")), "failed on the store's side")
         }
 
     @Test

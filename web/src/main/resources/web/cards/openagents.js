@@ -8,8 +8,8 @@
 
 import { esc, clip, HEX64 } from "../shared/format.js";
 import {
-  register, registerRow, registerNamedPeople, shell, bodyHtml, titleHtml, chipRow, relayRows, personLink, eventHref,
-  extLink, tagsOf, tagOf, jsonContent, oneLine, satsOf, fmtBytes,
+  register, registerRow, registerNamedPeople, shell, bodyHtml, titleHtml, chipRow, relayRows,
+  personLink, eventHref, extLink, tagsOf, tagOf, jsonContent, oneLine, satsOf, fmtBytes, monoText,
 } from "./base.js";
 
 /** `<root>:<slug>` → the slug, the part a person reads. */
@@ -50,7 +50,7 @@ function listingCard(ev, opts) {
     bodyHtml(opts, l.description, 400) +
     (l.hidden ? `<div class="muted-note">hidden by its publisher</div>` : "");
   return shell(ev, opts, inner, [
-    ["package", l.slug ? `<span class="mono">${esc(clip(l.slug, 64))}</span>` : null],
+    ["package", monoText(l.slug, 64)],
     ["current release", l.release
       ? `<a class="mono" href="${eventHref(l.release.id, { author: l.release.pubkey, kind: 3184 })}">${esc(l.release.id.slice(0, 12))}…</a>`
       : null],
@@ -83,10 +83,10 @@ function releaseCard(ev, opts) {
     titleHtml(opts, heading || "plugin release") +
     `<div class="result-body">${esc(feeLine(r))}</div>`;
   return shell(ev, opts, inner, [
-    ["package", r.slug ? `<span class="mono">${esc(clip(r.slug, 64))}</span>` : null],
+    ["package", monoText(r.slug, 64)],
     ["version", r.version ? esc(clip(r.version, 40)) : null],
-    ["paid to", r.fee && r.payout ? `<span class="mono">${esc(clip(r.payout, 72))}</span>` : null],
-    ["manifest", r.digest ? `<span class="mono">${esc(clip(r.digest, 24))}</span>` : null],
+    ["paid to", r.fee ? monoText(r.payout, 72) : null],
+    ["manifest", monoText(r.digest, 24)],
     ["manifest size", Number.isFinite(r.size) && r.size >= 0 ? esc(fmtBytes(r.size)) : null],
   ]);
 }
@@ -133,7 +133,7 @@ function capabilityCard(ev, opts) {
   return shell(ev, opts, inner, [
     ["profile", profile ? esc(clip(profile, 32)) : null],
     ["transport", transports.length ? esc(clip(transports.join(", "), 72)) : null],
-    ["interface", c.iface ? `<span class="mono">${esc(clip(c.iface, 72))}</span>` : null],
+    ["interface", monoText(c.iface, 72)],
     ["served by", c.workers.length ? c.workers.map((w) => personLink(w.worker)).join(", ") : null],
     ["endpoint", c.endpoint ? extLink(c.endpoint) : null],
   ]);

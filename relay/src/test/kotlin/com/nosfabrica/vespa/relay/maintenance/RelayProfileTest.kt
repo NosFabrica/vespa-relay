@@ -34,6 +34,7 @@ import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import com.vitorpamplona.quartz.nip65RelayList.AdvertisedRelayListEvent
 import com.vitorpamplona.quartz.nip65RelayList.tags.AdvertisedRelayInfo
 import com.vitorpamplona.quartz.nip65RelayList.tags.AdvertisedRelayType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +42,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -282,22 +284,26 @@ class RelayProfileTest {
     @Test
     fun `a request that fails outside the store read leaves the publisher serving the next one`() =
         runBlocking {
-            val store = newStore()
-            val asks = AtomicInteger(0)
-            val said = java.util.Collections.synchronizedList(mutableListOf<String>())
-            val source = { if (asks.incrementAndGet() == 1) throw IllegalStateException("document unreadable") else info }
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            try {
-                val publisher = RelayProfilePublisher(scope, profile(store), source, log = {}, alarm = { said += it })
-                publisher.request()
-                while (said.isEmpty()) delay(5)
-                assertTrue("document unreadable" in said.single(), said.single())
-                publisher.request()
-                awaitName(store, info.name)
-            } finally {
-                scope.cancel()
-            }
+            for (failure in listOf(IllegalStateException("document unreadable"), CancellationException("document unreadable"))) servesTheNextAfter(failure)
         }
+
+    private suspend fun servesTheNextAfter(failure: Exception) {
+        val store = newStore()
+        val asks = AtomicInteger(0)
+        val said = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val source = { if (asks.incrementAndGet() == 1) throw failure else info }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val publisher = RelayProfilePublisher(scope, profile(store), source, log = {}, alarm = { said += it })
+            publisher.request()
+            withTimeout(5_000) { while (said.isEmpty()) delay(5) }
+            assertTrue("document unreadable" in said.single(), said.single())
+            publisher.request()
+            awaitName(store, info.name)
+        } finally {
+            scope.cancel()
+        }
+    }
 
     @Test
     fun `an error that stops the publisher is said, and so is every request after it`() =

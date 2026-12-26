@@ -31,7 +31,6 @@ import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /** Static write authorization and the future-dated-event guard, driven over the protocol. */
 class RelayWriteAuthTest {
@@ -98,17 +97,5 @@ class RelayWriteAuthTest {
         assertTrue(",false," in ok, "publish should be rejected: $ok")
         assertEquals(0, store.count(Filter(kinds = listOf(1))))
         session.close()
-    }
-
-    private fun awaitMessage(
-        out: List<String>,
-        match: (String) -> Boolean,
-    ): String {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            synchronized(out) { out.firstOrNull(match) }?.let { return it }
-            Thread.sleep(20)
-        }
-        fail("timed out waiting for a matching relay message; got: $out")
     }
 }

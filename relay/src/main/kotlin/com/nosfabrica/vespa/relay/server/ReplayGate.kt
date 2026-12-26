@@ -158,56 +158,35 @@ class ReplayGate(
     }
 
     /**
-     * A permit taken at once, or null when [need] is or none is free: then [through] waits for one.
+     * A permit taken at once, or null when [need] is or none is free: then [enter] waits for one.
      * Null for a ranked read too, which may yet wait on its own connection's lane and must hold nothing there.
      */
     internal fun tryEnter(need: Need?): Permit? = if (need != null && need.pool === plain && need.takeNow()) Permit(need) else null
 
     /**
-     * Runs [block] holding a permit: [held] if [tryEnter] took one, else one waited for here in [connection]'s turn.
-     * Released at the first of the wrapped [onEose] firing or [block] leaving with nothing left at the engine; a cancel while waiting leaves nothing held.
+     * Runs a COUNT over [filters] holding a permit of the small size, as it returns no rows. A caller that leaves
+     * gives it back once the engine is done with what it left behind.
      */
-    internal suspend fun <T> through(
-        connection: Long,
-        need: Need?,
-        held: Permit?,
-        onEose: () -> Unit,
-        block: suspend (onEose: () -> Unit) -> T,
-    ): T {
-        val permit = held ?: waitFor(connection, need ?: return block(onEose))
-        return holding(permit, onEose, block)
-    }
-
-    /** [through] for a COUNT over [filters]: never large, as it returns no rows. */
     suspend fun <T> throughCount(
         connection: Long,
         filters: List<Filter>,
         block: suspend () -> T,
     ): T {
         val pool = poolFor(filters) ?: return block()
-        return holding(waitFor(connection, Need(pool, pool.small)), {}) { block() }
-    }
-
-    private suspend fun <T> holding(
-        permit: Permit,
-        onEose: () -> Unit,
-        block: suspend (onEose: () -> Unit) -> T,
-    ): T {
+        val permit = enter(connection, Need(pool, pool.small))
         val abandoned = AbandonedReads()
         try {
-            return withContext(abandoned) {
-                block {
-                    permit.release()
-                    onEose()
-                }
-            }
+            return withContext(abandoned) { block() }
         } finally {
             abandoned.whenSettled(permit::release)
         }
     }
 
-    /** The size's permit first: taken second, a large replay would hold an ordinary one while it waits. */
-    private suspend fun waitFor(
+    /**
+     * A permit waited for in [connection]'s turn; a cancel while waiting leaves nothing held. The size's own is
+     * taken first: taken second, a large replay would hold an ordinary one while it waits.
+     */
+    internal suspend fun enter(
         connection: Long,
         need: Need,
     ): Permit {

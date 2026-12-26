@@ -57,7 +57,7 @@ class VisitPoolSchedulingTest {
     )
 
     @Test
-    fun `a unit refused a visit permit is retried within seconds, not after a revisit's wait`() =
+    fun `a unit refused a visit permit is retried on its own short wait, not after a revisit's wait`() =
         runBlocking {
             val scope = CoroutineScope(SupervisorJob())
             val streams = listOf(stream(visitConcurrency = 1))
@@ -73,12 +73,13 @@ class VisitPoolSchedulingTest {
                     PagedFetchResult(0, PagedFetchResult.End.DRAINED)
                 })
             try {
-                fixture.pool(limits = limits, workers = 2).start()
+                // The revisit itself stays minutes away.
+                fixture.pool(limits = limits, workers = 2, timing = VisitTiming(turnedAwayRetryMs = 50)).start()
                 withTimeout(10_000) {
                     while (limits.deferred("content", VisitPool.JOB_VISITING) == 0L) delay(10)
                 }
                 gate.complete(Unit)
-                withTimeout(VisitPool.TURNED_AWAY_RETRY_MS + 10_000) {
+                withTimeout(10_000) {
                     while (paged.size < 2) delay(20)
                 }
                 assertEquals(setOf(a, b), paged.toSet())
@@ -108,11 +109,36 @@ class VisitPoolSchedulingTest {
                 withTimeout(10_000) {
                     while ((fixture.counts()["liveEvicted"] ?: 0L) == 0L) delay(10)
                 }
-                // Long enough for a ping-pong to run up dozens of evictions at fixture speed.
-                delay(2_000)
+                // An evicted unit is requeued before its evictor's visit ends, so a ping-pong never leaves the pool idle.
+                withTimeout(10_000) {
+                    while (fixture.counts().let { it.getValue("awaitingVisit") + it.getValue("visiting") } > 0L) delay(10)
+                }
                 assertEquals(1L, fixture.counts()["liveEvicted"], "one eviction, not a ping-pong")
                 assertEquals(1, fixture.tails.size, "the evictor holds the one live permit")
                 assertEquals(3, walks.get(), "each unit's first visit, then the evicted one's prompt catch-up")
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun `a visit gives each ask its audit slot, and passes on that the relay speaks no negentropy`() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            val audited = stream().copy(urls = listOf(a), negentropySyncThePastSeconds = 604_800)
+            val asks = listOf(1, 7).map { RosterBuilder.Ask(audited, Filter(kinds = listOf(it))) }
+            val roster =
+                RosterBuilder.Roster(
+                    asks = mapOf(a to mapOf(audited.name to RosterBuilder.UnitAsks(asks, asks.mapTo(HashSet()) { it.filter.toJson() }))),
+                    sharedAuthors = emptyMap(),
+                    speaksNegentropy = mapOf(a to false),
+                )
+            val fixture = PoolFixture(scope, listOf(audited))
+            try {
+                fixture.pool(roster = { roster }).start()
+                fixture.awaitTail()
+                assertEquals(2L, fixture.counts()["negentropySkipped"])
+                assertEquals(0L, fixture.counts()["negentropyRuns"])
             } finally {
                 scope.cancel()
             }

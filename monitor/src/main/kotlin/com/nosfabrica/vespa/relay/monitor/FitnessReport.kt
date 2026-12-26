@@ -20,10 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.monitor
 
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.DEFERRED_SWEEPS
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.MAX_ABANDONED_NAMED
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.PENDING_WRITES
-import com.nosfabrica.vespa.relay.monitor.FitnessPass.Companion.WAITING_ON_FOLD
+import com.nosfabrica.vespa.relay.monitor.DeferralBackoff.Companion.DEFERRED_SWEEPS
 import com.nosfabrica.vespa.relay.peers.Verdict
 import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.util.fmtDuration
@@ -203,5 +200,15 @@ internal class FitnessReport(
             // Never nested under `dropped`, which can be zero or negative when a batch stops on its last urls.
             tally.stoppedBy?.let { add("the batch stopped because $it") }
         }
+    }
+
+    companion object {
+        /** The count of urls a batch held back for the fold, on the fitness row. */
+        const val WAITING_ON_FOLD = "waitingOnFold"
+
+        /** Earned writes the store has not taken yet, on the fitness row. */
+        const val PENDING_WRITES = "pendingWrites"
+
+        const val MAX_ABANDONED_NAMED = 32
     }
 }

@@ -5,7 +5,7 @@
 # that loads the JDK's time-zone file, which could not be opened, and the error that left killed the acceptor:
 # the relay answered nothing until restarted.
 #
-#   fd-exhaustion.sh [VAR=value ...]       e.g.  fd-exhaustion.sh NATIVE_WEBSOCKET=true
+#   fd-exhaustion.sh [VAR=value ...]       e.g.  fd-exhaustion.sh
 #
 # Exits 1 when the relay no longer answers after the flood, or a relay thread died of an uncaught error.
 source "$(dirname "$0")/lib.sh"

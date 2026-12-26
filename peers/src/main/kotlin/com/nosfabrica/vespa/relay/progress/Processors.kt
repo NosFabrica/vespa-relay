@@ -20,11 +20,12 @@
  */
 package com.nosfabrica.vespa.relay.progress
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.add
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -61,7 +62,28 @@ class Processors {
         val undecided: List<Undecided> = emptyList(),
         /** Reasons left out of [undecided]. Always zero; kept so absent cannot read as "nothing dropped". */
         val undecidedOmitted: Int = 0,
-    )
+    ) {
+        internal fun document(): JsonObject =
+            buildJsonObject {
+                put("name", stream)
+                put("candidates", candidates)
+                newUrls?.let { put("newUrls", it) }
+                // `candidates = foldedAway + consistent + inconsistent + unmeasured`;
+                // written at zero, absent from a pass that does not measure them.
+                foldedAway?.let { put("foldedAway", it) }
+                consistent?.let { put("consistent", it) }
+                inconsistent?.let { put("inconsistent", it) }
+                put("unmeasured", unmeasured)
+                put("dialled", dialled)
+                put("decided", decided)
+                if (undecided.isNotEmpty()) {
+                    putJsonObject("undecided") {
+                        put("reasons", JsonArray(undecided.map { it.document() }))
+                        put("omitted", undecidedOmitted)
+                    }
+                }
+            }
+    }
 
     /** How far the pass running right now has got, the live half of [Work]. */
     class Measuring(
@@ -75,17 +97,32 @@ class Processors {
         val etaSec: Long?,
         /** Seconds since a unit last ended; tells a finishing pass from a wedged last unit. */
         val quietForSec: Long,
-    )
+    ) {
+        internal fun document(): JsonObject =
+            buildJsonObject {
+                put("unit", unit)
+                put("attempted", attempted)
+                put("toProbe", toProbe)
+                etaSec?.let { put("etaSec", it) }
+                put("quietForSec", quietForSec)
+            }
+    }
 
     /**
-     * The urls a pass is holding right now and what it is doing with each. Not [InFlight]'s
-     * shape: a probe leg has no slot and no delivery clocks. Published whole, longest-held first.
+     * The urls a pass is holding right now and what it is doing with each. Not a stream's
+     * `inFlight` shape: a probe leg has no slot and no delivery clocks. Published whole, longest-held first.
      */
     class Holding(
         val relays: List<Held>,
         /** Always zero; kept so absent cannot read as "nothing dropped". */
         val omitted: Int,
     ) {
+        internal fun document(): JsonObject =
+            buildJsonObject {
+                put("relays", JsonArray(relays.map { it.document() }))
+                put("omitted", omitted)
+            }
+
         /** One url a probe job is holding, and what it is doing with it. */
         class Held(
             val relay: String,
@@ -93,14 +130,27 @@ class Processors {
             val heldForSec: Long,
             /** Which step, in the pass's own words. */
             val stage: String,
-        )
+        ) {
+            internal fun document(): JsonObject =
+                buildJsonObject {
+                    put("relay", relay)
+                    put("heldForSec", heldForSec)
+                    put("stage", stage)
+                }
+        }
     }
 
     /** One server under a reason, and how many of its urls ended there. */
     class HostCount(
         val host: String,
         val urls: Int,
-    )
+    ) {
+        internal fun document(): JsonObject =
+            buildJsonObject {
+                put("host", host)
+                put("urls", urls)
+            }
+    }
 
     /** One reason a pass ended some hosts with nothing written down, and who they were. */
     class Undecided(
@@ -115,7 +165,17 @@ class Processors {
         val top: List<HostCount> = emptyList(),
         /** How many urls ended the pass that way. Zero on a pass that counts hosts alone. */
         val urls: Int = 0,
-    )
+    ) {
+        internal fun document(): JsonObject =
+            buildJsonObject {
+                put("reason", reason)
+                parent?.let { put("parent", it) }
+                put("urls", urls)
+                put("hosts", hosts)
+                if (examples.isNotEmpty()) put("examples", JsonArray(examples.map(::JsonPrimitive)))
+                if (top.isNotEmpty()) put("top", JsonArray(top.map { it.document() }))
+            }
+    }
 
     /**
      * The servers graded `prime` under more than one url as the last sweep left them, so one server
@@ -130,7 +190,15 @@ class Processors {
         val unproven: Int,
         /** The worst few, unproven first. Bounded at [MAX_SHARED_HOSTS]. */
         val top: List<SharedHost>,
-    )
+    ) {
+        internal fun document(): JsonObject =
+            buildJsonObject {
+                put("hosts", hosts)
+                put("urls", urls)
+                put("unproven", unproven)
+                put("top", JsonArray(top.map { it.document() }))
+            }
+    }
 
     /** One server's `prime` urls and what the fold holds about each. */
     class SharedHost(
@@ -140,19 +208,39 @@ class Processors {
         val unproven: Boolean,
         /** Bounded at [MAX_SHARED_HOST_URLS]; [urls] is the whole count. */
         val relays: List<FoldOf>,
-    )
+    ) {
+        internal fun document(): JsonObject =
+            buildJsonObject {
+                put("host", host)
+                put("urls", urls)
+                put("unproven", unproven)
+                put("relays", JsonArray(relays.map { it.document() }))
+            }
+    }
 
     /** One url and the fold's word on it: [FOLD_ALIAS], [FOLD_CANONICAL], [FOLD_DISTINCT], [FOLD_STALE] or [FOLD_NONE]. */
     class FoldOf(
         val relay: String,
         val fold: String,
-    )
+    ) {
+        internal fun document(): JsonObject =
+            buildJsonObject {
+                put("relay", relay)
+                put("fold", fold)
+            }
+    }
 
     /** One reason a total breaks down by, counted in events. [Undecided] counts hosts. */
     class Breakdown(
         val reason: String,
         val events: Long,
-    )
+    ) {
+        internal fun document(): JsonObject =
+            buildJsonObject {
+                put("reason", reason)
+                put("events", events)
+            }
+    }
 
     /** One gauge a counter-shaped processor publishes, read live at snapshot time. */
     class Count(
@@ -182,7 +270,27 @@ class Processors {
         val reasons: List<Breakdown> = emptyList(),
         /** The fitness pass's census of servers graded more than once, or null before a sweep has taken one. */
         val sharedHosts: SharedHosts? = null,
-    )
+    ) {
+        /** This processor's row, as both status documents publish it. */
+        fun document(): JsonObject =
+            buildJsonObject {
+                put("name", name)
+                put("phase", phase)
+                put("phaseForSec", phaseForSec)
+                // `passesRun`, not `passes`: a stream's `passes` is a list.
+                passes?.let { put("passesRun", it) }
+                lastPassAt?.let { put("lastPassAt", it) }
+                lastPassSec?.let { put("lastPassSec", it) }
+                nextInSec?.let { put("nextInSec", it) }
+                // Not exclusive with the countdown: a fast-lane pass runs between sweeps.
+                measuring?.let { put("measuring", it.document()) }
+                inFlight?.takeIf { it.relays.isNotEmpty() }?.let { put("inFlight", it.document()) }
+                for (c in counts) put(c.name, c.value)
+                if (reasons.isNotEmpty()) putJsonObject("rejections") { put("reasons", JsonArray(reasons.map { it.document() })) }
+                sharedHosts?.let { put("sharedHosts", it.document()) }
+                if (work.isNotEmpty()) put("streams", JsonArray(work.map { it.document() }))
+            }
+    }
 
     /** One pass's live position, swapped whole so a reader takes unit, size and count from one pass. */
     internal class Run(
@@ -439,156 +547,6 @@ class Processors {
     }
 
     companion object {
-        /** One processor row, as both status documents publish it. */
-        fun published(p: Snapshot): JsonObject =
-            buildJsonObject {
-                put("name", p.name)
-                put("phase", p.phase)
-                put("phaseForSec", p.phaseForSec)
-                // `passesRun`, not `passes`: a stream's `passes` is a list.
-                p.passes?.let { put("passesRun", it) }
-                p.lastPassAt?.let { put("lastPassAt", it) }
-                p.lastPassSec?.let { put("lastPassSec", it) }
-                p.nextInSec?.let { put("nextInSec", it) }
-                // Not exclusive with the countdown: a fast-lane pass runs between sweeps.
-                p.measuring?.let { m ->
-                    put(
-                        "measuring",
-                        buildJsonObject {
-                            put("unit", m.unit)
-                            put("attempted", m.attempted)
-                            put("toProbe", m.toProbe)
-                            m.etaSec?.let { put("etaSec", it) }
-                            put("quietForSec", m.quietForSec)
-                        },
-                    )
-                }
-                p.inFlight?.takeIf { it.relays.isNotEmpty() }?.let { f ->
-                    put(
-                        "inFlight",
-                        buildJsonObject {
-                            putJsonArray("relays") {
-                                for (r in f.relays) {
-                                    add(
-                                        buildJsonObject {
-                                            put("relay", r.relay)
-                                            put("heldForSec", r.heldForSec)
-                                            put("stage", r.stage)
-                                        },
-                                    )
-                                }
-                            }
-                            put("omitted", f.omitted)
-                        },
-                    )
-                }
-                for (c in p.counts) put(c.name, c.value)
-                p.reasons.takeIf { it.isNotEmpty() }?.let { rows ->
-                    put(
-                        "rejections",
-                        buildJsonObject {
-                            putJsonArray("reasons") {
-                                for (r in rows) {
-                                    add(
-                                        buildJsonObject {
-                                            put("reason", r.reason)
-                                            put("events", r.events)
-                                        },
-                                    )
-                                }
-                            }
-                        },
-                    )
-                }
-                p.sharedHosts?.let { census ->
-                    put(
-                        "sharedHosts",
-                        buildJsonObject {
-                            put("hosts", census.hosts)
-                            put("urls", census.urls)
-                            put("unproven", census.unproven)
-                            putJsonArray("top") {
-                                for (h in census.top) {
-                                    add(
-                                        buildJsonObject {
-                                            put("host", h.host)
-                                            put("urls", h.urls)
-                                            put("unproven", h.unproven)
-                                            putJsonArray("relays") {
-                                                for (r in h.relays) {
-                                                    add(
-                                                        buildJsonObject {
-                                                            put("relay", r.relay)
-                                                            put("fold", r.fold)
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                        },
-                                    )
-                                }
-                            }
-                        },
-                    )
-                }
-                p.work.takeIf { it.isNotEmpty() }?.let { rows ->
-                    putJsonArray("streams") {
-                        for (w in rows) {
-                            add(
-                                buildJsonObject {
-                                    put("name", w.stream)
-                                    put("candidates", w.candidates)
-                                    w.newUrls?.let { put("newUrls", it) }
-                                    // `candidates = foldedAway + consistent + inconsistent + unmeasured`;
-                                    // written at zero, absent from a pass that does not measure them.
-                                    w.foldedAway?.let { put("foldedAway", it) }
-                                    w.consistent?.let { put("consistent", it) }
-                                    w.inconsistent?.let { put("inconsistent", it) }
-                                    put("unmeasured", w.unmeasured)
-                                    put("dialled", w.dialled)
-                                    put("decided", w.decided)
-                                    w.undecided.takeIf { it.isNotEmpty() }?.let { reasons ->
-                                        put(
-                                            "undecided",
-                                            buildJsonObject {
-                                                putJsonArray("reasons") {
-                                                    for (u in reasons) {
-                                                        add(
-                                                            buildJsonObject {
-                                                                put("reason", u.reason)
-                                                                u.parent?.let { put("parent", it) }
-                                                                put("urls", u.urls)
-                                                                put("hosts", u.hosts)
-                                                                u.examples.takeIf { it.isNotEmpty() }?.let { names ->
-                                                                    putJsonArray("examples") { for (h in names) add(h) }
-                                                                }
-                                                                u.top.takeIf { it.isNotEmpty() }?.let { rows ->
-                                                                    putJsonArray("top") {
-                                                                        for (h in rows) {
-                                                                            add(
-                                                                                buildJsonObject {
-                                                                                    put("host", h.host)
-                                                                                    put("urls", h.urls)
-                                                                                },
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            },
-                                                        )
-                                                    }
-                                                }
-                                                put("omitted", w.undecidedOmitted)
-                                            },
-                                        )
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-
         /** Registered, nothing said yet. */
         const val STARTING = "starting"
 

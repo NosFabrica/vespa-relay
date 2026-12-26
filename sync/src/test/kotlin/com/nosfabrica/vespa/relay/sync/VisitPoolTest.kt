@@ -195,17 +195,17 @@ class VisitPoolTest {
             PagedFetchResult.End.CANNOT_CONNECT,
             PagedFetchResult.End.UNPAGEABLE,
         )) {
-            assertTrue(VisitPool.refusedOutright(PagedFetchResult(0, end)), "$end with nothing delivered is a refusal")
+            assertTrue(WalkEnding.refusedOutright(PagedFetchResult(0, end)), "$end with nothing delivered is a refusal")
         }
     }
 
     @Test
     fun `a drained or self-limited walk is not a refusal, and neither is one that delivered`() {
         // DRAINED proves absence, LIMIT_REACHED was our ask, and a CLOSED after events is a rate limit.
-        assertFalse(VisitPool.refusedOutright(PagedFetchResult(0, PagedFetchResult.End.DRAINED)))
-        assertFalse(VisitPool.refusedOutright(PagedFetchResult(0, PagedFetchResult.End.LIMIT_REACHED)))
-        assertFalse(VisitPool.refusedOutright(PagedFetchResult(4_000, PagedFetchResult.End.CLOSED)))
-        assertFalse(VisitPool.refusedOutright(PagedFetchResult(1, PagedFetchResult.End.IDLE)))
+        assertFalse(WalkEnding.refusedOutright(PagedFetchResult(0, PagedFetchResult.End.DRAINED)))
+        assertFalse(WalkEnding.refusedOutright(PagedFetchResult(0, PagedFetchResult.End.LIMIT_REACHED)))
+        assertFalse(WalkEnding.refusedOutright(PagedFetchResult(4_000, PagedFetchResult.End.CLOSED)))
+        assertFalse(WalkEnding.refusedOutright(PagedFetchResult(1, PagedFetchResult.End.IDLE)))
     }
 
     @Test
@@ -246,7 +246,7 @@ class VisitPoolTest {
         fun ask(filter: Filter) = RosterBuilder.Ask(s, filter)
 
         val merged =
-            VisitPool.tailFilters(
+            TailBook.filtersFor(
                 listOf(
                     ask(Filter(kinds = listOf(30382), authors = listOf(p2))),
                     ask(Filter(kinds = listOf(30382), authors = listOf(p1))),
@@ -262,7 +262,7 @@ class VisitPoolTest {
         assertNull(unbound.authors)
 
         val absorbed =
-            VisitPool.tailFilters(
+            TailBook.filtersFor(
                 listOf(
                     ask(Filter(kinds = listOf(30382), authors = listOf(p1))),
                     ask(Filter(kinds = listOf(30382))),
@@ -319,20 +319,20 @@ class VisitPoolTest {
         // Real seconds: an unfloored leg walks from PLAUSIBLE_FLOOR, and a band never starts below it.
         val covered = band(min = 1_600_000_000, max = 1_700_000_000)
 
-        assertTrue(VisitPool.rewalksCovered(Filter(kinds = listOf(1)), covered))
-        assertTrue(VisitPool.rewalksCovered(Filter(kinds = listOf(1), since = 1_650_000_000, until = 1_660_000_000), covered))
+        assertTrue(CatchUp.rewalksCovered(Filter(kinds = listOf(1)), covered))
+        assertTrue(CatchUp.rewalksCovered(Filter(kinds = listOf(1), since = 1_650_000_000, until = 1_660_000_000), covered))
 
         // The two ordinary legs touch the band at its edges; a `<=` would file every catch-up as a re-walk.
         assertFalse(
-            VisitPool.rewalksCovered(Filter(kinds = listOf(1), since = 1_700_000_000), covered),
+            CatchUp.rewalksCovered(Filter(kinds = listOf(1), since = 1_700_000_000), covered),
             "forward from the band's edge",
         )
         assertFalse(
-            VisitPool.rewalksCovered(Filter(kinds = listOf(1), until = 1_600_000_000), covered),
+            CatchUp.rewalksCovered(Filter(kinds = listOf(1), until = 1_600_000_000), covered),
             "deeper than the band reaches",
         )
         assertTrue(
-            VisitPool.rewalksCovered(Filter(kinds = listOf(1), since = 1_699_999_999), covered),
+            CatchUp.rewalksCovered(Filter(kinds = listOf(1), since = 1_699_999_999), covered),
             "one second inside the band is inside it",
         )
     }
@@ -350,30 +350,30 @@ class VisitPoolTest {
             )
 
         assertFalse(
-            VisitPool.rewalksCovered(Filter(kinds = listOf(30023), since = 1_660_000_000), mixed),
+            CatchUp.rewalksCovered(Filter(kinds = listOf(30023), since = 1_660_000_000), mixed),
             "forward from this kind's own edge is a catch-up, whatever the other kinds cover",
         )
         assertFalse(
-            VisitPool.rewalksCovered(Filter(kinds = listOf(30023), until = 1_650_000_000), mixed),
+            CatchUp.rewalksCovered(Filter(kinds = listOf(30023), until = 1_650_000_000), mixed),
             "deeper than this kind reaches is a catch-up too",
         )
         assertFalse(
-            VisitPool.rewalksCovered(Filter(kinds = listOf(9735)), mixed),
+            CatchUp.rewalksCovered(Filter(kinds = listOf(9735)), mixed),
             "a kind with no span of its own has not been walked, band or no band",
         )
 
-        assertTrue(VisitPool.rewalksCovered(Filter(kinds = listOf(1, 30023)), mixed))
+        assertTrue(CatchUp.rewalksCovered(Filter(kinds = listOf(1, 30023)), mixed))
         assertTrue(
-            VisitPool.rewalksCovered(Filter(kinds = listOf(30023), since = 1_655_000_000), mixed),
+            CatchUp.rewalksCovered(Filter(kinds = listOf(30023), since = 1_655_000_000), mixed),
             "inside this kind's own span is a re-walk",
         )
     }
 
     @Test
     fun `nothing recorded yet is a first walk, and a first walk is a catch-up`() {
-        assertFalse(VisitPool.rewalksCovered(Filter(kinds = listOf(1)), null))
+        assertFalse(CatchUp.rewalksCovered(Filter(kinds = listOf(1)), null))
         // A band with no spans is what a restored file with an unreadable entry leaves behind.
-        assertFalse(VisitPool.rewalksCovered(Filter(kinds = listOf(1)), SyncCoverage.Band(emptyMap(), 0)))
+        assertFalse(CatchUp.rewalksCovered(Filter(kinds = listOf(1)), SyncCoverage.Band(emptyMap(), 0)))
     }
 
     @Test

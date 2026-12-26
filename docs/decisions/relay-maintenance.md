@@ -1,6 +1,6 @@
 # Relay maintenance decisions
 
-The history behind `relay/.../maintenance/` (`StatsRollup`, `StatsYql`,
+The history behind `relay/.../maintenance/` (`StatsRollup`, `StatsActivity`, `StatsSection`, `StatsYql`,
 `StatsVespa`, `RelayProfile`, `MirrorReport`, `FtsReindex`, `TrustReconcile`,
 `OrphanScoreSweep`, `ExpirationSweeper`), moved out of the source so the code
 reads on its own. One paragraph per decision; `git log -L` on the function
@@ -8,14 +8,20 @@ finds the commit.
 
 ## Stats
 
-**The stats document has two cadences, split by measured cost.** Every number
-was recomputed on one timer, so a total Vespa answers in milliseconds was
-fifteen minutes stale because a distinct-authors-per-month series over four
-years of corpus ran beside it. The tier is the section, not the query: a
-section carries one `generatedAt`, and `pubkeys` moved out of `corpus` into its
-own `authors` section rather than sit under a timestamp wrong for half the
-members. The tiers are not serialised against each other; a mutex would make
-the fast cadence as slow as the slow one.
+**The stats document is one pass, `charts`.** It was two: a per-minute counters
+pass carried the cheap numbers beside the corpus-wide groupings, until a
+`count()` turned out to walk what it matches (relay-server.md) and the last
+cheap section, `sync`, moved to the sync service in schema 4. The document still
+names its pass under `tiers`, which the page's footer reads, and the timestamp is
+the section's: `pubkeys` moved out of `corpus` into its own `authors` section
+rather than sit under one wrong for half the members.
+
+**A daily or weekly window starts on a bucket boundary.** It started `30 × 24 h`
+before now, at the pass's own time of day, so every chart opened with a bucket
+holding part of a day, drawn as a dip, and "last 30 days" had 31. The window is
+now the N UTC days, or Monday weeks, ending with the current one, which is the
+only bucket still filling. The hour-of-day shape keeps its trailing window: over
+whole days back from now, every hour is covered the same number of times.
 
 **The per-kind table has no author count.** `all(group(kind) each(all(group(pubkey)
 output(count()))))` partitions the whole corpus into a pubkey set per kind. At
@@ -25,7 +31,7 @@ limit, then again at 64Gi (measured 2026-08-08). A distinct count over a
 high-cardinality field is the group set; a cheaper query does not exist, and
 the column would need a counter maintained on write or a sketch.
 
-**Zaps are on the slow cadence despite being counts.** A `kind` filter bounds
+**Zaps are no cheaper for being counts.** A `kind` filter bounds
 the group set, not the walk: `group(pubkey)` over millions of kind-9735
 receipts returns a handful of LNURL services and touches every document to
 find them. Sats are not published at all; the amount is in `bolt11` and
@@ -51,8 +57,7 @@ milliseconds), above an "As of" line that dates everything the rollup drew.
 reference dashboard reported a `last_seen` of 4130944797 (the year 2100), which
 opens a day bucket 74 years out and squashes every real bar. Vespa also answers
 no bare aggregate: `all(output(max(created_at)))` fails with HTTP 500 and a
-null-pointer message, so a kind's `lastSeen` comes from a grouping over kinds
-(`NO_BARE_AGGREGATES`).
+null-pointer message, so a kind's `lastSeen` comes from a grouping over kinds.
 
 **Section status counts successes, not `data` emptiness.** The status was
 `data.isEmpty() -> "failed"`, and every section writes its own metadata
@@ -60,9 +65,8 @@ null-pointer message, so a kind's `lastSeen` comes from a grouping over kinds
 section whose every query errored reported `partial`.
 
 **Per-query `queryMs` is published in the document, failures included.** It is
-the only evidence for which queries belong on the per-minute cadence; a corpus
-twice the size or a kind filter that stops being selective moves a query
-between tiers, and an operator re-tiers from this rather than guessing.
+the only evidence of what each query costs on the corpus in front of you, which
+is what `STATS_INTERVAL_SECONDS` should be set from.
 
 **A failed year in a series contributes nothing, not even its zero fill.** Zero
 bars for a year that could not be read is a claim about the corpus; absent bars
@@ -94,11 +98,16 @@ the number, which would have landed the first public version at 4. Version 2 is
 the first post-release change: `pubkeys` to `authors.pubkeys`, `corpus.kinds`
 dropped, `tookMs` to `tiers.<name>.tookMs`.
 
-**A failed rollup marks the document stale, named by tier.** A stats service
-failing all night otherwise serves a page indistinguishable from a healthy one.
-With two cadences one half can fail for hours while the other publishes, and an
-unattributed notice on a document whose counters are ten seconds old reads as a
-page-wide outage.
+**A failed rollup marks the document stale.** A stats service failing all night
+otherwise serves a page indistinguishable from a healthy one.
+
+**A cancellation nobody asked for is a failure, not an end.** A
+`CancellationException` can come out of a store call whose own request was
+cancelled, and every maintenance loop rethrew it, so one ended the loop for the
+life of the process; in the ban sweep the dead job also stayed in `sweeps`, which
+reads as "erased", so the author's events never were. Each loop now asks whether
+it is itself cancelled (`ensureActive`) and otherwise counts a failed tick, as
+`repeatEvery` does.
 
 ## StatsYql
 

@@ -132,13 +132,9 @@ anybody's, can stack ranked reads on one socket and make every one of them
 slow. The permit is held from the store call to EOSE, not to the end of a REQ
 that parks at its live tail.
 
-**The store** (`vespa-eventstore`, a patch prepared in this session and NOT
-yet applied — `docs/proposals/vespa-eventstore-newest-n-cut.patch`, one
-commit against the pinned `e1ecd7f23e`, its unit suite green, `git am`-able;
-the relay takes it by bumping `vespaEventStore` in `gradle/libs.versions.toml`
-once it lands): a relevance
+**The store** (`vespa-eventstore`; in the pinned store as `VESPA_MATCH_PHASE_MAX_HITS`): a relevance
 search asks Vespa for a **match-phase cut** — `ranking.matchPhase.attribute=
-created_at`, descending, `maxHits=VESPA_SEARCH_MATCH_PHASE_MAX_HITS` (default
+created_at`, descending, `maxHits=VESPA_MATCH_PHASE_MAX_HITS` (default
 10,000) — as query parameters, and the client accepts that one degradation on
 those profiles. Under the threshold nothing changes and the page is
 byte-identical; over it, the engine scores the newest N matches instead of
@@ -192,7 +188,7 @@ Three things to read off it:
   millions of matches cannot be had in under a second by any other means
   (`benchmark/README.md`, "What is left"). The patch keeps a short cut page
   from ending a pager early — a degraded page shorter than its limit widens
-  the cut ten-fold once, then runs exact — and `VESPA_SEARCH_MATCH_PHASE_MAX_HITS=0`
+  the cut ten-fold once, then runs exact — and `VESPA_MATCH_PHASE_MAX_HITS=0`
   is the old relay, exact answers and their seconds included.
 
 Match threads help the uncut shape and nothing under the cut: `the` uncut

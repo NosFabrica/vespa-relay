@@ -134,6 +134,6 @@ class SweepWalkSurvivesReaderCancelTest {
                     .single()
                     .tags
                     .map { it[0] }
-            assertTrue(RelayVerdictRecord.SELF_CONSISTENT_TAG in tags && RelayVerdictRecord.SAME_AS_TAG in tags, "the edit lost the record's other tags: $tags")
+            assertTrue(VerdictCodec.SELF_CONSISTENT_TAG in tags && VerdictCodec.SAME_AS_TAG in tags, "the edit lost the record's other tags: $tags")
         }
 }

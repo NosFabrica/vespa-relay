@@ -95,7 +95,7 @@ const KIND_LABELS = {
 };
 export const kindLabel = (k) => KIND_LABELS[k] || `kind ${k}`;
 
-/** Every kind the UI can render, ascending; kind_stats.html reads it so a new card gains a row there. */
+/** Every labelled kind, ascending. The suite holds it equal to the kinds a card is registered for. */
 export const KNOWN_KINDS = Object.keys(KIND_LABELS).map(Number).sort((a, b) => a - b);
 
 // A badge tint per family, following the renderer rather than the kind number.

@@ -22,8 +22,10 @@ package com.nosfabrica.vespa.relay.server
 
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
+import com.nosfabrica.vespa.relay.ingest.DropProbes
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
+import com.nosfabrica.vespa.relay.ingest.note
 import com.nosfabrica.vespa.relay.server.config.mirrorIngestFromEnv
 import com.nosfabrica.vespa.relay.server.config.relayIngestFromEnv
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -40,14 +42,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /** With the ingest pipeline plugged in, a publisher hears what it heard from quartz's queue, and live subscribers still see what lands. */
 class PipelinePublishTest {
     private val relayUrl = RelayUrlNormalizer.normalize("ws://localhost:7777")
     private val signer = NostrSignerSync()
-
-    private fun note(n: Int): Event = signer.sign(1_700_000_000L + n, 1, emptyArray(), "note $n")
 
     private fun forge(event: Event) = Event(event.id, event.pubKey, event.createdAt, event.kind, event.tags, event.content, "f".repeat(128))
 
@@ -62,7 +61,7 @@ class PipelinePublishTest {
             val index = InMemoryEventIndex()
             val store = NostrSemanticsStore(index, relay = relayUrl)
             val scope = CoroutineScope(Job())
-            val pipeline = IngestPipeline(store, IngestTuning(2, 500), audit = null, servingPressure = null, scope = scope, knownIds = index::existingIds).also { it.start() }
+            val pipeline = IngestPipeline(store, IngestTuning(2, 500), audit = null, servingPressure = null, scope = scope, logPrefix = "relay", probes = DropProbes(knownIds = index::existingIds)).also { it.start() }
             val server = NostrRelayServer(store, relayUrl, requireReadLens = false, ingest = pipeline)
 
             val watcherOut = Collections.synchronizedList(mutableListOf<String>())
@@ -72,7 +71,7 @@ class PipelinePublishTest {
 
             val out = Collections.synchronizedList(mutableListOf<String>())
             val publisher = server.connect { out.add(it) }
-            val events = (0 until 300).map { note(it) }
+            val events = (0 until 300).map { signer.note(it) }
             for (e in events) publisher.receive("""["EVENT",${e.toJson()}]""")
             awaitCount(out, 300) { it.startsWith("""["OK",""") }
             assertEquals(300, oks(out, true))
@@ -82,7 +81,7 @@ class PipelinePublishTest {
             // A resend is acknowledged as a duplicate, and a forgery is refused; neither reaches the subscriber.
             out.clear()
             for (e in events.take(150)) publisher.receive("""["EVENT",${e.toJson()}]""")
-            publisher.receive("""["EVENT",${forge(note(999)).toJson()}]""")
+            publisher.receive("""["EVENT",${forge(signer.note(999)).toJson()}]""")
             awaitCount(out, 151) { it.startsWith("""["OK",""") }
             assertEquals(150, synchronized(out) { out.count { ",true,\"duplicate:" in it } })
             assertTrue(synchronized(out) { out.any { ",false,\"invalid:" in it } }, "the forgery was not refused: $out")
@@ -122,18 +121,5 @@ class PipelinePublishTest {
         assertFailsWith<IllegalStateException> { relayIngestFromEnv(mapOf("RELAY_INGEST" to "sqlite")) }
         // Strict in either mode: a value the pipeline would refuse stops a queue boot too.
         assertFailsWith<IllegalStateException> { relayIngestFromEnv(mapOf("RELAY_INGEST" to "queue", "RELAY_INGEST_CONCURRENCY" to "abc")) }
-    }
-
-    private fun awaitCount(
-        out: List<String>,
-        n: Int,
-        match: (String) -> Boolean,
-    ) {
-        val deadline = System.currentTimeMillis() + 20_000
-        while (System.currentTimeMillis() < deadline) {
-            if (synchronized(out) { out.count(match) } >= n) return
-            Thread.sleep(20)
-        }
-        fail("timed out waiting for $n frames; got ${synchronized(out) { out.count(match) }}")
     }
 }

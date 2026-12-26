@@ -25,7 +25,7 @@
 //
 //   node fetch-corpus.mjs /tmp/corpus \
 //       wss://search.brainstorm.world/ wss://tapestry.brainstorm.world/relay
-//   ./gradlew :relay:test --tests '*ProductionCorpusIT*' \
+//   ./gradlew :relay:probe --tests '*ProductionCorpusIT*' \
 //       -DitVespa=http://localhost:8080 -DitCorpus=/tmp/corpus
 import { mkdirSync, writeFileSync } from "node:fs";
 

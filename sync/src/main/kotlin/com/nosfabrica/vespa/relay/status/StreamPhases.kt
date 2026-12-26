@@ -20,8 +20,11 @@
  */
 package com.nosfabrica.vespa.relay.status
 
-import com.nosfabrica.vespa.relay.progress.InFlight
 import com.nosfabrica.vespa.relay.util.fmtDuration
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -29,7 +32,9 @@ import java.util.concurrent.ConcurrentHashMap
  * stream is never absent, and every phase reports its elapsed time so stillness can be told
  * from silence.
  */
-class StreamPhases {
+class StreamPhases(
+    private val nowMs: () -> Long = System::currentTimeMillis,
+) {
     sealed interface Phase {
         /** Registered, not yet visiting. */
         data object Starting : Phase
@@ -62,7 +67,22 @@ class StreamPhases {
         val limits: List<Limit> = emptyList(),
         /** Empty for a stream that schedules no re-read of the past. */
         val schedule: List<Scheduled> = emptyList(),
-    )
+    ) {
+        internal fun document(): JsonObject =
+            buildJsonObject {
+                put("name", name)
+                put("phase", phase)
+                put("phaseForSec", phaseForSec)
+                roster?.let { put("roster", it) }
+                tails?.let { put("liveHeld", it) }
+                // The same word the pool's own row uses for the same quantity.
+                queued?.let { put("awaitingVisit", it) }
+                inFlight?.takeIf { it.relays.isNotEmpty() }?.let { put("inFlight", it.document()) }
+                // Omitted rather than empty: an empty list would claim the stream has no such jobs.
+                if (schedule.isNotEmpty()) put("schedule", JsonArray(schedule.map { it.document() }))
+                if (limits.isNotEmpty()) put("limits", JsonArray(limits.map { it.document() }))
+            }
+    }
 
     /**
      * One scheduled job's clock over every ask this stream has. [neverRun] is counted apart
@@ -85,7 +105,19 @@ class StreamPhases {
         val cannotRun: Int = 0,
         /** Seconds until the nearest waiting ask comes due, or null when none is waiting. */
         val nextInSec: Long?,
-    )
+    ) {
+        internal fun document(): JsonObject =
+            buildJsonObject {
+                put("job", job)
+                put("everySec", everySec)
+                put("due", due)
+                put("neverRun", neverRun)
+                if (cannotRun > 0) put("cannotRun", cannotRun)
+                put("waiting", waiting)
+                // Absent when nothing is waiting; a 0 would read as "due now".
+                nextInSec?.let { put("nextInSec", it) }
+            }
+    }
 
     /**
      * One stream's share of one pool job: the cap, what is out against it, and how much work
@@ -100,7 +132,16 @@ class StreamPhases {
         val inUse: Int?,
         /** Permits refused for this job since boot. */
         val deferred: Long,
-    )
+    ) {
+        internal fun document(): JsonObject =
+            buildJsonObject {
+                put("job", job)
+                // Absent where nothing caps it; a 0 would read as "may do none".
+                cap?.let { put("streamCap", it) }
+                inUse?.let { put("inUse", it) }
+                put("deferred", deferred)
+            }
+    }
 
     private class Entry(
         @Volatile var phase: Phase,
@@ -117,7 +158,7 @@ class StreamPhases {
 
     @Synchronized
     fun register(name: String) {
-        if (phases.putIfAbsent(name, Entry(Phase.Starting, System.currentTimeMillis())) == null) {
+        if (phases.putIfAbsent(name, Entry(Phase.Starting, nowMs())) == null) {
             order += name
         }
     }
@@ -148,7 +189,7 @@ class StreamPhases {
     ) {
         register(name)
         val existing = phases[name] ?: return
-        if (existing.phase::class != phase::class) existing.sinceMs = System.currentTimeMillis()
+        if (existing.phase::class != phase::class) existing.sinceMs = nowMs()
         existing.phase = phase
     }
 
@@ -161,7 +202,7 @@ class StreamPhases {
             Stream(
                 name = name,
                 phase = word(e.phase),
-                phaseForSec = (System.currentTimeMillis() - e.sinceMs) / 1000,
+                phaseForSec = (nowMs() - e.sinceMs) / 1000,
                 roster = rotating?.relays,
                 tails = rotating?.tailed,
                 queued = rotating?.queued,
@@ -176,7 +217,7 @@ class StreamPhases {
     fun report(): List<String> =
         order.mapNotNull { name ->
             val e = phases[name] ?: return@mapNotNull null
-            val elapsed = System.currentTimeMillis() - e.sinceMs
+            val elapsed = nowMs() - e.sinceMs
             "router: $name ${describe(e.phase, elapsed)}${stuck(e)}"
         }
 

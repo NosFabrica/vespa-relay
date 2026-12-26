@@ -22,8 +22,14 @@ package com.nosfabrica.vespa.relay.server
 
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.ScoredSearch
+import com.nosfabrica.vespa.eventstore.engine.EventIndex
+import com.nosfabrica.vespa.eventstore.engine.ServedDegraded
+import com.nosfabrica.vespa.eventstore.engine.doc.EventDoc
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
+import com.nosfabrica.vespa.eventstore.engine.query.EventQuery
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import io.ktor.client.HttpClient
 import io.ktor.client.request.post
@@ -123,6 +129,28 @@ class OpenRankingRouteTest {
             assertEquals(HttpStatusCode.OK, res.status)
             assertEquals(json("""{"results":[{"pubkey":"$alice","rank":812.5},{"pubkey":"$bob","rank":3.0}],"ttl":300,"algorithm":"relevance","observer":"$house","rank_service":"$service"}"""), json(res.bodyAsText()))
             assertEquals(listOf(Ask("alice", house, 100)), asked, "limit defaults to 100")
+        }
+
+    @Test
+    fun `a search served from part of the index says so, and no missing trust list is concluded from it`() =
+        testApplication {
+            val index =
+                object : EventIndex by InMemoryEventIndex() {
+                    override suspend fun search(query: EventQuery): List<EventDoc> {
+                        assertTrue(query.acceptsPartial)
+                        ServedDegraded.markCurrent()
+                        return emptyList()
+                    }
+                }
+            val store = NostrSemanticsStore(index, relay = RelayUrlNormalizer.normalize("ws://localhost:7777"))
+            var found = ready(ScoredSearch.Hit(alice, 1.0))
+            // The store marks the caller's own report, so a read of the store is what marks it here.
+            serving(ore({ _, _, _ -> store.query<Event>(Filter(kinds = listOf(0))).let { found } }))
+            val partial = json(client.search(personal()).bodyAsText()).jsonObject
+            assertEquals(JsonPrimitive(true), partial["partial"])
+            assertEquals(JsonPrimitive(10), partial["ttl"], "an outage must not be cached as long as an answer")
+            found = noList
+            assertEquals(HttpStatusCode.ServiceUnavailable, client.search(personal()).status)
         }
 
     @Test
@@ -431,7 +459,7 @@ class OpenRankingRouteTest {
                 },
             )
         } finally {
-            server.stop(0, 0)
+            server.stopNow()
             relay.close()
         }
     }

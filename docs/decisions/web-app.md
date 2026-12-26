@@ -97,7 +97,7 @@ constantly, Next would have cut page two out of a query nobody submitted.
 **The page url is named from `hitsFor`, never from the search box.** Typing a
 new query without submitting it and turning the page wrote
 `?q=something+else&page=2` over page two of the search still on screen; shared,
-that link came back with no results. `settlePage()` reports whether it moved
+that link came back with no results. `Pager.settle()` reports whether it moved
 because `?q=…&page=99` once corrected the state and drew nothing: the
 skeleton for the page that was asked for sat there forever.
 
@@ -147,3 +147,40 @@ injected reader, socket and extension, so its one-prompt and refusal rules are t
 `urlstate.js` holds both directions of the url as pure functions over the view's values, plus
 the one flag that stops a restore pushing what it restores; the tests that grepped app.js for
 `p.set("sort"` now write a url and read it back.
+
+**The pager, the observer picker, the scores, the export and the ask loop followed.** What was
+left was still 1,630 lines, and the tests reached the interesting parts by cutting functions out
+of app.js's text and running them through `new Function`, so a rename broke them and a new free
+variable passed. `answers.js` holds run(), its stale-answer guard and the shared repaint;
+`pager.js` the pages over the view state it is handed; `scores.js` and `observerpicker.js` are
+classes over an injected connection and lens; `export.js` is a function of its arguments. The
+tests import them. app.js keeps the state each view draws from, the wiring and the order things
+happen in.
+
+**Whatever waits on the extension belongs to a session, and one prompt serves every waiter.** A
+prompt can stay open for minutes, across a dropped socket, a sign-out and another account's
+sign-in. A re-AUTH answered after sign-out once signed the reader straight back in, because the
+changed challenge read as a reconnect and was signed again; five reads after a dropped socket
+opened five prompts; and a private group list decrypted for one account was handed to the next.
+`signin.js` counts sessions and drops what an older one was waiting for, and `owngroups.js` drops a
+decrypt whose lock is no longer the one on hand. A refused re-AUTH downgrades to the unranked
+corpus as a refused first attempt does, since the alternative is a prompt per keystroke. A socket
+that went away is not a refusal: it throws, and the next read tries again.
+
+**A results page is a longer ask, cut locally.** NIP-50 has no offset, and a ranked answer has no `until`
+cursor, so page two is only reachable as a longer prefix of the same ranking. The first ask stays one page and
+the pages behind it are a wider ask made once that is drawn. The wider answer is appended (`mergePages`), never
+adopted: an event published between the two could rank onto page one and renumber the list under the reader.
+`drained` needs an EOSE, because a read we stopped listening to came back short for our own reasons. The feed
+does not use this pager: its cursor is `until`.
+
+**The lens stamp is on the connection, not on the ask.** The relay refuses an unauthenticated read that names
+no lens. A dozen call sites ask about a subject rather than the reader (names, faces, scores, group names), and
+the next one would forget the token and read a `CLOSED` as "no such event", so `new Relay(url, { lensless: true })`
+adds `include:spam` to everything it sends. Sockets to other people's relays are never stamped: the token is this
+store's extension, and another NIP-50 relay would search for it as a word.
+
+**A `group:` link is minted only for an id that reads back as itself.** A group id is a stranger's string.
+Whitespace ends a token and a trailing `.,;!?` is sentence punctuation, so `group:hello.` would open the group
+`hello` under this one's name, with no error. `groupTokenizes` is compiled from the tokenizer's own pattern, and
+an id that fails it is drawn as text.

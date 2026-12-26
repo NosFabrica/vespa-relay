@@ -1,8 +1,8 @@
 # vespa-relay
 
-[![build](https://github.com/NosFabrica/vespa-relay/actions/workflows/build.yml/badge.svg)](https://github.com/NosFabrica/vespa-relay/actions/workflows/build.yml)
+[![build](https://github.com/NosFabrica/vespa-relay/actions/workflows/docker.yml/badge.svg?branch=main)](https://github.com/NosFabrica/vespa-relay/actions/workflows/docker.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Kotlin 2.4](https://img.shields.io/badge/Kotlin-2.4-7F52FF.svg)](https://kotlinlang.org)
+[![Kotlin 2.5](https://img.shields.io/badge/Kotlin-2.5-7F52FF.svg)](https://kotlinlang.org)
 [![JDK 25](https://img.shields.io/badge/JDK-25-orange.svg)](https://openjdk.org/projects/jdk/25/)
 
 A [Vespa](https://vespa.ai)-backed standalone [Nostr](https://nostr.com) relay
@@ -48,7 +48,7 @@ unranked.
   [operator pages](#operator-pages) included.
 - **Filling one?** The [router](#the-router-mirror-from-upstream-relays) mirrors
   from upstream relays and discovers new ones from the store as it fills.
-- **Building on one?** The whole thing [embeds](#embed-it) in your own Ktor app,
+- **Building on one?** The whole thing [embeds](#embed-it) in your own JVM app,
   and every diagnostic page is a JSON document you can read instead.
 
 **What you get:**
@@ -266,7 +266,10 @@ kind-0 profiles whose own text matched, highest `rank` first. `rank` is the hit'
 engine score, text match weighted by the observer's trust, and compares only within one
 answer. No reference expansion; `limit` is 1..400, default 100.
 
-The last three fields are not ORE-05's, and say whose view the answer is: the
+An answer read while part of the index was unreachable also carries `"partial":true`: what
+it holds is right, and better matches may be missing.
+
+`algorithm`, `observer` and `rank_service` are not ORE-05's either, and say whose view the answer is: the
 `algorithm` served, the `observer` whose trust ranked it (the pov, or the House
 Observer the proxy named) and the `rank_service` that observer's kind 10040 names,
 whose 30382 cards supplied the trust. A client that keeps an answer as evidence can
@@ -504,9 +507,8 @@ each panel shows and why, the pulse's sign-in and what it retains, the mirror's
 
 ## Embed it
 
-The relay also runs inside your own JVM/Ktor app. `serveRelay(relay, port, ...)` binds a
-port batteries-included, or `Route.nostrRelay(relay)` and friends mount the pieces in an
-existing server. See `server/NostrRelayServer.kt` and `server/HttpServer.kt`.
+The relay also runs inside your own JVM app: `serveRelay(relay, port, ...)` binds a port of
+its own, batteries-included. The websocket cannot be mounted as a route of another server. See `server/NostrRelayServer.kt` and `server/HttpServer.kt`.
 
 ## Build
 
@@ -518,7 +520,7 @@ existing server. See `server/NostrRelayServer.kt` and `server/HttpServer.kt`.
 ./gradlew :sync:installDist  #   …and sync/build/install/vespa-sync
 ```
 
-Kotlin 2.4 / JDK 25. Quartz and the [vespa-eventstore](https://github.com/NosFabrica/vespa-eventstore)
+Kotlin 2.5 / JDK 25. Quartz and the [vespa-eventstore](https://github.com/NosFabrica/vespa-eventstore)
 store come from JitPack, pinned by commit in `gradle/libs.versions.toml`.
 
 ## License

@@ -88,10 +88,10 @@ fun quarantine(
 }
 
 /**
- * The rename is durable only once the directory entry is; a filesystem that cannot sync one is left as is.
+ * A rename or a new file is durable only once the directory entry is; a filesystem that cannot sync one is left as is.
  * A FileChannel closes itself when its thread is interrupted, so a pending interrupt is held back around it.
  */
-private fun syncDirectory(dir: File) {
+internal fun syncDirectory(dir: File) {
     val interrupted = Thread.interrupted()
     try {
         val _ = runCatching { FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) } }

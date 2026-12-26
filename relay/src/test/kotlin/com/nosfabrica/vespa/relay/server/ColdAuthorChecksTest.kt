@@ -220,7 +220,7 @@ class ColdAuthorChecksTest {
     fun `the relay's pressure endpoint reports what the live gate dropped`() {
         val url = RelayUrlNormalizer.normalize("ws://localhost:7777")
         val relay = NostrRelayServer(NostrSemanticsStore(InMemoryEventIndex(), relay = url), url)
-        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), pressure = ServingPressure(), wait = false)
+        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), reports = RelayReports(pressure = ServingPressure()), wait = false)
         try {
             val port =
                 runBlocking {
@@ -243,7 +243,7 @@ class ColdAuthorChecksTest {
             assertEquals(0, gate.getValue("failed").jsonPrimitive.long)
             assertEquals(0, gate.getValue("shed").jsonPrimitive.long)
         } finally {
-            server.stop(0, 0)
+            server.stopNow()
             relay.close()
         }
     }

@@ -75,16 +75,21 @@ fun Map<String, String>.strictChoice(
     }
 
 /** [key] as an `http(s)` url with a host and no query or fragment, in the operator's own spelling. */
-fun Map<String, String>.strictHttpUrl(key: String): String? =
+fun Map<String, String>.strictHttpUrl(
+    key: String,
+    /** What the setting is, with an example, for the refusal. */
+    what: String,
+): String? =
     setting(key)?.also { raw ->
         val uri = runCatching { URI(raw) }.getOrNull()
         // The authority, not `host`: java.net.URI finds no host in a name with an underscore.
         check(uri != null && (uri.scheme == "https" || uri.scheme == "http") && !uri.rawAuthority.isNullOrEmpty() && uri.query == null && uri.fragment == null) {
-            "$key=$raw is not an http(s) url with a host and no query, e.g. https://relay.example.com"
+            "$key=$raw is not an http(s) url with a host and no query: it is $what"
         }
     }
 
-private fun Map<String, String>.setting(key: String): String? = this[key]?.trim()?.takeIf { it.isNotEmpty() }
+/** [key] trimmed, or null when unset or blank: compose delivers `""` for an unset `${X:-}`. */
+fun Map<String, String>.setting(key: String): String? = this[key]?.trim()?.takeIf { it.isNotEmpty() }
 
 /** The range as words, empty where the type's own limits are the only bound. */
 private fun bounds(
