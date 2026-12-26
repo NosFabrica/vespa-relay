@@ -1,6 +1,6 @@
 # Sync engine decisions
 
-The history behind `sync/.../{SyncEngine,SyncBands,NegentropyPager,NegentropyDrops,
+The history behind `sync/.../{SyncEngine,SyncBands,AskLedger,NegentropyPager,NegentropyDrops,
 SweepState,RosterBuilder,RetractionAudit}.kt`, moved out of the source so the
 code reads on its own. One paragraph per decision; `git log -L` on the
 function finds the commit.
@@ -376,7 +376,12 @@ Read off the scan branch alone, an author-bound filter fanned to N relays by a
 verdict source had an empty shared set. Read off the built roster, a provider's
 second relay that the gate held out was not there to count, so the one relay
 still asked could retract what the other served. Fold first, so two names of
-one server are not two relays. A relay a source stops naming counts for two
+one server are not two relays. This relay counts as one sibling under all its
+names, and a url folded onto it or a pin taken out of `urls` counts with it:
+dropped before the count, a provider publishing both here and at one other relay
+read as that relay's alone, and its silence deleted what was published here. An
+`exclude` naming this relay does not hide it, since it only repeats that we are
+not dialled. A relay a source stops naming counts for two
 days more (`NAMED_FOR_SECONDS`): a scan the store answered short looks the same
 as an edited list. That memory is not persisted; right after a restart only
 `ShrinkGuard` stands behind a short first scan. Computed for retracting streams
@@ -441,7 +446,7 @@ the completed reconcile, not the download.
 its clock where it was, so a relay that never answered one by-id chunk in full
 had the whole audit (store snapshot, reconcile, delete pass) re-run at every
 attempt spacing instead of once per period, and at once after every restart,
-since the attempt stamps live in memory. `SyncBands.noteIncompleteAudit`
+since the attempt stamps live in memory. `AskLedger.noteIncompleteAudit`
 counts the short audits in a row and doubles the spacing per one, capped at
 the audit's own period; the count is persisted (`#incompleteAudits`) and ends
 on the next verified record. It claims no coverage: the band stays unverified.

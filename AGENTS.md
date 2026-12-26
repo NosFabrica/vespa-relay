@@ -162,11 +162,12 @@ monitor/…/relay/monitor/
   ReachabilityProbe, Silence, RelayDocument   what a quiet socket said (quartz's Unreachability: what may be published), NIP-11
 sync/…/relay/
   SyncMain.kt                 entrypoint; the root package holds this and nothing else
-  sync/                       SyncEngine (wiring) and HealthLine (the health line), VisitPool
+  sync/                       SyncSettings (the boot's environment), SyncEngine (wiring) and HealthLine (the health line), VisitPool
                               (the mirror: queue, permits, a visit's order), CatchUp (the walk; StallPager pauses it on our own
                               full queue), AuditRunner, VisitIntake, RosterFeed, TailBook (live tails), PoolStatus (what the page reads), VisitQueue,
                               VisitAborts, RelayComplaints, RelayPages, FilterWidths, RosterBuilder, RetractionAudit,
-                              NegentropyPager (SYNC_NEG_PAGE_TARGET; WindowSync one window on the wire, WindowSize, DenseDrain), SweepState, SyncBands (SYNC_STATE_FILE),
+                              NegentropyPager (SYNC_NEG_PAGE_TARGET; WindowSync one window on the wire, WindowSize, DenseDrain), SweepState, SyncBands (SYNC_STATE_FILE; AskLedger
+                              its audit clocks and standing verdicts, SyncBandsFormat its bytes),
                               LensWaivers (read anonymously; `include:spam` learned from a refusal naming it, AUTH only on one that does not or an EOSE `auth` hint; `peers` forces it per url),
                               ShrinkGuard (no delete or push on a reconciled set that shrank past belief),
                               PersistedJsonState (the state files' durable write),

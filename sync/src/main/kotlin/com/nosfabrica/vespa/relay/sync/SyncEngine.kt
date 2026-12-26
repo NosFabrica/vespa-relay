@@ -127,8 +127,10 @@ class SyncEngine(
     /** The authors the relay blocked and the ids it erased; null when no ledger is shared. */
     private val blockedIds: BlockedLedger? = null,
 ) : AutoCloseable {
+    private val ourselves = OurRelay(setOfNotNull(store.relay) + relayAliases)
+
     /** [configured] with this relay, under every name it answers at, taken out of each stream's `urls`. */
-    private val config: RouterConfig = withoutOurselves(configured, OurRelay(setOfNotNull(store.relay) + relayAliases))
+    private val config: RouterConfig = withoutOurselves(configured, ourselves)
 
     /** The scope every subsystem runs on. [storeCalls] rides it as a context element. */
     private val scope = CoroutineScope(Dispatchers.IO + parentContext + storeCalls)
@@ -259,6 +261,7 @@ class SyncEngine(
                     // Drift is counted against the signers followed; following nobody owes no verdict.
                     watching = verdictSigners.isNotEmpty(),
                     aliases = relayAliases,
+                    pinnedHere = streamsNaming(configured, ourselves),
                 ),
             streams = visitStreams,
             progress = processors.of(VISITS_PROCESSOR),
@@ -274,42 +277,39 @@ class SyncEngine(
     fun start(): SyncEngine {
         val mirrors = visitStreams.isNotEmpty() || upUpstreams.isNotEmpty()
         if (!mirrors) System.err.println("router: no upstreams configured; nothing to mirror")
+        startPlumbing()
+        startStreams()
+        startReports()
+        if (mirrors) System.err.println(streamsLine(config))
+        return this
+    }
 
+    /** What every stream runs on: ingest, the counters, the health line and the client's sockets. */
+    private fun startPlumbing() {
         ingest.start()
         registerProcessors()
         peers.announceTor()
         watchForFatals("router", fatals)
         scope.launch { healthLoop() }
         peers.connect()
+    }
 
+    private fun startStreams() {
         // Registered before anything is launched, so silence never reads as unconfigured.
         visitStreams.forEach { phases.register(it.name) }
         upUpstreams.groupBy { it.streamName }.values.forEach { urls -> scope.launch { upPush.loop(urls) } }
         visitPool.start()
         System.err.println(verdictsLine())
+    }
 
+    /** The progress document and the log's clocked lines. */
+    private fun startReports() {
         // Its own loop: the phase report below is skipped for a push-only router.
         publishProgressLoop()
         if (visitStreams.isNotEmpty()) {
             scope.launch { repeatEvery(PROGRESS_INTERVAL_MS, "phase report") { phases.report().forEach { System.err.println(it) } } }
         }
         scope.launch { statsLoop() }
-
-        if (!mirrors) return this
-        System.err.println(
-            "router: ${visitStreams.size} down stream(s) on the pool (${downUpstreams.size} declared relay(s))" +
-                " + ${upUpstreams.size} up relay(s)" +
-                (if (upUpstreams.isNotEmpty()) "; up every ${config.upIntervalSec}s" else "") +
-                (
-                    if (discoveryStreams.isNotEmpty()) {
-                        "; ${discoveryStreams.size} dynamic stream(s): " +
-                            discoveryStreams.joinToString { "${it.name} (${it.discovery?.sources?.size} source(s))" }
-                    } else {
-                        ""
-                    }
-                ),
-        )
-        return this
     }
 
     /** Whose verdicts the roster follows, said once at boot so `verdictsFrom = []` never reads as a broken fold. */
@@ -538,7 +538,7 @@ class SyncEngine(
             config: RouterConfig,
             ourselves: OurRelay,
         ): RouterConfig {
-            if (config.streams.none { s -> s.urls.any { it in ourselves } }) return config
+            if (streamsNaming(config, ourselves).isEmpty()) return config
             val streams =
                 config.streams.map { stream ->
                     val (self, kept) = stream.urls.partition { it in ourselves }
@@ -551,6 +551,29 @@ class SyncEngine(
                     stream.copy(urls = kept)
                 }
             return config.copy(streams = streams)
+        }
+
+        /** The streams of [config] with this relay in their own `urls`. */
+        internal fun streamsNaming(
+            config: RouterConfig,
+            ourselves: OurRelay,
+        ): Set<String> = config.streams.filter { s -> s.urls.any { it in ourselves } }.mapTo(HashSet()) { it.name }
+
+        /** What this router mirrors, said once at boot. */
+        internal fun streamsLine(config: RouterConfig): String {
+            val up = config.upUpstreams()
+            val discovering = config.discoveryStreams()
+            return "router: ${config.streams.count { VisitPool.ridesThePool(it) }} down stream(s) on the pool (${config.downUpstreams().size} declared relay(s))" +
+                " + ${up.size} up relay(s)" +
+                (if (up.isNotEmpty()) "; up every ${config.upIntervalSec}s" else "") +
+                (
+                    if (discovering.isNotEmpty()) {
+                        "; ${discovering.size} dynamic stream(s): " +
+                            discovering.joinToString { "${it.name} (${it.discovery?.sources?.size} source(s))" }
+                    } else {
+                        ""
+                    }
+                )
         }
 
         /** Said once at boot per relay `peers` forces, so an override is never a silent difference from a sibling relay. */

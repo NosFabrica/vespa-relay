@@ -95,7 +95,7 @@ class RetractionAuditTest {
     }
 
     private val period = stream.negentropySyncThePastSeconds!!
-    private val spacing = SyncBands.attemptSpacingSeconds(period)
+    private val spacing = AskLedger.attemptSpacingSeconds(period)
 
     /** One audit of [ask] against [reads], recorded into [bands]; returns the owned ask the clock is kept on. */
     private fun audit(
@@ -124,7 +124,7 @@ class RetractionAuditTest {
 
     private fun verifiedAfter(reads: Relay): Long? {
         val bands = SyncBands(null)
-        return bands.verifiedAt(stream.name, relay, audit(reads, bands))
+        return bands.asks.verifiedAt(stream.name, relay, audit(reads, bands))
     }
 
     @Test
@@ -133,12 +133,12 @@ class RetractionAuditTest {
         val short = Relay(answersInFull = false)
         val owned = audit(short, bands)
         val t = nowSeconds()
-        assertFalse(bands.claimAudit(stream.name, relay, owned, period, now = t + spacing + 60), "one short audit already waits past the plain spacing")
+        assertFalse(bands.asks.claimAudit(stream.name, relay, owned, period, now = t + spacing + 60), "one short audit already waits past the plain spacing")
 
         repeat(4) { audit(short, bands) }
         val after = nowSeconds()
-        assertFalse(bands.claimAudit(stream.name, relay, owned, period, now = t + period - 120), "five in a row wait longer still")
-        assertTrue(bands.claimAudit(stream.name, relay, owned, period, now = after + period + 60), "but never longer than the audit's own period")
+        assertFalse(bands.asks.claimAudit(stream.name, relay, owned, period, now = t + period - 120), "five in a row wait longer still")
+        assertTrue(bands.asks.claimAudit(stream.name, relay, owned, period, now = after + period + 60), "but never longer than the audit's own period")
     }
 
     @Test
@@ -147,8 +147,8 @@ class RetractionAuditTest {
         try {
             val owned = SyncBands(f).use { audit(Relay(answersInFull = false), it) }
             val rebooted = SyncBands(f)
-            assertFalse(rebooted.claimAudit(stream.name, relay, owned, period, now = nowSeconds() + 60), "the backoff is on disk, not only in memory")
-            assertNull(rebooted.verifiedAt(stream.name, relay, owned), "and it claims no coverage the download never earned")
+            assertFalse(rebooted.asks.claimAudit(stream.name, relay, owned, period, now = nowSeconds() + 60), "the backoff is on disk, not only in memory")
+            assertNull(rebooted.asks.verifiedAt(stream.name, relay, owned), "and it claims no coverage the download never earned")
         } finally {
             f.delete()
         }
@@ -159,7 +159,7 @@ class RetractionAuditTest {
         val bands = SyncBands(null)
         val owned = audit(Relay(answersInFull = false), bands)
         audit(Relay(answersInFull = true), bands)
-        assertEquals(1, bands.noteIncompleteAudit(stream.name, relay, owned), "the next short audit is the first in a row again")
+        assertEquals(1, bands.asks.noteIncompleteAudit(stream.name, relay, owned), "the next short audit is the first in a row again")
     }
 
     @Test
@@ -269,9 +269,9 @@ class RetractionAuditTest {
                 Left(
                     subjects = store.query<Event>(Filter(kinds = listOf(30382))).mapTo(HashSet()) { it.dTag() },
                     withheld = audit.withheld.get(),
-                    verifiedAt = bands.verifiedAt(stream.name, relay, ask),
+                    verifiedAt = bands.asks.verifiedAt(stream.name, relay, ask),
                     band = bands.band(stream.name, relay, ask),
-                    dueWithinTheHour = bands.claimAudit(stream.name, relay, ask, period, now = nowSeconds() + 3_600),
+                    dueWithinTheHour = bands.asks.claimAudit(stream.name, relay, ask, period, now = nowSeconds() + 3_600),
                 )
             }
         } finally {

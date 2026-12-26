@@ -95,14 +95,14 @@ internal class AuditSchedule(
     ): AuditClock {
         // Before any clock: a band no sweep can walk has no due time to compute, and a due time
         // computed for it would read as a backlog that nothing will ever drain.
-        if (bands.cannotReconcile(ask.stream.name, url, ask.filter, band, now)) return AuditClock.CANNOT_BE_RUN
+        if (bands.asks.cannotReconcile(ask.stream.name, url, ask.filter, band, now)) return AuditClock.CANNOT_BE_RUN
         // The pool skips an unreadable ask whole, its audit included.
-        if (bands.unreadable(ask.stream.name, url, ask.filter, now) != null) return AuditClock.CANNOT_BE_RUN
+        if (bands.asks.unreadable(ask.stream.name, url, ask.filter, now) != null) return AuditClock.CANNOT_BE_RUN
         if (ask.stream.deleteMissing == DeleteMissing.OFF) {
-            return AuditClock.of(bands.auditDueAt(ask.stream.name, url, ask.filter, negentropySyncThePastSeconds, band))
+            return AuditClock.of(bands.asks.auditDueAt(ask.stream.name, url, ask.filter, negentropySyncThePastSeconds, band))
         }
         val r = retraction ?: return AuditClock.NOT_SCHEDULED
-        return r.auditClock(ask.stream, url, ask.filter, negentropySyncThePastSeconds, band)
+        return r.auditClock(ask.stream, url, ask.filter, negentropySyncThePastSeconds)
     }
 
     /**
@@ -124,7 +124,7 @@ internal class AuditSchedule(
         band: String,
     ): Long {
         val filter = if (ask.stream.deleteMissing == DeleteMissing.OFF) ask.filter else retraction?.ownedAskOf(ask.stream, ask.filter) ?: return 0L
-        return bands.auditAttemptedAt(ask.stream.name, url, filter, band)
+        return bands.asks.auditAttemptedAt(ask.stream.name, url, filter, band)
     }
 
     /** One pass over the roster for every stream at once; the caller caches the result. */
@@ -155,7 +155,7 @@ internal class AuditSchedule(
                         if (bands.refetchThePastSecondsFor(key) == SyncBands.NEVER) continue
                         // The stream's own filter, the key the pool records under; a windowed one finds nothing.
                         val clock =
-                            if (bands.unreadable(name, url, ask.filter, nowSec) != null) {
+                            if (bands.asks.unreadable(name, url, ask.filter, nowSec) != null) {
                                 AuditClock.CANNOT_BE_RUN
                             } else {
                                 AuditClock.of(bands.refetchDueAt(key, url, ask.filter))

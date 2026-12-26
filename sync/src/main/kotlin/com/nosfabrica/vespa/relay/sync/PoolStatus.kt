@@ -153,8 +153,8 @@ internal class PoolStatus(
 
     /** What the report reads about every unit, each built in one pass: asked per row, it would scan its map once per row. */
     private inner class UnitLookups {
-        val cannotReconcile = bands.cannotReconcileByUnit()
-        val unreadable = bands.unreadableByUnit()
+        val cannotReconcile = bands.asks.cannotReconcileByUnit()
+        val unreadable = bands.asks.unreadableByUnit()
         val coverageKeys = streams.associate { it.name to SyncBands.coverageKeys(it) }
 
         // Only an audit with no catch-up band of its own window still files under the bare name.
@@ -341,7 +341,13 @@ internal class PoolStatus(
             Processors.Count("waiverAlways", waivers.forced(IncludeSpam.ALWAYS).toLong()),
             Processors.Count("waiverNever", waivers.forced(IncludeSpam.NEVER).toLong()),
             // A gauge, like `narrowedRelays`: a verdict lapses, so a count since boot would only grow.
-            Processors.Count("unreadableUnits", bands.unreadableByUnit().size.toLong()),
+            Processors.Count(
+                "unreadableUnits",
+                bands.asks
+                    .unreadableByUnit()
+                    .size
+                    .toLong(),
+            ),
         ) + aborts.counts()
     }
 

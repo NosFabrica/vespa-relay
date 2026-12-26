@@ -89,9 +89,9 @@ internal class AuditRunner(
         band: String,
     ): Boolean =
         if (ask.stream.deleteMissing == DeleteMissing.OFF) {
-            bands.claimAudit(ask.stream.name, url, ask.filter, everySeconds, now, band)
+            bands.asks.claimAudit(ask.stream.name, url, ask.filter, everySeconds, now, band)
         } else {
-            retraction?.claimAudit(ask.stream, url, ask.filter, everySeconds, band) == true
+            retraction?.claimAudit(ask.stream, url, ask.filter, everySeconds) == true
         }
 
     /**
@@ -109,7 +109,7 @@ internal class AuditRunner(
         ongoingVisit: OngoingVisit,
     ) {
         val stream = ask.stream
-        val verifiedBefore = bands.verifiedAt(stream.name, url, ask.filter, band)
+        val verifiedBefore = bands.asks.verifiedAt(stream.name, url, ask.filter, band)
         val auditStarted = now
         var received = 0
         ongoingVisit.stage = Stage.NEGENTROPY
@@ -144,26 +144,26 @@ internal class AuditRunner(
         // and recording that keeps it out of a backlog it could never leave.
         if (!outcome.negentropyUsable) {
             val why = outcome.failure?.detail ?: "the relay would not open negentropy"
-            val strikes = bands.noteCannotReconcile(stream.name, url, ask.filter, band, why, auditStarted)
-            if (strikes == SyncBands.STRIKES_BEFORE_IMPOSSIBLE) {
+            val strikes = bands.asks.noteCannotReconcile(stream.name, url, ask.filter, band, why, auditStarted)
+            if (strikes == AskLedger.STRIKES_BEFORE_IMPOSSIBLE) {
                 counters.auditsCannotRun.incrementAndGet()
                 System.err.println(
                     "router: audit ${stream.name}${if (band.isEmpty()) "" else " [$band]"} ${url.url} — the relay refused" +
                         " to open negentropy $strikes time(s) in a row ($why); this band is neither verified nor" +
                         " outstanding — negentropy CANNOT do it. Re-fetching covers it; re-tried in" +
-                        " ${SyncBands.CANNOT_RECONCILE_TTL_SECONDS / 86_400}d.",
+                        " ${AskLedger.CANNOT_RECONCILE_TTL_SECONDS / 86_400}d.",
                 )
             }
         } else if (outcome.reconciledWindows > 0) {
             // A window did reconcile, so the band is ordinary work again whatever it looked like before.
-            bands.clearCannotReconcile(stream.name, url, ask.filter, band)
+            bands.asks.clearCannotReconcile(stream.name, url, ask.filter, band)
         }
         if (outcome.complete) {
             // The sweep stops `slackSeconds` short of its start, so the claim does too.
             bands.recordStreamAudit(stream, url, ask.filter, window, olderEdge, newerEdge, verifiedAt = auditStarted - pager.slackSeconds, band = band)
         } else if (outcome.negentropyUsable && outcome.refusedWindows > 0 && !outcome.advanced) {
             // Nothing new was read and the relay refused what is left: wait longer before asking again.
-            bands.noteIncompleteAudit(stream.name, url, ask.filter, band, auditStarted)
+            bands.asks.noteIncompleteAudit(stream.name, url, ask.filter, band, auditStarted)
         }
         System.err.println(
             "router: audit ${stream.name}${if (band.isEmpty()) "" else " [$band]"} ${url.url} — $received event(s) recovered, " +

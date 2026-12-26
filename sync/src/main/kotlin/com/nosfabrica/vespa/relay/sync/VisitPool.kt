@@ -113,7 +113,7 @@ internal class VisitPool(
             widths = asks.widths,
             ingest = ingest,
             queue = queue,
-            unreadable = { key, ask -> bands.unreadable(key.stream, key.url, ask.filter) != null },
+            unreadable = { key, ask -> bands.asks.unreadable(key.stream, key.url, ask.filter) != null },
             roster = { feed.current },
             onArrived = { counters.poolReceived.incrementAndGet() },
             onChange = ::phasesChanged,
@@ -341,7 +341,7 @@ internal class VisitPool(
                 val at = (start + step) % wanted.size
                 val ask = wanted[at]
                 // Before the quiet check: skipping costs the relay nothing, so it cannot be silence.
-                if (bands.unreadable(key.stream, url, ask.filter) != null) continue
+                if (bands.asks.unreadable(key.stream, url, ask.filter) != null) continue
                 // Give up on silence, not on a deadline: a delivering visit is never cut.
                 if (timing.nowMs() - ongoingVisit.lastActivityMs > timing.quietGiveUpMs) {
                     resumeAt[key] = at
@@ -376,7 +376,7 @@ internal class VisitPool(
                     if (!refusal.reason.ours && StandingRefusal.of(refusal.end, said)) noteUnreadable(key, ask, refusal, said)
                     return
                 }
-                bands.clearUnreadable(key.stream, url, ask.filter)
+                bands.asks.clearUnreadable(key.stream, url, ask.filter)
                 audits.runIfDue(
                     ask,
                     url,
@@ -405,12 +405,12 @@ internal class VisitPool(
         refusal: CatchUp.Refusal,
         said: String?,
     ) {
-        val strikes = bands.noteUnreadable(key.stream, key.url, ask.filter, refusal.reason.says, said)
-        if (strikes != SyncBands.STRIKES_BEFORE_UNREADABLE) return
+        val strikes = bands.asks.noteUnreadable(key.stream, key.url, ask.filter, refusal.reason.says, said)
+        if (strikes != AskLedger.STRIKES_BEFORE_UNREADABLE) return
         System.err.println(
             "router: visit ${key.stream} ${key.url.url} — the relay refused [${VisitAborts.asked(ask.filter)}] $strikes time(s) " +
                 "as policy (${said ?: refusal.reason.says}); this ask is unreadable there, not outstanding, and is not " +
-                "asked again for ${SyncBands.UNREADABLE_TTL_SECONDS / 3_600}h",
+                "asked again for ${AskLedger.UNREADABLE_TTL_SECONDS / 3_600}h",
         )
     }
 
