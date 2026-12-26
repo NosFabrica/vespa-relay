@@ -356,10 +356,16 @@ a list to find its own stream's; the tail listener did it per event, so a
 relay three streams want walked all three streams' asks three times per
 message delivered.
 
-**Shared authors are read off every ask, not the scan branch.** An
-author-bound stream filter fanned to N relays by a verdict source ran its
-retraction audits with an empty shared set, and one relay's answer could
-retract what its siblings still served.
+**Shared authors are read off everything a stream names, ahead of the gate.**
+Read off the scan branch alone, an author-bound filter fanned to N relays by a
+verdict source had an empty shared set. Read off the built roster, a provider's
+second relay that the gate held out was not there to count, so the one relay
+still asked could retract what the other served. Fold first, so two names of
+one server are not two relays. A relay a source stops naming counts for two
+days more (`NAMED_FOR_SECONDS`): a scan the store answered short looks the same
+as an edited list. That memory is not persisted; right after a restart only
+`ShrinkGuard` stands behind a short first scan. Computed for retracting streams
+alone, since nothing else reads it and an outbox stream names every author.
 
 **The gate is cached on the per-source clock.** Re-derived every roster tick
 it ignored its own `refreshSeconds`: an extra indexed query a minute for a
@@ -429,10 +435,14 @@ on the next verified record. It claims no coverage: the band stays unverified.
 whose hook returns true in a result list; `fetchIds` hands each event on as it
 arrives and reads only `doneReasons`, so it returns false.
 
-**No size guard on the delete.** A provider that retracts a subject usually
-does so because the subject turned out to be a scammer, exactly the score
-that must not survive; the completed reconcile is what makes an empty answer
-trustworthy.
+**The size guard on the delete is one tenth, and it gates the band too.** A
+provider that retracts a subject usually does so because the subject turned
+out to be a scammer, exactly the score that must not survive, so there was no
+guard at all until a lensed peer was seen answering like a mass retraction
+(visit-pool.md, "An answer that shrank past belief"). The guard ran after the
+band was recorded, so an answer nothing would act on still marked the whole
+past reconciled: the catch-up skipped it and the page called it complete. Now
+one verdict licenses both, and a withheld audit backs off like a short one.
 
 **A walk cut short records only what meets the band.** A paged walk is
 newest-first, so one the relay cut after delivering events read only from its

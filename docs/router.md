@@ -54,32 +54,12 @@ Each named stream mirrors a NIP-01 `filter` from a set of `urls`. Per stream:
   so a stream naming neither backfills the upstream's **whole history**. Bound it
   with `since` when that is not what you want. Upstreams without NIP-77 fall back
   to paged REQ automatically.
-- **`sync`** — how the stream asks for what it is missing: `negentropy`, `fetch`,
-  or `auto` (the default). This is a property of the **data**, not of the relay,
-  and no measurement can infer it:
-
-  | | use when | because |
-  |---|---|---|
-  | `negentropy` | the same event lives on many relays — profiles, relay lists, follow lists | reconciling id sets transfers only the difference; fetching re-sends everything the other relays already gave you |
-  | `fetch` | each relay holds its own events and nobody else's, or the store is empty and there is nothing to compare against yet | comparing two sets that barely overlap costs more than downloading, and it builds a huge local id snapshot to do it. A sync band answers "what is new since we last asked" instead |
-  | `auto` | you genuinely do not know | reconcile once **we** hold more than `SYNC_NEG_MIN_EVENTS` for the filter, otherwise page. A reconcile transfers the difference, so it pays when our set is already most of theirs and loses when we start from nothing — which our own store answers for free. Note it measures the WHOLE filter: on a mixed-kind stream a few large kinds can clear the floor while we hold none of the rest |
-
-  A `fetch` stream never builds the local id set at all, which is the single most
-  expensive thing the router does.
-
-  NIP-85 assertions used to be the example of `fetch` here, and they are worth
-  keeping as a caution: the answer depends on **how the stream asks**, not on the
-  kind. Asked by kind alone, a provider relay serves every provider publishing on
-  it and overlap with our store is poor. Asked per (relay, provider) — see
-  [Binding filter fields to a relay](#binding-filter-fields-to-a-relay) — the two
-  sides hold the same data and `negentropy` becomes the right answer. Narrowing
-  the ask inverted the choice.
 - **`trusted`** *(optional)* — skip signature verification for this upstream's
   events. Off by default; every mirrored event is verified and re-checked
   against the stream filter before it enters the store.
 - **`deleteMissing`** *(optional, DELETES DATA)* — drop records this relay holds
   that the upstream no longer serves. Only for a stream whose upstream owns the
-  records in the ask, and only with `sync = "negentropy"`. See
+  records in the ask, and only with `negentropySyncThePastSeconds` set. See
   [Deleting what an upstream retracted](#deleting-what-an-upstream-retracted).
 - **`negentropySyncThePastSeconds`** *(optional)* — how
   often to reconcile the whole past over NIP-77, against the relays a verdict
@@ -826,7 +806,7 @@ Two consequences worth knowing before you add them to a running stream:
 longer serves:
 
 ```hocon
-sync = "negentropy"
+negentropySyncThePastSeconds = 86400   # required: the reconcile is the comparison
 deleteMissing = "dryRun"        # false (default) | "dryRun" | true
 ownedKinds = [30382]            # required whenever deleteMissing is on
 ```
@@ -850,28 +830,29 @@ like "they retracted everything". So:
 
 | guard | behaviour |
 |---|---|
-| `sync` must be `negentropy` | refused at parse time on `fetch`/`auto`. A paged fetch asks only *outside* its sync band, so "not seen" there means "not asked for", and deleting on it would take the entire history below the band |
+| `negentropySyncThePastSeconds` must be set | refused at parse time without it: the reconcile is the only read that compares the whole ask. The catch-up asks only *outside* its sync band, so "not seen" there means "not asked for" |
 | the reconcile must have **completed** | quartz never silently falls back — it throws when a window cannot be reconciled over NIP-77, including "this relay does not speak it". A normal return therefore means every window was compared end to end. On a throw the ask is paged instead (so the mirror still fills) and nothing is deleted |
 | the reconcile must have covered ≥1 window | zero windows compared zero range |
 | local ids | read from the *ask itself*, never the cycle's shared snapshot — quartz's own warning is that entries outside the filter come back as false "have" ids, and the shared snapshot spans every service on the stream |
+| a **believable** answer | nothing is deleted on an answer that shrank too far; see below |
 | deletes | issued by id, inside the ask, so they cannot reach past what the reconcile compared |
 | only `ownedKinds` | see below — nothing outside them is ever judged by its absence, and a stream should ask for no more than it owns |
-| the author's **sole** upstream | an author this cycle found at more than one relay is mirrored and never deleted for: one relay's silence does not retract what a sibling may still serve. Measured, 3 of 266 services are bound to several relays, and two of those name general relays that will never carry their scores |
+| the author's **sole** upstream | an author named at more than one relay is mirrored and never deleted for: one relay's silence does not retract what a sibling may still serve. A relay `gatedBy` holds out counts, and so does one the sources stopped naming in the last two days (in memory, so a restart forgets it). Measured, 3 of 266 services are bound to several relays, and two of those name general relays that will never carry their scores |
 
-**There is deliberately no size guard.** An earlier version refused when a relay
-served nothing, and again when a cycle would drop more than half an ask. Both
-fired constantly, and both protected the wrong thing: they protect *stored
-records* from a bad answer, when what needs protecting is a *reader* from a stale
-score. A provider retracts a subject when that subject turns out to be a
-scammer — precisely the score that must not survive — and a mass retraction is
-exactly when the whole set goes. A volume guard blocks the case that matters most
-while the harmless ones sail through.
+**An answer too small to believe deletes nothing, and verifies nothing.** A
+relay that reads us through a trust lens answers a clean, near-empty reconcile
+and refuses nothing, which looks exactly like a mass retraction. So `ShrinkGuard`
+withholds the deletes when the relay holds none of our records, under a tenth of
+them (once we hold ten or more), or under a tenth of what it held at the last
+believed answer (once that was ten or more). A withheld audit records no band
+and no reconcile clock, backs off like an audit whose download fell short, and
+is counted as `retractionsWithheld`.
 
-The consequence is accepted, not overlooked: if a 10040 names a relay that never
-carried those scores, the relay reconciles empty and we drop them. That is a
-misconfigured provider list costing a re-download, weighed against serving a
-retracted score forever. The completed reconcile is what makes "empty"
-trustworthy enough to act on.
+A provider that really retracts everything, or a 10040 naming a relay that never
+carried those scores, meets the same guard: we keep serving what we hold, and
+removing it is the operator's to do. Anything short of that tenth is applied in
+full, since a retracted subject is often one that turned out to be a scammer,
+and that score must not survive.
 
 ### `ownedKinds`
 
@@ -884,7 +865,7 @@ the stream would lose its profile.
 So deletion is licensed per kind, and saying so is mandatory:
 
 ```hocon
-sync = "negentropy"
+negentropySyncThePastSeconds = 86400
 deleteMissing = "dryRun"
 ownedKinds = [30382]            # required — the parse fails without it
 filter = { "kinds": [30382] }   # ask for exactly what the upstream owns
@@ -1064,8 +1045,9 @@ relay's search page asks this from the reader's browser and says under the
 search box whether the mirror has their posts yet, so the path is public: it
 answers any origin, carries only the three members the page reads (none of the
 operator's detail: why a relay refused us, kind caps, how far behind), and
-caches each answer for 30 s. It has no rate limit of its own: an answer walks
-only the author's own pairs and the relays named, never the whole roster. The relay finds it through `SYNC_PUBLIC_URL`, the one thing
+caches each answer for 30 s. It has no rate limit of its own: an answer reads
+only the author's own pairs, the relays named and those pairs' bands, never the
+whole roster or the whole band document. The relay finds it through `SYNC_PUBLIC_URL`, the one thing
 it knows of this process.
 
 ## The router's own status page
