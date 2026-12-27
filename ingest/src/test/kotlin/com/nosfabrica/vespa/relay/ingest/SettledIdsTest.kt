@@ -121,6 +121,54 @@ class SettledIdsTest {
     }
 
     @Test
+    fun `an older version answered after a newer one does not take its place`() {
+        var now = 0L
+        val settled = SettledIds(ttlMs = 1_000, nowMs = { now })
+        val old = event(0, 100, content = "old")
+        val new = event(0, 200, content = "new")
+        settled.settle(new, accepted)
+        settled.settle(old, accepted)
+        assertFalse(settled.holds(old))
+        assertTrue(settled.holds(new))
+        now = 600
+        settled.settle(old, accepted)
+        assertFalse(settled.holds(old), "nor from a newer generation")
+        assertTrue(settled.holds(new))
+    }
+
+    @Test
+    fun `a deletion that names a replaceable by its id forgets it`() {
+        for ((kind, tags) in listOf(0 to emptyArray(), 30_023 to arrayOf(arrayOf("d", "post")))) {
+            for (outcome in listOf(accepted, duplicate)) {
+                val settled = SettledIds()
+                val replaceable = event(kind, 100, tags)
+                settled.settle(replaceable, accepted)
+                settled.settle(event(5, 200, arrayOf(arrayOf("e", replaceable.id))), outcome)
+                assertFalse(settled.holds(replaceable), "kind $kind, deletion $outcome")
+            }
+        }
+    }
+
+    @Test
+    fun `a forged copy of a held id forgets nothing and keeps nothing long`() {
+        val settled = SettledIds()
+        val note = signer.note(1)
+        settled.settle(note, accepted)
+
+        fun forged(
+            kind: Int,
+            tags: Array<Array<String>>,
+        ) = Event(note.id, note.pubKey, 300, kind, tags, "", note.sig)
+        settled.settle(forged(62, arrayOf(arrayOf("relay", "ALL_RELAYS"))), duplicate)
+        settled.settle(forged(5, arrayOf(arrayOf("e", note.id))), duplicate)
+        assertTrue(settled.holds(note))
+
+        val long = forged(30_023, arrayOf(arrayOf("d", "x".repeat(100_000))))
+        settled.settle(long, duplicate)
+        assertFalse(settled.holds(long), "its address would be kept whole")
+    }
+
+    @Test
     fun `an entry ends with its clock, and the oldest go when there are too many`() {
         var now = 0L
         val aged = SettledIds(ttlMs = 1_000, nowMs = { now })

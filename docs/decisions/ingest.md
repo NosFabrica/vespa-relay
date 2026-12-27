@@ -485,8 +485,13 @@ before the queue. The rules it keeps:
 - Only the store's own verdict is remembered, so a band is still recorded on something stored.
 - A replaceable is remembered by address, not id, so an older version still reaches the store and
   hears `replaced:`, which the healer and the refused-id filter read. `duplicate:` feeds neither.
-- A deletion forgets what it names, a vanish forgets everything, and so does each delete the
-  retraction audit makes around the pipeline: another relay may offer that event again.
+- Of two versions of one address the newer is kept, whichever worker's answer lands last.
+- A deletion forgets what it names, a replaceable named by its id included, and a stored vanish
+  forgets everything. So does each delete the retraction audit makes around the pipeline, answered
+  or not: another relay may offer that event again, and a lost answer may be a delete that was made.
+- `duplicate:` is said of an id, unchecked, so a forged copy must not cost more than its own entry. A
+  deletion called duplicate is obeyed only if its id hashes, a vanish called duplicate not at all, and
+  an address longer than `MAX_ADDRESS_CHARS` is not kept, since entries are bounded by count.
 - An entry lasts ten minutes at most, which bounds what a delete nobody told us of (an operator's,
   the expiry sweep) can hide. After it, the next copy asks the store again.
 - As with the probe, a forged copy of a held id hears `duplicate:` unchecked; it is never stored.

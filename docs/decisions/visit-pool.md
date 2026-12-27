@@ -319,7 +319,10 @@ tail's REQ is answered with one page, and in the same run 791 of the 6,300 event
 meanwhile were in none, until the unit's next visit, up to half an hour away. So a relay seen down
 and then up is visited at once: complete 11 s after the relays returned, on the same bench. The sockets are looked at every
 five seconds, not on each disconnect, so a drop the tail recovers by itself costs no visit.
-`liveRedials` and `liveReturned` count both.
+`liveRedials` and `liveReturned` count both. A relay that keeps dropping would otherwise be dialled
+past the client's back-off and walked on every return, for good: its five dials come back only once it
+has stayed up a minute, and its visits are five minutes apart, a return in between waiting for the
+next. A relay whose tail closes between the look and the dial is left alone (`RelaySockets.whileHeld`).
 
 **A second that fills a whole page is said, not solved.** `until` cannot step inside a second, so of
 1,200 events in one second a relay with a 500-event page serves 500 and the walk passes on, settled.

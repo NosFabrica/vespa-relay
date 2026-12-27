@@ -29,6 +29,7 @@ import com.nosfabrica.vespa.relay.config.SyncDirection
 import com.nosfabrica.vespa.relay.config.SyncStream
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
 import com.nosfabrica.vespa.relay.ingest.SettledIds
+import com.nosfabrica.vespa.relay.ingest.StoreWriter
 import com.nosfabrica.vespa.relay.ingest.pipelineOver
 import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.nosfabrica.vespa.relay.util.nowSeconds
@@ -272,6 +273,8 @@ class RetractionAuditTest {
         ask: Filter = scoresAsk,
         sharedAuthors: Set<String> = emptySet(),
         windows: Int = 1,
+        /** The delete is made and its answer never comes. */
+        answerLost: Boolean = false,
     ): Left {
         val scope = CoroutineScope(SupervisorJob())
         try {
@@ -305,8 +308,10 @@ class RetractionAuditTest {
                         bands = bands,
                         ingest = pipelineOver(store, IngestTuning(concurrency = 1, batch = 1), scope, settled = settled),
                         refusedIds = RefusedIds.disabled(),
+                        writer = if (answerLost) UnansweredDeletes(StoreWriter.local(store)) else StoreWriter.local(store),
                     )
-                audit.reconcileAndDelete(stream.copy(deleteMissing = enforce), relay, ask, sharedAuthors)
+                val audited = runCatching { audit.reconcileAndDelete(stream.copy(deleteMissing = enforce), relay, ask, sharedAuthors) }
+                if (!answerLost) audited.getOrThrow()
                 Left(
                     subjects = store.query<Event>(Filter(kinds = listOf(30382))).mapTo(HashSet()) { it.dTag() },
                     withheld = audit.withheld.get(),
@@ -319,6 +324,22 @@ class RetractionAuditTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    private class UnansweredDeletes(
+        private val inner: StoreWriter,
+    ) : StoreWriter by inner {
+        override suspend fun delete(filter: Filter) {
+            inner.delete(filter)
+            error("no answer")
+        }
+    }
+
+    @Test
+    fun `a delete whose answer is lost still leaves nothing known as held`() {
+        val left = scoresLeftBy(served = 7, answerLost = true)
+        assertEquals(7, left.subjects.size)
+        assertEquals(0, left.stillKnown)
     }
 
     private val everySubject = (0 until SCORES).mapTo(HashSet()) { "subject$it" }

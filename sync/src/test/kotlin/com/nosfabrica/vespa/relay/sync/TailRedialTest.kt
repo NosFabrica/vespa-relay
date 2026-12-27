@@ -29,6 +29,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** A tail whose relay went away is dialled soon and a bounded number of times, and visited when it returns. */
 class TailRedialTest {
@@ -81,13 +82,41 @@ class TailRedialTest {
         links.up = false
         checkFor(3_600_000)
         links.up = true
-        checkFor(60_000)
+        checkFor(5_000 + TailRedial.STABLE_MS)
         assertEquals(listOf(url), visited)
 
         val before = links.dials
         links.up = false
         checkFor(5_000 + TailRedial.WAITS_MS[0])
         assertEquals(before + 1, links.dials)
+    }
+
+    @Test
+    fun `a relay that keeps dropping is visited at the gap and not dialled for ever`() {
+        val flapping = 3_600_000L
+        while (now < flapping) {
+            links.up = false
+            checkFor(30_000)
+            links.up = true
+            checkFor(30_000)
+        }
+        assertTrue(links.dials <= TailRedial.WAITS_MS.size, "${links.dials} dials")
+        assertTrue(visited.size.toLong() in 2L..flapping / TailRedial.VISIT_GAP_MS + 1, "${visited.size} visits")
+    }
+
+    @Test
+    fun `a return inside the gap is visited once the gap is over`() {
+        repeat(2) {
+            links.up = false
+            checkFor(10_000)
+            links.up = true
+            checkFor(10_000)
+        }
+        assertEquals(1, visited.size)
+        checkFor(TailRedial.VISIT_GAP_MS)
+        assertEquals(2, visited.size)
+        checkFor(3_600_000)
+        assertEquals(2, visited.size)
     }
 
     @Test
