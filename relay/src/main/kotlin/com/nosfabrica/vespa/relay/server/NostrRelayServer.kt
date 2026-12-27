@@ -96,7 +96,7 @@ class NostrRelayServer(
     // The store's gate, asked per command; null leaves refusing to the store.
     storeGate: (() -> StoreGateState)? = null,
     /** What the open NIP-77 sessions hold together, and their bound. */
-    val negSessions: NegSessions = NegSessions(NegSessions.defaultBudget(negentropySettings)),
+    val negSessions: NegSessions = NegSessions.of(negentropySettings),
 ) : RelayServerBase(
         // Cheap rejections first; a policy an operator can turn off is installed only while it is on.
         policyBuilder = {

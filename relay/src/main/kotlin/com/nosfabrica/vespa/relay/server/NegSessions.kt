@@ -45,7 +45,11 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class NegSessions(
     budgetBytes: Long,
+    /** Snapshots built at once, relay-wide: one still being built is not in the budget yet. */
+    buildsAtOnce: Int = MIN_BUILDS,
 ) {
+    private val builds = Turns(buildsAtOnce)
+
     /** Guarded by this, as every [Connection]'s sessions are. */
     private val budget = ProcessBudget(budgetBytes)
 
@@ -72,6 +76,19 @@ class NegSessions(
                 listener.onDisconnect(connectionId)
             }
         }
+
+    /** Runs [build], its snapshot counted by the time it returns, in [connection]'s turn. A cancel while waiting leaves nothing held. */
+    internal suspend fun <T> building(
+        connection: Long,
+        build: suspend () -> T,
+    ): T {
+        builds.acquire(connection)
+        try {
+            return build()
+        } finally {
+            builds.release()
+        }
+    }
 
     /** False when [snapshot], held by no session yet, does not fit. */
     private fun take(snapshot: IStorage): Boolean {
@@ -104,6 +121,8 @@ class NegSessions(
     }
 
     inner class Connection internal constructor() : PassThroughPolicy() {
+        internal val relayWide: NegSessions get() = this@NegSessions
+
         private val sessions = HashMap<String, Session>()
         private var lastOpened: Session? = null
         private var ended = false
@@ -189,6 +208,20 @@ class NegSessions(
     }
 
     companion object {
+        /** So one long walk never holds up every other reconcile. */
+        internal const val MIN_BUILDS = 2
+
+        /** For [settings]: the sets being built may take what the open sessions may, so the two together come to twice the budget. */
+        fun of(settings: NegentropySettings): NegSessions {
+            val budget = defaultBudget(settings)
+            return NegSessions(budget, buildsFor(budget, settings.maxSyncEvents))
+        }
+
+        internal fun buildsFor(
+            budget: Long,
+            maxSyncEvents: Int,
+        ): Int = (budget / (maxSyncEvents.coerceAtLeast(1) * BYTES_PER_ID)).coerceIn(MIN_BUILDS.toLong(), Int.MAX_VALUE.toLong()).toInt()
+
         /** The connection's sessions in [policy]: itself, or a member of a [PolicyStack], nested too. */
         internal fun of(policy: IRelayPolicy): Connection? = policy as? Connection ?: (policy as? PolicyStack)?.policies?.firstNotNullOfOrNull(::of)
 

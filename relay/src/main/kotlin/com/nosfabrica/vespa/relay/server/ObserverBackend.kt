@@ -183,30 +183,36 @@ internal class ObserverBackend(
     /**
      * The NEG-OPEN path: the snapshot is taken as the caller, so a reconcile answers the set its REQ
      * serves; filters whose set is every caller's, by the store's [ReadShape], share one snapshot, the
-     * one quartz caches for all. One the open sessions' budget has no room for is refused ([NegSessions]).
+     * one quartz caches for all. One the open sessions' budget has no room for is refused, and only so many are built at once ([NegSessions]).
      */
     override suspend fun sealedNegentropyStorage(
         ctx: RequestContext,
         filters: List<Filter>,
         maxEntries: Int,
     ): IStorage? {
-        val sessions = NegSessions.of(ctx.policy)
+        val sessions = NegSessions.of(ctx.policy) ?: return snapshot(ctx, filters, maxEntries)
         var snapshot: IStorage? = null
         try {
-            snapshot =
-                if (filters.all { ReadShape.of(it).answersEveryConnectionAlike }) {
-                    outage.unnamed { inner.sealedNegentropyStorage(filters, maxEntries) }
-                } else {
-                    ranked(ctx) { inner.sealedNegentropyStorage(ctx, filters, maxEntries) }
-                }
+            return sessions.relayWide.building(ctx.connectionId) {
+                snapshot = snapshot(ctx, filters, maxEntries)
+                // The session's from here: nothing between this and quartz storing it may fail.
+                snapshot?.also { check(sessions.hold(filters.single(), it)) { NegSessions.OVER_BUDGET } }
+            }
         } finally {
-            if (snapshot == null) sessions?.unbuilt(filters.single())
+            if (snapshot == null) sessions.unbuilt(filters.single())
         }
-        if (snapshot == null) return null
-        // The session's from here: nothing between this and quartz storing it may fail.
-        check(sessions?.hold(filters.single(), snapshot) != false) { NegSessions.OVER_BUDGET }
-        return snapshot
     }
+
+    private suspend fun snapshot(
+        ctx: RequestContext,
+        filters: List<Filter>,
+        maxEntries: Int,
+    ): IStorage? =
+        if (filters.all { ReadShape.of(it).answersEveryConnectionAlike }) {
+            outage.unnamed { inner.sealedNegentropyStorage(filters, maxEntries) }
+        } else {
+            ranked(ctx) { inner.sealedNegentropyStorage(ctx, filters, maxEntries) }
+        }
 
     private suspend fun <T> ranked(
         ctx: RequestContext,

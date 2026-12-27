@@ -200,8 +200,10 @@ Measured on 2026-12-27 (JDK 25, in-memory store), 300 connections with two REQs 
 one follow list each, up to 1,000 authors drawn from 20,000 with the popular ones
 favoured: 301 KB of heap a connection before, 113 after. With no author in common
 between connections, 375 and 271, for the two REQs still share. The JVM's table is
-weak, so nothing here has to give a string back. It costs about 1 µs a string, and
-35 bytes outside the heap for each distinct one. A COUNT's and a NEG-OPEN's filters
+weak, so nothing here has to give a string back. It costs 35
+bytes outside the heap for each distinct one, and CPU: taking in a REQ of 500 authors
+goes from 0.3 ms to 0.5 when they are among 1,000 people, and to 1.3 among 200,000.
+A cache of 65,536 strings in front of the table gained nothing at the larger size. A COUNT's and a NEG-OPEN's filters
 are left as parsed. The fix belongs in quartz's parser, and goes from here when
 `SharedStringsTest` says the parser shares them itself.
 
@@ -1006,9 +1008,12 @@ count against the sessions inside quartz under random traffic, and pins those tw
 texts. Measured on 2026-12-27 (JDK 25, in-memory store), 200 sessions of one
 connection over 20,000 events, each filter its own: 449 MB of heap with the
 negentropy library's sets, 172 with the store's packed ones, and 72 on a 512 MB heap
-where the bound refused 124 of them. It does not bound the sets still being built,
-nor quartz's snapshot cache (2 million ids at most), and a client that fills it and
-stays connected keeps others refused until it leaves. A callback in quartz at a
+where the bound refused 124 of them. A set is counted once it is built, and one
+connection had all 200 of its opens building at once, so only so many are built at a
+time relay-wide: as many of the largest as the budget holds, at least 2, and
+connections take turns (`Turns`). An open waits for its turn even when quartz has its
+set cached. The bound does not cover quartz's snapshot cache (2 million ids at most),
+and a client that fills it and stays connected keeps others refused until it leaves. A callback in quartz at a
 session's end would replace all of the following.
 
 **An ordinary write keeps the NEG-OPEN snapshots it cannot change.** Quartz

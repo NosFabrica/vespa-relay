@@ -39,6 +39,7 @@ import com.vitorpamplona.quartz.nip77Negentropy.NegentropySettings
 import com.vitorpamplona.quartz.utils.Hex
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -248,6 +249,39 @@ class NegSessionsTest {
             client.opened("b", 2)
             assertEquals(one, relay.negSessions.heldBytes)
         }
+
+    @Test
+    fun `one connection's opens are built a few at a time, and another's does not wait for them all`(): Unit =
+        runBlocking {
+            val relay = relay()
+            val hog = Client(relay)
+            val go = Channel<Unit>(Channel.UNLIMITED)
+            val asked = Collections.synchronizedList(mutableListOf<Long>())
+            building = {
+                asked += it.since!!
+                go.receive()
+            }
+            for (set in 1..20) hog.send(open("a$set", set))
+            await("the first builds") { asked.size == NegSessions.MIN_BUILDS }
+            val other = Client(relay)
+            other.send(open("b", 25))
+            // One that is closed as it waits gives its place up.
+            hog.send("""["NEG-CLOSE","a3"]""")
+            delay(100)
+            assertEquals(NegSessions.MIN_BUILDS, builds.get())
+            repeat(2) { go.send(Unit) }
+            await("the other connection's turn") { 25L in asked }
+            repeat(30) { go.send(Unit) }
+            await("every open left") { relay.negSessions.heldBytes == 20 * one }
+            assertTrue(3L !in asked)
+        }
+
+    @Test
+    fun `the sets being built may take what the open sessions may`() {
+        assertEquals(10, NegSessions.buildsFor(budget = 440_000_000, maxSyncEvents = 1_000_000))
+        assertEquals(NegSessions.MIN_BUILDS, NegSessions.buildsFor(budget = 44_000_000, maxSyncEvents = 1_000_000))
+        assertEquals(NegSessions.MIN_BUILDS, NegSessions.buildsFor(budget = 0, maxSyncEvents = 0))
+    }
 
     @Test
     fun `an open that got no snapshot leaves nothing behind`(): Unit =
