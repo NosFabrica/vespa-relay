@@ -48,6 +48,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Collections
 import java.util.IdentityHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -124,7 +125,7 @@ class NegSessionsTest {
     private inner class Client(
         val relay: NostrRelayServer,
     ) {
-        val out: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        val out: MutableList<String> = CopyOnWriteArrayList()
         private var negSessions: NegSessions.Connection? = null
         val session: RelaySession =
             relay.connect(
@@ -154,7 +155,7 @@ class NegSessionsTest {
             val before = out.size
             send(open(sub, set))
             var answer: String? = null
-            await("an answer on $sub") { synchronized(out) { out.drop(before) }.firstOrNull { "\"$sub\"" in it }.also { answer = it } != null }
+            await("an answer on $sub") { out.drop(before).firstOrNull { "\"$sub\"" in it }.also { answer = it } != null }
             return answer!!
         }
     }
