@@ -272,3 +272,44 @@ above the last ran with the gate sampling one batch in 64; the waiting publisher
 lost ~10%, most of it the sampled waits, so the shipped gate samples one in 256 (the last row,
 ~4%, inside that load's spread). Two compressed resend arms on that build: 4,049 and 4,285 ev/s,
 184 and 178 µs/ev, 679 and 714 writes.
+
+### The sync under a stress fleet: remembered duplicates and lingering mirror batches
+
+Measured 2026-12-26 on a 4-core box that also ran the fleet, so the rates compare arms and say
+nothing of a production box. Forty fake upstreams on loopback served 173,781 copies of 37,594
+distinct events (kinds 0, 1, 3, 7, 10002; ~4.6 relays an event) to the sync, which forwarded to the
+relay over its websocket. Each arm started from an empty Vespa and ended when every expected id was
+read back from it. Then 100 fresh events a second for 12 s, each event's copies spread over 2 s.
+CPU is seconds; the baseline is `4fd13e7`.
+
+| cold fill | ev/s | relay | sync | Vespa | relay writes |
+|---|---|---|---|---|---|
+| baseline (3) | 999 · 960 · 975 | 22.4 · 22.9 · 22.2 | 20.4 · 19.9 · 19.6 | 78.2 · 83.9 · 78.2 | 290 · 314 · 296 |
+| this change (2) | **1,378 · 1,207** | 16.6 · 18.9 | 17.4 · 19.1 | 59.4 · 69.8 | 115 · 114 |
+
+| live, 100 ev/s | relay | sync | Vespa | seen at the relay p50 / p99 ms |
+|---|---|---|---|---|
+| baseline (2) | 11.7 · 10.8 | 3.8 · 3.6 | 26.9 · 26.9 | 38 / 91 · 31 / 83 |
+| duplicates remembered only (1) | 6.9 | 3.3 | 19.5 | 12 / 52 |
+| this change (3) | **4.1 · 3.8 · 3.7** | 3.1 · 2.7 · 2.7 | **13.1 · 12.3 · 11.8** | 102 / 149 · 102 / 151 · 104 / 152 |
+
+- **A cold fill is about a third faster and costs about a fifth less CPU**, from writes 2.5x wider.
+- **Caught up, the three processes use less than half the CPU**, and a mirrored event is seen
+  ~70 ms later: the sync's 100 ms wait. `SYNC_INGEST_LINGER_MS=0` buys that back.
+- **Nothing was lost**, in the arms or the faults run on this change: events dated into the past
+  and events published while the sync was down came in with the next audit; every upstream socket
+  dropped mid-stream, and the relay restarted mid-stream, each ended complete.
+
+### The sync against a hostile fleet, hard kills and scale
+
+Same box and fleet, 2026-12-27, each run on an empty Vespa and judged by reading every expected id
+back. What broke is in [decisions/visit-pool.md](decisions/visit-pool.md); the rest held:
+
+| run | result |
+|---|---|
+| 40 upstreams, 21 misbehaving (forged signatures, no EOSE, `until` ignored, off-filter events, mid-page hang-ups, `rate-limited:` CLOSEDs, trickle, garbage frames, hung handshakes), some 480 deletions placed apart from their targets | complete in 34 s; no forged event stored, no target left whose deletion was reachable |
+| `kill -9` of the sync twice, the relay once, and of Vespa, during one fill | complete 20 s after Vespa's return, no deleted event back |
+| 1,000 upstreams, 50 ms an answer | complete in 31 s, 1,000 tails; 700 live events seen, p99 144 ms |
+| 600 contact lists of 3,000 tags (~219 KB each) through a 512 MB sync and a 1 GB relay | complete in 31 s with `MAX_EVENT_TAGS=20000`; at the built-in 2,000 the relay refuses them, and the sync's log line now says so |
+| 700 events dated three days ahead at every upstream, then the sync down | complete in 4 s: a future date moves no band |
+| every upstream refusing upgrades for 9 s | complete 11 s after they return; before, still short after 5 min 18 s |

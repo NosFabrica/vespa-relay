@@ -81,6 +81,8 @@ class IngestPipeline(
     private val awaitWritable: (suspend () -> Unit)? = null,
     /** The first pause before a refused batch is sent again; doubled up to [HeldWrites.RESEND_MAX_MS]. */
     resendMs: Long = HeldWrites.RESEND_MS,
+    /** What the store lately said it holds, where many upstreams offer the same events; null asks the store about every copy. */
+    private val settled: SettledIds? = null,
 ) : EventIngest {
     private val workers = tuning.concurrency
     private val configuredBatch = tuning.batch
@@ -96,7 +98,7 @@ class IngestPipeline(
 
     private val inbound = Channel<Inbound>(capacity, onUndeliveredElement = ::undelivered)
 
-    private val fill = BatchFill(batchSize, tuning.lingerMs)
+    private val fill = BatchFill(batchSize, tuning.lingerMs, patient = tuning.patient)
 
     /** One worker fills at a time while batches linger, or an idle worker would take the events a lingering one waits for. */
     private val fillTurn = if (workers > 1 && tuning.lingerMs > 0) Mutex() else null
@@ -184,6 +186,11 @@ class IngestPipeline(
         repeat(workers) { worker -> scope.launch(pool) { loop(worker) } }
     }
 
+    /** After a delete made around this pipeline: a deleted event offered again must reach the store. */
+    fun forgetSettled() {
+        settled?.forgetAll()
+    }
+
     /**
      * Hand an event to the pool, suspending the caller if the buffer is full. Never blocks:
      * producers and the store share the coroutine pool.
@@ -198,6 +205,13 @@ class IngestPipeline(
         if (refusals.isSuppressed(event)) {
             tally.suppressed.incrementAndGet()
             deliver(onOutcome, SUPPRESSED, faults)
+            return
+        }
+        // Ahead of the queue, so ground other relays already covered passes at the speed of the wire.
+        if (settled?.holds(event) == true) {
+            tally.submitted.incrementAndGet()
+            tally.reject(RejectionReason.DUPLICATE.take(48), 1L)
+            deliver(onOutcome, DUPLICATE, faults)
             return
         }
         // Before it is counted as queued: a publish waiting here is the connection's backpressure,
@@ -297,7 +311,7 @@ class IngestPipeline(
             queued.addAndGet(-batch.size)
             // Events of this pass no counter has taken yet; what a fault loses.
             var untallied = batch.size
-            val answers = Answers(batch, refusals, tally, faults)
+            val answers = Answers(batch, refusals, tally, faults, settled)
             try {
                 val admitted = admission.admit(batch, answers)
                 untallied = admitted.size

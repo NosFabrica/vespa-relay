@@ -67,6 +67,19 @@ class RelaySockets(
         }
     }
 
+    /** Runs [block] while a holder keeps [url]'s socket, which no release can close meanwhile; null when nobody holds it. [block] must not claim or release. */
+    fun <T : Any> whileHeld(
+        url: NormalizedRelayUrl,
+        block: () -> T,
+    ): T? {
+        var result: T? = null
+        held.computeIfPresent(url) { _, n ->
+            result = block()
+            n
+        }
+        return result
+    }
+
     /**
      * Close this url's socket only if quartz still holds one: `getOrCreateRelay` on a url the
      * pool has dropped would put a fresh relay back in that nothing ever closes.

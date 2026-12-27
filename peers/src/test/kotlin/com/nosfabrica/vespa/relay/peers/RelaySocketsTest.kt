@@ -68,6 +68,22 @@ class RelaySocketsTest {
     }
 
     @Test
+    fun `a released url is not looked at, so the look cannot put it back in the pool`() {
+        val builder = CountingSockets()
+        val client = NostrClient(builder)
+        try {
+            val sockets = RelaySockets(client, pinnedUrls = emptySet())
+            sockets.claim(probed)
+            assertEquals(probed, sockets.whileHeld(probed) { probed })
+            sockets.release(probed)
+            assertEquals(null, sockets.whileHeld(probed) { client.getOrCreateRelay(probed).url })
+            assertTrue(probed !in client.availableRelaysFlow().value)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
     fun `releasing a url quartz has already dropped does not put it back in the pool`() {
         val builder = CountingSockets()
         val client = NostrClient(builder)

@@ -160,7 +160,8 @@ class TorSlotsTest {
                         read += url
                         PagedFetchResult(0, PagedFetchResult.End.DRAINED)
                     })
-                fixture.pool(workers = 16, torSlots = slots(max = 8)).start()
+                // A unit without a slot retries at random against the others, so how many rounds the last one takes is luck.
+                fixture.pool(workers = 16, torSlots = slots(max = 8), timing = VisitTiming(turnedAwayRetryMs = 50)).start()
                 val _ = withTimeoutOrNull(30_000) { while (read.size < onions.size) delay(20) }
                 assertEquals(onions.size, read.size)
                 assertTrue(fixture.tails.size < 8, "${fixture.tails.size} tails are held over 8 sockets")

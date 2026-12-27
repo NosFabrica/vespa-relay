@@ -20,8 +20,10 @@
  */
 package com.nosfabrica.vespa.relay.ingest
 
+import com.vitorpamplona.quartz.nip01Core.store.RejectionReason
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** The counters stay bounded and add up, whatever the store's failures are worded like. */
 class IngestTallyTest {
@@ -47,5 +49,15 @@ class IngestTallyTest {
         tally.reject("invalid: bad signature or id", 1)
         assertEquals(3, tally.rejected.get())
         assertEquals("bad signature" to 3L, tally.rejectionReasons().first())
+    }
+
+    @Test
+    fun `a rare refusal is named beside the duplicates a mirror is full of`() {
+        val tally = IngestTally()
+        tally.reject(RejectionReason.DUPLICATE, 100_000)
+        tally.reject(RejectionReason.REPLACED, 5_000)
+        tally.reject("invalid: too many tags (max 2000)", 7)
+        val line = tally.rejectionBreakdown()
+        for (part in listOf(RejectionReason.PREFIX_DUPLICATE, RejectionReason.PREFIX_REPLACED, "too many tags (max 2000) x7")) assertTrue(part in line, line)
     }
 }

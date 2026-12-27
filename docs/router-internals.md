@@ -179,6 +179,9 @@ cannot push in more than it was asked for.
 
 - The stored `since` follows what the tail delivers. A reconnect then asks from
   the last delivery and not from the open.
+- A tail whose socket ends is dialled by `TailRedial` ahead of the client's own
+  back-off, a few times per outage, and its relay is visited when it returns: one
+  page of the tail's REQ may not hold what the outage did.
 - A tail silent for `SILENCE_CLOSE_MS` is closed and its unit revisited. The
   visit pages over the silence in case the subscription had died.
 - When live permits run out, a unit with more yield takes the permit of the same

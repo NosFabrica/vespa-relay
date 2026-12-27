@@ -323,6 +323,8 @@ class StatusVocabularyTest {
                         "retractionsWithheld" to 1,
                         "liveEvicted" to 1,
                         "liveSilenced" to 1,
+                        "liveRedials" to 1,
+                        "liveReturned" to 1,
                         "poolReceived" to 4_000,
                         "narrowedRelays" to 9,
                         "waivedRelays" to 1,

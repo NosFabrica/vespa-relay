@@ -40,6 +40,9 @@ import java.util.concurrent.atomic.AtomicLong
 /** Pages in a row holding events and not one of the ask, after which a walk is the relay ignoring the filter. */
 internal const val MAX_PAGES_OFF_THE_ASK = 20
 
+/** A page of repeats this large, no smaller than any before it, is a second the relay did not finish; the end of a walk repeats few. */
+internal const val DENSE_SECOND_MIN = 100
+
 /**
  * [fetchAllPages], ended on a relay that keeps answering while the walk gets nowhere: quartz bounds
  * its silence only, and steps a page of events off the ask back one second at a time.
@@ -51,6 +54,8 @@ internal suspend fun INostrClient.fetchAllPagesOrGiveUp(
     idleTimeoutMs: Long,
     /** How long the walk may go without a new event, however much the relay sends. */
     quietMs: Long = LEG_QUIET_GIVE_UP_MS,
+    /** Told a second that filled a whole page: `until` cannot reach the rest of it, which only a reconcile can. */
+    onDenseSecond: (second: Long, page: Int) -> Unit = { _, _ -> },
     onEvent: suspend (Event) -> Unit,
 ): PagedFetchResult =
     coroutineScope {
@@ -61,6 +66,7 @@ internal suspend fun INostrClient.fetchAllPagesOrGiveUp(
         val hook = ClosableHook()
         val lastNewNs = AtomicLong(System.nanoTime())
         var pagesOffTheAsk = 0
+        var largestPage = 0
         val walk =
             async {
                 fetchAllPages(
@@ -70,6 +76,10 @@ internal suspend fun INostrClient.fetchAllPagesOrGiveUp(
                     onPage = { page ->
                         pagesOffTheAsk = if (page.received > 0 && page.unmatched >= page.received) pagesOffTheAsk + 1 else 0
                         if (pagesOffTheAsk >= MAX_PAGES_OFF_THE_ASK) gaveUp.complete(PagedFetchResult.End.UNPAGEABLE)
+                        if (page.duplicates >= maxOf(DENSE_SECOND_MIN, largestPage) && page.duplicates == page.received) {
+                            page.asked.firstNotNullOfOrNull { it.until }?.let { onDenseSecond(it, page.received) }
+                        }
+                        largestPage = maxOf(largestPage, page.received)
                     },
                 ) { event ->
                     inHook.incrementAndGet()

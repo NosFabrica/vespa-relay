@@ -361,8 +361,13 @@ internal class RetractionAudit(
         }
         // By id and inside the ask, so a delete never reaches past what this reconcile compared.
         for (chunk in diff.haveIds.chunked(ID_FETCH_CHUNK)) {
-            storeCall(StoreCalls.CALLER_AUDIT_RETRACTION, StoreCalls.OP_DELETE, StoreCalls.ids(chunk.size)) {
-                writer.delete(ownedAsk.copy(ids = chunk, since = null, until = null, limit = null))
+            try {
+                storeCall(StoreCalls.CALLER_AUDIT_RETRACTION, StoreCalls.OP_DELETE, StoreCalls.ids(chunk.size)) {
+                    writer.delete(ownedAsk.copy(ids = chunk, since = null, until = null, limit = null))
+                }
+            } finally {
+                // A delete that throws may have been made: the relay's answer is what went missing.
+                ingest.forgetSettled()
             }
         }
         deleted.addAndGet(diff.haveIds.size.toLong())

@@ -313,6 +313,8 @@ function processorFact(p) {
     if (p.unreadableUnits) add(`${fmt(p.unreadableUnits)} refuse an ask as policy`, "unreadableUnits");
     if (p.liveEvicted) add(`${fmt(p.liveEvicted)} live subscription(s) rotated out`, "liveEvicted");
     if (p.liveSilenced) add(`${fmt(p.liveSilenced)} closed for silence`, "liveSilenced");
+    if (p.liveReturned) add(`${fmt(p.liveReturned)} back after an outage`, "liveReturned");
+    if (p.liveRedials) add(`${fmt(p.liveRedials)} redialled`, "liveRedials");
     if (p.poolReceived) add(`${short(p.poolReceived)} events in`, "poolReceived");
     return cell;
   }

@@ -28,6 +28,8 @@ import com.nosfabrica.vespa.relay.config.DeleteMissing
 import com.nosfabrica.vespa.relay.config.SyncDirection
 import com.nosfabrica.vespa.relay.config.SyncStream
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
+import com.nosfabrica.vespa.relay.ingest.SettledIds
+import com.nosfabrica.vespa.relay.ingest.StoreWriter
 import com.nosfabrica.vespa.relay.ingest.pipelineOver
 import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.nosfabrica.vespa.relay.util.nowSeconds
@@ -39,6 +41,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
+import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import com.vitorpamplona.quartz.nip01Core.store.IdAndTime
 import com.vitorpamplona.quartz.nip01Core.tags.dTag.dTag
 import kotlinx.coroutines.CoroutineScope
@@ -260,6 +263,7 @@ class RetractionAuditTest {
         val verifiedAt: Long?,
         val band: SyncCoverage.Band?,
         val dueWithinTheHour: Boolean,
+        val stillKnown: Int,
     )
 
     /** Audits a store of [SCORES] scores against a relay that serves the first [served] of them. */
@@ -269,13 +273,19 @@ class RetractionAuditTest {
         ask: Filter = scoresAsk,
         sharedAuthors: Set<String> = emptySet(),
         windows: Int = 1,
+        /** The delete is made and its answer never comes. */
+        answerLost: Boolean = false,
     ): Left {
         val scope = CoroutineScope(SupervisorJob())
         try {
             return runBlocking {
                 val store = NostrSemanticsStore(InMemoryEventIndex())
                 val scores = List(SCORES) { provider.sign<Event>(1_700_000_000L + it, 30382, arrayOf(arrayOf("d", "subject$it")), "") }
-                scores.forEach { store.insert(it) }
+                val settled = SettledIds()
+                scores.forEach {
+                    store.insert(it)
+                    settled.settle(it, IEventStore.InsertOutcome.Accepted)
+                }
                 val reads =
                     object : RetractionReads {
                         override suspend fun reconcileIds(
@@ -296,21 +306,40 @@ class RetractionAuditTest {
                         reads = reads,
                         store = store,
                         bands = bands,
-                        ingest = pipelineOver(store, IngestTuning(concurrency = 1, batch = 1), scope),
+                        ingest = pipelineOver(store, IngestTuning(concurrency = 1, batch = 1), scope, settled = settled),
                         refusedIds = RefusedIds.disabled(),
+                        writer = if (answerLost) UnansweredDeletes(StoreWriter.local(store)) else StoreWriter.local(store),
                     )
-                audit.reconcileAndDelete(stream.copy(deleteMissing = enforce), relay, ask, sharedAuthors)
+                val audited = runCatching { audit.reconcileAndDelete(stream.copy(deleteMissing = enforce), relay, ask, sharedAuthors) }
+                if (!answerLost) audited.getOrThrow()
                 Left(
                     subjects = store.query<Event>(Filter(kinds = listOf(30382))).mapTo(HashSet()) { it.dTag() },
                     withheld = audit.withheld.get(),
                     verifiedAt = bands.asks.verifiedAt(stream.name, relay, ask),
                     band = bands.band(stream.name, relay, ask),
                     dueWithinTheHour = bands.asks.claimAudit(stream.name, relay, ask, period, now = nowSeconds() + 3_600),
+                    stillKnown = scores.count(settled::holds),
                 )
             }
         } finally {
             scope.cancel()
         }
+    }
+
+    private class UnansweredDeletes(
+        private val inner: StoreWriter,
+    ) : StoreWriter by inner {
+        override suspend fun delete(filter: Filter) {
+            inner.delete(filter)
+            error("no answer")
+        }
+    }
+
+    @Test
+    fun `a delete whose answer is lost still leaves nothing known as held`() {
+        val left = scoresLeftBy(served = 7, answerLost = true)
+        assertEquals(7, left.subjects.size)
+        assertEquals(0, left.stillKnown)
     }
 
     private val everySubject = (0 until SCORES).mapTo(HashSet()) { "subject$it" }
@@ -320,6 +349,7 @@ class RetractionAuditTest {
         val left = scoresLeftBy(served = 7)
         assertEquals((0 until 7).mapTo(HashSet()) { "subject$it" }, left.subjects)
         assertNotNull(left.verifiedAt, "and the comparison it acted on is on the clock")
+        assertEquals(0, left.stillKnown, "another relay may offer a deleted score, and must not hear it is held")
     }
 
     @Test

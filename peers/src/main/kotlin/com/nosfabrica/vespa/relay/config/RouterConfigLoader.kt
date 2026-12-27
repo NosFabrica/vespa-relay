@@ -103,6 +103,7 @@ object RouterConfigLoader {
         val upInterval = env.strictLong("SYNC_UP_INTERVAL_SECONDS", 10L..MAX_SECONDS) ?: 300L
         val ingestConcurrency = env.strictInt("SYNC_INGEST_CONCURRENCY", 1..64) ?: 2
         val ingestBatch = env.strictInt("SYNC_INGEST_BATCH", 1..20_000) ?: 1000
+        val ingestLingerMs = env.strictLong("SYNC_INGEST_LINGER_MS", 0L..10_000L) ?: RouterConfig.DEFAULT_INGEST_LINGER_MS
         // Removed settings are refused, never ignored.
         require(env["SYNC_NEG_MIN_EVENTS"].isNullOrBlank()) {
             "router: SYNC_NEG_MIN_EVENTS is set — it sized the `auto` transport choice, and there is no transport " +
@@ -128,6 +129,7 @@ object RouterConfigLoader {
         ).also { refuseMonitorBlock(it) }
             .copy(
                 ingestDedupChunk = engine.dedupChunk ?: EngineTuning.DEFAULT_DEDUP_CHUNK,
+                ingestLingerMs = ingestLingerMs,
                 negPageTarget = pageTarget,
                 negPageMin = pageMin,
                 negPageMax = pageMax,

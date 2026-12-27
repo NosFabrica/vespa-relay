@@ -462,10 +462,42 @@ instead, as `ProbeGate` does: each wait is scored by how late into it events sti
 stream ~0.85, waiting publishers ~0.15), an average below one half stops the waiting, and one
 eligible batch in 256 waits anyway, so a stream that starts later is noticed. The average falls
 slowly (weight 1/8, against a stream's clumps) and rises fast from a sample (1/2). 10 ms reached
-~1,160 writes, 20 ms ~740, 50 ms ~470 for little more CPU saved. Only the relay's publishes take
-it: the mirror lane and the sync's own pipeline keep 0, since their queues are deep and the
-sync's writer already sends whole batches; neither was measured with a linger. With more than one
-worker the fill is taken in turns, or an idle worker would take the events a waiting one waits for.
+~1,160 writes, 20 ms ~740, 50 ms ~470 for little more CPU saved. With more than one worker the fill
+is taken in turns, or an idle worker would take the events a waiting one waits for.
+
+**The mirror's two pipelines linger too, and without the learning** (`IngestTuning.patient`,
+`SYNC_INGEST_LINGER_MS` 100 ms, `RELAY_MIRROR_INGEST_LINGER_MS` 10 ms). They kept 0 on the belief
+that their queues are deep. They are, during a download; caught up, each live event arrived alone
+and was written alone, so 100 events a second cost nearly the CPU of 1,000. No publisher waits on
+these answers, so nothing stops sending while a batch waits, and the gate that protects publishers
+has nothing to learn: a lone event waits as well. The sync's bound is the long one because the wait
+happens once, there; the relay's only has to gather the frames of one forwarded batch, which arrive
+apart and were being written in pieces. What it costs is the bound itself, added to how late a
+mirrored event is seen here. A download pays next to nothing: its batches fill before the bound.
+The runs are in [ingest-benchmark.md](../ingest-benchmark.md).
+
+**A copy of what the store just said it holds is answered in the sync** (`SettledIds`). An event is
+on several upstreams, so most of what the sync hears it has heard, and each copy took a place in the
+queue, a trip over the relay's websocket and an id probe in Vespa to be told `duplicate:`. The
+pipeline now remembers the ids the store accepted or called duplicate and answers the next copy
+before the queue. The rules it keeps:
+
+- Only the store's own verdict is remembered, so a band is still recorded on something stored.
+- A replaceable is remembered by address, not id, so an older version still reaches the store and
+  hears `replaced:`, which the healer and the refused-id filter read. `duplicate:` feeds neither.
+- Of two versions of one address the newer is kept, whichever worker's answer lands last.
+- A deletion forgets what it names, a replaceable named by its id included, and a stored vanish
+  forgets everything. So does each delete the retraction audit makes around the pipeline, answered
+  or not: another relay may offer that event again, and a lost answer may be a delete that was made.
+- `duplicate:` is said of an id, unchecked, so a forged copy must not cost more than its own entry. A
+  deletion called duplicate is obeyed only if its id hashes, a vanish called duplicate not at all, and
+  an address longer than `MAX_ADDRESS_CHARS` is not kept, since entries are bounded by count.
+- An entry lasts ten minutes at most, which bounds what a delete nobody told us of (an operator's,
+  the expiry sweep) can hide. After it, the next copy asks the store again.
+- As with the probe, a forged copy of a held id hears `duplicate:` unchecked; it is never stored.
+
+It is the sync's alone. The relay's own lanes leave it off: they already share a process with the
+store's id probe, and a publisher's resend is one copy, not one per upstream.
 
 ## Text a Vespa string field cannot hold is refused, by design
 

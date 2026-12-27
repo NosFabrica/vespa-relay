@@ -122,6 +122,39 @@ class StuckWalkTest {
             assertEquals(3, walked.downloaded)
         }
 
+    /** A relay of [corpus] seconds, newest first, answering at most [cap] events an ask. */
+    private suspend fun answerPaged(
+        send: suspend (String) -> Unit,
+        frame: String,
+        corpus: List<Long>,
+        cap: Int,
+    ) {
+        if (!frame.startsWith("[\"REQ\"")) return
+        val until = Regex("\"until\":(\\d+)").find(frame)!!.groupValues[1].toLong()
+        corpus
+            .withIndex()
+            .filter { it.value <= until }
+            .take(cap)
+            .forEach { send(event(subOf(frame), it.index, 1, it.value)) }
+        send("""["EOSE","${subOf(frame)}"]""")
+    }
+
+    private fun denseSecondsOf(corpus: List<Long>): List<Pair<Long, Int>> {
+        val dense = mutableListOf<Pair<Long, Int>>()
+        against({ send, frame -> answerPaged(send, frame, corpus, cap = 150) }) { client ->
+            client.fetchAllPagesOrGiveUp(url, asked, idleTimeoutMs = 5_000, onDenseSecond = { second, page -> dense += second to page }) {}
+        }
+        return dense
+    }
+
+    @Test
+    fun `a second that fills a whole page is reported and an ordinary walk reports none`() {
+        val second = 1_699_000_000L
+        assertEquals(listOf(second to 150), denseSecondsOf(List(20) { second + 100 - it } + List(400) { second } + List(20) { second - 1 - it }))
+        assertEquals(emptyList(), denseSecondsOf(List(400) { second - it }))
+        assertEquals(emptyList(), denseSecondsOf(List(30) { second }))
+    }
+
     @Test
     fun `a page that never ends is given up once it brings nothing new`() =
         against({ send, frame ->

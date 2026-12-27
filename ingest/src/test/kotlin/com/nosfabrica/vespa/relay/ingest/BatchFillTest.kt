@@ -133,7 +133,8 @@ class BatchFillTest {
         clock: Clock,
         lingerMs: Long,
         target: Int = 500,
-    ) = BatchFill(max = 1_000, lingerMs = lingerMs, target = target, nowMs = { clock.now })
+        patient: Boolean = false,
+    ) = BatchFill(max = 1_000, lingerMs = lingerMs, target = target, patient = patient, nowMs = { clock.now })
 
     @Test
     fun `a steady trickle is written in wider batches when it may linger`() {
@@ -196,6 +197,17 @@ class BatchFillTest {
         val written = writes(fill(clock, lingerMs = 1_000), clock, listOf(5L, 5_000L))
         assertEquals(listOf(1, 1), written.map { it.width })
         written.forEach { assertEquals(it.takenAt, it.leftAt) }
+    }
+
+    @Test
+    fun `where nobody awaits an answer a trickle slower than the store is written once a linger`() {
+        // One event every 10ms: each would be written alone, since the store is done before the next.
+        val trickle = (0 until 1_000L).map { it * 10 }
+        val clock = Clock()
+        val written = writes(fill(clock, lingerMs = 100, patient = true), clock, trickle)
+        assertEquals(trickle.size, written.sumOf { it.width })
+        assertTrue(written.size <= 110, "${written.size} writes for 10s of a trickle against a 100ms linger")
+        written.forEach { assertTrue(it.leftAt - it.takenAt <= 100, "a batch left ${it.leftAt - it.takenAt}ms after its first event was taken") }
     }
 
     @Test
