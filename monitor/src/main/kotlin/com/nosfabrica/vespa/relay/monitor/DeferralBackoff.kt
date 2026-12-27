@@ -92,14 +92,14 @@ internal class DeferralBackoff(
         firstMissed.keys.retainAll(named)
     }
 
-    /** Start each backing-off deferral's wait: one sweep, or as long as the relay asked, up to [MAX_RETRY_AFTER_MS]. In a [refused] batch only a server's own answer earns one. */
+    /** Start each backing-off deferral's wait: one sweep, or as long as the relay asked, up to [MAX_RETRY_AFTER_MS]. Where [ourSide] was failing only a server's own answer earns one. */
     fun backOff(
         batch: FitnessBatch,
-        refused: Boolean,
+        ourSide: Boolean,
     ) {
         val nowMs = System.currentTimeMillis()
         for ((url, why) in batch.deferred) {
-            if (!why.backsOff || (refused && !why.serverAnswered)) continue
+            if (!why.backsOff || (ourSide && !why.serverAnswered)) continue
             val asked = batch.retryAfterMs[url]?.coerceAtMost(MAX_RETRY_AFTER_MS) ?: 0L
             backoffUntil[url] = nowMs + maxOf(sweepMs, asked)
         }

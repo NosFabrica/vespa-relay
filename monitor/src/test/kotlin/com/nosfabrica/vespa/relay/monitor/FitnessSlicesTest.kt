@@ -23,6 +23,7 @@ package com.nosfabrica.vespa.relay.monitor
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.fold.RelayAliases
+import com.nosfabrica.vespa.relay.ingest.StoreWriter
 import com.nosfabrica.vespa.relay.peers.RelayVerdictRecord
 import com.nosfabrica.vespa.relay.peers.Verdict
 import com.nosfabrica.vespa.relay.progress.Processors
@@ -40,6 +41,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -61,8 +63,29 @@ class FitnessSlicesTest {
     @Volatile
     private var said: suspend (NormalizedRelayUrl) -> String? = { null }
 
+    /** Writes tried on a [hanging] store. */
+    private val tried = AtomicInteger()
+
+    /** A record whose writes all hang until [free]. */
+    private fun hanging(free: CompletableDeferred<Unit>): RelayVerdictRecord {
+        val inner = NostrSemanticsStore(InMemoryEventIndex(), relay = null)
+        val local = StoreWriter.local(inner)
+        val writer =
+            object : StoreWriter by local {
+                override suspend fun insert(event: Event) {
+                    tried.incrementAndGet()
+                    free.await()
+                    local.insert(event)
+                }
+            }
+        return RelayVerdictRecord(inner, signer, writer = writer)
+    }
+
     private fun pass(
         sliceDials: Int = SLICE,
+        record: RelayVerdictRecord = this.record,
+        writeDeadlineMs: Long = WriteLimits.PUBLISH_DEADLINE_MS,
+        tls: TlsAnswer = TlsAnswer.UNCHECKED,
         reach: (NormalizedRelayUrl) -> Reach = { Reach.REACHABLE },
     ) = FitnessPass(
         record = record,
@@ -82,12 +105,13 @@ class FitnessSlicesTest {
             ),
         negOpen = NegOpen(reconcile = { _, _ -> }),
         progress = Processors().of("fitness"),
-        route = DialRoute(reach = { reach(it) }),
+        route = DialRoute(reach = { reach(it) }, tlsCheck = { tls }),
         gate = DialGate(8),
+        limits = WriteLimits(deadlineMs = writeDeadlineMs),
         sliceDials = sliceDials,
     )
 
-    private suspend fun graded(): Map<NormalizedRelayUrl, String> = record.load(urls).fitness.mapValues { it.value.value }
+    private suspend fun graded(record: RelayVerdictRecord = this.record): Map<NormalizedRelayUrl, String> = record.load(urls).fitness.mapValues { it.value.value }
 
     @Test
     fun `a run stopped in the middle keeps the grades of the slices behind it`() =
@@ -188,6 +212,75 @@ class FitnessSlicesTest {
                 pass.measure(RunKind.REDIAL, urls)
                 assertEquals(emptySet(), pass.owed(), "a relay still quiet waits for the sweep: $word")
             }
+        }
+
+    @Test
+    fun `a store that hangs holds up no dial`() =
+        runBlocking {
+            val free = CompletableDeferred<Unit>()
+            val record = hanging(free)
+            val run = launch { pass(record = record).measure(RunKind.SWEEP, urls) }
+            try {
+                withTimeout(20_000) { while (dialled.size < urls.size) delay(20) }
+                assertTrue(run.isActive)
+                assertEquals(emptyMap(), graded(record))
+            } finally {
+                free.complete(Unit)
+            }
+            run.join()
+
+            assertEquals(urls.size, graded(record).size)
+        }
+
+    @Test
+    fun `a store that hangs is waited out once, not once a slice, and the replay lands every grade`() =
+        runBlocking {
+            val free = CompletableDeferred<Unit>()
+            val record = hanging(free)
+            val pass = pass(record = record, writeDeadlineMs = 500)
+
+            pass.measure(RunKind.SWEEP, urls)
+
+            assertTrue(tried.get() < 2 * WriteLimits.WRITE_CONCURRENCY, "${tried.get()} writes were sent into a store that answered none")
+            assertEquals(emptySet(), pass.owed(), "a grade the store did not take needs no redial")
+
+            free.complete(Unit)
+            pass.flushPending()
+
+            assertEquals(urls.size, graded(record).size)
+        }
+
+    @Test
+    fun `certificates failing on many relays leave the others graded`() =
+        runBlocking {
+            val broken = urls.filterIndexed { i, _ -> i % 5 < 2 }.toSet()
+            val pass = pass(tls = TlsAnswer.REJECTED)
+            said = { if (it in broken) "cannot: SSLHandshakeException: certificate expired" else null }
+
+            pass.measure(RunKind.SWEEP, urls)
+
+            // A slice whose share happens to fall under the guard signs its own as dead.
+            val signed = graded().filterValues { it == Verdict.DEAD.value }.keys
+            assertEquals(urls.toSet() - broken, graded().keys - signed)
+            assertEquals(broken - signed, pass.owed())
+        }
+
+    @Test
+    fun `a relay whose socket broke while our network was dark is dialled by the redial`() =
+        runBlocking {
+            val denied = urls.take(480).toSet()
+            var dark = true
+            val pass = pass(sliceDials = 1_000) { if (dark && it in denied) Reach.PROVED_UNREACHABLE else Reach.REACHABLE }
+            // One host, which the batch guard counts once however many of its ports break.
+            val oneHost = (0 until 100).map { RelayUrlNormalizer.normalize("wss://one.example:${2_000 + it}") }
+            said = { "cannot: java.io.EOFException" }
+            pass.measure(RunKind.SWEEP, denied.toList() + oneHost)
+
+            dark = false
+            said = { null }
+            pass.measure(RunKind.REDIAL, pass.owed().toList())
+
+            assertEquals(denied + oneHost, record.load(denied + oneHost).fitness.keys)
         }
 
     @Test

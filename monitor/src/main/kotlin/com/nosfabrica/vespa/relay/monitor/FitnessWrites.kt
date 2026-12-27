@@ -171,8 +171,10 @@ internal class FitnessWrites(
         readings: Map<NormalizedRelayUrl, RelayDocument.Reading>,
         /** Whether the row's position is these writes'; false while the pass is still dialling. */
         position: Boolean = true,
+        /** Queue every write for [flush] and ask the store nothing. */
+        queueOnly: Boolean = false,
     ): Written {
-        val order = writeOrder(label, outcomes.keys)
+        val order = if (queueOnly) outcomes.keys.toList() else writeOrder(label, outcomes.keys)
         // The position moves to the writes, which outnumber the dials: a free refusal costs no socket.
         if (position) progress.measuring(order.size, Processors.UNIT_VERDICT)
         val toWrite =
@@ -184,8 +186,12 @@ internal class FitnessWrites(
         val measuredAt = nowSeconds()
         val writes = toWrite.associateWith { url -> gradeWrite(url, outcomes.getValue(url), readings[url], measuredAt) }
         val tally =
-            writeEach(toWrite, limits, progress, STAGE_PUBLISH, tick = position) { url ->
-                writes.getValue(url)()
+            if (queueOnly) {
+                NOT_ATTEMPTED
+            } else {
+                writeEach(toWrite, limits, progress, STAGE_PUBLISH, tick = position) { url ->
+                    writes.getValue(url)()
+                }
             }
         tally.resumeAt?.let { writeCursors[label] = it.url }
         // A waiting url's standing `prime` is withdrawn, not replaced: whether it is its own relay is the fold's to say.
@@ -194,7 +200,7 @@ internal class FitnessWrites(
         val withdrawals = unprimed.associateWith { url -> suspend { record.retireFitness(url) != null } }
         // A stopped batch means the store is not answering; the withdrawals wait with the unwritten grades.
         val withdrawn =
-            if (unprimed.isEmpty() || tally.stoppedBy != null) {
+            if (unprimed.isEmpty() || queueOnly || tally.stoppedBy != null) {
                 emptySet()
             } else {
                 if (position) progress.measuring(unprimed.size, Processors.UNIT_VERDICT)
@@ -291,5 +297,7 @@ internal class FitnessWrites(
 
         /** The row's phase while it replays them. */
         const val RETRYING_WRITES = "retrying writes"
+
+        private val NOT_ATTEMPTED = VerdictWrites(published = 0, declined = 0, wedged = 0, stoppedBy = null, resumeAt = null)
     }
 }

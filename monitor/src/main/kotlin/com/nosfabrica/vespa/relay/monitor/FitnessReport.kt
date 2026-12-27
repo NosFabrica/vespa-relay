@@ -210,7 +210,7 @@ internal class FitnessReport(
         return buildList {
             if (tally.wedged > 0) add("${tally.wedged} write(s) hit the per-write store deadline")
             if (tally.declined > 0) add("${tally.declined} write(s) failed outright with the store answering")
-            if (dropped > 0) add("the remaining $dropped were dropped rather than paying the deadline each")
+            if (dropped > 0) add("the remaining $dropped were not tried rather than paying the deadline each")
             // Never nested under `dropped`, which can be zero or negative when a batch stops on its last urls.
             tally.stoppedBy?.let { add("the batch stopped because $it") }
         }

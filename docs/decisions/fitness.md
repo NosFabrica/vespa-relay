@@ -806,7 +806,7 @@ quarters of the grades.
 
 What a guard refused or withheld is `owed`, with the silences of the same slice, and the
 scheduler redials only that after `retryMs`, doubling until the next sweep since an outage may last.
-Two failing slices in a row stop the run and the rest is owed undialled. A relay that
+Two slices in a row that our network failed stop the run and the rest is owed undialled. A relay that
 answered last time and went quiet in a slice the guards believed is owed one redial: an
 outage can be too short for a guard's share. For the same reason `silent` now waits for a
 second miss as `dead` does. A refused slice starts no backoff except where a server's own
@@ -814,6 +814,18 @@ answer asked for one, or the redial would leave out the relays whose sockets our
 
 A store that hangs or refuses in the middle of a sweep cost no grade before this either:
 the replay lands them.
+
+**Only a dark clearnet stops a run, and a slow store slows only its own writes.** An audit of
+the slices found four faults, each in what one slice did to the next. A guard withholding
+TLS verdicts counted as our network failing, so with 40% of 600 relays failing their
+certificates two slices ended the run and half the healthy ones went ungraded. Those
+verdicts are now owed and the run goes on, as it does when only Tor looks dark. The guards
+and the writes shared one lock, so a store that hung stopped the dials at the second slice:
+they have one each. Each slice waited the write deadline out for itself, close to half an
+hour over a production sweep of 28 slices, with the lane and the replay waiting behind it.
+Once a slice's writes were stopped, the later ones queue theirs for the replay until
+`retryMs` has passed. And a slice found dark started the backoff of every socket that broke
+in it, which kept those relays out of the redial meant for them.
 
 **`dead` on a relay that answered last time waits for a second look.** One refused
 connect signed it, and a `dead` holds the url out of every pass for a day, so a relay

@@ -136,12 +136,20 @@ internal class FitnessPass(
         }
     }
 
-    /** One [measure]: its slices dialled one behind another through the one gate, each judged and written once its own dials are in. */
+    /** One [measure]: its slices dialled one behind another through the one gate, each judged once its own dials are in and written behind the others. */
     private inner class Run(
         private val kind: RunKind,
         private val held: RelayVerdictRecord.Verdicts,
         private val anchor: Long,
     ) {
+        /** What the guards let through of one slice, and what its writes need. */
+        private inner class Believed(
+            val outcomes: Map<NormalizedRelayUrl, FitnessOutcome>,
+            val waiting: Map<NormalizedRelayUrl, NormalizedRelayUrl>,
+            val stale: Set<NormalizedRelayUrl>,
+            val missedOnce: Set<NormalizedRelayUrl>,
+        )
+
         /** One slice judged: what the guards let through and how its writes went, or nothing where they refused it. */
         inner class Judged(
             val slice: FitnessSlice,
@@ -151,16 +159,23 @@ internal class FitnessPass(
             val missedOnce: Set<NormalizedRelayUrl> = emptySet(),
         )
 
-        /** Every slice dialled, in the order they were judged. */
+        /** Every slice dialled, in the order they were written. */
         val dialled = ArrayList<Judged>()
 
         /** One site's share is of the whole run, not of each slice. */
         private val sites = SiteBudget(probe::deadlineMs)
 
-        /** One slice is judged at a time: the writes, the backoff and [owed] are each one writer's. */
+        /** One slice is judged at a time: the backoff and [owed] are each one writer's. */
         private val judging = Mutex()
 
+        /** One slice is written at a time, apart from [judging]: a slow store must not hold up the dials or the guards. */
+        private val writing = Mutex()
+
+        /** Slices in a row our own network failed. */
         private var failingInARow = 0
+
+        /** When the store last stopped answering a slice's writes: the slices after it queue theirs for [retryMs] rather than each wait it out. */
+        private var storeStoppedAtMs: Long? = null
 
         /** Slices whose dials are out, and whether more will follow; the row's position is the writes' only once neither. */
         private val out = AtomicInteger()
@@ -168,7 +183,7 @@ internal class FitnessPass(
         @Volatile
         private var allOut = false
 
-        /** Dial and judge [slices]; after [FAILING_IN_A_ROW] the guards acted on the rest are owed instead, since an outage spoils every dial made in it. */
+        /** Dial and judge [slices]; after [FAILING_IN_A_ROW] our network failed, the rest are owed instead, since an outage spoils every dial made in it. */
         suspend fun dialAll(slices: List<FitnessSlice>) =
             coroutineScope {
                 for ((i, slice) in slices.withIndex()) {
@@ -183,7 +198,8 @@ internal class FitnessPass(
                     val nearlyDone = CompletableDeferred<Unit>()
                     launch {
                         val batch = dial(slice, nearlyDone)
-                        judging.withLock { judge(slice, batch, position = out.decrementAndGet() == 0 && allOut) }
+                        val believed = judging.withLock { judge(slice, batch) }
+                        writing.withLock { dialled += write(slice, batch, believed, position = out.decrementAndGet() == 0 && allOut) }
                     }
                     // The next slice fills the permits this one's stragglers leave; the Tor one's few permits are its own.
                     if (!slice.overTor) nearlyDone.await()
@@ -221,44 +237,59 @@ internal class FitnessPass(
             return FitnessBatch(slice.free, slots, slice.backingOff)
         }
 
-        /** The guards over one slice's dials, then its writes. */
-        private suspend fun judge(
+        /** The guards over one slice's dials; null where they refused it whole. */
+        private fun judge(
             slice: FitnessSlice,
             batch: FitnessBatch,
-            position: Boolean,
-        ) {
+        ): Believed? {
             val label = kind.label
             val toDial = slice.toDial
             val vouched = answeredAsBefore(label, toDial, held, batch, route.tor)
             val refused = !vouched && refusesToPublish(label, toDial, batch)
-            // A refused batch still heard some relays ask us to come back later.
-            backoff.backOff(batch, refused)
             if (refused) {
+                // It still heard some relays ask us to come back later.
+                backoff.backOff(batch, ourSide = true)
                 failingInARow++
                 owed += slice.urls
-                dialled += Judged(slice, batch)
-                return
+                return null
             }
             backoff.noteUnanswered(batch)
             val stale = if (kind == RunKind.SWEEP) backoff.staleWhileDeferring(held, batch.deferring()) else emptySet()
-            val trusted = if (vouched) batch.earned else batch.earned - withheldTlsDead(label, toDial, batch.earned, route.tor)
-            val believed = trusted - withheldUnspoken(label, toDial, trusted, batch, route.tor, clearnetVouched = vouched)
+            val tlsDead = if (vouched) emptySet() else withheldTlsDead(label, toDial, batch.earned, route.tor)
+            val trusted = batch.earned - tlsDead
+            val unspoken = withheldUnspoken(label, toDial, trusted, batch, route.tor, clearnetVouched = vouched)
+            val believed = trusted - unspoken
+            backoff.backOff(batch, ourSide = unspoken.isNotEmpty())
             // Last, so the guards count a relay found gone whether or not it is called so yet.
             val missedOnce = backoff.firstMisses(held, believed)
             val spoken = believed - missedOnce
-            // A guard withholding is our own side failing too, so the slice's silences are as much ours as its withheld verdicts.
-            val withheld = batch.earned.keys - believed.keys
-            failingInARow = if (withheld.isEmpty()) 0 else failingInARow + 1
+            // Tor failing says nothing of the clearnet the slices after it dial, and a bad truststore spoils only the TLS verdicts.
+            failingInARow = if (unspoken.any { route.tor?.routes(it) != true }) failingInARow + 1 else 0
             owed -= slice.urls
-            if (withheld.isNotEmpty()) owed += withheld + batch.unheard()
+            owed += tlsDead
+            // A dark network is our own side failing too, so the slice's silences are as much ours as its withheld verdicts.
+            if (unspoken.isNotEmpty()) owed += unspoken + batch.unheard()
             // Once each: a drop of ours too short for the guards is over by the redial, and a relay still quiet then waits for the sweep.
             if (kind != RunKind.REDIAL) owed += missedOnce + batch.unheard().filter { held.fitness[it]?.value in ANSWERED_GRADES }
             // After the guards, so a held url inherits only the proof that survived them.
             val outcomes = spoken + inheritedSocketProof(slice.heldBack, spoken)
             // A held path graded here no longer waits; every other one still does.
             val waiting = slice.heldBack.filterKeys { it !in outcomes }
-            val written = writes.write(label, held, waiting, stale, outcomes, batch.readings, position)
-            dialled += Judged(slice, batch, outcomes, written, missedOnce)
+            return Believed(outcomes, waiting, stale, missedOnce)
+        }
+
+        /** One judged slice's writes, only queued while the store has just stopped answering this run's. */
+        private suspend fun write(
+            slice: FitnessSlice,
+            batch: FitnessBatch,
+            believed: Believed?,
+            position: Boolean,
+        ): Judged {
+            if (believed == null) return Judged(slice, batch)
+            val queueOnly = storeStoppedAtMs?.let { System.currentTimeMillis() - it < retryMs } == true
+            val written = writes.write(kind.label, held, believed.waiting, believed.stale, believed.outcomes, batch.readings, position, queueOnly)
+            if (!queueOnly) storeStoppedAtMs = written.tally.stoppedBy?.let { System.currentTimeMillis() }
+            return Judged(slice, batch, believed.outcomes, written, believed.missedOnce)
         }
 
         /** The run's one report, over every slice the guards let through, or over them all where they let none. */
@@ -298,7 +329,7 @@ internal class FitnessPass(
         /** A few minutes of a production sweep, and enough known relays in each for the guards to judge it by. */
         const val SLICE_DIALS = 1_000
 
-        /** Slices in a row the guards refused, or withheld verdicts of, before a run stops dialling. */
+        /** Slices in a row the guards refused, or found our network dark in, before a run stops dialling. */
         const val FAILING_IN_A_ROW = 2
 
         /** Grades a server earns only by answering a REQ or refusing one, whatever else they say. */
