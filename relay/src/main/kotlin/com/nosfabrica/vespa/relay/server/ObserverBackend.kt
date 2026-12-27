@@ -80,7 +80,9 @@ internal class ObserverBackend(
         onLive: LiveListener,
     ): LiveSubscription {
         val held = HeldLive(ctx, onLive, coldChecks)
-        return GatedSubscription(ctx, filters, held, inner.openSubscription(ctx, filters, held))
+        // Kept while the subscription is open, unlike a COUNT's or a NEG-OPEN's.
+        val kept = filters.map { it.sharingStrings() }
+        return GatedSubscription(ctx, kept, held, inner.openSubscription(ctx, kept, held))
     }
 
     private inner class GatedSubscription(
@@ -181,9 +183,25 @@ internal class ObserverBackend(
     /**
      * The NEG-OPEN path: the snapshot is taken as the caller, so a reconcile answers the set its REQ
      * serves; filters whose set is every caller's, by the store's [ReadShape], share one snapshot, the
-     * one quartz caches for all.
+     * one quartz caches for all. One the open sessions' budget has no room for is refused, and only so many are built at once ([NegSessions.pacing]).
      */
     override suspend fun sealedNegentropyStorage(
+        ctx: RequestContext,
+        filters: List<Filter>,
+        maxEntries: Int,
+    ): IStorage? {
+        val sessions = NegSessions.of(ctx.policy) ?: return snapshot(ctx, filters, maxEntries)
+        var snapshot: IStorage? = null
+        try {
+            snapshot = withContext(NegSessions.Asker(ctx.connectionId)) { snapshot(ctx, filters, maxEntries) }
+        } finally {
+            if (snapshot == null) sessions.unbuilt(filters.single())
+        }
+        // The session's from here: nothing between this and quartz storing it may fail.
+        return snapshot?.also { check(sessions.hold(filters.single(), it)) { NegSessions.OVER_BUDGET } }
+    }
+
+    private suspend fun snapshot(
         ctx: RequestContext,
         filters: List<Filter>,
         maxEntries: Int,

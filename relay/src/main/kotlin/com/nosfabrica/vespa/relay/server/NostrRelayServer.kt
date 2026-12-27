@@ -24,6 +24,7 @@ import com.nosfabrica.vespa.eventstore.FilterLocality
 import com.nosfabrica.vespa.eventstore.LensedEventStore
 import com.nosfabrica.vespa.eventstore.StoreGateState
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
+import com.nosfabrica.vespa.relay.server.config.DEFAULT_REJECT_FUTURE_SECONDS
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
@@ -71,7 +72,8 @@ class NostrRelayServer(
     pubkeyDeny: Set<String> = emptySet(),
     kindAllow: Set<Int> = emptySet(),
     kindDeny: Set<Int> = emptySet(),
-    rejectFutureSeconds: Int = 0,
+    // How far ahead of the clock an event may be dated; 0 accepts any date.
+    rejectFutureSeconds: Int = DEFAULT_REJECT_FUTURE_SECONDS,
     // False answers anonymous reads out of the whole corpus, see [LensRequiredPolicy].
     requireReadLens: Boolean = true,
     onObserver: ((String) -> Unit)? = null,
@@ -93,12 +95,15 @@ class NostrRelayServer(
     readOnly: Boolean = false,
     // The store's gate, asked per command; null leaves refusing to the store.
     storeGate: (() -> StoreGateState)? = null,
+    /** What the open NIP-77 sessions hold together, and their bound. */
+    val negSessions: NegSessions = NegSessions.of(negentropySettings),
 ) : RelayServerBase(
-        // Cheap rejections first; only the policies an operator configured are installed.
+        // Cheap rejections first; a policy an operator can turn off is installed only while it is on.
         policyBuilder = {
             PolicyStack(
                 *listOfNotNull(
                     if (readOnly) ReadOnlyPolicy() else null,
+                    EventRangePolicy(),
                     banStore?.let(::BanListPolicy),
                     if (pubkeyAllow.isNotEmpty() || pubkeyDeny.isNotEmpty()) PubkeyAllowDenyPolicy(pubkeyAllow, pubkeyDeny) else null,
                     // An AUTH event sent as an EVENT is ephemeral, and NIP-42 has no relay broadcast one: always denied.
@@ -115,16 +120,18 @@ class NostrRelayServer(
                     replays.policy(),
                     PartialNotice(),
                     ReadTimeLimit(),
-                    // Last: a tag must mean every other policy accepted the event.
+                    // After what refuses: a tag must mean every other policy accepted the event.
                     mirrorLane?.policy(),
                     // After the tag it reads; it refuses nothing, so a tag still means accepted.
                     publishSlots.policy(skip = mirrorLane?.let { it::carries }),
+                    // The very last: a NEG-OPEN it accepts is one quartz opens, and a message it reads is one quartz runs.
+                    negSessions.policy(),
                 ).toTypedArray<IRelayPolicy>(),
             )
         },
         parentContext = parentContext,
         negentropySettings = negentropySettings,
-        listener = listener,
+        listener = negSessions.watching(listener),
         limits = limits,
     ) {
     /** The queue this server built, and so the one it closes; null when the root handed it an [EventIngest]. */
@@ -151,7 +158,7 @@ class NostrRelayServer(
     private val coldChecks = ColdAuthorChecks()
 
     override val backend: SessionBackend =
-        ObserverBackend(liveEventStore(store, this.ingest), onObserver, servingPressure, searchGate, (store as? LensedEventStore)?.let { it::liveGate }, coldChecks, replays)
+        ObserverBackend(liveEventStore(negSessions.pacing(store), this.ingest), onObserver, servingPressure, searchGate, (store as? LensedEventStore)?.let { it::liveGate }, coldChecks, replays)
 
     /** Connections with a ranked read running or queued right now. */
     val searchLanesOpen: Int get() = searchGate.lanesOpen

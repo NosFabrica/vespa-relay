@@ -593,6 +593,20 @@ production slice, all of a write-restricted relay's foreign events). In relay mo
 (`PermanentRefusals.isRelayPolicy`), never as a repair; a bad signature, a clock check and
 unstorable text stay retryable. Suppression itself stays opt-in (`SYNC_REFUSED_DIR`).
 
+**A future-dated event is refused for now, not for good.** With the relay limiting dates by default
+(`REJECT_FUTURE_SECONDS`), what the sync does with that refusal matters. It reads as a verdict, so the band
+closes; an `error:` would have held it open until the date came, for a date decades out for ever. The event
+is not lost either: a band's edge is never recorded past the clock (`SyncBands.record`), so an event dated
+ahead lies above it and every later visit asks for it again until the relay takes it. The refusal filter
+would have broken that. `PermanentRefusals` knew the clock check by a sentence quartz's policy does not say,
+so two refusals suppressed the id; it now matches the real one, and `EventRangeTest` feeds it what the relay
+answers. The other break was the in-batch contest: a future-dated profile beat the current one, was refused,
+and left the current one a retryable `Failed`, which holds the band open and repeats while both arrive
+together. A version dated ahead of the clock now contests nothing, and both are sent; where the limit is
+off, the store picks the newer as it does across batches. The cost is one more fetch and refusal per visit
+for each event dated further ahead. A refused kind is final and its id remembered; a negative date is final too,
+and lies below the oldest date any walk asks for.
+
 **One back-off, not two.** Forwarding, the sync's ingest no longer yields to `SYNC_PRESSURE_URL`:
 the relay's mirror lane yields to the same client reads, measured in-process, and both pausing put
 the back-off twice on every batch.

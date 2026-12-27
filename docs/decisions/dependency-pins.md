@@ -79,12 +79,10 @@ signing is queued rather than dropped (quartz#194), which was the race behind
 `GatedPeerTest`'s timeouts; `publishAwaitingOkThroughAuth` keeps its relays
 connected until it returns.
 
-**`vespaEventStore` `67d107bf59eb`** (`main`, December 2026). Reads no longer come
-back silently short after a mass delete or when a content node goes, waits for an
-answer the engine lost are bounded, and `AbandonedReads` tells `ReplayGate` when the
-engine is done with a read whose client left. The application package changed
-(`services.xml`), with no field or reindex; no new setting. The merge commit is the
-tree of the branch commit that was tested.
+**`vespaEventStore` `50e7f9cfc61c`** (`main`, December 2026). A NEG-OPEN's sealed set
+takes about 43 bytes an id where it took 74 to 113, which is what `NegSessions` counts
+open sessions at (44): move the two together. No schema change, no new setting. The
+merge commit is the tree of the branch commit that was tested.
 
 **`kotlin`, `coroutines`, `serialization`, `ktor`, `okhttp`, `spotless`,
 `ktlint`** follow their releases. Kotlin is the one to check with care: warnings

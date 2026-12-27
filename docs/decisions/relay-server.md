@@ -191,6 +191,22 @@ subscription's `cancel` ends, since nothing coroutine-shaped outlives EOSE any
 more. `LiveGateDeliveryTest` drives the registration directly, on the raw and
 the screened replay, and fails if `openSubscription` forwards past the gate.
 
+**An open REQ's filters share their strings with every other's.** Quartz's parser
+makes a new string for every id, author, tag name and tag value, and an open REQ
+keeps them, in its filter and in the live index, until it closes: about 104 bytes
+for a key that thousands of follow lists name. `ObserverBackend.openSubscription`
+passes on filters whose strings went through `String.intern` (`sharingStrings`).
+Measured on 2026-12-27 (JDK 25, in-memory store), 300 connections with two REQs of
+one follow list each, up to 1,000 authors drawn from 20,000 with the popular ones
+favoured: 301 KB of heap a connection before, 113 after. With no author in common
+between connections, 375 and 271, for the two REQs still share. The JVM's table is
+weak, so nothing here has to give a string back. It costs 35
+bytes outside the heap for each distinct one, and CPU: taking in a REQ of 500 authors
+goes from 0.3 ms to 0.5 when they are among 1,000 people, and to 1.3 among 200,000.
+A cache of 65,536 strings in front of the table gained a third there on one thread and nothing on four. A COUNT's and a NEG-OPEN's filters
+are left as parsed. The fix belongs in quartz's parser, and goes from here when
+`SharedStringsTest` says the parser shares them itself.
+
 **A search queued for its turn holds at most 1,000 live events, then is
 CLOSED.** Live events wait in `HeldLive` until the subscription's live gate is
 built, and a ranked REQ builds it only once it has the connection's
@@ -976,6 +992,35 @@ and since the store pin carries the answer the bridge is gone. `sort:links`
 reranks a REQ by the caller's links, but the NEG-OPEN walk never applies it.
 `NegentropyAsCallerTest` drives the boundary cases through `ObserverBackend`.
 
+**What the open NEG sessions hold together has a bound.** A session keeps its
+sealed set until it ends, and a client may leave 200 open on each connection,
+each up to `NEG_MAX_SYNC_EVENTS` ids. `NegSessions` counts them against an eighth
+of the heap, or one set of the largest size if that is more, at the 44 bytes an id
+the store's packed set takes; a set that several sessions share counts once. Past
+it a NEG-OPEN gets `error: … try again later`, words our own sync reads as passing
+and no client as a window too wide. Like the outbound and inbound budgets it is
+derived, not set. Quartz tells nobody when a session ends, so each connection's
+last policy follows its own: a NEG-CLOSE in `acceptMessage` (parsed as quartz
+parses it, since a label may be spelled with escapes), a replacement in
+`accept(NegOpenCmd)`, a snapshot that failed or was too large in `ObserverBackend`, quartz's `PROTOCOL-ERROR` and its NOTICE past the
+per-connection cap as they are sent, and the disconnect. `NegSessionsTest` holds the
+count against the sessions inside quartz under random traffic, and pins those two
+texts. Measured on 2026-12-27 (JDK 25, in-memory store), 200 sessions of one
+connection over 20,000 events, each filter its own: 449 MB of heap with the
+negentropy library's sets, 172 with the store's packed ones, and 72 on a 512 MB heap
+where the bound refused 124 of them. A set is counted once it is built, and one
+connection had all 200 of its opens building at once, so only so many are built at a
+time relay-wide: as many of the largest as the budget holds, 2 to 4, and
+connections take turns (`Turns`). The 4 is for the store: on 2026-12-27, against a real
+Vespa on the same 4 cores, one connection opened 200 sets of 20,000 ids. Unbounded, Vespa
+stopped answering, the store's gate held every read and write, and 198 opens failed. All
+were answered in 12.6 s at 2, 8.5 at 4 and 11.5 at 11, while another connection's open
+waited up to 0.5, 0.3 and 1 s. The turn is taken round the store's walk, below
+quartz's snapshot cache: taken above it, 20 peers opening one filter under steady
+writes walked it 10 times instead of once, and a cached set waited behind slow walks.
+The bound does not cover quartz's snapshot cache (2 million ids at most), and a client that fills it and stays connected keeps others refused until it leaves. A callback in quartz at a
+session's end would replace all of the following.
+
 **An ordinary write keeps the NEG-OPEN snapshots it cannot change.** Quartz
 keeps several snapshots and drops on a write only those the write can change
 under the store rules, but for a store other than its own SQLite one it treats
@@ -1021,6 +1066,17 @@ and its own, each up to 128 events per busy connection: at 256 the test's slow s
 the other connection's `OK` at 0.66-1.15 s, four of six runs past the test's 1 s; at 128, 0.52-0.66 s. A single-socket bulk import (`amy
 publish`'s 2,048) now writes batches at most 128 wide, unmeasured; about eight such sockets (queue / bound)
 still fill the queue.
+
+**Impossible kinds and dates are refused, and the future is limited by default.** Correctly signed events of
+kind 70000 and -1, and ones dated before 1970 or at `Long.MAX_VALUE`, were stored; the last stayed above
+every real note in a newest-first feed. `EventRangePolicy` refuses NIP-01's impossible values always, and
+`REJECT_FUTURE_SECONDS` went from off to 900. It is quartz's own policy, which subtracts the clock from the
+date, so the largest date does not overflow; the smallest would, and `EventRangePolicy` runs before it. All
+are `invalid:` and all sit in the one policy stack that the websocket, NIP-FE's POST and the mirror lane
+share. The negative dates already stored are still served and exported: a live relay held two in 4,807
+events of one tag. The limit is not in NIP-11: quartz enforces `created_at_upper_limit` as the absolute time
+it advertises, so a margin of 900 there would refuse every event. What the mirror does with each refusal is
+in [ingest.md](ingest.md).
 
 **A protected event is taken from its author only.** NIP-70's `["-"]` went
 unenforced until `ProtectedEventPolicy`, so any connection could republish one.

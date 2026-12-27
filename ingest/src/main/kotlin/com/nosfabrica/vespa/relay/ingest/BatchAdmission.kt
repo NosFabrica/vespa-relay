@@ -54,6 +54,7 @@ internal class BatchAdmission(
     private val writer: StoreWriter,
     private val tally: IngestTally,
     private val logPrefix: String,
+    private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
     private val idGate = ProbeGate(minHitRate = 0.35)
 
@@ -259,6 +260,7 @@ internal class BatchAdmission(
      * Each event's [copies] as one contest, except that every version of a plain replaceable's
      * address joins one contest, newest first, minus those the store already beats via
      * [DropProbes.newestVersions]. Addressables stay the store's business. Read before the writer lock, so not exact.
+     * A version dated ahead of the clock contests nothing: the relay may refuse it for its date, and the current one must still be written.
      */
     private suspend fun dropSuperseded(
         batch: List<Inbound>,
@@ -273,9 +275,10 @@ internal class BatchAdmission(
 
         val contests = ArrayList<MutableList<List<Int>>>(copies.size)
         val byAddress = HashMap<Pair<Int, String>, MutableList<List<Int>>>()
+        val now = nowSeconds()
         for (c in copies) {
             val e = batch[c[0]].event
-            if (!e.kind.isReplaceable() || e.kind.isAddressable()) {
+            if (!e.kind.isReplaceable() || e.kind.isAddressable() || e.createdAt > now) {
                 contests.add(mutableListOf(c))
             } else {
                 byAddress.getOrPut(e.kind to e.pubKey) { ArrayList<List<Int>>(1).also { contests.add(it) } }.add(c)

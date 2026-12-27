@@ -248,9 +248,12 @@ class RelayConfigTest {
     }
 
     @Test
-    fun `reject-future defaults off and refuses a negative`() {
-        assertEquals(0, rejectFutureSecondsFromEnv(emptyMap()))
-        assertEquals(900, rejectFutureSecondsFromEnv(mapOf("REJECT_FUTURE_SECONDS" to "900")))
+    fun `reject-future defaults to fifteen minutes and only a zero turns it off`() {
+        assertEquals(900, rejectFutureSecondsFromEnv(emptyMap()))
+        // Compose passes an unset variable as an empty string.
+        assertEquals(900, rejectFutureSecondsFromEnv(mapOf("REJECT_FUTURE_SECONDS" to "")))
+        assertEquals(0, rejectFutureSecondsFromEnv(mapOf("REJECT_FUTURE_SECONDS" to "0")))
+        assertEquals(60, rejectFutureSecondsFromEnv(mapOf("REJECT_FUTURE_SECONDS" to "60")))
         assertFailsWith<IllegalStateException> { rejectFutureSecondsFromEnv(mapOf("REJECT_FUTURE_SECONDS" to "-5")) }
     }
 

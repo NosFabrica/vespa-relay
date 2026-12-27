@@ -49,7 +49,7 @@ object PermanentRefusals {
 
     private val RELAY_POLICY = listOf("invalid:", "blocked:", "restricted:", "pow:")
 
-    private val NOT_FOR_GOOD = listOf("bad signature", "created_at is too far", "cannot store", "refused twice before")
+    private val NOT_FOR_GOOD = listOf("bad signature", "created_at is too far", "seconds in the future", "cannot store", "refused twice before")
 
     /** The subset a repair could plausibly fix by handing the relay something newer. */
     fun isHealable(reason: String): Boolean =

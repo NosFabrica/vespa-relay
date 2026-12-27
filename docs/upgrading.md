@@ -4,6 +4,20 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## Events with impossible values are refused, and dates are limited to 15 minutes ahead (December 2026)
+
+Nothing to do before the boot, unless you want future-dated events.
+
+- **`REJECT_FUTURE_SECONDS` now defaults to `900`, where it was `0` (off).** An event dated further ahead is answered
+  `OK false` with `invalid: created_at is … seconds in the future (max 900)`. Set `0` for the old behaviour. The limit
+  is read against the relay's own clock: one running 15 minutes slow refuses everything.
+- **A kind outside 0-65535 and a negative `created_at` are always refused**, `invalid:` too.
+- **The mirror meets the same rules.** A future-dated event it finds is refused, asked for again on later visits, and
+  stored once its date is within the limit, if the upstream still serves it. Expect such refusals among the sync's
+  rejection counts. Upgrade the sync with the relay: an older one with `SYNC_REFUSED_DIR` set remembers an event
+  refused twice for its date, and then never stores it.
+- **Events already stored stay.** `corpus.futureDated` on `/stats.json` counts the ones dated ahead.
+
 ## Reads no longer miss documents after a mass delete: the Vespa package changed (December 2026)
 
 - **The first boot redeploys the application package**, with no restart of Vespa and no reindex. Under
