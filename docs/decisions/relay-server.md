@@ -191,6 +191,20 @@ subscription's `cancel` ends, since nothing coroutine-shaped outlives EOSE any
 more. `LiveGateDeliveryTest` drives the registration directly, on the raw and
 the screened replay, and fails if `openSubscription` forwards past the gate.
 
+**An open REQ's filters share their strings with every other's.** Quartz's parser
+makes a new string for every id, author, tag name and tag value, and an open REQ
+keeps them, in its filter and in the live index, until it closes: about 104 bytes
+for a key that thousands of follow lists name. `ObserverBackend.openSubscription`
+passes on filters whose strings went through `String.intern` (`sharingStrings`).
+Measured on 2026-12-27 (JDK 25, in-memory store), 300 connections with two REQs of
+one follow list each, up to 1,000 authors drawn from 20,000 with the popular ones
+favoured: 301 KB of heap a connection before, 113 after. With no author in common
+between connections, 375 and 271, for the two REQs still share. The JVM's table is
+weak, so nothing here has to give a string back. It costs about 1 µs a string, and
+35 bytes outside the heap for each distinct one. A COUNT's and a NEG-OPEN's filters
+are left as parsed. The fix belongs in quartz's parser, and goes from here when
+`SharedStringsTest` says the parser shares them itself.
+
 **A search queued for its turn holds at most 1,000 live events, then is
 CLOSED.** Live events wait in `HeldLive` until the subscription's live gate is
 built, and a ranked REQ builds it only once it has the connection's

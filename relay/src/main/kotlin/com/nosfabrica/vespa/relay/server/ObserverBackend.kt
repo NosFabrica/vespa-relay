@@ -80,7 +80,9 @@ internal class ObserverBackend(
         onLive: LiveListener,
     ): LiveSubscription {
         val held = HeldLive(ctx, onLive, coldChecks)
-        return GatedSubscription(ctx, filters, held, inner.openSubscription(ctx, filters, held))
+        // Kept while the subscription is open, unlike a COUNT's or a NEG-OPEN's.
+        val kept = filters.map { it.sharingStrings() }
+        return GatedSubscription(ctx, kept, held, inner.openSubscription(ctx, kept, held))
     }
 
     private inner class GatedSubscription(
