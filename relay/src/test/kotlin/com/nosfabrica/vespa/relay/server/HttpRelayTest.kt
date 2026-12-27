@@ -349,6 +349,16 @@ class HttpRelayTest {
         }
     }
 
+    @Test
+    fun `a finished command and a closed socket leave no connection followed`() =
+        serving { base ->
+            publish(note("over a session"))
+            repeat(3) { post(base, req("""[{"kinds":[1],"limit":1,"search":"include:spam"}]""")) }
+            val deadline = System.currentTimeMillis() + 5_000
+            while (relay.negSessions.following > 0 && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            assertEquals(0, relay.negSessions.following)
+        }
+
     private fun admin(
         bodyTimeoutMs: Long = Nip86Admin.DEFAULT_BODY_TIMEOUT_MS,
         concurrency: Int = Nip86Admin.DEFAULT_CONCURRENCY,

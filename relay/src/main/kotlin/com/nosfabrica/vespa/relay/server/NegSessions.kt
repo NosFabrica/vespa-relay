@@ -56,6 +56,9 @@ class NegSessions(
 
     val heldBytes: Long get() = budget.held()
 
+    /** Connections followed right now; one whose end was never heard would stay for good. */
+    internal val following: Int get() = connections.size
+
     /** One connection's policy. Last in its stack: what it accepts, quartz opens, and what it reads, quartz runs. */
     fun policy(): IRelayPolicy = Connection()
 
