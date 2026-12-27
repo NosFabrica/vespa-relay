@@ -827,6 +827,22 @@ Once a slice's writes were stopped, the later ones queue theirs for the replay u
 `retryMs` has passed. And a slice found dark started the backoff of every socket that broke
 in it, which kept those relays out of the redial meant for them.
 
+**A silent relay is waited out once a sweep, not by the gate and by fitness both.** A url
+that never answers has no stability verdict, so the gate walked it every sweep, and fitness
+dialled it again minutes later. In `MonitorStressProbe` such relays held four fifths of the
+permit time of each pass. The gate now leaves the walks it waited out in `SilentWalks` and
+fitness grades off them, through the same guards and with the document still read. The cost
+is that `silent` rests on one look in a sweep instead of two. Fitness's own ask is a
+smaller one a slow relay may answer where the gate's failed, so the walk stands in only for
+a relay fitness's own dial found silent in the last `OWN_LOOK_SWEEPS` periods, a day of the
+default sweep. A relay new to us, or one that answered fitness last time, always gets its
+own dial. Only a timeout, a missing route (Tor's slowest answer) or no word at all is
+reused. Every other failure comes back at once and is asked for afresh, and so is a walk
+the per-url deadline cut, since fitness asks for less in the same time. The looks are in
+memory: a restart costs one sweep of them. With `-DstressSweeps=2` the second
+sweep's fitness pass went from 16.4 s to 10.4 s, 712 permit-seconds of silence to none, and
+every grade was the same.
+
 **`dead` on a relay that answered last time waits for a second look.** One refused
 connect signed it, and a `dead` holds the url out of every pass for a day, so a relay
 that restarted under the sweep's one connect was off the roster until the next day. A

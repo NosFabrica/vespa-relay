@@ -245,7 +245,8 @@ url, and `RecordEdits.edit` is a read-modify-write, so an overlap throws.
   quiet. The wait doubles until the next sweep.
 
 Fitness judges and writes its run in slices of about a thousand dials, so a restart or an
-outage costs the slices it touched.
+outage costs the slices it touched. A relay the stability gate just waited out for nothing
+is not dialled again by fitness, which looks at it itself once in four sweeps.
 
 `CandidateSet` is what `monitor.conf`'s `sources` name, plus every url we already
 hold a record about, less those held out as `dead`. Only our key and monitors the

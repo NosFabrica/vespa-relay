@@ -76,6 +76,7 @@ tasks.probe {
         "stressConcurrency",
         "stressConnectSeconds",
         "stressMix",
+        "stressSweeps",
         "stressProbe",
         "writeOrderReplayUrls",
         "writeOrderTsv",

@@ -31,6 +31,7 @@ import com.nosfabrica.vespa.relay.progress.Processors
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -67,6 +68,8 @@ internal class FitnessPass(
     private val sockets: Sockets = Sockets.NONE,
     /** How many dials are judged and written at a time, the least a guard's shares are taken over in a long pass. */
     private val sliceDials: Int = SLICE_DIALS,
+    /** The relays the stability gate just waited out, which it leaves here. */
+    private val silentWalks: SilentWalks = SilentWalks(),
 ) : AliasMonitor.Pass {
     private val dials = FitnessDial(probe, FitnessGrades(), progress, document, route, negOpen, sockets)
 
@@ -95,6 +98,7 @@ internal class FitnessPass(
         kind: RunKind,
         candidates: List<NormalizedRelayUrl>,
     ): Int {
+        val walked = silentWalks.take()
         if (candidates.isEmpty()) return 0
         val label = kind.label
         val sweep = kind == RunKind.SWEEP
@@ -127,7 +131,7 @@ internal class FitnessPass(
             // A week back, so "events above the anchor" can only mean "ignored the cursor".
             val anchor = RelayConsistency.settledAnchor(nowSeconds())
             val slices = FitnessSlices.of(candidates, free, heldBack, backingOff, toDial, toCheck, sliceDials) { route.tor?.routes(it) == true }
-            val run = Run(kind, held, anchor)
+            val run = Run(kind, held, anchor, walked.filterKeys(backoff::knownSilent))
             run.dialAll(slices)
             run.report(candidates, startedMs)
             return run.dialled.sumOf { it.batch.downloaded }
@@ -141,6 +145,8 @@ internal class FitnessPass(
         private val kind: RunKind,
         private val held: RelayVerdictRecord.Verdicts,
         private val anchor: Long,
+        /** Silences the gate's walk proved moments ago, which no dial of this run waits out again. */
+        private val walked: Map<NormalizedRelayUrl, SilentWalks.Word>,
     ) {
         /** What the guards let through of one slice, and what its writes need. */
         private inner class Believed(
@@ -223,7 +229,7 @@ internal class FitnessPass(
                     progress,
                     // A held url writes nothing when cut, so it is outside the batch guard's count.
                     cut = { i, _ -> if (!slots[i].held) slots[i].cut() },
-                    before = { i, url -> slots[i].held || dials.preProbe(url, slots[i]) },
+                    before = { i, url -> slots[i].held || (dials.preProbe(url, slots[i]) && !takeWalked(url, slots[i], documents)) },
                     // A held url is asked only where its server answered.
                     heard = { i -> slots[i].held || slots[i].result.heard() },
                     setAside = { i -> if (!slots[i].held) slots[i].result = DialResult.Deferred(Deferral.SITE_SPENT) },
@@ -235,6 +241,16 @@ internal class FitnessPass(
                 }
             }
             return FitnessBatch(slice.free, slots, slice.backingOff)
+        }
+
+        /** Whether the gate's walk settled [url], filed on [slot]. */
+        private suspend fun takeWalked(
+            url: NormalizedRelayUrl,
+            slot: DialSlot,
+            documents: CoroutineScope,
+        ): Boolean {
+            dials.takeWalked(url, walked[url] ?: return false, slot, documents)
+            return true
         }
 
         /** The guards over one slice's dials; null where they refused it whole. */
@@ -260,6 +276,7 @@ internal class FitnessPass(
             val unspoken = withheldUnspoken(label, toDial, trusted, batch, route.tor, clearnetVouched = vouched)
             val believed = trusted - unspoken
             backoff.backOff(batch, ourSide = unspoken.isNotEmpty())
+            if (unspoken.isEmpty()) backoff.noteSilent(batch)
             // Last, so the guards count a relay found gone whether or not it is called so yet.
             val missedOnce = backoff.firstMisses(held, believed)
             val spoken = believed - missedOnce

@@ -148,6 +148,9 @@ class MonitorEngine(
             sockets = sockets,
         )
 
+    /** What the gate waited out, left for the fitness pass behind it. */
+    private val silentWalks = SilentWalks()
+
     /** The stability gate. Its probe is separate from the fold's; they walk to different depths. */
     private val consistencyPass =
         ConsistencyPass(
@@ -160,6 +163,7 @@ class MonitorEngine(
             canDial = { gateDials(world.reach(it)) },
             publishDeadlineMs = publishDeadlineMs,
             sockets = sockets,
+            silentWalks = silentWalks,
         )
 
     /**
@@ -182,6 +186,7 @@ class MonitorEngine(
             retryMs = retryMs,
             sockets = sockets,
             sliceDials = sliceDials,
+            silentWalks = silentWalks,
         )
 
     private val aliasMonitor =

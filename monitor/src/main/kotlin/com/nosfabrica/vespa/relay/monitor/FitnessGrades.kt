@@ -148,7 +148,7 @@ internal class FitnessGrades(
 
             ladder.putOff -> DialResult.Deferred(Deferral.PUT_OFF)
 
-            !ladder.spoke -> silenced(ladder.rungs.mapNotNull { it.windows.single().reason }.lastOrNull(), tls)
+            !ladder.spoke -> silenced(ladder.lastWord, tls)
 
             // It spoke, so it is not silent, and the quiet shapes leave the rest unproven.
             ladder.any(Heard.SILENT) -> DialResult.Deferred(Deferral.PARTLY_SILENT)
@@ -171,7 +171,7 @@ internal class FitnessGrades(
      * What a url no shape heard from earns, read off the last transport word. Only a word that is
      * evidence earns `silent`; a rate limit, or words [Silence] does not know, earn nothing.
      */
-    private suspend fun silenced(
+    suspend fun silenced(
         lastReason: String?,
         tls: suspend () -> TlsAnswer,
     ): DialResult? {

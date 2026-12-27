@@ -164,6 +164,7 @@ monitor/…/relay/monitor/
   SiteBudget                                                 what one domain's unheard dials may cost a pass; siteOf
   ConsistencyPass, RelayConsistency, FitnessPass, RelayCompliance   the stability gate, and the grade the roster selects on
   FitnessSlices                                              the part of a fitness run judged and written on its own
+  SilentWalks                                                the relays the gate just waited out, handed to fitness so it need not
   FitnessDial, NegOpen, FitnessGrades   one url's dial, its NIP-77 question, and what the answers earn
   FitnessBatch, FitnessWrites, DeferralBackoff, FitnessReport, FitnessRetirement   the pass's guards, writes, backoff, log lines, boot retirement
   ReachabilityProbe, Silence, RelayDocument   what a quiet socket said (quartz's Unreachability: what may be published), NIP-11

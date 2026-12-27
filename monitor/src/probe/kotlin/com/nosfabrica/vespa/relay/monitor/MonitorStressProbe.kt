@@ -58,7 +58,7 @@ import kotlin.test.Test
  * (`relay/tools/relay-fleet.mjs`), honest and hostile: how long each pass took, who held its permits, what it
  * cost in CPU and heap, and whether each relay earned the grade its behaviour deserves.
  * `-DstressProbe=true -DstressMix=prime:300,wide:20:30,drip:50`, a behaviour, its hosts and paths,
- * and `one` where the hosts share one domain.
+ * and `one` where the hosts share one domain. `-DstressSweeps=2` measures the second sweep instead.
  */
 class MonitorStressProbe {
     private class Host(
@@ -133,6 +133,9 @@ class MonitorStressProbe {
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         val peers = PeerClient(scope, signer, connectionTimeoutSec = connectSec, configured = normalized, dns = Dns.SYSTEM)
         val processors = Processors()
+        // The sweep measured is the last one: what an earlier sweep taught the monitor is only seen behind it.
+        val sweeps = System.getProperty("stressSweeps")?.toLong() ?: 1L
+
         val config =
             MonitorConfigLoader
                 .parse(
@@ -142,7 +145,9 @@ class MonitorStressProbe {
                     fastLaneSeconds = 0
                     """.trimIndent(),
                 ).copy(privateRelays = normalized)
-        val meter = Meter(processors, permits)
+                .let { if (sweeps > 1) it.copy(sweepSeconds = SWEEP_SECONDS) else it }
+
+        fun passes() = processors.snapshot().firstOrNull { it.name == MonitorEngine.FITNESS_PROCESSOR }?.passes ?: 0L
         try {
             peers.connect()
             MonitorEngine(
@@ -158,7 +163,9 @@ class MonitorStressProbe {
                 writer = StoreWriter.local(store),
                 startupDelayMs = 0L,
             ).start()
-            while ((processors.snapshot().firstOrNull { it.name == MonitorEngine.FITNESS_PROCESSOR }?.passes ?: 0L) == 0L) {
+            while (passes() < sweeps - 1) delay(SAMPLE_MS)
+            val meter = Meter(processors, permits)
+            while (passes() < sweeps) {
                 delay(SAMPLE_MS)
                 meter.sample()
             }
@@ -247,6 +254,10 @@ class MonitorStressProbe {
     private companion object {
         const val RELAY_LIST = 10002
         const val URLS_PER_LIST = 200
+
+/** Between two sweeps, short to wait for and long enough for the first to be remembered. */
+        const val SWEEP_SECONDS = 40L
+
         const val SAMPLE_MS = 25L
         const val TOP = 8
         val RESTING = setOf(Processors.IDLE, Processors.STARTING, Processors.OFF, Processors.RETIRING)

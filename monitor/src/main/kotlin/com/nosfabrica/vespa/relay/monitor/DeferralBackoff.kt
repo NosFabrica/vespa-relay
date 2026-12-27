@@ -42,6 +42,9 @@ internal class DeferralBackoff(
     /** When each url last answered a dial with nothing at all. */
     private val unanswered = HashMap<NormalizedRelayUrl, Long>()
 
+    /** When fitness's own dial last found each url silent; anything else it finds clears it. */
+    private val foundSilent = HashMap<NormalizedRelayUrl, Long>()
+
     /** When each url that had answered us was first found gone; any other outcome clears it. */
     private val firstMissed = HashMap<NormalizedRelayUrl, Long>()
 
@@ -56,6 +59,18 @@ internal class DeferralBackoff(
         val nowMs = System.currentTimeMillis()
         for (url in batch.unmeasured.keys + batch.abandoned) unanswered[url] = nowMs
     }
+
+    /** Note which of [batch]'s own dials ended in silence. Only of a batch our network was up for. */
+    fun noteSilent(batch: FitnessBatch) {
+        val nowMs = System.currentTimeMillis()
+        for ((url, silent) in batch.dialledForSilence) if (silent) foundSilent[url] = nowMs else foundSilent.remove(url)
+    }
+
+    /**
+     * Whether another pass's silence may stand for a dial of [url]: only while fitness's own is under [OWN_LOOK_SWEEPS]
+     * periods old, so a relay new to us, or one only the other pass's ask fails on, still gets a dial of its own.
+     */
+    fun knownSilent(url: NormalizedRelayUrl): Boolean = foundSilent[url]?.let { System.currentTimeMillis() - it < OWN_LOOK_SWEEPS * sweepMs } == true
 
     /**
      * The `dead`s and `silent`s among [outcomes] not to be signed yet: a relay whose standing grade says it answered is
@@ -89,6 +104,7 @@ internal class DeferralBackoff(
         backoffUntil.keys.retainAll(named)
         deferredSweeps.keys.retainAll(named)
         unanswered.keys.retainAll(named)
+        foundSilent.keys.retainAll(named)
         firstMissed.keys.retainAll(named)
     }
 
@@ -128,6 +144,9 @@ internal class DeferralBackoff(
     }
 
     companion object {
+        /** Periods fitness's own look at a silent relay stands for: a day of the default sweep. */
+        const val OWN_LOOK_SWEEPS = 4
+
         /** Sweeps a url may defer in a row, or periods its `prime` may age while deferring, before it is withdrawn. */
         const val DEFERRED_SWEEPS = 2
 

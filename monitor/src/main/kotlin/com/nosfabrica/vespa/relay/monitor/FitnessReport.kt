@@ -124,6 +124,10 @@ internal class FitnessReport(
                     "$it url(s) set aside, no verdict written and NOT counted as this monitor failing to dial: " +
                         deferredCounts.entries.sortedByDescending { e -> e.value }.joinToString { e -> "${e.value} x ${e.key}" }
                 },
+                Line(batch.walked) {
+                    "$it url(s) not dialled: the stability gate had just waited them out for nothing, " +
+                        "as this pass did at its own last look; their results are that walk's"
+                },
                 Line(batch.backingOff.size) {
                     "$it url(s) still backing off from an earlier deferral, not dialled; " +
                         "the first sweep after the wait lapses dials them again"

@@ -122,6 +122,9 @@ internal fun DialResult?.heard(): Boolean =
         is DialResult.Unmeasured, DialResult.Abandoned, null -> false
     }
 
+/** Did the dial end with the relay saying nothing at all. */
+internal fun DialResult?.silent(): Boolean = this is DialResult.Unmeasured || (this is DialResult.Graded && outcome.verdict == Verdict.SILENT)
+
 /**
  * One dialled url's slot, written only by that url's coroutine, except [reading], which only its
  * document child writes. Read once the dials and the documents have joined.
@@ -132,6 +135,9 @@ internal class DialSlot(
     val held: Boolean,
 ) {
     var result: DialResult? = null
+
+    /** Its result is the stability gate's walk of it, not a dial of this pass. */
+    var walked = false
 
     /** Beside the result, not on it: the document and the REQ fail independently. */
     var reading: RelayDocument.Reading? = null
@@ -186,6 +192,12 @@ internal class FitnessBatch(
     val abandoned: List<NormalizedRelayUrl> = slots.filter { it.result == DialResult.Abandoned || (it.result == null && !it.held) }.map { it.url }
 
     val readings: Map<NormalizedRelayUrl, RelayDocument.Reading> = slots.mapNotNull { s -> s.reading?.let { s.url to it } }.toMap()
+
+    /** Not dialled: the stability gate had just waited them out. */
+    val walked: Int = slots.count { it.walked }
+
+    /** Dialled by this pass itself, by whether the dial ended in silence. */
+    val dialledForSilence: Map<NormalizedRelayUrl, Boolean> = slots.filter { !it.held && !it.walked }.associate { it.url to it.result.silent() }
 
     val downloaded: Int = slots.sumOf { it.downloaded }
 
