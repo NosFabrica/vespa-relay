@@ -72,6 +72,8 @@ internal class VisitPool(
     private val timing: VisitTiming = VisitTiming(),
     /** Which relays may have a socket over Tor now. */
     private val torSlots: TorSlots = TorSlots(),
+    /** Whether a tailed relay's socket is up, and how to dial it again. */
+    links: RelayLinks = RelayLinks.UP,
 ) {
     /** When each stream's audits and re-fetches come due. */
     private val schedule = AuditSchedule(streams, bands, retraction)
@@ -123,6 +125,14 @@ internal class VisitPool(
             nowMs = timing.nowMs,
         )
 
+    private val redial =
+        TailRedial(
+            links = links,
+            tailed = { tails.open().keys.mapTo(HashSet()) { it.url } },
+            visit = { url -> tails.open().keys.forEach { if (it.url == url) queue.offer(it) } },
+            nowMs = timing.nowMs,
+        )
+
     private val intake = VisitIntake(ingest, counters, timing, credit = tails::credit)
 
     private val catchUp = CatchUp(asks, StallPager(asks.reads, ingest, counters, timing), bands, intake, limits, timing)
@@ -141,6 +151,7 @@ internal class VisitPool(
             retraction = retraction,
             queue = queue,
             tails = tails,
+            redial = redial,
             ongoing = ongoing,
             aborts = aborts,
             counters = counters,
@@ -181,6 +192,7 @@ internal class VisitPool(
             repeatEvery(PHASE_FLUSH_MS, "phase flush") { if (phasesDirty.getAndSet(false)) status.flushPhases() }
         }
         scope.launch { repeatEvery(TAIL_ADVANCE_MS, "tail advance") { advanceTails() } }
+        scope.launch { repeatEvery(TAIL_REDIAL_CHECK_MS, "tail redial") { redialTails() } }
         scope.launch { repeatEvery(TAIL_SILENCE_CHECK_MS, "tail silence") { closeSilentTails() } }
         repeat(workers) { launchWorker() }
     }
@@ -190,6 +202,9 @@ internal class VisitPool(
 
     /** One pass of the loop that closes tails silent for [TailBook.SILENCE_CLOSE_MS]. */
     internal fun closeSilentTails() = tails.closeSilent()
+
+    /** One pass of the loop that dials dropped tails and visits the relays that came back. */
+    internal fun redialTails() = redial.check()
 
     /** Workers currently drawing units, and how many were replaced after dying. */
     internal fun workerHealth(): WorkerHealth = WorkerHealth(queue.workersAlive, workers, workersRespawned.get())
@@ -498,6 +513,9 @@ internal class VisitPool(
 
         /** How often a tail's stored `since` follows its deliveries; at most this much more is re-asked on a reconnect. */
         const val TAIL_ADVANCE_MS = 60_000L
+
+        /** How often the tailed relays' sockets are looked at; a shorter drop is the tail's own to recover. */
+        const val TAIL_REDIAL_CHECK_MS = 5_000L
 
         /** How often the open tails are checked against [TAIL_SILENCE_CLOSE_MS]. */
         const val TAIL_SILENCE_CHECK_MS = 60_000L

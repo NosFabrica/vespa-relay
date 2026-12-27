@@ -299,3 +299,17 @@ CPU is seconds; the baseline is `4fd13e7`.
 - **Nothing was lost**, in the arms or the faults run on this change: events dated into the past
   and events published while the sync was down came in with the next audit; every upstream socket
   dropped mid-stream, and the relay restarted mid-stream, each ended complete.
+
+### The sync against a hostile fleet, hard kills and scale
+
+Same box and fleet, 2026-12-27, each run on an empty Vespa and judged by reading every expected id
+back. What broke is in [decisions/visit-pool.md](decisions/visit-pool.md); the rest held:
+
+| run | result |
+|---|---|
+| 40 upstreams, 21 misbehaving (forged signatures, no EOSE, `until` ignored, off-filter events, mid-page hang-ups, `rate-limited:` CLOSEDs, trickle, garbage frames, hung handshakes), some 480 deletions placed apart from their targets | complete in 34 s; no forged event stored, no target left whose deletion was reachable |
+| `kill -9` of the sync twice, the relay once, and of Vespa, during one fill | complete 20 s after Vespa's return, no deleted event back |
+| 1,000 upstreams, 50 ms an answer | complete in 31 s, 1,000 tails; 700 live events seen, p99 144 ms |
+| 600 contact lists of 3,000 tags (~219 KB each) through a 512 MB sync and a 1 GB relay | complete in 31 s with `MAX_EVENT_TAGS=20000`; at the built-in 2,000 the relay refuses them, and the sync's log line now says so |
+| 700 events dated three days ahead at every upstream, then the sync down | complete in 4 s: a future date moves no band |
+| every upstream refusing upgrades for 9 s | complete 11 s after they return; before, still short after 5 min 18 s |

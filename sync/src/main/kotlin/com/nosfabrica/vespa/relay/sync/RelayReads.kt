@@ -71,7 +71,22 @@ internal class ClientRelayReads(
         filter: Filter,
         idleTimeoutMs: Long,
         onEvent: suspend (Event) -> Unit,
-    ): PagedFetchResult = client.fetchAllPagesOrGiveUp(url, filter, idleTimeoutMs, onEvent = onEvent)
+    ): PagedFetchResult {
+        var dense = 0
+        var newest: Long? = null
+        val walked =
+            client.fetchAllPagesOrGiveUp(url, filter, idleTimeoutMs, onDenseSecond = { second, _ ->
+                dense++
+                if (newest == null) newest = second
+            }, onEvent = onEvent)
+        if (dense > 0) {
+            System.err.println(
+                "router: ${url.url} [${VisitAborts.asked(filter)}] filled whole pages with one second, $dense time(s), the newest at $newest: " +
+                    "a REQ cannot reach what else those seconds hold, only the negentropy audit can",
+            )
+        }
+        return walked
+    }
 
     override suspend fun tail(
         subId: String,

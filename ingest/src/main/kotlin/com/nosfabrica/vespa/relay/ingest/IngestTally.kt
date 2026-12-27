@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.ingest
 
+import com.vitorpamplona.quartz.nip01Core.store.RejectionReason
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -108,14 +109,14 @@ class IngestTally {
         ).sortedByDescending { it.second }
             .take(limit)
 
-    /** The top rejection reasons for the stats line. */
+    /** The stats line's reasons: the two every mirror is full of, then the top two of the rest, which they would hide. */
     fun rejectionBreakdown(): String {
         if (rejected.get() == 0L) return ""
-        val why =
+        val (routine, rest) =
             rejectReasons.entries
                 .sortedByDescending { it.value }
-                .take(2)
-                .joinToString { "${it.key} x${it.value}" }
+                .partition { it.key.startsWith(RejectionReason.PREFIX_DUPLICATE) || it.key.startsWith(RejectionReason.PREFIX_REPLACED) }
+        val why = (routine.take(2) + rest.take(2)).joinToString { "${it.key} x${it.value}" }
         val bad = if (badSignatureCount.get() > 0) "bad signature x${badSignatureCount.get()}" else ""
         val parts = listOf(bad, why).filter { it.isNotEmpty() }
         return if (parts.isEmpty()) "" else " [${parts.joinToString("; ")}]"

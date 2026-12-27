@@ -130,6 +130,7 @@ internal class PoolFixture(
         /** Which relays the pool reads with `include:spam`; [asked] records the filters as they reach the wire. */
         waivers: LensWaivers = LensWaivers.none(),
         torSlots: TorSlots = TorSlots(),
+        links: RelayLinks = RelayLinks.UP,
     ): VisitPool {
         // Never dialled; it only satisfies the constructors.
         val client = NostrClient(BasicOkHttpWebSocket.Builder { okhttp3.OkHttpClient() }, scope)
@@ -156,6 +157,7 @@ internal class PoolFixture(
             limits = limits,
             timing = timing,
             torSlots = torSlots,
+            links = links,
         )
     }
 

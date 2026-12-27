@@ -271,6 +271,7 @@ class SyncEngine(
             workers = VisitPool.workersFor(visitStreams),
             limits = PoolLimits.of(visitStreams),
             torSlots = torSlots,
+            links = ClientRelayLinks(client),
         )
 
     private val upPush = UpstreamPush(client, store, config.upIntervalSec, streamGate, scope, waivers, tor, torSlots)
