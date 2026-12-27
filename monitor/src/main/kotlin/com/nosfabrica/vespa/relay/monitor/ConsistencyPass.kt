@@ -42,7 +42,7 @@ import kotlinx.coroutines.coroutineScope
  * is asked concurrently over one connection at a week-old anchor, so neither elapsed time nor a
  * filter change can explain a difference. Every undecided url lands in exactly one [Unmeasured] row.
  */
-class ConsistencyPass(
+class ConsistencyPass internal constructor(
     private val consistency: RelayConsistency,
     private val record: RelayVerdictRecord,
     private val probe: AliasProbe,
@@ -59,6 +59,8 @@ class ConsistencyPass(
     private val canDial: suspend (NormalizedRelayUrl) -> Boolean = { true },
     /** The socket refcount; without one every walk leaves a websocket behind. */
     private val sockets: Sockets = Sockets.NONE,
+    /** Where the relays that kept a walk waiting for nothing are left for the fitness pass. */
+    private val silentWalks: SilentWalks = SilentWalks(),
 ) : AliasMonitor.Pass {
     /**
      * Every way a url survives a pass with nothing written down. Exactly one is assigned to every
@@ -91,6 +93,9 @@ class ConsistencyPass(
         /** The job ran out its wall clock before any answer. */
         ABANDONED("gave up at the per-url deadline"),
 
+        /** Not dialled: its site's earlier dials had used up the site's share of the pass. */
+        SITE_SPENT("left for the next pass: its domain's other relays kept us waiting"),
+
         /** Not dialled: another url of its server stands in until the fold decides, as in fitness. */
         WAITING("waits on the fold behind another url of its server"),
     }
@@ -114,6 +119,8 @@ class ConsistencyPass(
         kind: RunKind,
         candidates: List<NormalizedRelayUrl>,
     ): Int {
+        // Before anything can fail, so the pass behind this one never reads an earlier run's.
+        silentWalks.put(emptyMap())
         if (candidates.isEmpty()) return 0
         val label = kind.label
         val startedMs = System.currentTimeMillis()
@@ -149,10 +156,13 @@ class ConsistencyPass(
                 outcomes[i] = declined(url)
                 outcomes[i] == null
             },
+            heard = { i -> outcomes[i].let { it is Outcome.Earned || (it is Outcome.Unproven && it.finding.reason != Unmeasured.SILENT) } },
+            setAside = { i -> outcomes[i] = Outcome.Unproven(Finding(Unmeasured.SITE_SPENT), walked = false) },
         ) { i, url ->
             outcomes[i] = measureOne(url, anchor)
         }
         val tally = Tally.of(wanted, outcomes)
+        silentWalks.put(wanted.withIndex().mapNotNull { (i, url) -> (outcomes[i] as? Outcome.Unproven)?.silence?.let { url to it } }.toMap())
 
         // Outside the dial's deadline and permit: a slow store must not cost a verdict the relay earned.
         progress?.measuring(tally.earned.size, Processors.UNIT_VERDICT)
@@ -222,6 +232,8 @@ class ConsistencyPass(
             /** A socket was opened for it; a url the pre-probe held back is not walked. */
             val walked: Boolean,
             val unplaced: String? = null,
+            /** What a walk that was waited out for nothing ended on, for the fitness pass. */
+            val silence: SilentWalks.Word? = null,
         ) : Outcome
     }
 
@@ -419,7 +431,7 @@ class ConsistencyPass(
             // The transport's words only under the one reason they explain.
             val said = if (why == Unmeasured.SILENT) saidWhat(ladder) else null
             val cause = if (why == Unmeasured.SILENT) Silence.of(said) else null
-            return Outcome.Unproven(Finding(why, cause), walked = true, unplaced = said.takeIf { cause == Silence.UNKNOWN })
+            return Outcome.Unproven(Finding(why, cause), walked = true, unplaced = said.takeIf { cause == Silence.UNKNOWN }, silence = SilentWalks.of(ladder))
         }
         // Learned only once the write lands, in [measure].
         return Outcome.Earned(

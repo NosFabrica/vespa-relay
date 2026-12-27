@@ -45,9 +45,16 @@ internal class HostDials(
     private val canDial: suspend (NormalizedRelayUrl) -> Boolean,
     /** True once nothing a dial proved would be written, so none is taken. */
     private val stopped: () -> Boolean,
+    /** What each site's unheard dials have cost the pass, shared by its hosts. */
+    private val sites: SiteBudget = SiteBudget(probe::deadlineMs),
 ) {
     private val permits = Semaphore(DIALS_PER_HOST)
     private val dialled = AtomicInteger()
+
+    /** A url was left undialled because the host's site had spent its share. */
+    @Volatile
+    var siteSpent = false
+        private set
 
     /** Dials this host took. */
     val taken: Int get() = dialled.get()
@@ -62,14 +69,14 @@ internal class HostDials(
     suspend fun leaderPrint(
         url: NormalizedRelayUrl,
         anchor: Long,
-    ): Asked<AliasProbe.Attempt> = ask(url) { probe.leaderPrint(url, anchor) }
+    ): Asked<AliasProbe.Attempt> = ask(url, heard = { it.spoke }) { probe.leaderPrint(url, anchor) }
 
     /** [url]'s window below [anchor] through [kinds], as it came. */
     suspend fun window(
         url: NormalizedRelayUrl,
         anchor: Long,
         kinds: List<Int>?,
-    ): AliasProbe.Window? = ask(url) { probe.window(url, anchor, kinds) }.answer
+    ): AliasProbe.Window? = ask(url, heard = { it.ids != null || it.authRefused }) { probe.window(url, anchor, kinds) }.answer
 
     /** The same, held as a [Fingerprint] from the moment it lands rather than as its ids; null where it served nothing. */
     suspend fun fingerprint(
@@ -93,6 +100,7 @@ internal class HostDials(
      */
     private suspend fun <T> ask(
         url: NormalizedRelayUrl,
+        heard: (T & Any) -> Boolean = { true },
         walk: suspend () -> T,
     ): Asked<T> {
         if (stopped() || !canDial(url)) return Asked(false, null)
@@ -100,8 +108,15 @@ internal class HostDials(
         return permits.withPermit {
             gate.withPermit(url) {
                 if (stopped()) return@withPermit Asked(false, null)
+                if (sites.spent(url)) {
+                    siteSpent = true
+                    return@withPermit Asked(false, null)
+                }
                 dialled.incrementAndGet()
-                Asked(true, dial(url, walk))
+                val startedNs = System.nanoTime()
+                val answer = dial(url, walk)
+                if (answer == null || !heard(answer)) sites.charge(url, (System.nanoTime() - startedNs) / 1_000_000)
+                Asked(true, answer)
             }
         }
     }

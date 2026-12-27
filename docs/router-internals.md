@@ -243,6 +243,13 @@ url, and `RecordEdits.edit` is a read-modify-write, so an overlap throws.
   gate and the grade on them, so a new relay does not wait for a sweep. It skips a
   url graded within the last sweep period.
 - **The replay** retries verdict writes that failed.
+- **The redial** dials again, minutes after a run, the urls our own side failed on: those
+  a guard refused or withheld, and once each the relays that answered last time and went
+  quiet. The wait doubles until the next sweep.
+
+Fitness judges and writes its run in slices of about a thousand dials, so a restart or an
+outage costs the slices it touched. A relay the stability gate just waited out for nothing
+is not dialled again by fitness, which looks at it itself once in four sweeps.
 
 `CandidateSet` is what `monitor.conf`'s `sources` name, plus every url we already
 hold a record about, less those held out as `dead`. Only our key and monitors the

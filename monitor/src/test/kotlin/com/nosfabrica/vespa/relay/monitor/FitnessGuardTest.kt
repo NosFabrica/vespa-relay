@@ -65,12 +65,16 @@ class FitnessGuardTest {
         reach: (NormalizedRelayUrl) -> Reach = { Reach.REACHABLE },
         tor: TorTransport? = null,
         tlsCheck: (NormalizedRelayUrl) -> TlsAnswer = { TlsAnswer.UNCHECKED },
+        /** Urls the store already holds a `prime` of ours about. */
+        known: List<NormalizedRelayUrl> = emptyList(),
         said: (NormalizedRelayUrl) -> String?,
     ): Map<NormalizedRelayUrl, String?> =
         runBlocking {
             val store = NostrSemanticsStore(InMemoryEventIndex(), relay = self)
+            val record = RelayVerdictRecord(store, signer)
+            for (url in known) record.publishFitness(url, Verdict.PRIME.value, KNOWN, pageable = null, nip77 = null)
             FitnessPass(
-                record = RelayVerdictRecord(store, signer),
+                record = record,
                 probe =
                     AliasProbe(
                         fetch = { url, want, until, _ ->
@@ -270,6 +274,48 @@ class FitnessGuardTest {
             }
         assertNull(graded[gone.single()], "a batch where only a TLS failure answered is a dark network")
         assertNull(graded[expired.single()])
+    }
+
+    /** Else one relay list naming enough silent servers stops this monitor publishing about anyone. */
+    @Test
+    fun `strangers that never answer cannot refuse a batch the relays we knew answered`() {
+        val known = urls("known", 60)
+        val fresh = urls("fresh", 5)
+        // The words a relay that takes the socket and says nothing leaves behind.
+        val strangers = urls("stranger", 200)
+        val graded = grades(known + fresh + strangers, known = known) { if (it in strangers) "" else null }
+        assertTrue(fresh.all { graded[it] == Verdict.PRIME.value }, "silent strangers cost an answering relay its grade")
+        assertTrue(strangers.all { graded[it] == null }, "a url that said nothing was graded")
+    }
+
+    @Test
+    fun `strangers that do not exist cannot withhold the proof about the rest`() {
+        val known = urls("known", 60)
+        val gone = urls("gone", 300)
+        val graded = grades(known + gone, known = known, reach = { if (it in gone) Reach.PROVED_UNREACHABLE else Reach.REACHABLE }) { null }
+        assertTrue(gone.all { graded[it] == Verdict.DEAD.value })
+    }
+
+    @Test
+    fun `the relays we knew going quiet too is our own dialling`() {
+        val known = urls("known", 60)
+        val fresh = urls("fresh", 60)
+        val quiet = (known.take(30) + fresh.take(30)).toSet()
+        val graded = grades(known + fresh, known = known) { if (it in quiet) "" else null }
+        assertTrue(fresh.all { graded[it] == null }, "half the relays we knew went quiet and the batch was published")
+    }
+
+    @Test
+    fun `one domain's relays do not vouch for our dialling however many they are`() {
+        val oneSite = (0 until 200).map { RelayUrlNormalizer.normalize("wss://known$it.wildcard.example") }
+        val fresh = urls("fresh", 20)
+        val strangers = urls("stranger", 200)
+        val graded = grades(oneSite + fresh + strangers, known = oneSite) { if (it in strangers) "" else null }
+        assertTrue(fresh.all { graded[it] == null })
+    }
+
+    private companion object {
+        const val KNOWN = "answered before"
     }
 
     /** The fitness grade the store carries for [url], or null for no record. */

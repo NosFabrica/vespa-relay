@@ -74,6 +74,9 @@ class ShapeLadder(
     /** It answered some shape, a refusal included. */
     val spoke: Boolean get() = rungs.any { it.heard != Heard.SILENT }
 
+    /** The last thing the transport said of a dial that heard nothing, or null. */
+    val lastWord: String? get() = rungs.flatMap { it.windows }.mapNotNull { it.reason }.lastOrNull()
+
     /** Some shape was turned down for a passing reason, so what the relay holds is unproven. */
     val putOff: Boolean get() = rungs.any { it.putOff }
 

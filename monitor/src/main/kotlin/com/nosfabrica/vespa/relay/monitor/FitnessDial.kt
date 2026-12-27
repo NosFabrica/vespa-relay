@@ -111,6 +111,18 @@ internal class FitnessDial(
         dial(url, anchor, slot)
     }
 
+    /** [url]'s result off the stability gate's walk of it moments ago instead of a dial; its document is still read. */
+    suspend fun takeWalked(
+        url: NormalizedRelayUrl,
+        walked: SilentWalks.Word,
+        slot: DialSlot,
+        documents: CoroutineScope,
+    ) {
+        document?.let { doc -> documents.launch { slot.reading = doc.read(url) } }
+        slot.walked = true
+        slot.result = grades.silenced(walked.raw) { TlsAnswer.UNCHECKED } ?: DialResult.Unmeasured(NOTHING_SAID)
+    }
+
     /**
      * A url waiting on the fold on a server that answered HTTP, asked once: the fold cannot fingerprint
      * a path its server will not upgrade, so that path would wait forever. Graded only when the refusal
@@ -147,7 +159,7 @@ internal class FitnessDial(
             if (outcome != null) {
                 slot.result = DialResult.Graded(outcome)
             } else if (slot.result == null) {
-                slot.result = DialResult.Unmeasured("no EOSE, no CLOSED and no transport reason on any rung")
+                slot.result = DialResult.Unmeasured(NOTHING_SAID)
             }
         } catch (e: CancellationException) {
             throw e
@@ -240,6 +252,8 @@ internal class FitnessDial(
     }
 
     companion object {
+        private const val NOTHING_SAID = "no EOSE, no CLOSED and no transport reason on any rung"
+
         /** The share of a url's budget the second page may spend, scaling with the transport. */
         const val COMPLIANCE_BUDGET_DIVISOR = 4
 

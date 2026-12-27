@@ -161,7 +161,10 @@ monitor/…/relay/monitor/
   AliasProbe, ShapeLadder                                    the probe every pass asks through, and the shapes it asks
   AliasFolding, HostFold, HostDials, FoldWriter, FoldCooldowns, UndecidedHosts   which urls are one server: the pass, one host's decision, its dials, its writes, the hosts left undecided
   DialGate                                                   dials in flight, one gate per transport
+  SiteBudget                                                 what one domain's unheard dials may cost a pass; siteOf
   ConsistencyPass, RelayConsistency, FitnessPass, RelayCompliance   the stability gate, and the grade the roster selects on
+  FitnessSlices                                              the part of a fitness run judged and written on its own
+  SilentWalks                                                the relays the gate just waited out, handed to fitness so it need not
   FitnessDial, NegOpen, FitnessGrades   one url's dial, its NIP-77 question, and what the answers earn
   FitnessBatch, FitnessWrites, DeferralBackoff, FitnessReport, FitnessRetirement   the pass's guards, writes, backoff, log lines, boot retirement
   ReachabilityProbe, Silence, RelayDocument   what a quiet socket said (quartz's Unreachability: what may be published), NIP-11
@@ -213,7 +216,7 @@ web/…/relay/web/
   resources/observer_stats.html   an operator diagnostic with its own relay client (web/observers/)
 web/src/test/js/              the plain-node suite (run.mjs); web/src/test/browser/ holds the Chromium probes
 relay/tools/                  fetch-corpus.mjs and fetch-observer-corpus.mjs pull a corpus off the live relay, fetch-slice.mjs
-                              one kind mix of it, fetch-verdicts.mjs its monitor's 30166 records; read-mix.mjs is a seeded client read load; nipfe-e2e.mjs
+                              one kind mix of it, fetch-verdicts.mjs its monitor's 30166 records; relay-fleet.mjs is a loopback fleet of honest and hostile relays for MonitorStressProbe; read-mix.mjs is a seeded client read load; nipfe-e2e.mjs
                               drives NIP-FE against a running relay, every answer checked against its socket;
                               live-feeds.mjs ramps open {kinds:[1],limit:1} feeds under a publisher, and live-bench/ boots the relay
                               under it to read CPU, memory, churn, stalled clients and a JFR profile (docs/live-feeds.md);

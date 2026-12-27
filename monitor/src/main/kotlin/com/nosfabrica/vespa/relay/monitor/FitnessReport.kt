@@ -43,6 +43,10 @@ internal class FitnessReport(
         batch: FitnessBatch,
         outcomes: Map<NormalizedRelayUrl, FitnessOutcome>,
         written: FitnessWrites.Written?,
+        /** Found gone for the first time since they answered; their standing grade stays. */
+        missedOnce: Set<NormalizedRelayUrl> = emptySet(),
+        /** Urls waiting for a redial. */
+        owed: Int = 0,
     ) {
         val byVerdict =
             if (written == null) {
@@ -58,6 +62,16 @@ internal class FitnessReport(
                 "; ${batch.downloaded} event(s) downloaded",
         )
         reportSetAside(label, batch)
+        print(
+            label,
+            listOf(
+                Line(missedOnce.size) {
+                    "$it url(s) that answered us last time were gone or silent, not called so yet: the next sweep that finds them so does. " +
+                        named(missedOnce.toList())
+                },
+                Line(owed) { "$it url(s) wait for a redial: our own side failed on them, or they answered us last time and not this one" },
+            ),
+        )
         if (written != null) reportWrites(label, outcomes.size, written)
         val waiting = written?.waiting?.size ?: 0
         progress.counts {
@@ -109,6 +123,10 @@ internal class FitnessReport(
                 Line(deferredCounts.values.sum()) {
                     "$it url(s) set aside, no verdict written and NOT counted as this monitor failing to dial: " +
                         deferredCounts.entries.sortedByDescending { e -> e.value }.joinToString { e -> "${e.value} x ${e.key}" }
+                },
+                Line(batch.walked) {
+                    "$it url(s) not dialled: the stability gate had just waited them out for nothing, " +
+                        "as this pass did at its own last look; their results are that walk's"
                 },
                 Line(batch.backingOff.size) {
                     "$it url(s) still backing off from an earlier deferral, not dialled; " +
@@ -196,7 +214,7 @@ internal class FitnessReport(
         return buildList {
             if (tally.wedged > 0) add("${tally.wedged} write(s) hit the per-write store deadline")
             if (tally.declined > 0) add("${tally.declined} write(s) failed outright with the store answering")
-            if (dropped > 0) add("the remaining $dropped were dropped rather than paying the deadline each")
+            if (dropped > 0) add("the remaining $dropped were not tried rather than paying the deadline each")
             // Never nested under `dropped`, which can be zero or negative when a batch stops on its last urls.
             tally.stoppedBy?.let { add("the batch stopped because $it") }
         }

@@ -40,9 +40,18 @@ internal suspend fun dialEach(
     progress: Processors.Handle?,
     cut: (Int, NormalizedRelayUrl) -> Unit = { _, _ -> },
     before: suspend (Int, NormalizedRelayUrl) -> Boolean = { _, _ -> true },
+    /** Whether the finished dial heard the relay; one that did not is charged to its site. */
+    heard: (Int) -> Boolean = { true },
+    /** The url's site had spent its share before the url's turn, so it is not dialled. */
+    setAside: (Int) -> Unit = {},
+    /** What each site has cost the pass so far, shared where a pass makes several of these calls. */
+    sites: SiteBudget = SiteBudget(deadlineMs),
+    /** One more url is behind the call, however it ended. */
+    done: () -> Unit = {},
     measure: suspend (Int, NormalizedRelayUrl) -> Unit,
 ) = coroutineScope {
-    for ((i, url) in urls.withIndex()) {
+    // Shuffled, so a site past its share leaves out different urls each pass.
+    for ((i, url) in urls.withIndex().shuffled()) {
         launch {
             // Counted in the launch, not from `invokeOnCompletion`: that handler can run after this
             // scope has resumed, and a late tick would land on the next phase's count.
@@ -55,6 +64,11 @@ internal suspend fun dialEach(
                     }
                 if (!dials) return@launch
                 gate.withPermit(url) {
+                    if (sites.spent(url)) {
+                        setAside(i)
+                        return@withPermit
+                    }
+                    val startedNs = System.nanoTime()
                     val ran =
                         withTimeoutOrNull(deadlineMs(url)) {
                             try {
@@ -64,10 +78,12 @@ internal suspend fun dialEach(
                             }
                         }
                     if (ran == null) cut(i, url)
+                    if (!heard(i)) sites.charge(url, (System.nanoTime() - startedNs) / 1_000_000)
                 }
             } finally {
                 // The url is behind the pass however it ended, cancellation included.
                 progress?.attempted()
+                done()
             }
         }
     }

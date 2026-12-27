@@ -63,6 +63,7 @@ class DeferralBackoffTest {
     private fun fitness(
         store: NostrSemanticsStore,
         sweepMs: Long = AliasMonitor.DEFAULT_INTERVAL_MS,
+        reach: (NormalizedRelayUrl) -> Reach = { Reach.REACHABLE },
         said: (NormalizedRelayUrl) -> String? = { if (it == busy) tooMany else null },
     ) = FitnessPass(
         record = RelayVerdictRecord(store, signer),
@@ -71,7 +72,7 @@ class DeferralBackoffTest {
                 fetch = { at, want, until, _ ->
                     dials.incrementAndGet()
                     val reason = said(at)
-                    if (reason == null) AliasProbe.Page(corpus.filter { until == null || it.createdAt <= until }.take(want)) else AliasProbe.Page(events = null, reason = reason)
+                    if (reason == null) AliasProbe.Page(corpus.filter { until == null || it.createdAt <= until }.take(want)) else AliasProbe.Page(events = null, reason = reason.takeIf { it != NOTHING })
                 },
                 target = 40,
                 page = 40,
@@ -80,6 +81,7 @@ class DeferralBackoffTest {
             ),
         negOpen = NegOpen(reconcile = { _, _ -> }),
         progress = Processors().of("fitness"),
+        route = DialRoute(reach = { reach(it) }),
         sweepMs = sweepMs,
     )
 
@@ -116,7 +118,7 @@ class DeferralBackoffTest {
 
             pass.run(RunKind.FAST_LANE, words.keys.toList())
 
-            assertEquals(words.keys, pass.backingOff(words.keys))
+            assertEquals(words.keys, pass.leftToSweep(words.keys))
         }
 
     @Test
@@ -151,13 +153,13 @@ class DeferralBackoffTest {
             var limited = true
             val pass = fitness(newStore(), sweepMs = 200L, said = { if (limited) tooMany else null })
             pass.run(RunKind.SWEEP)
-            assertEquals(setOf(busy), pass.backingOff(listOf(busy)))
+            assertEquals(setOf(busy), pass.leftToSweep(listOf(busy)))
 
             limited = false
             delay(300)
             pass.run(RunKind.SWEEP)
 
-            assertTrue(pass.backingOff(listOf(busy)).isEmpty())
+            assertTrue(pass.leftToSweep(listOf(busy)).isEmpty())
         }
 
     @Test
@@ -206,6 +208,67 @@ class DeferralBackoffTest {
         }
 
     @Test
+    fun `a relay found gone once keeps its grade, and is dead when the next sweep finds it gone too`() =
+        runBlocking {
+            val store = newStore()
+            val steady = (0 until 5).map { RelayUrlNormalizer.normalize("wss://steady$it.example") }
+            var down = false
+            val pass = fitness(store, sweepMs = 2_000L, reach = { if (down && it == busy) Reach.PROVED_UNREACHABLE else Reach.REACHABLE }, said = { null })
+            val urls = steady + busy
+            pass.run(RunKind.SWEEP, urls)
+
+            down = true
+            pass.run(RunKind.SWEEP, urls)
+            assertEquals(Verdict.PRIME.value, gradeOf(store, busy), "one refused connect put a relay out for a day")
+            pass.run(RunKind.SWEEP, urls)
+            assertEquals(Verdict.PRIME.value, gradeOf(store, busy), "a second look moments later is the same outage")
+
+            delay(1_100)
+            pass.run(RunKind.SWEEP, urls)
+            assertEquals(Verdict.DEAD.value, gradeOf(store, busy))
+        }
+
+    @Test
+    fun `a relay that came back between two misses has not been missed twice`() =
+        runBlocking {
+            val store = newStore()
+            val steady = (0 until 5).map { RelayUrlNormalizer.normalize("wss://steady$it.example") }
+            var down = true
+            val pass = fitness(store, sweepMs = 2_000L, reach = { if (down && it == busy) Reach.PROVED_UNREACHABLE else Reach.REACHABLE }, said = { null })
+            RelayVerdictRecord(store, signer).publishFitness(busy, Verdict.PRIME.value, "answered 20 events", pageable = null, nip77 = null)
+            for (gone in listOf(true, false, true)) {
+                down = gone
+                delay(600)
+                pass.run(RunKind.SWEEP, steady + busy)
+            }
+
+            assertEquals(Verdict.PRIME.value, gradeOf(store, busy))
+        }
+
+    @Test
+    fun `a relay that never answered us is dead at the first look`() =
+        runBlocking {
+            val store = newStore()
+            val steady = (0 until 5).map { RelayUrlNormalizer.normalize("wss://steady$it.example") }
+            fitness(store, reach = { if (it == busy) Reach.PROVED_UNREACHABLE else Reach.REACHABLE }, said = { null }).run(RunKind.SWEEP, steady + busy)
+
+            assertEquals(Verdict.DEAD.value, gradeOf(store, busy))
+        }
+
+    @Test
+    fun `a url that said nothing is left to the sweep, which dials it again`() =
+        runBlocking {
+            // It earns no grade, so nothing else holds the lane off it.
+            val pass = fitness(newStore(), said = { NOTHING })
+            pass.run(RunKind.FAST_LANE)
+            assertEquals(setOf(busy), pass.leftToSweep(listOf(busy)))
+
+            val first = dials.get()
+            pass.run(RunKind.SWEEP)
+            assertTrue(dials.get() > first)
+        }
+
+    @Test
     fun `the lane's candidate set leaves out a url fitness is backing off from`() =
         runBlocking {
             val store = newStore()
@@ -220,7 +283,7 @@ class DeferralBackoffTest {
                     self = signer.pubKey,
                     tor = null,
                     recentlyGraded = { urls -> CandidateSet.gradedSince(RelayVerdictRecord(store, signer), urls, nowSeconds() - 3600) },
-                    backingOff = pass::backingOff,
+                    leftToSweep = pass::leftToSweep,
                 )
             val monitor =
                 AliasMonitor(
@@ -237,7 +300,7 @@ class DeferralBackoffTest {
             monitor.runFastLane(0)
 
             assertEquals(first, dials.get(), "the second tick dialled the relay that had just asked us to wait")
-            assertEquals(setOf(busy), pass.backingOff(listOf(busy)), "the fixture needs the lane to have deferred it")
+            assertEquals(setOf(busy), pass.leftToSweep(listOf(busy)), "the fixture needs the lane to have deferred it")
             // Left out before any lane pass sees it, so the stability gate ahead of fitness does not dial it either.
             assertTrue(busy !in world.candidatesSince(0))
         }
@@ -270,6 +333,9 @@ class DeferralBackoffTest {
             ?.get(1)
 
     private companion object {
+        /** A dial that ended with no word from the transport at all. */
+        const val NOTHING = "nothing"
+
         const val DEFERRED_RUNS = 4
     }
 }

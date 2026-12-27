@@ -755,6 +755,104 @@ nothing, and the sync still tries an unmeasured relay.
 and signed `pageable = true` on a walk that never happened. It is now no answer.
 `FITNESS_EPOCH` went to 4 for these three rules.
 
+**The relays that answered before vouch for our dialling.** The batch guard took its
+quarter over every dial, and a relay list is a stranger's text: 200 urls that open a
+socket and say nothing, listed beside 60 healthy relays, had `MonitorStressProbe`'s
+sweep refuse to publish, and it would have refused every sweep they stayed listed.
+Names that do not exist did the same to the `dead`s and `silent`s through
+`DEAD_GUARD_SHARE`. `answeredAsBefore` asks the urls whose standing grade says a server
+answered (or, ungraded, whose stability verdict does, which is what covers a cold
+sweep), and where at least `GUARD_FLOOR` sites of them were dialled and no more than
+`GUARD_SHARE` went quiet, the network is ours and working, and the clearnet guards
+stand down. When our own dialling breaks those relays go quiet with the rest, so the
+incident the guard was written for still refuses. They are counted by site
+(`siteOf`, a name's last two labels), or one wildcard name would be enough of them.
+Tor keeps its own guard, and a deployment that knows fewer sites keeps the old rule.
+
+**One site's unheard dials have a share of a pass.** A relay that sends an event inside
+every idle window and never an EOSE holds its permit for the whole per-url deadline,
+in every pass, and a wildcard name makes thousands of them: at 100 permits and a
+240-second deadline, 5,000 are over three hours of each pass. `SiteBudget` charges a site the
+permit time of its dials that heard nothing usable, and past ten deadlines the rest of
+the site waits for the next pass, undialled, ungraded and outside the guard. In the
+stress probe 300 such names cost each pass about one deadline, the dials already in
+flight, against three without it, and more names no longer add to that. The dials are shuffled, so a shared domain (`duckdns.org`)
+does not leave out the same relays each time. Production's widest honest site had 35
+quiet servers, inside the share. A list naming thousands of separate domains still costs
+what it costs: nothing here bounds that.
+
+**What a relay says about itself is cut to what a record can hold.** The store refuses
+an event with a control character, a lone surrogate or too many tags, and a grade
+quotes the relay's refusal and its NIP-11 document. A relay that stopped serving us and
+put a NUL in its `CLOSED`, or 30,000 entries in `supported_nips`, had each later grade
+refused and kept its `prime`, which `MonitorSoakProbe` showed over every sweep it ran.
+`RecordEdits` drops those characters from every tag it adds, and the document gives
+at most `MAX_NIPS` distinct nips and `MAX_FACT_CHARS` of `software` and `version`. The
+widest of 40,606 production records held 113 tags.
+
+**A run is judged and written in slices, and what an outage of ours spoiled is redialled.**
+The pass dialled everything, then judged it as one batch, then wrote. `MonitorFaultProbe`
+breaks our own side in the middle of a sweep over 2,400 honest relays, and two faults cost
+the whole of it: a restart at 80% kept no grade, and five seconds with no network had the
+batch guard drop every grade, those earned before it too, with nothing dialled again until
+the next sweep six hours on. A run is now cut into slices of `SLICE_DIALS` dials or more,
+each judged and written while the next is dialled. The next slice starts when the one
+before has fewer dials left than the gate has permits, so its slow ones cost no idle time.
+Slices are whole servers at random, not the order dials finish in: names that do not
+resolve finish first, and a batch of those reads as a dark network. The Tor urls ride the
+first slice, beside clearnet ones the guards need, because its few permits take as long
+as the rest of the run. The same restart now keeps the slices behind it, about three
+quarters of the grades.
+
+What a guard refused or withheld is `owed`, with the silences of the same slice, and the
+scheduler redials only that after `retryMs`, doubling until the next sweep since an outage may last.
+Two slices in a row that our network failed stop the run and the rest is owed undialled. A relay that
+answered last time and went quiet in a slice the guards believed is owed one redial: an
+outage can be too short for a guard's share. For the same reason `silent` now waits for a
+second miss as `dead` does. A refused slice starts no backoff except where a server's own
+answer asked for one, or the redial would leave out the relays whose sockets our outage cut.
+
+A store that hangs or refuses in the middle of a sweep cost no grade before this either:
+the replay lands them.
+
+**Only a dark clearnet stops a run, and a slow store slows only its own writes.** An audit of
+the slices found four faults, each in what one slice did to the next. A guard withholding
+TLS verdicts counted as our network failing, so with 40% of 600 relays failing their
+certificates two slices ended the run and half the healthy ones went ungraded. Those
+verdicts are now owed and the run goes on, as it does when only Tor looks dark. The guards
+and the writes shared one lock, so a store that hung stopped the dials at the second slice:
+they have one each. Each slice waited the write deadline out for itself, close to half an
+hour over a production sweep of 28 slices, with the lane and the replay waiting behind it.
+Once a slice's writes were stopped, the later ones queue theirs for the replay until
+`retryMs` has passed. And a slice found dark started the backoff of every socket that broke
+in it, which kept those relays out of the redial meant for them.
+
+**A silent relay is waited out once a sweep, not by the gate and by fitness both.** A url
+that never answers has no stability verdict, so the gate walked it every sweep, and fitness
+dialled it again minutes later. In `MonitorStressProbe` such relays held four fifths of the
+permit time of each pass. The gate now leaves the walks it waited out in `SilentWalks` and
+fitness grades off them, through the same guards and with the document still read. The cost
+is that `silent` rests on one look in a sweep instead of two. Fitness's own ask is a
+smaller one a slow relay may answer where the gate's failed, so the walk stands in only for
+a relay fitness's own dial found silent in the last `OWN_LOOK_SWEEPS` periods, a day of the
+default sweep. A relay new to us, or one that answered fitness last time, always gets its
+own dial. Only a timeout, a missing route (Tor's slowest answer) or no word at all is
+reused. Every other failure comes back at once and is asked for afresh, and so is a walk
+the per-url deadline cut, since fitness asks for less in the same time. The looks are in
+memory: a restart costs one sweep of them. With `-DstressSweeps=2` the second
+sweep's fitness pass went from 16.4 s to 10.4 s, 712 permit-seconds of silence to none, and
+every grade was the same.
+
+**`dead` on a relay that answered last time waits for a second look.** One refused
+connect signed it, and a `dead` holds the url out of every pass for a day, so a relay
+that restarted under the sweep's one connect was off the roster until the next day. A
+url whose standing grade says a server answered keeps that grade at the first miss, and
+is called `dead` by a dial half a sweep or more later that finds it gone again. The cost
+is that a relay really gone keeps its grade one sweep longer, which any relay that dies
+between sweeps already does. The guards run first, over the misses too. A grade
+older than `DEFERRED_SWEEPS` periods buys no second look, so a monitor that keeps
+restarting, and forgetting its first misses, still gets there.
+
 **The slow `rtt-read` on stale verdicts (#172) was a confound.** The round trip and the verdict's stamp are written by one
 edit, so a record not re-taken carries an old reading. Binned by the verdict's age, the actual symptom, the median was flat:
 664 ms fresh, 675 at 11 h, 680 at 29 h. Neither raising a stream's `maxAgeSeconds` nor widening the per-url deadline was a

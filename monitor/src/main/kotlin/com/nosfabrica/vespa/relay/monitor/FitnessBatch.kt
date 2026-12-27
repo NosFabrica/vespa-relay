@@ -60,6 +60,7 @@ internal enum class Deferral(
     RATE_LIMITED("the relay rate limited us", serverAnswered = true, backsOff = true),
     UNRECOGNISED("the dial gave up in words we do not recognise", serverAnswered = false, blind = true, backsOff = true),
     PARTLY_SILENT("it answered or refused some shapes and went quiet on the rest", serverAnswered = true, backsOff = true),
+    SITE_SPENT("other relays on its domain had kept us waiting past the domain's share of the pass", serverAnswered = false),
     PUT_OFF("it turned some shape down for a passing reason", serverAnswered = true, backsOff = true),
 }
 
@@ -113,6 +114,17 @@ internal sealed interface DialResult {
     data object Abandoned : DialResult
 }
 
+/** Did a server answer the dial, whatever it said. */
+internal fun DialResult?.heard(): Boolean =
+    when (this) {
+        is DialResult.Graded -> outcome.reachedServer || outcome.tls
+        is DialResult.Deferred -> why.serverAnswered
+        is DialResult.Unmeasured, DialResult.Abandoned, null -> false
+    }
+
+/** Did the dial end with the relay saying nothing at all. */
+internal fun DialResult?.silent(): Boolean = this is DialResult.Unmeasured || (this is DialResult.Graded && outcome.verdict == Verdict.SILENT)
+
 /**
  * One dialled url's slot, written only by that url's coroutine, except [reading], which only its
  * document child writes. Read once the dials and the documents have joined.
@@ -123,6 +135,9 @@ internal class DialSlot(
     val held: Boolean,
 ) {
     var result: DialResult? = null
+
+    /** Its result is the stability gate's walk of it, not a dial of this pass. */
+    var walked = false
 
     /** Beside the result, not on it: the document and the REQ fail independently. */
     var reading: RelayDocument.Reading? = null
@@ -155,8 +170,8 @@ internal class DialSlot(
 /** What one batch learned, read off its slots after the joins. */
 internal class FitnessBatch(
     /** Urls other passes' standing verdicts refuse, graded at no dial. */
-    free: Map<NormalizedRelayUrl, FitnessOutcome>,
-    slots: List<DialSlot>,
+    private val free: Map<NormalizedRelayUrl, FitnessOutcome>,
+    private val slots: List<DialSlot>,
     /** Urls not dialled because an earlier deferral's backoff has not lapsed. */
     val backingOff: Set<NormalizedRelayUrl>,
 ) {
@@ -178,6 +193,12 @@ internal class FitnessBatch(
 
     val readings: Map<NormalizedRelayUrl, RelayDocument.Reading> = slots.mapNotNull { s -> s.reading?.let { s.url to it } }.toMap()
 
+    /** Not dialled: the stability gate had just waited them out. */
+    val walked: Int = slots.count { it.walked }
+
+    /** Dialled by this pass itself, by whether the dial ended in silence. */
+    val dialledForSilence: Map<NormalizedRelayUrl, Boolean> = slots.filter { !it.held && !it.walked }.associate { it.url to it.result.silent() }
+
     val downloaded: Int = slots.sumOf { it.downloaded }
 
     val cutLate: Int = slots.count { it.cutLate }
@@ -187,6 +208,9 @@ internal class FitnessBatch(
     val secondPageCut: Int = slots.count { it.secondPageCut }
 
     val pageUnproven: Int = slots.count { it.pageUnproven }
+
+    /** Dialled, and nothing came back that a server said. */
+    fun unheard(): Set<NormalizedRelayUrl> = unmeasured.keys + abandoned + deferred.filterValues { it.blind }.keys
 
     /** The backing-off deferrals, and the urls still waiting one out. */
     fun deferring(): Set<NormalizedRelayUrl> = backingOff + deferred.filterValues { it.backsOff }.keys
@@ -207,8 +231,16 @@ internal class FitnessBatch(
             .groupingBy { it.why }
             .eachCount()
 
-    private companion object {
-        inline fun <reified R : DialResult> List<DialSlot>.resultsOf(): Map<NormalizedRelayUrl, R> = mapNotNull { s -> (s.result as? R)?.let { s.url to it } }.toMap()
+    companion object {
+        /** Several batches read as one. */
+        fun of(batches: List<FitnessBatch>): FitnessBatch =
+            batches.singleOrNull() ?: FitnessBatch(
+                batches.flatMap { it.free.entries }.associate { it.key to it.value },
+                batches.flatMap { it.slots },
+                batches.flatMapTo(HashSet()) { it.backingOff },
+            )
+
+        private inline fun <reified R : DialResult> List<DialSlot>.resultsOf(): Map<NormalizedRelayUrl, R> = mapNotNull { s -> (s.result as? R)?.let { s.url to it } }.toMap()
     }
 }
 
@@ -230,6 +262,28 @@ internal fun freeRefusals(
 }
 
 /**
+ * Did the servers that have answered us before answer again: proof our own dialling works, which strangers' urls
+ * cannot spoil however many are listed. Clearnet only, counted by site, and false below [GUARD_FLOOR] of them.
+ */
+internal fun answeredAsBefore(
+    label: String,
+    toDial: List<NormalizedRelayUrl>,
+    held: RelayVerdictRecord.Verdicts,
+    batch: FitnessBatch,
+    tor: TorTransport?,
+): Boolean {
+    val known =
+        toDial
+            .filter { url -> tor?.routes(url) != true && (held.fitness[url]?.let { it.value in FitnessPass.ANSWERED_GRADES } ?: (url in held.consistent)) }
+            .groupBy(::siteOf)
+            .values
+    val answered = known.count { urls -> urls.any { reachedServer(it, batch.earned, batch) } }
+    if (known.size < GUARD_FLOOR || known.size - answered > known.size * GUARD_SHARE) return false
+    System.err.println("monitor: fitness [$label] — our dialling works: $answered of ${known.size} domain(s) that answered us before did again")
+    return true
+}
+
+/**
  * The batch guard: when our own dialling breaks it breaks for every url at once, so nothing is
  * published, the clean-looking verdicts included. True when it refused, having said so.
  */
@@ -247,7 +301,7 @@ internal fun refusesToPublish(
         "monitor: fitness [$label] — REFUSING TO PUBLISH: $blind of $wentOut dial(s) came back with no " +
             "answer at all (${(100.0 * blind / wentOut).toInt()}%, over the ${(100 * GUARD_SHARE).toInt()}% " +
             "guard). A network does not go dark in one pass — this monitor could not dial. " +
-            "${batch.earned.size} verdict(s) dropped unwritten; every url is measured again next pass.",
+            "${batch.earned.size} verdict(s) dropped unwritten; these urls wait for a redial.",
     )
     return true
 }
@@ -266,7 +320,7 @@ internal fun withheldTlsDead(
         "monitor: fitness [$label] — WITHHOLDING ${tlsDead.size} TLS `dead` verdict(s): our own direct handshake " +
             "failed too on ${tlsDead.size} of $tlsDialled wss dial(s), over the ${(100 * TLS_GUARD_SHARE).toInt()}% guard. " +
             "That many certificates do not fail at once — this is more likely our truststore or clock. " +
-            "They are measured again next pass.",
+            "They wait for a redial.",
     )
     return tlsDead
 }
@@ -282,11 +336,14 @@ internal fun withheldUnspoken(
     outcomes: Map<NormalizedRelayUrl, FitnessOutcome>,
     batch: FitnessBatch,
     tor: TorTransport?,
+    /** [answeredAsBefore] held, so the clearnet is not dark. */
+    clearnetVouched: Boolean = false,
 ): Set<NormalizedRelayUrl> {
     val withheld = LinkedHashSet<NormalizedRelayUrl>()
     // With no network of its own Tor gives the same reply, so it is believed only beside a clearnet server reached.
     val networkUp = toDial.any { tor?.routes(it) != true && reachedServer(it, outcomes, batch) }
     for ((overTor, dialled) in toDial.groupBy { tor?.routes(it) == true }) {
+        if (clearnetVouched && !overTor) continue
         val provedGone = dialled.count { outcomes[it]?.preProbe == true }
         val reached = dialled.count { reachedServer(it, outcomes, batch) }
         if (!looksDark(dialled.size, provedGone, reached)) continue
@@ -296,7 +353,7 @@ internal fun withheldUnspoken(
         System.err.println(
             "monitor: fitness [$label] — WITHHOLDING ${unspoken.size} `dead`/`silent` verdict(s): $provedGone of " +
                 "${dialled.size} ${if (overTor) "Tor " else ""}dial(s) failed the pre-probe and $reached reached a server. A network does not go dark " +
-                "at once — this is more likely ${if (overTor) "our Tor proxy or its circuits" else "our resolver or egress"}. They are measured again next pass.",
+                "at once — this is more likely ${if (overTor) "our Tor proxy or its circuits" else "our resolver or egress"}. They wait for a redial.",
         )
     }
     return withheld

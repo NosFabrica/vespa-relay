@@ -28,7 +28,9 @@ import kotlinx.coroutines.runBlocking
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** A pass's progress closes when its dials do, whichever way each one ended. */
 class DialEachTest {
@@ -55,4 +57,35 @@ class DialEachTest {
             assertEquals(urls.toSet() - stalls, measured)
             assertNull(pass.inFlight, "nothing is left held, the cut urls included")
         }
+
+    @Test
+    fun `a site whose relays never finish an answer costs its share and no more`() =
+        runBlocking {
+            val wildcard = (0 until 100).map { RelayUrlNormalizer.normalize("wss://r$it.wildcard.example") }
+            val others = (0 until 20).map { RelayUrlNormalizer.normalize("wss://other$it.example") }
+            val urls = wildcard + others
+            val heard = BooleanArray(urls.size)
+            val setAside = ConcurrentHashMap.newKeySet<NormalizedRelayUrl>()
+            val dialled = ConcurrentHashMap.newKeySet<NormalizedRelayUrl>()
+
+            dialEach(urls, DialGate(5), { 20L }, null, heard = { heard[it] }, setAside = { setAside += urls[it] }) { i, url ->
+                dialled += url
+                if (url in wildcard) awaitCancellation()
+                heard[i] = true
+            }
+
+            assertTrue(dialled.containsAll(others), "another site's relays went undialled")
+            assertEquals(wildcard.toSet(), (dialled + setAside) - others.toSet())
+            // Its share, and the dials already in flight when it was reached.
+            assertTrue(dialled.size - others.size <= SiteBudget.DEADLINES + 5, "the site held ${dialled.size - others.size} deadlines")
+        }
+
+    @Test
+    fun `a site is whoever answers for the name`() {
+        fun site(url: String) = siteOf(RelayUrlNormalizer.normalize(url))
+        assertEquals(site("wss://a.relay.example/x"), site("ws://b.c.relay.example:7777"))
+        assertNotEquals(site("wss://relay.example"), site("wss://relay2.example"))
+        assertEquals(site("ws://203.0.113.4"), site("ws://203.0.113.9:81"))
+        assertNotEquals(site("ws://203.0.113.4"), site("ws://198.51.113.4"))
+    }
 }

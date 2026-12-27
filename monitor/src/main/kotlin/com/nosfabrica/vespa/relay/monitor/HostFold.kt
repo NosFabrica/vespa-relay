@@ -107,7 +107,7 @@ internal class HostFold(
         if (writesStopped()) return
         if (leader == null || lead == null) {
             // Cooled down only when something was asked: a group the transport declined was never measured.
-            if (search.asked.isNotEmpty()) leaveUndecided(Undecided.NO_YARDSTICK) else undecided = Undecided.TRANSPORT
+            if (search.asked.isNotEmpty()) leaveUndecided(Undecided.NO_YARDSTICK) else undecided = if (dials.siteSpent) Undecided.SITE_SPENT else Undecided.TRANSPORT
             return
         }
         // Not the yardstick or the exhausted; a url the transport declined is still worth a dial.

@@ -243,6 +243,17 @@ class CandidateSetDerivationTest {
         }
 
     @Test
+    fun `a relay list dated ahead is the sweep's, not new to every tick`(): Unit =
+        runBlocking {
+            val store = NostrSemanticsStore(InMemoryEventIndex(), relay = self)
+            store.insert(NostrSignerSync().sign<Event>(nowSeconds() + 86_400, 10002, arrayOf(arrayOf("r", "wss://ahead.example", "write")), ""))
+            val world = world(store, emptyList())
+
+            assertTrue(world.candidatesSince(nowSeconds() - 60).isEmpty())
+            assertEquals(listOf("wss://ahead.example/"), world.candidates().map { it.url })
+        }
+
+    @Test
     fun `a url the lane handed over is handed again when the tick is retried`(): Unit =
         runBlocking {
             // A tick whose passes failed is retried over the same window; being known by then must not hold the url back.

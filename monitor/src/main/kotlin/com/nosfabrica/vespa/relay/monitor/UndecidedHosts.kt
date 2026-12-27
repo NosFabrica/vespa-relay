@@ -32,6 +32,9 @@ internal enum class Undecided(
     /** Our own transport declined every url. */
     TRANSPORT("declined by our own transport"),
 
+    /** Its site's earlier dials had used up the site's share of the pass, so nothing was dialled. */
+    SITE_SPENT("left for the next pass: its domain's other relays kept us waiting"),
+
     /** Nothing on the host answered enough to be a yardstick. */
     NO_YARDSTICK("no url that could be a yardstick"),
 

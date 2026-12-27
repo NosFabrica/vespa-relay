@@ -72,6 +72,14 @@ class MonitorEngine(
     private val relayAliases: Set<NormalizedRelayUrl> = emptySet(),
     /** How long the first sweep waits after the boot. */
     startupDelayMs: Long = AliasMonitor.DEFAULT_STARTUP_DELAY_MS,
+    /** The wall clock on one verdict write, in every pass. */
+    publishDeadlineMs: Long = WriteLimits.PUBLISH_DEADLINE_MS,
+    /** How often a pass's unwritten verdicts are replayed, for the scheduler and the lines that promise it. */
+    private val retryMs: Long = AliasMonitor.DEFAULT_RETRY_MS,
+    /** The wait after a sweep that failed, doubled for each in a row. */
+    failedRetryMs: Long = AliasMonitor.DEFAULT_FAILED_RETRY_MS,
+    /** How many dials the fitness pass judges and writes at a time. */
+    sliceDials: Int = FitnessPass.SLICE_DIALS,
 ) {
     private val client = peers.client
     private val tor = peers.tor
@@ -80,9 +88,6 @@ class MonitorEngine(
     private val hasSources = sources != null
 
     private val sweepMs = settings.sweepSeconds * 1000L
-
-    /** How often a pass's unwritten verdicts are replayed, for the scheduler and the lines that promise it. */
-    private val retryMs = AliasMonitor.DEFAULT_RETRY_MS
 
     /** Every pass dials through this one gate, so `dialConcurrency` bounds the plane rather than each pass. */
     private val gate = DialGate.over(settings.dialConcurrency, tor)
@@ -124,7 +129,7 @@ class MonitorEngine(
             tor = tor,
             progress = sourceRow,
             recentlyGraded = ::recentlyGraded,
-            backingOff = ::backingOff,
+            leftToSweep = ::leftToSweep,
             ownRecordsSince = record::ownRecordsSince,
             aliases = relayAliases,
         )
@@ -139,8 +144,12 @@ class MonitorEngine(
             progress = foldRow,
             world = { world.known },
             canDial = { foldDials(world.reach(it)) },
+            publishDeadlineMs = publishDeadlineMs,
             sockets = sockets,
         )
+
+    /** What the gate waited out, left for the fitness pass behind it. */
+    private val silentWalks = SilentWalks()
 
     /** The stability gate. Its probe is separate from the fold's; they walk to different depths. */
     private val consistencyPass =
@@ -152,7 +161,9 @@ class MonitorEngine(
             progress = stabilityRow,
             world = { world.known },
             canDial = { gateDials(world.reach(it)) },
+            publishDeadlineMs = publishDeadlineMs,
             sockets = sockets,
+            silentWalks = silentWalks,
         )
 
     /**
@@ -170,9 +181,12 @@ class MonitorEngine(
             route = DialRoute(tor, reach = world::reach, tlsCheck = reachability::tls),
             gate = gate,
             world = { world.known },
+            limits = WriteLimits(deadlineMs = publishDeadlineMs),
             sweepMs = sweepMs,
             retryMs = retryMs,
             sockets = sockets,
+            sliceDials = sliceDials,
+            silentWalks = silentWalks,
         )
 
     private val aliasMonitor =
@@ -183,10 +197,12 @@ class MonitorEngine(
             intervalMs = sweepMs,
             source = world,
             retryEveryMs = retryMs,
+            failedRetryMs = failedRetryMs,
             // Stability then fitness, so a first `prime` waits on the stability answer; the fold
             // needs a host's whole group and rides the sweep.
             fastLaneEveryMs = settings.fastLaneSeconds?.times(1000L),
             fastLanePasses = listOf(consistencyPass, fitness),
+            redialPasses = listOf(consistencyPass, fitness),
             sweepRecords =
                 object : AliasMonitor.SweepRecords {
                     override fun begin() = record.beginSweep()
@@ -242,8 +258,8 @@ class MonitorEngine(
     /** Of [urls], those carrying a fitness grade of ours taken within the last sweep period. */
     private suspend fun recentlyGraded(urls: Collection<NormalizedRelayUrl>): Set<NormalizedRelayUrl> = CandidateSet.gradedSince(record, urls, nowSeconds() - settings.sweepSeconds)
 
-    /** Of [urls], those fitness is still backing off from after a deferral. */
-    private fun backingOff(urls: Collection<NormalizedRelayUrl>): Set<NormalizedRelayUrl> = fitness.backingOff(urls)
+    /** Of [urls], those fitness dialled lately for no grade. */
+    private fun leftToSweep(urls: Collection<NormalizedRelayUrl>): Set<NormalizedRelayUrl> = fitness.leftToSweep(urls)
 
     /**
      * Retires the verdicts this monitor signed that it would no longer sign: stale epochs and

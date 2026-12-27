@@ -38,7 +38,18 @@ internal class VerdictWrites(
     val resumeAt: NormalizedRelayUrl?,
     /** The urls whose write the store took. */
     val stored: Set<NormalizedRelayUrl> = emptySet(),
-)
+) {
+    /** Both batches' writes as one. */
+    operator fun plus(later: VerdictWrites) =
+        VerdictWrites(
+            published + later.published,
+            declined + later.declined,
+            wedged + later.wedged,
+            later.stoppedBy ?: stoppedBy,
+            later.resumeAt ?: resumeAt,
+            stored + later.stored,
+        )
+}
 
 /** The limits a pass's verdict writes run under; the defaults are every pass's. */
 internal data class WriteLimits(
@@ -198,10 +209,12 @@ internal suspend fun writeEach(
     limits: WriteLimits,
     progress: Processors.Handle?,
     stage: String,
+    /** Whether each write moves [progress]'s position; false where the position counts something else. */
+    tick: Boolean = true,
     /** True stored, false the store answering and the write still failing. */
     write: suspend (NormalizedRelayUrl) -> Boolean,
 ): VerdictWrites {
-    val writer = VerdictWriter(limits, progress, stage)
+    val writer = VerdictWriter(limits, progress, stage, tick)
     val stored = writer.write(urls, write)
     // Completion order is not write order: writes started before the one that tripped the limit may not have landed.
     val resumeAt = if (writer.stoppedBy == null) null else urls.firstOrNull { it !in stored }
