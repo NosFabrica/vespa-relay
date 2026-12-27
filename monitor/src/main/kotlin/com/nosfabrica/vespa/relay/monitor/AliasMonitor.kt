@@ -39,11 +39,15 @@ enum class RunKind(
 
     /** Only the urls named since the lane last looked. */
     FAST_LANE("fast lane"),
+
+    /** Only the urls an earlier run dialled, or was to, while our own side was failing. */
+    REDIAL("redial"),
 }
 
 /**
  * The monitor's clock: a sweep of every [passes] entry over the candidate set, a fast lane over the
- * urls named since its last look, and a replay of the writes the store did not take. All three run on
+ * urls named since its last look, a replay of the writes the store did not take, and a redial of the urls an outage
+ * of ours spoiled. All run on
  * one scheduler coroutine, so none overlaps another: the passes edit one record per url by read-modify-write.
  */
 class AliasMonitor(
@@ -62,6 +66,8 @@ class AliasMonitor(
     private val fastLanePasses: List<Pass> = emptyList(),
     /** How often a pass's writes the store did not take are replayed; null turns it off. */
     private val retryEveryMs: Long? = DEFAULT_RETRY_MS,
+    /** Run over the urls [passes] are still owed a dial for; the first wait is [retryEveryMs], doubled by each redial until the next sweep. */
+    private val redialPasses: List<Pass> = emptyList(),
     /** Brackets each sweep, so its reads of our own records come off one walk; the lane and the retry read the store. */
     private val sweepRecords: SweepRecords = SweepRecords.NONE,
     private val nowMs: () -> Long = System::currentTimeMillis,
@@ -97,6 +103,9 @@ class AliasMonitor(
 
         /** Replay the writes the store did not take; returns how many landed. Never dials. */
         suspend fun flushPending(): Int = 0
+
+        /** The urls whose last run proved nothing because our own side was failing. Read between runs. */
+        fun owed(): Set<NormalizedRelayUrl> = emptySet()
     }
 
     /** Where the candidate set comes from. */
@@ -129,7 +138,7 @@ class AliasMonitor(
     }
 
     /** What the scheduler runs when its clock comes due. */
-    private enum class Job { SWEEP, FAST_LANE, RETRY }
+    private enum class Job { SWEEP, FAST_LANE, RETRY, REDIAL }
 
     /** When the next sweep is due, in epoch millis, or null while one runs. Read by the status page. */
     @Volatile
@@ -170,6 +179,7 @@ class AliasMonitor(
         // Off the sweep's clock: a store that recovers minutes after a batch failed should not wait hours.
         val retryMs = retryEveryMs
         var retryAt = retryMs?.let { nowMs() + it }
+        val redial = retryMs?.takeIf { redialPasses.isNotEmpty() }?.let { RedialClock(it) }
         while (true) {
             // Biased to the first clause, so a sweep due beside a lane tick runs first.
             val job =
@@ -177,6 +187,7 @@ class AliasMonitor(
                     onTimeout(untilMs(sweepAt)) { Job.SWEEP }
                     laneAt?.let { onTimeout(untilMs(it)) { Job.FAST_LANE } }
                     retryAt?.let { onTimeout(untilMs(it)) { Job.RETRY } }
+                    redial?.atMs?.let { onTimeout(untilMs(it)) { Job.REDIAL } }
                 }
             when (job) {
                 Job.SWEEP -> {
@@ -206,8 +217,53 @@ class AliasMonitor(
                     guarded("pending write retry") { flushPending() }
                     retryAt = retryMs?.let { nowMs() + it }
                 }
+
+                Job.REDIAL -> {
+                    guarded("redial") { runRedial() }
+                }
             }
+            redial?.after(job)
         }
+    }
+
+    /** When the owed urls are dialled again. */
+    private inner class RedialClock(
+        private val firstWaitMs: Long,
+    ) {
+        private var waitMs = firstWaitMs
+
+        /** Null while nothing is owed. */
+        var atMs: Long? = null
+            private set
+
+        /** [job] has run: it may have paid what was owed, or owe more. */
+        fun after(job: Job) {
+            // Doubling, because each one dials every url owed, and an outage may last.
+            waitMs =
+                if (job == Job.REDIAL) {
+                    minOf(waitMs * 2, intervalMs)
+                } else if (job == Job.SWEEP) {
+                    firstWaitMs
+                } else {
+                    waitMs
+                }
+            atMs =
+                when {
+                    owed().isEmpty() -> null
+                    job == Job.REDIAL || job == Job.SWEEP -> nowMs() + waitMs
+                    else -> atMs ?: (nowMs() + waitMs)
+                }
+        }
+    }
+
+    private fun owed(): Set<NormalizedRelayUrl> = passes.flatMapTo(LinkedHashSet()) { it.owed() }
+
+    /** The owed urls through every [redialPasses] entry in order; what a pass could not dial this time either it owes again. */
+    suspend fun runRedial(): Boolean {
+        val urls = owed().toList()
+        if (urls.isEmpty()) return true
+        System.err.println("monitor: redial — ${urls.size} url(s) our own side failed on, or that went quiet, dialled again")
+        return runEach(redialPasses, RunKind.REDIAL, urls)
     }
 
     private fun untilMs(atMs: Long): Long = atMs - nowMs()

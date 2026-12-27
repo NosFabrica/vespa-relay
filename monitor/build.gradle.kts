@@ -41,6 +41,8 @@ tasks.probe {
         "authRefusalUrls",
         "complianceProbe",
         "complianceUrls",
+        "faultProbe",
+        "faultScenarios",
         "liveBudget",
         "liveBudgetUrls",
         "liveConsistency",

@@ -50,7 +50,18 @@ internal class FitnessWrites(
         val stale: Set<NormalizedRelayUrl>,
         val withdrawn: Set<NormalizedRelayUrl>,
         val withdrawalsPending: Int,
-    )
+    ) {
+        /** Both batches' writes as one. */
+        operator fun plus(later: Written) =
+            Written(
+                tally + later.tally,
+                skipped + later.skipped,
+                waiting + later.waiting,
+                stale + later.stale,
+                withdrawn + later.withdrawn,
+                withdrawalsPending + later.withdrawalsPending,
+            )
+    }
 
     /**
      * The url each batch's write loop stopped on, or no entry when it wrote everything. Keyed by
@@ -158,20 +169,22 @@ internal class FitnessWrites(
         stale: Set<NormalizedRelayUrl>,
         outcomes: Map<NormalizedRelayUrl, FitnessOutcome>,
         readings: Map<NormalizedRelayUrl, RelayDocument.Reading>,
+        /** Whether the row's position is these writes'; false while the pass is still dialling. */
+        position: Boolean = true,
     ): Written {
         val order = writeOrder(label, outcomes.keys)
         // The position moves to the writes, which outnumber the dials: a free refusal costs no socket.
-        progress.measuring(order.size, Processors.UNIT_VERDICT)
+        if (position) progress.measuring(order.size, Processors.UNIT_VERDICT)
         val toWrite =
             order.filter { url ->
                 val standing = inherited(url, outcomes.getValue(url), held)
-                if (standing) progress.attempted()
+                if (standing && position) progress.attempted()
                 !standing
             }
         val measuredAt = nowSeconds()
         val writes = toWrite.associateWith { url -> gradeWrite(url, outcomes.getValue(url), readings[url], measuredAt) }
         val tally =
-            writeEach(toWrite, limits, progress, STAGE_PUBLISH) { url ->
+            writeEach(toWrite, limits, progress, STAGE_PUBLISH, tick = position) { url ->
                 writes.getValue(url)()
             }
         tally.resumeAt?.let { writeCursors[label] = it.url }
@@ -184,8 +197,8 @@ internal class FitnessWrites(
             if (unprimed.isEmpty() || tally.stoppedBy != null) {
                 emptySet()
             } else {
-                progress.measuring(unprimed.size, Processors.UNIT_VERDICT)
-                writeEach(unprimed, limits, progress, STAGE_WITHDRAW) { url ->
+                if (position) progress.measuring(unprimed.size, Processors.UNIT_VERDICT)
+                writeEach(unprimed, limits, progress, STAGE_WITHDRAW, tick = position) { url ->
                     withdrawals.getValue(url)()
                 }.stored
             }

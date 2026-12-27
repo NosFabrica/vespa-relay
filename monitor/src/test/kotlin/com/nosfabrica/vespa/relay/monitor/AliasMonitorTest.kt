@@ -261,6 +261,44 @@ class AliasMonitorTest {
             assertEquals(listOf(a, b), pass.passes.single().second)
         }
 
+    @Test
+    fun `what our own side failed on is redialled at a doubling wait until nothing is owed`() =
+        runTest {
+            val redials = mutableListOf<Long>()
+            var owing = emptySet<NormalizedRelayUrl>()
+            val pass =
+                object : AliasMonitor.Pass {
+                    override suspend fun measure(
+                        kind: RunKind,
+                        candidates: List<NormalizedRelayUrl>,
+                    ): Int {
+                        if (kind == RunKind.SWEEP) owing = setOf(b)
+                        if (kind == RunKind.REDIAL) {
+                            assertEquals(listOf(b), candidates, "only what is owed is dialled again")
+                            redials += currentTime
+                            if (redials.size == 3) owing = emptySet()
+                        }
+                        return 0
+                    }
+
+                    override fun owed() = owing
+                }
+            AliasMonitor(
+                listOf(pass),
+                backgroundScope,
+                intervalMs = 1_000_000,
+                startupDelayMs = 0,
+                source = World(listOf(a, b, c)),
+                retryEveryMs = 100,
+                redialPasses = listOf(pass),
+                nowMs = { currentTime },
+            ).start()
+
+            advanceTimeBy(999_999)
+
+            assertEquals(listOf(100L, 300L, 700L), redials)
+        }
+
     /** When each sweep of [withinMs] ran, in virtual time, on a pass whose first [failures] runs throw. */
     private fun sweeps(
         failures: Int,

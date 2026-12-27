@@ -44,9 +44,12 @@ internal suspend fun dialEach(
     heard: (Int) -> Boolean = { true },
     /** The url's site had spent its share before the url's turn, so it is not dialled. */
     setAside: (Int) -> Unit = {},
+    /** What each site has cost the pass so far, shared where a pass makes several of these calls. */
+    sites: SiteBudget = SiteBudget(deadlineMs),
+    /** One more url is behind the call, however it ended. */
+    done: () -> Unit = {},
     measure: suspend (Int, NormalizedRelayUrl) -> Unit,
 ) = coroutineScope {
-    val sites = SiteBudget(deadlineMs)
     // Shuffled, so a site past its share leaves out different urls each pass.
     for ((i, url) in urls.withIndex().shuffled()) {
         launch {
@@ -80,6 +83,7 @@ internal suspend fun dialEach(
             } finally {
                 // The url is behind the pass however it ended, cancellation included.
                 progress?.attempted()
+                done()
             }
         }
     }

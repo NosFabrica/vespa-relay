@@ -41,7 +41,9 @@ class LoopbackNames : InetAddressResolverProvider() {
                 when {
                     !host.endsWith(SUFFIX) && !host.endsWith(STRESS) -> system.lookupByName(host, policy)
 
-                    host.startsWith(GONE) -> throw UnknownHostException("$host: Name or service not known")
+                    host.startsWith(GONE) || missing(host) -> throw UnknownHostException("$host: Name or service not known")
+
+                    unresolved(host) -> throw UnknownHostException("$host: Temporary failure in name resolution")
 
                     // Loopback too, and nothing listens there: the port refuses.
                     down(host) -> Stream.of(InetAddress.getByAddress(host, byteArrayOf(127, 0, 0, 2)))
@@ -61,6 +63,14 @@ class LoopbackNames : InetAddressResolverProvider() {
 
         /** A name under either opening with this does not exist. */
         const val GONE = "gone-"
+
+        /** Whether the resolver says, falsely, that a name does not exist. */
+        @Volatile
+        var missing: (String) -> Boolean = { false }
+
+        /** Whether the resolver itself fails a name just now, as one with no network does. */
+        @Volatile
+        var unresolved: (String) -> Boolean = { false }
 
         /** Whether the server behind a name is down just now, so its port refuses. */
         @Volatile

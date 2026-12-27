@@ -196,6 +196,9 @@ Reach for it first.
 - **`MonitorSoakProbe`** — what one sweep cannot show: a grade that should have changed
   and did not, and a url dialled again and again. The same fleet, changing between
   sweeps, behind a writer that refuses what the serving relay refuses.
+- **`MonitorFaultProbe`** — what a fault on our own side costs a sweep. It restarts the
+  monitor, hangs or fails the store, or takes the network away in the middle of a pass, and
+  reports the grades that sweep renewed and how long until every one was right and fresh.
 - **paging progress** — percentage and ETA measured on the *time axis*, because
   a paged fetch has no event denominator. Its predecessor computed
   `downloaded/downloaded` and printed `100%, ETA ~0:00` for hours.

@@ -790,6 +790,31 @@ refused and kept its `prime`, which `MonitorSoakProbe` showed over every sweep i
 at most `MAX_NIPS` distinct nips and `MAX_FACT_CHARS` of `software` and `version`. The
 widest of 40,606 production records held 113 tags.
 
+**A run is judged and written in slices, and what an outage of ours spoiled is redialled.**
+The pass dialled everything, then judged it as one batch, then wrote. `MonitorFaultProbe`
+breaks our own side in the middle of a sweep over 2,400 honest relays, and two faults cost
+the whole of it: a restart at 80% kept no grade, and five seconds with no network had the
+batch guard drop every grade, those earned before it too, with nothing dialled again until
+the next sweep six hours on. A run is now cut into slices of `SLICE_DIALS` dials or more,
+each judged and written while the next is dialled. The next slice starts when the one
+before has fewer dials left than the gate has permits, so its slow ones cost no idle time.
+Slices are whole servers at random, not the order dials finish in: names that do not
+resolve finish first, and a batch of those reads as a dark network. The Tor urls ride the
+first slice, beside clearnet ones the guards need, because its few permits take as long
+as the rest of the run. The same restart now keeps the slices behind it, about three
+quarters of the grades.
+
+What a guard refused or withheld is `owed`, with the silences of the same slice, and the
+scheduler redials only that after `retryMs`, doubling until the next sweep since an outage may last.
+Two failing slices in a row stop the run and the rest is owed undialled. A relay that
+answered last time and went quiet in a slice the guards believed is owed one redial: an
+outage can be too short for a guard's share. For the same reason `silent` now waits for a
+second miss as `dead` does. A refused slice starts no backoff except where a server's own
+answer asked for one, or the redial would leave out the relays whose sockets our outage cut.
+
+A store that hangs or refuses in the middle of a sweep cost no grade before this either:
+the replay lands them.
+
 **`dead` on a relay that answered last time waits for a second look.** One refused
 connect signed it, and a `dead` holds the url out of every pass for a day, so a relay
 that restarted under the sweep's one connect was off the roster until the next day. A

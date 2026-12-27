@@ -45,6 +45,8 @@ internal class FitnessReport(
         written: FitnessWrites.Written?,
         /** Found gone for the first time since they answered; their standing grade stays. */
         missedOnce: Set<NormalizedRelayUrl> = emptySet(),
+        /** Urls waiting for a redial. */
+        owed: Int = 0,
     ) {
         val byVerdict =
             if (written == null) {
@@ -64,9 +66,10 @@ internal class FitnessReport(
             label,
             listOf(
                 Line(missedOnce.size) {
-                    "$it url(s) that answered us last time were gone, not called `dead` yet: the next sweep that finds them gone does. " +
+                    "$it url(s) that answered us last time were gone or silent, not called so yet: the next sweep that finds them so does. " +
                         named(missedOnce.toList())
                 },
+                Line(owed) { "$it url(s) wait for a redial: our own side failed on them, or they answered us last time and not this one" },
             ),
         )
         if (written != null) reportWrites(label, outcomes.size, written)

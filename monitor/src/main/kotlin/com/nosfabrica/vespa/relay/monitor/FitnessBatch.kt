@@ -164,8 +164,8 @@ internal class DialSlot(
 /** What one batch learned, read off its slots after the joins. */
 internal class FitnessBatch(
     /** Urls other passes' standing verdicts refuse, graded at no dial. */
-    free: Map<NormalizedRelayUrl, FitnessOutcome>,
-    slots: List<DialSlot>,
+    private val free: Map<NormalizedRelayUrl, FitnessOutcome>,
+    private val slots: List<DialSlot>,
     /** Urls not dialled because an earlier deferral's backoff has not lapsed. */
     val backingOff: Set<NormalizedRelayUrl>,
 ) {
@@ -197,6 +197,9 @@ internal class FitnessBatch(
 
     val pageUnproven: Int = slots.count { it.pageUnproven }
 
+    /** Dialled, and nothing came back that a server said. */
+    fun unheard(): Set<NormalizedRelayUrl> = unmeasured.keys + abandoned + deferred.filterValues { it.blind }.keys
+
     /** The backing-off deferrals, and the urls still waiting one out. */
     fun deferring(): Set<NormalizedRelayUrl> = backingOff + deferred.filterValues { it.backsOff }.keys
 
@@ -216,8 +219,16 @@ internal class FitnessBatch(
             .groupingBy { it.why }
             .eachCount()
 
-    private companion object {
-        inline fun <reified R : DialResult> List<DialSlot>.resultsOf(): Map<NormalizedRelayUrl, R> = mapNotNull { s -> (s.result as? R)?.let { s.url to it } }.toMap()
+    companion object {
+        /** Several batches read as one. */
+        fun of(batches: List<FitnessBatch>): FitnessBatch =
+            batches.singleOrNull() ?: FitnessBatch(
+                batches.flatMap { it.free.entries }.associate { it.key to it.value },
+                batches.flatMap { it.slots },
+                batches.flatMapTo(HashSet()) { it.backingOff },
+            )
+
+        private inline fun <reified R : DialResult> List<DialSlot>.resultsOf(): Map<NormalizedRelayUrl, R> = mapNotNull { s -> (s.result as? R)?.let { s.url to it } }.toMap()
     }
 }
 
@@ -278,7 +289,7 @@ internal fun refusesToPublish(
         "monitor: fitness [$label] — REFUSING TO PUBLISH: $blind of $wentOut dial(s) came back with no " +
             "answer at all (${(100.0 * blind / wentOut).toInt()}%, over the ${(100 * GUARD_SHARE).toInt()}% " +
             "guard). A network does not go dark in one pass — this monitor could not dial. " +
-            "${batch.earned.size} verdict(s) dropped unwritten; every url is measured again next pass.",
+            "${batch.earned.size} verdict(s) dropped unwritten; these urls wait for a redial.",
     )
     return true
 }
@@ -297,7 +308,7 @@ internal fun withheldTlsDead(
         "monitor: fitness [$label] — WITHHOLDING ${tlsDead.size} TLS `dead` verdict(s): our own direct handshake " +
             "failed too on ${tlsDead.size} of $tlsDialled wss dial(s), over the ${(100 * TLS_GUARD_SHARE).toInt()}% guard. " +
             "That many certificates do not fail at once — this is more likely our truststore or clock. " +
-            "They are measured again next pass.",
+            "They wait for a redial.",
     )
     return tlsDead
 }
@@ -330,7 +341,7 @@ internal fun withheldUnspoken(
         System.err.println(
             "monitor: fitness [$label] — WITHHOLDING ${unspoken.size} `dead`/`silent` verdict(s): $provedGone of " +
                 "${dialled.size} ${if (overTor) "Tor " else ""}dial(s) failed the pre-probe and $reached reached a server. A network does not go dark " +
-                "at once — this is more likely ${if (overTor) "our Tor proxy or its circuits" else "our resolver or egress"}. They are measured again next pass.",
+                "at once — this is more likely ${if (overTor) "our Tor proxy or its circuits" else "our resolver or egress"}. They wait for a redial.",
         )
     }
     return withheld

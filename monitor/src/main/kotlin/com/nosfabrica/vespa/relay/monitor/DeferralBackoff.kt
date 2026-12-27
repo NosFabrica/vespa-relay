@@ -25,7 +25,7 @@ import com.nosfabrica.vespa.relay.peers.Verdict
 import com.nosfabrica.vespa.relay.util.nowSeconds
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 
-/** What earlier dials of a url say about this one: when a deferred url may be dialled again, which standing `prime`s a run of deferrals withdraws, and which `dead` is a first miss. */
+/** What earlier dials of a url say about this one: when a deferred url may be dialled again, which standing `prime`s a run of deferrals withdraws, and which `dead` or `silent` is a first miss. */
 internal class DeferralBackoff(
     /** One sweep's period: how long a deferred url backs off, and the unit a deferring `prime` ages in. */
     private val sweepMs: Long,
@@ -58,9 +58,9 @@ internal class DeferralBackoff(
     }
 
     /**
-     * The `dead`s among [outcomes] not to be signed yet: a relay whose standing grade says it answered is called gone
-     * once a dial half a sweep or more after the first miss finds it so, since `dead` holds a url out for a day and a
-     * restart takes a minute. A grade older than [DEFERRED_SWEEPS] periods buys no second look.
+     * The `dead`s and `silent`s among [outcomes] not to be signed yet: a relay whose standing grade says it answered is
+     * called gone once a dial half a sweep or more after the first miss finds it so, since a restart, or a drop of our
+     * own network too short for the guards, takes a minute. A grade older than [DEFERRED_SWEEPS] periods buys no second look.
      */
     fun firstMisses(
         held: RelayVerdictRecord.Verdicts,
@@ -70,7 +70,7 @@ internal class DeferralBackoff(
         val floor = nowSeconds() - DEFERRED_SWEEPS * sweepMs / 1000
         return outcomes.entries.mapNotNullTo(HashSet()) { (url, outcome) ->
             val standing = held.fitness[url]?.takeIf { it.value in FitnessPass.ANSWERED_GRADES && (it.measuredAt ?: 0L) >= floor }
-            if (outcome.verdict != Verdict.DEAD || standing == null) {
+            if ((outcome.verdict != Verdict.DEAD && outcome.verdict != Verdict.SILENT) || standing == null) {
                 firstMissed.remove(url)
                 return@mapNotNullTo null
             }
@@ -92,11 +92,14 @@ internal class DeferralBackoff(
         firstMissed.keys.retainAll(named)
     }
 
-    /** Start each backing-off deferral's wait: one sweep, or as long as the relay asked, up to [MAX_RETRY_AFTER_MS]. */
-    fun backOff(batch: FitnessBatch) {
+    /** Start each backing-off deferral's wait: one sweep, or as long as the relay asked, up to [MAX_RETRY_AFTER_MS]. In a [refused] batch only a server's own answer earns one. */
+    fun backOff(
+        batch: FitnessBatch,
+        refused: Boolean,
+    ) {
         val nowMs = System.currentTimeMillis()
         for ((url, why) in batch.deferred) {
-            if (!why.backsOff) continue
+            if (!why.backsOff || (refused && !why.serverAnswered)) continue
             val asked = batch.retryAfterMs[url]?.coerceAtMost(MAX_RETRY_AFTER_MS) ?: 0L
             backoffUntil[url] = nowMs + maxOf(sweepMs, asked)
         }
