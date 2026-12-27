@@ -1011,8 +1011,9 @@ negentropy library's sets, 172 with the store's packed ones, and 72 on a 512 MB 
 where the bound refused 124 of them. A set is counted once it is built, and one
 connection had all 200 of its opens building at once, so only so many are built at a
 time relay-wide: as many of the largest as the budget holds, at least 2, and
-connections take turns (`Turns`). An open waits for its turn even when quartz has its
-set cached. The bound does not cover quartz's snapshot cache (2 million ids at most),
+connections take turns (`Turns`). The turn is taken round the store's walk, below
+quartz's snapshot cache: taken above it, 20 peers opening one filter under steady
+writes walked it 10 times instead of once, and a cached set waited behind slow walks. The bound does not cover quartz's snapshot cache (2 million ids at most),
 and a client that fills it and stays connected keeps others refused until it leaves. A callback in quartz at a
 session's end would replace all of the following.
 

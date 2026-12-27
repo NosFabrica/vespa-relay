@@ -276,6 +276,31 @@ class NegSessionsTest {
             assertTrue(3L !in asked)
         }
 
+    /** The turn is the walk's: quartz answers these two from one it has, or one already running. */
+    @Test
+    fun `a cached set and a joined walk wait for no turn`(): Unit =
+        runBlocking {
+            val relay = relay()
+            Client(relay).opened("cached", 1)
+            val go = CompletableDeferred<Unit>()
+            val walks = AtomicInteger()
+            building = {
+                walks.incrementAndGet()
+                go.await()
+            }
+            val hog = Client(relay)
+            for (set in 2..3) hog.send(open("a$set", set))
+            await("both turns taken") { walks.get() == NegSessions.MIN_BUILDS }
+            assertContains(Client(relay).opened("cached", 1), "NEG-MSG")
+
+            val joining = List(5) { Client(relay) }
+            joining.forEach { it.send(open("joined", 2)) }
+            delay(100)
+            go.complete(Unit)
+            joining.forEach { client -> await("a joined answer") { client.out.any { "NEG-MSG" in it } } }
+            assertEquals(NegSessions.MIN_BUILDS, walks.get())
+        }
+
     @Test
     fun `the sets being built may take what the open sessions may`() {
         assertEquals(10, NegSessions.buildsFor(budget = 440_000_000, maxSyncEvents = 1_000_000))

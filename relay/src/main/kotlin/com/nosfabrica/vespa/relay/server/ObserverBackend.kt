@@ -183,7 +183,7 @@ internal class ObserverBackend(
     /**
      * The NEG-OPEN path: the snapshot is taken as the caller, so a reconcile answers the set its REQ
      * serves; filters whose set is every caller's, by the store's [ReadShape], share one snapshot, the
-     * one quartz caches for all. One the open sessions' budget has no room for is refused, and only so many are built at once ([NegSessions]).
+     * one quartz caches for all. One the open sessions' budget has no room for is refused, and only so many are built at once ([NegSessions.pacing]).
      */
     override suspend fun sealedNegentropyStorage(
         ctx: RequestContext,
@@ -193,14 +193,12 @@ internal class ObserverBackend(
         val sessions = NegSessions.of(ctx.policy) ?: return snapshot(ctx, filters, maxEntries)
         var snapshot: IStorage? = null
         try {
-            return sessions.relayWide.building(ctx.connectionId) {
-                snapshot = snapshot(ctx, filters, maxEntries)
-                // The session's from here: nothing between this and quartz storing it may fail.
-                snapshot?.also { check(sessions.hold(filters.single(), it)) { NegSessions.OVER_BUDGET } }
-            }
+            snapshot = withContext(NegSessions.Asker(ctx.connectionId)) { snapshot(ctx, filters, maxEntries) }
         } finally {
             if (snapshot == null) sessions.unbuilt(filters.single())
         }
+        // The session's from here: nothing between this and quartz storing it may fail.
+        return snapshot?.also { check(sessions.hold(filters.single(), it)) { NegSessions.OVER_BUDGET } }
     }
 
     private suspend fun snapshot(

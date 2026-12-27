@@ -31,12 +31,16 @@ import com.vitorpamplona.quartz.nip01Core.relay.server.policies.IRelayPolicy
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.PassThroughPolicy
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.PolicyResult
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.PolicyStack
+import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import com.vitorpamplona.quartz.nip77Negentropy.NegCloseCmd
 import com.vitorpamplona.quartz.nip77Negentropy.NegErrMessage
 import com.vitorpamplona.quartz.nip77Negentropy.NegOpenCmd
 import com.vitorpamplona.quartz.nip77Negentropy.NegentropySettings
+import kotlinx.coroutines.currentCoroutineContext
 import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /**
  * What the open NIP-77 sessions of every connection hold together, against [budgetBytes]. Quartz keeps the sessions
@@ -77,17 +81,30 @@ class NegSessions(
             }
         }
 
-    /** Runs [build], its snapshot counted by the time it returns, in [connection]'s turn. A cancel while waiting leaves nothing held. */
-    internal suspend fun <T> building(
-        connection: Long,
-        build: suspend () -> T,
-    ): T {
-        builds.acquire(connection)
-        try {
-            return build()
-        } finally {
-            builds.release()
+    /**
+     * [store], its snapshots walked a few at a time and in the turn of the connection that asked ([Asker]). Below quartz's
+     * snapshot cache, so an open that finds its set there, or joins another's walk, waits for no turn of its own.
+     */
+    fun pacing(store: IEventStore): IEventStore =
+        object : IEventStore by store {
+            override suspend fun sealedNegentropyStorage(
+                filters: List<Filter>,
+                maxEntries: Int,
+            ): IStorage? {
+                builds.acquire(currentCoroutineContext()[Asker]?.connection ?: NO_CONNECTION)
+                try {
+                    return store.sealedNegentropyStorage(filters, maxEntries)
+                } finally {
+                    builds.release()
+                }
+            }
         }
+
+    /** The connection a snapshot is built for, in the context quartz walks it in. */
+    internal class Asker(
+        val connection: Long,
+    ) : AbstractCoroutineContextElement(Asker) {
+        companion object Key : CoroutineContext.Key<Asker>
     }
 
     /** False when [snapshot], held by no session yet, does not fit. */
@@ -121,8 +138,6 @@ class NegSessions(
     }
 
     inner class Connection internal constructor() : PassThroughPolicy() {
-        internal val relayWide: NegSessions get() = this@NegSessions
-
         private val sessions = HashMap<String, Session>()
         private var lastOpened: Session? = null
         private var ended = false
@@ -208,6 +223,8 @@ class NegSessions(
     }
 
     companion object {
+        private const val NO_CONNECTION = -1L
+
         /** So one long walk never holds up every other reconcile. */
         internal const val MIN_BUILDS = 2
 
