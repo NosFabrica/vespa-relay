@@ -101,12 +101,13 @@ class NegSessionsTest {
     private fun relay(
         budget: Long = Long.MAX_VALUE,
         perConnection: Int = 200,
+        idleMs: Long = NegSessions.IDLE_MS,
     ) = NostrRelayServer(
         store,
         url,
         requireReadLens = false,
         negentropySettings = NegentropySettings(maxSessionsPerConnection = perConnection),
-        negSessions = NegSessions(budget),
+        negSessions = NegSessions(budget, idleMs = idleMs),
     ).also { relays += it }
 
     @AfterTest
@@ -146,6 +147,8 @@ class NegSessionsTest {
         }
 
         suspend fun send(text: String) = session.receive(text)
+
+        suspend fun endIdle() = negSessions!!.endIdle(session)
 
         /** Opens a session on [sub] and returns what it was answered. */
         suspend fun opened(
@@ -363,6 +366,65 @@ class NegSessionsTest {
             assertEquals(2, tracked(client.session))
         }
 
+    @Test
+    fun `a session nobody answers is ended and told so, and one in use or still being built is not`(): Unit =
+        runBlocking(Dispatchers.Default) {
+            val relay = relay(idleMs = 1_000)
+            val client = Client(relay)
+            val built = CompletableDeferred<Unit>()
+            building = { if (it.since == 3L) built.await() }
+            client.opened("forgotten", 1)
+            client.opened("used", 2)
+            client.send(open("building", 3))
+            client.endIdle()
+            assertEquals(2 * one, relay.negSessions.heldBytes, "nothing is idle yet")
+
+            delay(1_100)
+            val before = client.out.size
+            client.send("""["NEG-MSG","used","$first"]""")
+            assertContains(client.out.drop(before).single(), "NEG-MSG")
+            client.endIdle()
+            assertEquals("""["NEG-ERR","forgotten","${NegSessions.IDLE}"]""", client.out.last())
+            assertFalse(NegErrMessage.isOverflow(NegSessions.IDLE))
+            assertEquals(one, relay.negSessions.heldBytes)
+            assertEquals(setOf<Any?>("used", "building"), registry(client.session).keys)
+
+            built.complete(Unit)
+            await("the slow one's first answer") { client.out.any { "NEG-MSG" in it && "building" in it } }
+            client.endIdle()
+            assertEquals(2 * one, relay.negSessions.heldBytes, "its time runs from its first answer")
+            assertContains(client.opened("forgotten", 1), "NEG-MSG")
+        }
+
+    @Test
+    fun `over a socket a forgotten session is ended and its connection goes on`() {
+        val relay = relay(budget = one, idleMs = 300)
+        val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), wait = false)
+        try {
+            val port =
+                runBlocking {
+                    server.engine
+                        .resolvedConnectors()
+                        .first()
+                        .port
+                }
+            Socket().use {
+                it.connect(InetSocketAddress("127.0.0.1", port), 5_000)
+                it.soTimeout = 10_000
+                upgrade(it, port)
+                val client = RawWebSocket(it, port)
+                client.text(open("a", 1))
+                assertContains(client.textsUntil { seen -> seen.any { m -> "NEG-MSG" in m } }.last(), "\"a\"")
+                assertEquals("""["NEG-ERR","a","${NegSessions.IDLE}"]""", client.textsUntil { seen -> seen.any { m -> "NEG-ERR" in m } }.last())
+                assertEquals(0, relay.negSessions.heldBytes)
+                client.text(open("b", 2))
+                assertContains(client.textsUntil { seen -> seen.any { m -> "\"b\"" in m } }.last(), "NEG-MSG")
+            }
+        } finally {
+            server.stopNow()
+        }
+    }
+
     /** The whole path, on a socket: each way a session ends there leaves room for the next under a budget of one. */
     @Test
     fun `over a socket every ending gives the budget back`() {
@@ -413,7 +475,7 @@ class NegSessionsTest {
         runBlocking(Dispatchers.Default) {
             for (seed in 1..12) {
                 building = { if (Random.nextInt(3) > 0) delay(Random.nextLong(4)) }
-                val relay = relay(budget = if (seed % 2 == 0) 12 * one else Long.MAX_VALUE, perConnection = 6)
+                val relay = relay(budget = if (seed % 2 == 0) 12 * one else Long.MAX_VALUE, perConnection = 6, idleMs = 1)
                 val clients = List(8) { Client(relay) }
                 clients
                     .mapIndexed { n, client ->
@@ -422,10 +484,22 @@ class NegSessionsTest {
                             repeat(400) {
                                 val sub = "s${random.nextInt(9)}"
                                 when (random.nextInt(10)) {
-                                    in 0..4 -> client.send(open(sub, random.nextInt(30), if (random.nextInt(6) == 0) "61ffffffffffffffffffffffffffff" else first))
-                                    in 5..6 -> client.send("""["NEG-CLOSE","$sub"]""")
-                                    in 7..8 -> client.send("""["NEG-MSG","$sub","61ffffffffffffffffffffffffffff"]""")
-                                    else -> delay(random.nextLong(3))
+                                    in 0..4 -> {
+                                        client.send(open(sub, random.nextInt(30), if (random.nextInt(6) == 0) "61ffffffffffffffffffffffffffff" else first))
+                                    }
+
+                                    in 5..6 -> {
+                                        client.send("""["NEG-CLOSE","$sub"]""")
+                                    }
+
+                                    in 7..8 -> {
+                                        client.send("""["NEG-MSG","$sub","61ffffffffffffffffffffffffffff"]""")
+                                    }
+
+                                    else -> {
+                                        delay(random.nextLong(3))
+                                        client.endIdle()
+                                    }
                                 }
                             }
                         }

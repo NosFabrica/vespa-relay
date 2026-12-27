@@ -1018,8 +1018,26 @@ were answered in 12.6 s at 2, 8.5 at 4 and 11.5 at 11, while another connection'
 waited up to 0.5, 0.3 and 1 s. The turn is taken round the store's walk, below
 quartz's snapshot cache: taken above it, 20 peers opening one filter under steady
 writes walked it 10 times instead of once, and a cached set waited behind slow walks.
-The bound does not cover quartz's snapshot cache (2 million ids at most), and a client that fills it and stays connected keeps others refused until it leaves. A callback in quartz at a
+The bound does not cover quartz's snapshot cache (2 million ids at most), and a client that fills it and answers each session now and then keeps others refused until it leaves. A callback in quartz at a
 session's end would replace all of the following.
+
+**A NEG session unanswered for 30 minutes is ended.** Sessions ended only by their
+client or with the socket, so an app that never sends NEG-CLOSE and keeps its
+connection for live events held each set, and its share of the bound above, for as
+long as it stayed. NIP-77 lets a relay time such a query out: the client gets NEG-ERR
+`closed: …`, and its connection and its other sessions go on. The clock is the
+relay's last answer, which every message a session takes gets, so no inbound NEG-MSG is
+parsed for it. It does not run while the snapshot is being built, nor is it read while
+the connection's reads are paused, both our own delays. The close goes through the
+connection's command queue, behind what the client already sent and never between an
+open and its registering. 5 minutes was the first choice and was wrong: quartz's
+client, and so our sync, hands a round's ids to a download queue of 6 batches and
+answers only once the queue took them all. A 500 KB frame names some 15,000 ids, so a
+slow client's first sync is silent for as long as those take to arrive, and 30 minutes
+lets them come at 9 a second. Other traffic on the connection is not read as a sign of
+life: a client that forgot its session goes on using the socket, and one that is
+reconciling may download over another. It is not a setting, and it is no defence
+against a client that keeps its sessions alive on purpose; the bound above is.
 
 **An ordinary write keeps the NEG-OPEN snapshots it cannot change.** Quartz
 keeps several snapshots and drops on a write only those the write can change

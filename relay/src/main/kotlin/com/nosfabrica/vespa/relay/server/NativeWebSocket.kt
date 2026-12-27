@@ -25,6 +25,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.NoticeMessage
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.OkMessage
 import com.vitorpamplona.quartz.nip01Core.relay.server.FanoutExecutor
 import com.vitorpamplona.quartz.nip01Core.relay.server.LiveFrameSink
+import com.vitorpamplona.quartz.nip01Core.relay.server.RelaySession
 import com.vitorpamplona.quartz.nip01Core.relay.server.SessionSink
 import io.netty.buffer.Unpooled
 import io.netty.channel.Channel
@@ -176,8 +177,13 @@ internal class NativeWebSocketSession(
     private lateinit var inbox: NativeInbox
     private lateinit var pongs: PongReplies
 
+    private lateinit var session: RelaySession
+
     /** Set before the first command runs. */
     private var negSessions: NegSessions.Connection? = null
+
+    /** Whether the idle ones are being ended: once is enough while the commands ahead of it run. */
+    private val endingIdle = AtomicBoolean()
 
     /** Set on the loop once this connection takes no more input: what it still sends is read and dropped. */
     private var inputEnded = false
@@ -196,7 +202,7 @@ internal class NativeWebSocketSession(
         outbound = NativeOutbound(ctx, loop, outboundFrameCap(relay.limits), deflateTerms?.let { SocketDeflate(it, loop.deflate) }, ::fail)
         pongs = PongReplies(ctx)
         inbox = NativeInbox(channel, inbound, decoder, outbound::awaitRoom) { outbound.closing }
-        val session =
+        session =
             relay.connect(
                 object : SessionSink, LiveFrameSink {
                     override val liveExecutor: FanoutExecutor get() = loop
@@ -295,11 +301,26 @@ internal class NativeWebSocketSession(
         if (!channel.config().isAutoRead) {
             lastHeard = System.nanoTime()
             inbox.resumeIfShort.run()
+        } else {
+            endIdleNegSessions()
         }
         // Bytes of a message still arriving are the client heard from, as much as a whole frame.
         val heard = maxOf(lastHeard, decoder.lastRead)
         if ((System.nanoTime() - heard) / 1_000_000 >= inbound.keepalive.silenceTimeoutMs) return channel.close().let { }
         if (++ticks % (inbound.keepalive.pingPeriodMs / TICK_MS).coerceAtLeast(1) == 0L) channel.writeAndFlush(PingWebSocketFrame())
+    }
+
+    /** Not while reads are paused: a session's next message may be waiting unread behind our own backlog. */
+    private fun endIdleNegSessions() {
+        val sessions = negSessions ?: return
+        if (!sessions.anyIdle || !endingIdle.compareAndSet(false, true)) return
+        inbox.afterCommands {
+            try {
+                sessions.endIdle(session)
+            } finally {
+                endingIdle.set(false)
+            }
+        }
     }
 
     override fun channelInactive(ctx: ChannelHandlerContext) {

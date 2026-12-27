@@ -26,6 +26,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.Message
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.NoticeMessage
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.server.RelayServerListener
+import com.vitorpamplona.quartz.nip01Core.relay.server.RelaySession
 import com.vitorpamplona.quartz.nip01Core.relay.server.backend.RequestContext
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.IRelayPolicy
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.PassThroughPolicy
@@ -34,6 +35,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.server.policies.PolicyStack
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import com.vitorpamplona.quartz.nip77Negentropy.NegCloseCmd
 import com.vitorpamplona.quartz.nip77Negentropy.NegErrMessage
+import com.vitorpamplona.quartz.nip77Negentropy.NegMsgMessage
 import com.vitorpamplona.quartz.nip77Negentropy.NegOpenCmd
 import com.vitorpamplona.quartz.nip77Negentropy.NegentropySettings
 import kotlinx.coroutines.currentCoroutineContext
@@ -51,6 +53,8 @@ class NegSessions(
     budgetBytes: Long,
     /** Snapshots built at once, relay-wide: one still being built is not in the budget yet. */
     buildsAtOnce: Int = MIN_BUILDS,
+    /** How long a session may stand after its last answer before it is ended. */
+    private val idleMs: Long = IDLE_MS,
 ) {
     private val builds = Turns(buildsAtOnce)
 
@@ -129,12 +133,18 @@ class NegSessions(
     }
 
     /** A NEG-OPEN quartz was handed: [filter] is the instance its snapshot will be asked with. */
-    private class Session(
+    private inner class Session(
         val subId: String,
         val filter: Filter,
     ) {
         /** Null until the snapshot is built. */
         var snapshot: IStorage? = null
+
+        /** When it was last answered, or got its snapshot. */
+        var answeredAt = 0L
+
+        /** Never one whose snapshot is still being built: that wait is ours. */
+        fun idle(now: Long): Boolean = snapshot != null && (now - answeredAt) / 1_000_000 >= idleMs
     }
 
     inner class Connection internal constructor() : PassThroughPolicy() {
@@ -183,6 +193,7 @@ class NegSessions(
                     return false
                 }
                 session.snapshot = snapshot
+                session.answeredAt = System.nanoTime()
                 true
             }
 
@@ -191,9 +202,28 @@ class NegSessions(
             synchronized(this@NegSessions) { sessions.values.removeIf { it.filter === filter } }
         }
 
-        /** An answer quartz sends of its own accord as it ends a session. */
+        internal val anyIdle: Boolean get() = synchronized(this@NegSessions) { idle().isNotEmpty() }
+
+        private fun idle(): List<String> = System.nanoTime().let { now -> sessions.values.filter { it.idle(now) }.map { it.subId } }
+
+        /**
+         * Ends this connection's idle sessions on [session], by the close a client would send. Run among the connection's
+         * commands, in order: a message sent in time is answered first, and no open takes the id in between.
+         */
+        internal suspend fun endIdle(session: RelaySession) {
+            for (subId in synchronized(this@NegSessions) { idle() }) {
+                session.receive(NegCloseCmd(subId).toJson())
+                session.send(NegErrMessage(subId, IDLE))
+            }
+        }
+
+        /** An answer quartz sends: one that keeps a session in use, or that it sends of its own accord as it ends one. */
         internal fun sent(message: Message) {
             when (message) {
+                is NegMsgMessage -> {
+                    synchronized(this@NegSessions) { sessions[message.subId]?.answeredAt = System.nanoTime() }
+                }
+
                 is NegErrMessage -> {
                     if (message.reason != PROTOCOL_ERROR) return
                     synchronized(this@NegSessions) {
@@ -255,6 +285,16 @@ class NegSessions(
 
         /** Said after quartz's `error: `. It must not read as a set too large ([NegErrMessage.isOverflow]), or a mirror halves its windows for it. */
         internal const val OVER_BUDGET = "this relay's open reconciles hold all the memory they may; try again later"
+
+        /**
+         * Long, because a client may download what a round named before it answers it, as quartz's does: some 15,000
+         * events in a 500 KB frame, which this lets come at 9 a second. It frees what a client forgot, not what one
+         * holds on purpose.
+         */
+        internal const val IDLE_MS = 1_800_000L
+
+        /** NIP-77's `closed:` is a query the relay timed out. */
+        internal const val IDLE = "closed: no NEG-MSG for too long; open it again"
 
         /** Quartz's NEG-ERR for a message it cannot read, which ends the session. */
         private const val PROTOCOL_ERROR = "PROTOCOL-ERROR"

@@ -51,7 +51,12 @@ internal class NativeInbox(
     private val awaitRoom: suspend () -> Unit = {},
     private val closing: () -> Boolean,
 ) {
-    /** Commands read and not yet run: a String, or an [OversizedMessage]. */
+    /** The relay's own work on the connection, run in its turn among the commands. */
+    private class Errand(
+        val run: suspend () -> Unit,
+    )
+
+    /** What is not yet run, in order: a command read, as a String or an [OversizedMessage], or an [Errand]. */
     private val commands = Channel<Any>(Channel.UNLIMITED)
     private val depth = AtomicInteger()
     private val chars = QueuedChars(reads.budget)
@@ -86,7 +91,11 @@ internal class NativeInbox(
                         fun crossed(mark: Long) = held <= mark && held + length > mark
                         if (depth.decrementAndGet() == RESUME_READS_AT || crossed(RESUME_READS_AT_CHARS) || crossed(INBOUND_SHARE_BYTES.toLong())) channel.eventLoop().execute(resumeIfShort)
                         awaitRoom()
-                        session.receive(if (item is OversizedMessage) refusable(item) else item as String)
+                        when (item) {
+                            is Errand -> item.run()
+                            is OversizedMessage -> session.receive(refusable(item))
+                            else -> session.receive(item as String)
+                        }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -124,6 +133,12 @@ internal class NativeInbox(
         }
     }
 
+    /** Runs [work] once every command already read has run. */
+    fun afterCommands(work: suspend () -> Unit) {
+        depth.incrementAndGet()
+        if (commands.trySend(Errand(work)).isFailure) depth.decrementAndGet()
+    }
+
     /** Whether [held] characters of waiting commands are more than this connection may hold while the process is short. */
     private fun overShare(held: Long): Boolean = held > INBOUND_SHARE_BYTES && reads.budget.exhausted()
 
@@ -159,7 +174,12 @@ internal class NativeInbox(
         return command.startsWith("\"EVENT\"", i) || command.startsWith("\"AUTH\"", i)
     }
 
-    private fun charsOf(item: Any): Int = if (item is OversizedMessage) item.head.length else (item as String).length
+    private fun charsOf(item: Any): Int =
+        when (item) {
+            is Errand -> 0
+            is OversizedMessage -> item.head.length
+            else -> (item as String).length
+        }
 
     /**
      * The head of a message too long for the engine, padded past its length: quartz refuses it on length
