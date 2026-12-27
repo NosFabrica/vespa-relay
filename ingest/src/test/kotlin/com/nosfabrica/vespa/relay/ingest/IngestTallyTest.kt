@@ -42,6 +42,20 @@ class IngestTallyTest {
     }
 
     @Test
+    fun `refusals that name the event's own date or kind share a row, and leave room for a store failure`() {
+        val tally = IngestTally()
+        repeat(1_000) { tally.reject("invalid: created_at is ${86_000 + it} seconds in the future (max 900)".take(48), 1) }
+        repeat(1_000) { tally.reject("invalid: kind ${70_000 + it} is not between 0 and 65535", 1) }
+        tally.reject("store failed: disk full", 1)
+
+        val rows = tally.rejectionReasons(limit = Int.MAX_VALUE).toMap()
+        assertEquals(3, rows.size, "$rows")
+        assertEquals(1_000, rows["invalid: kind … is not between 0 and 65535"])
+        assertEquals(1, rows["store failed: disk full"])
+        assertTrue("created_at is … seconds in the" in tally.rejectionBreakdown())
+    }
+
+    @Test
     fun `a bad signature the writer found is one rejection, not two`() {
         val tally = IngestTally()
         tally.badSignatures(2)

@@ -81,11 +81,13 @@ class IngestTally {
     /**
      * Tally [count] rejections under [reason], keeping at most [REASON_LIMIT] distinct reasons:
      * the store's throws embed per-event content, so a failing store would mint a key per event.
+     * So does the relay's refusal of a date or a kind, whose number is left out of the key.
      */
     private fun noteRejection(
-        reason: String,
+        named: String,
         count: Long,
     ) {
+        val reason = OWN_NUMBER.replace(named, "$1 …")
         if (rejectReasons.size >= REASON_LIMIT && !rejectReasons.containsKey(reason)) {
             rejectReasons.merge(OVERFLOW_REASON, count, Long::plus)
         } else {
@@ -128,6 +130,9 @@ class IngestTally {
         /** Distinct rejection reasons kept before [noteRejection] folds the rest into one. */
         private const val REASON_LIMIT = 64
 
-        private const val OVERFLOW_REASON = "other store failures"
+        private const val OVERFLOW_REASON = "other reasons"
+
+        /** The event's own number in `created_at is 1200 seconds in the future` and `kind 70000 is not between`. */
+        private val OWN_NUMBER = Regex("""^(invalid: (?:created_at is|kind)) -?\d+""")
     }
 }
