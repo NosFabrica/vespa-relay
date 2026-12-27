@@ -24,6 +24,7 @@ import com.nosfabrica.vespa.eventstore.FilterLocality
 import com.nosfabrica.vespa.eventstore.LensedEventStore
 import com.nosfabrica.vespa.eventstore.StoreGateState
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
+import com.nosfabrica.vespa.relay.server.config.DEFAULT_REJECT_FUTURE_SECONDS
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
@@ -71,7 +72,8 @@ class NostrRelayServer(
     pubkeyDeny: Set<String> = emptySet(),
     kindAllow: Set<Int> = emptySet(),
     kindDeny: Set<Int> = emptySet(),
-    rejectFutureSeconds: Int = 0,
+    // How far ahead of the clock an event may be dated; 0 accepts any date.
+    rejectFutureSeconds: Int = DEFAULT_REJECT_FUTURE_SECONDS,
     // False answers anonymous reads out of the whole corpus, see [LensRequiredPolicy].
     requireReadLens: Boolean = true,
     onObserver: ((String) -> Unit)? = null,
@@ -94,11 +96,12 @@ class NostrRelayServer(
     // The store's gate, asked per command; null leaves refusing to the store.
     storeGate: (() -> StoreGateState)? = null,
 ) : RelayServerBase(
-        // Cheap rejections first; only the policies an operator configured are installed.
+        // Cheap rejections first; a policy an operator can turn off is installed only while it is on.
         policyBuilder = {
             PolicyStack(
                 *listOfNotNull(
                     if (readOnly) ReadOnlyPolicy() else null,
+                    EventRangePolicy(),
                     banStore?.let(::BanListPolicy),
                     if (pubkeyAllow.isNotEmpty() || pubkeyDeny.isNotEmpty()) PubkeyAllowDenyPolicy(pubkeyAllow, pubkeyDeny) else null,
                     // An AUTH event sent as an EVENT is ephemeral, and NIP-42 has no relay broadcast one: always denied.

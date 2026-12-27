@@ -239,7 +239,7 @@ class RouterRefusalSinkTest {
     @Test
     fun `forwarded, a bad signature, a clock check and unstorable text stay retryable`() {
         val h = Harness()
-        listOf("invalid: bad signature or id", "invalid: created_at is too far from the current time", "blocked: text carries a code point the engine cannot store")
+        listOf("invalid: bad signature or id", "invalid: created_at is too far from the current time", "invalid: created_at is 3600 seconds in the future (max 900)", "blocked: text carries a code point the engine cannot store")
             .forEachIndexed { i, reason ->
                 val e = event(30 + i)
                 h.sink(forwarded = true).onRefused(e, origin(), reason)

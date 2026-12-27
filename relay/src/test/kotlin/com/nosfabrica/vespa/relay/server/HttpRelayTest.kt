@@ -203,6 +203,18 @@ class HttpRelayTest {
     private fun event(json: String) = """["EVENT",$json]"""
 
     @Test
+    fun `an EVENT over HTTP meets the same ranges as one over the socket`() {
+        val badKind = alice.sign<Event>(System.currentTimeMillis() / 1000, 70_000, emptyArray(), "")
+        val farAhead = alice.sign<Event>(System.currentTimeMillis() / 1000 + 3_600, 1, emptyArray(), "")
+        serving { base ->
+            for (refused in listOf(badKind, farAhead)) {
+                val response = post(base, event(refused.toJson()))
+                assertTrue(response.lines.last().startsWith("""["OK","${refused.id}",false,"invalid: """), response.body)
+            }
+        }
+    }
+
+    @Test
     fun `a REQ answers the stored events and ends at EOSE`() {
         val first = note("first")
         val second = note("second")

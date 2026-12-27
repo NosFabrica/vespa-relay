@@ -1336,7 +1336,8 @@ class RelayMcpTest {
         testApplication {
             val relay = relay()
             val notes = listOf(1_764_000_000L, 0L, -1L, -5_000_000_000L).map { note(alice, "dated $it", at = it) }
-            publish(relay, *notes.toTypedArray())
+            // Into the store: the relay refuses a negative date, and still serves the ones it already holds.
+            store.batchInsert(notes)
             serving(mcp(relay))
             val lines =
                 client

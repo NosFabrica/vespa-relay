@@ -1036,6 +1036,17 @@ the other connection's `OK` at 0.66-1.15 s, four of six runs past the test's 1 s
 publish`'s 2,048) now writes batches at most 128 wide, unmeasured; about eight such sockets (queue / bound)
 still fill the queue.
 
+**Impossible kinds and dates are refused, and the future is limited by default.** Correctly signed events of
+kind 70000 and -1, and ones dated before 1970 or at `Long.MAX_VALUE`, were stored; the last stayed above
+every real note in a newest-first feed. `EventRangePolicy` refuses NIP-01's impossible values always, and
+`REJECT_FUTURE_SECONDS` went from off to 900. It is quartz's own policy, which subtracts the clock from the
+date, so the largest date does not overflow; the smallest would, and `EventRangePolicy` runs before it. All
+are `invalid:` and all sit in the one policy stack that the websocket, NIP-FE's POST and the mirror lane
+share. The negative dates already stored are still served and exported: a live relay held two in 4,807
+events of one tag. The limit is not in NIP-11: quartz enforces `created_at_upper_limit` as the absolute time
+it advertises, so a margin of 900 there would refuse every event. What the mirror does with each refusal is
+in [ingest.md](ingest.md).
+
 **A protected event is taken from its author only.** NIP-70's `["-"]` went
 unenforced until `ProtectedEventPolicy`, so any connection could republish one.
 It sits after the bans, allowlists and the clock check, so a publish those

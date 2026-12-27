@@ -251,6 +251,7 @@ services:
       BLOCKED_IDS_DIR: ${BLOCKED_IDS_DIR:-/var/lib/vespa-relay/blocked}
       # Serves that directory to a sync on another host; not published below.
       BLOCKED_IDS_PORT: ${BLOCKED_IDS_PORT:-}
+      # Unset is the relay's default, 900; 0 accepts any date.
       REJECT_FUTURE_SECONDS: ${REJECT_FUTURE_SECONDS:-}
       EXPIRATION_SWEEP_SECONDS: ${EXPIRATION_SWEEP_SECONDS:-}
       LOG_CONNECTIONS: ${LOG_CONNECTIONS:-}

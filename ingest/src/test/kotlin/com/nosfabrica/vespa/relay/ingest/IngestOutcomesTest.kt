@@ -237,6 +237,24 @@ class IngestOutcomesTest {
         assertTrue(told.none { it.second.startsWith("replaced") }, "nothing replaced them: $told")
     }
 
+    /** Otherwise the current version fails with it on every offer, and a band waits on it until that date. */
+    @Test
+    fun `a version refused for its date does not take the current one with it`() {
+        val author = NostrSignerSync()
+        val now = System.currentTimeMillis() / 1000
+        val offer = listOf(profile(author, now - 60), profile(author, now + 86_400))
+        val refusingAhead: (InMemoryEventIndex) -> IEventStore = { index ->
+            val inner = NostrSemanticsStore(index, relay = relayUrl)
+            object : IEventStore by inner {
+                override suspend fun batchInsert(events: List<Event>): List<IEventStore.InsertOutcome> = events.map { if (it.createdAt > now) IEventStore.InsertOutcome.Rejected("invalid: created_at is 86400 seconds in the future (max 900)") else inner.batchInsert(listOf(it)).single() }
+            }
+        }
+        val heard = outcomes(emptyList(), offer, refusingAhead)
+
+        assertEquals(IEventStore.InsertOutcome.Accepted, heard.getValue(0).single())
+        assertRejected("invalid:", heard.getValue(1).single())
+    }
+
     @Test
     fun `older versions beaten in the batch are replaced once the newest is stored`() {
         val author = NostrSignerSync()

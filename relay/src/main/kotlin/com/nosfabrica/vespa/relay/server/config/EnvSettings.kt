@@ -445,8 +445,11 @@ private const val MAX_PROXY_HOPS = 8
 /** An hour: an answer still running past that is a stuck one, not a slow one. */
 private const val MAX_DEADLINE_SECONDS = 3_600
 
-/** `REJECT_FUTURE_SECONDS`; 0 (the default) disables the check. */
-fun rejectFutureSecondsFromEnv(env: Map<String, String>): Int = env.strictInt("REJECT_FUTURE_SECONDS", 0..Int.MAX_VALUE) ?: 0
+/** Fifteen minutes: past any clock a client keeps, and short of a date that would hold the top of a feed. */
+const val DEFAULT_REJECT_FUTURE_SECONDS = 900
+
+/** `REJECT_FUTURE_SECONDS`: how far ahead of this clock an event may be dated; 0 turns the check off. */
+fun rejectFutureSecondsFromEnv(env: Map<String, String>): Int = env.strictInt("REJECT_FUTURE_SECONDS", 0..Int.MAX_VALUE) ?: DEFAULT_REJECT_FUTURE_SECONDS
 
 /** `EXPIRATION_SWEEP_SECONDS`, the NIP-40 sweep period. 0 or negative disables it. */
 fun expirationSweepSecondsFromEnv(env: Map<String, String>): Long = env.strictLong("EXPIRATION_SWEEP_SECONDS", Long.MIN_VALUE..MAX_SECONDS) ?: 3_600L
