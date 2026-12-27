@@ -4,6 +4,11 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## A forgotten NEG session is closed after 30 minutes (December 2026)
+
+Nothing to do. A NIP-77 client that sends nothing on a session for 30 minutes gets NEG-ERR `closed: …` for it and has to
+open it again; its connection stays. That is room for a slow client to download what a round named before it answers.
+
 ## Events with impossible values are refused, and dates are limited to 15 minutes ahead (December 2026)
 
 Nothing to do before the boot, unless you want future-dated events.
