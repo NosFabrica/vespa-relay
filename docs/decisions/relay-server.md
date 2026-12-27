@@ -203,7 +203,7 @@ between connections, 375 and 271, for the two REQs still share. The JVM's table 
 weak, so nothing here has to give a string back. It costs 35
 bytes outside the heap for each distinct one, and CPU: taking in a REQ of 500 authors
 goes from 0.3 ms to 0.5 when they are among 1,000 people, and to 1.3 among 200,000.
-A cache of 65,536 strings in front of the table gained nothing at the larger size. A COUNT's and a NEG-OPEN's filters
+A cache of 65,536 strings in front of the table gained a third there on one thread and nothing on four. A COUNT's and a NEG-OPEN's filters
 are left as parsed. The fix belongs in quartz's parser, and goes from here when
 `SharedStringsTest` says the parser shares them itself.
 
