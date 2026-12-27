@@ -990,6 +990,27 @@ and since the store pin carries the answer the bridge is gone. `sort:links`
 reranks a REQ by the caller's links, but the NEG-OPEN walk never applies it.
 `NegentropyAsCallerTest` drives the boundary cases through `ObserverBackend`.
 
+**What the open NEG sessions hold together has a bound.** A session keeps its
+sealed set until it ends, and a client may leave 200 open on each connection,
+each up to `NEG_MAX_SYNC_EVENTS` ids. `NegSessions` counts them against an eighth
+of the heap, or one set of the largest size if that is more, at the 44 bytes an id
+the store's packed set takes; a set that several sessions share counts once. Past
+it a NEG-OPEN gets `error: … try again later`, words our own sync reads as passing
+and no client as a window too wide. Like the outbound and inbound budgets it is
+derived, not set. Quartz tells nobody when a session ends, so each connection's
+last policy follows its own: a NEG-CLOSE in `acceptMessage` (parsed as quartz
+parses it, since a label may be spelled with escapes), a replacement in
+`accept(NegOpenCmd)`, a snapshot that failed or was too large in `ObserverBackend`, quartz's `PROTOCOL-ERROR` and its NOTICE past the
+per-connection cap as they are sent, and the disconnect. `NegSessionsTest` holds the
+count against the sessions inside quartz under random traffic, and pins those two
+texts. Measured on 2026-12-27 (JDK 25, in-memory store), 200 sessions of one
+connection over 20,000 events, each filter its own: 449 MB of heap with the
+negentropy library's sets, 172 with the store's packed ones, and 72 on a 512 MB heap
+where the bound refused 124 of them. It does not bound the sets still being built,
+nor quartz's snapshot cache (2 million ids at most), and a client that fills it and
+stays connected keeps others refused until it leaves. A callback in quartz at a
+session's end would replace all of the following.
+
 **An ordinary write keeps the NEG-OPEN snapshots it cannot change.** Quartz
 keeps several snapshots and drops on a write only those the write can change
 under the store rules, but for a store other than its own SQLite one it treats

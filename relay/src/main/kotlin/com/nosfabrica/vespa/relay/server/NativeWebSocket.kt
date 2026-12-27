@@ -176,6 +176,9 @@ internal class NativeWebSocketSession(
     private lateinit var inbox: NativeInbox
     private lateinit var pongs: PongReplies
 
+    /** Set before the first command runs. */
+    private var negSessions: NegSessions.Connection? = null
+
     /** Set on the loop once this connection takes no more input: what it still sends is read and dropped. */
     private var inputEnded = false
 
@@ -200,6 +203,7 @@ internal class NativeWebSocketSession(
 
                     override fun message(message: Message) {
                         if (message is OkMessage) inbox.okSent()
+                        negSessions?.sent(message)
                         raw(message.toJson())
                     }
 
@@ -211,6 +215,7 @@ internal class NativeWebSocketSession(
                     ) = outbound.live(framePrefix, body)
                 },
             )
+        negSessions = NegSessions.of(session.policy)
         inbox.start(session, ::fail)
         loop.join(this)
         // Ktor reads a request at a time with autoRead off; from here the socket is read as fast as commands drain.

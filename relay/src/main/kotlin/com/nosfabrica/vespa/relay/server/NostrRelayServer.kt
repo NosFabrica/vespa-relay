@@ -95,6 +95,8 @@ class NostrRelayServer(
     readOnly: Boolean = false,
     // The store's gate, asked per command; null leaves refusing to the store.
     storeGate: (() -> StoreGateState)? = null,
+    /** What the open NIP-77 sessions hold together, and their bound. */
+    val negSessions: NegSessions = NegSessions(NegSessions.defaultBudget(negentropySettings)),
 ) : RelayServerBase(
         // Cheap rejections first; a policy an operator can turn off is installed only while it is on.
         policyBuilder = {
@@ -118,16 +120,18 @@ class NostrRelayServer(
                     replays.policy(),
                     PartialNotice(),
                     ReadTimeLimit(),
-                    // Last: a tag must mean every other policy accepted the event.
+                    // After what refuses: a tag must mean every other policy accepted the event.
                     mirrorLane?.policy(),
                     // After the tag it reads; it refuses nothing, so a tag still means accepted.
                     publishSlots.policy(skip = mirrorLane?.let { it::carries }),
+                    // The very last: a NEG-OPEN it accepts is one quartz opens, and a message it reads is one quartz runs.
+                    negSessions.policy(),
                 ).toTypedArray<IRelayPolicy>(),
             )
         },
         parentContext = parentContext,
         negentropySettings = negentropySettings,
-        listener = listener,
+        listener = negSessions.watching(listener),
         limits = limits,
     ) {
     /** The queue this server built, and so the one it closes; null when the root handed it an [EventIngest]. */
