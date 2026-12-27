@@ -781,6 +781,25 @@ does not leave out the same relays each time. Production's widest honest site ha
 quiet servers, inside the share. A list naming thousands of separate domains still costs
 what it costs: nothing here bounds that.
 
+**What a relay says about itself is cut to what a record can hold.** The store refuses
+an event with a control character, a lone surrogate or too many tags, and a grade
+quotes the relay's refusal and its NIP-11 document. A relay that stopped serving us and
+put a NUL in its `CLOSED`, or 30,000 entries in `supported_nips`, had each later grade
+refused and kept its `prime`, which `MonitorSoakProbe` showed over every sweep it ran.
+`RecordEdits` drops those characters from every tag it adds, and the document gives
+at most `MAX_NIPS` distinct nips and `MAX_FACT_CHARS` of `software` and `version`. The
+widest of 40,606 production records held 113 tags.
+
+**`dead` on a relay that answered last time waits for a second look.** One refused
+connect signed it, and a `dead` holds the url out of every pass for a day, so a relay
+that restarted under the sweep's one connect was off the roster until the next day. A
+url whose standing grade says a server answered keeps that grade at the first miss, and
+is called `dead` by a dial half a sweep or more later that finds it gone again. The cost
+is that a relay really gone keeps its grade one sweep longer, which any relay that dies
+between sweeps already does. The guards run first, over the misses too. A grade
+older than `DEFERRED_SWEEPS` periods buys no second look, so a monitor that keeps
+restarting, and forgetting its first misses, still gets there.
+
 **The slow `rtt-read` on stale verdicts (#172) was a confound.** The round trip and the verdict's stamp are written by one
 edit, so a record not re-taken carries an old reading. Binned by the verdict's age, the actual symptom, the median was flat:
 664 ms fresh, 675 at 11 h, 680 at 29 h. Neither raising a stream's `maxAgeSeconds` nor widening the per-url deadline was a

@@ -103,6 +103,21 @@ class RelayVerdictRecordTest {
         }
 
     @Test
+    fun `a relay's own words cannot keep its grade off the record`() =
+        runBlocking {
+            // The store refuses an event holding any of these, and the grade before it would stand.
+            val store = newStore()
+            val record = RelayVerdictRecord(store, signer)
+            record.publishFitness(canonical, Verdict.PRIME.value, "answered", pageable = null, nip77 = null)
+
+            val words = "members\u0000only \uD83D\uDE00 \uD83D\uFFFE"
+            record.publishFitness(canonical, Verdict.RESTRICTED.value, words, pageable = null, nip77 = null, facts = RelayFacts(software = "a\u0008b"))
+
+            val held = record.load(listOf(canonical)).fitness[canonical]
+            assertEquals(Verdict.RESTRICTED.value to "membersonly \uD83D\uDE00 ", held?.value to held?.evidence)
+        }
+
+    @Test
     fun `a cleared url reads back as cleared, not as a fold onto itself`() =
         runBlocking {
             // A self-fold in `aliases` would have the fan-out resolve the url to itself.

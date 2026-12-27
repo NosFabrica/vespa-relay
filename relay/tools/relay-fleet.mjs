@@ -5,12 +5,23 @@
 //   node relay/tools/relay-fleet.mjs [port] [answer delay ms] [drip period ms]
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
+import { createInterface } from "node:readline";
 
 const PORT = Number(process.argv[2] ?? 7447);
 const DELAY_MS = Number(process.argv[3] ?? 40);
 const DRIP_MS = Number(process.argv[4] ?? 1200);
 const STORE = 600;
 const NEWEST = Math.floor(Date.now() / 1000) - 9 * 86400;
+
+// A line on stdin naming a phase moves the fleet to it: a `turncoat-*` relay is honest until the first one. The line
+// is answered with what each behaviour's hosts were dialled since the last.
+let turned = false;
+const dialled = {};
+createInterface({ input: process.stdin }).on("line", () => {
+  turned = true;
+  console.log(JSON.stringify(dialled));
+  for (const role of Object.keys(dialled)) delete dialled[role];
+});
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const stores = new Map();
@@ -74,6 +85,9 @@ const server = createServer((req, res) => {
   const role = (req.headers.host ?? "").split("-")[0];
   if (role === "mute" || role === "slowdoc") return;
   res.setHeader("content-type", "application/nostr+json");
+  // Documents no record can carry: more nips than a relay takes tags, and text no store takes.
+  if (turned && role === "turncoatnips") return res.end(JSON.stringify({ name: role, software: "relay-fleet", supported_nips: Array.from({ length: 30000 }, (_, i) => i % 10) }));
+  if (turned && role === "turncoattext") return res.end(JSON.stringify({ name: role, software: "relay\u0000fleet\ud800", supported_nips: [1] }));
   res.end(JSON.stringify({ name: role, software: "relay-fleet", supported_nips: [1, 11] }));
 });
 server.keepAliveTimeout = 2000;
@@ -81,6 +95,7 @@ server.keepAliveTimeout = 2000;
 server.on("upgrade", (req, socket) => {
   const host = (req.headers.host ?? "").split(":")[0];
   const role = host.split("-")[0];
+  dialled[role] = (dialled[role] ?? 0) + 1;
   const timers = [];
   socket.on("close", () => timers.forEach(clearInterval));
   socket.on("error", () => {});
@@ -107,7 +122,10 @@ server.on("upgrade", (req, socket) => {
     if (verb !== "REQ") return;
     setTimeout(() => {
       switch (role) {
-        case "silent": case "notices": return;
+        case "silent": case "silentfuture": case "notices": return;
+        case "turncoatnips": case "turncoattext": case "turncoatwords": case "turncoat":
+          if (!turned) return answer(send, sub, filter, host);
+          return send(["CLOSED", sub, role === "turncoatwords" ? "restricted: members\u0000only" : "restricted: members only"]);
         case "auth": return send(["CLOSED", sub, "auth-required: members only"]);
         case "restricted": return send(["CLOSED", sub, "restricted: members only"]);
         // An event per tick, inside any idle window, and never an EOSE.

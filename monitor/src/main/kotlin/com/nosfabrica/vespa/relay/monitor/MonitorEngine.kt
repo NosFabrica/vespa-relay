@@ -124,7 +124,7 @@ class MonitorEngine(
             tor = tor,
             progress = sourceRow,
             recentlyGraded = ::recentlyGraded,
-            backingOff = ::backingOff,
+            leftToSweep = ::leftToSweep,
             ownRecordsSince = record::ownRecordsSince,
             aliases = relayAliases,
         )
@@ -242,8 +242,8 @@ class MonitorEngine(
     /** Of [urls], those carrying a fitness grade of ours taken within the last sweep period. */
     private suspend fun recentlyGraded(urls: Collection<NormalizedRelayUrl>): Set<NormalizedRelayUrl> = CandidateSet.gradedSince(record, urls, nowSeconds() - settings.sweepSeconds)
 
-    /** Of [urls], those fitness is still backing off from after a deferral. */
-    private fun backingOff(urls: Collection<NormalizedRelayUrl>): Set<NormalizedRelayUrl> = fitness.backingOff(urls)
+    /** Of [urls], those fitness dialled lately for no grade. */
+    private fun leftToSweep(urls: Collection<NormalizedRelayUrl>): Set<NormalizedRelayUrl> = fitness.leftToSweep(urls)
 
     /**
      * Retires the verdicts this monitor signed that it would no longer sign: stale epochs and

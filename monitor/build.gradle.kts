@@ -70,6 +70,7 @@ tasks.probe {
         "selfConsistencyUrls",
         "shapesProbe",
         "shapesUrls",
+        "soakProbe",
         "stressConcurrency",
         "stressConnectSeconds",
         "stressMix",

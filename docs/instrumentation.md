@@ -193,6 +193,9 @@ Reach for it first.
   under, and reports the grade each behaviour earned beside the permits it held. The
   honest relays and the hostile ones are two processes: in one, a flooding relay starved
   the honest ones inside the fleet, which read as the monitor's fault. No TLS and no Tor.
+- **`MonitorSoakProbe`** — what one sweep cannot show: a grade that should have changed
+  and did not, and a url dialled again and again. The same fleet, changing between
+  sweeps, behind a writer that refuses what the serving relay refuses.
 - **paging progress** — percentage and ETA measured on the *time axis*, because
   a paged fetch has no event denominator. Its predecessor computed
   `downloaded/downloaded` and printed `100%, ETA ~0:00` for hours.

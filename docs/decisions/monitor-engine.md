@@ -443,6 +443,16 @@ within `sweepSeconds` is left to the sweep, which re-grades it on that period
 anyway; one whose grade is older than that is the sweep's miss and the lane
 may take it.
 
+**The lane's window ends now, and a url that said nothing is the sweep's.** The window
+had a start and no end, so a relay list dated a year ahead was new at every tick until
+its date, and the urls on it that never answer earn no grade to be skipped on: 30 silent
+urls on one such list were dialled again on every tick `MonitorSoakProbe` ran, by both
+of the lane's passes. The relay takes future-dated events unless `REJECT_FUTURE_SECONDS` is set. A
+list a few minutes ahead is read by the tick after its date, and the sweep reads every
+list whatever its date. The same silent url on an honest list came back with every new
+list naming it; the lane now leaves a url that gave a dial no answer to the sweep for
+one sweep's period, as it does a graded one.
+
 **The monitor's loops outlive one bad iteration.** The sweep loop had no
 guard of its own, so a throw from outside every pass's guard ended sweeping
 for the life of the process; it now logs and waits for the next one. The fast

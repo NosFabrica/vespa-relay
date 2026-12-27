@@ -93,7 +93,8 @@ internal class RecordEdits(
                 }
             val template =
                 RelayDiscoveryEvent.edit(url, current?.asDiscovery(), owns, createdAt = nowSeconds()) {
-                    for (tag in add) add(tag)
+                    // A tag may quote the relay, and one character no store takes would have the record refused, the old grade left standing.
+                    for (tag in add) add(Array(tag.size) { VerdictCodec.storable(tag[it]) })
                 }
             // The deadlines work by cancellation, which must propagate.
             val event =

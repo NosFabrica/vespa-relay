@@ -40,7 +40,12 @@ class LoopbackNames : InetAddressResolverProvider() {
             ): Stream<InetAddress> =
                 when {
                     !host.endsWith(SUFFIX) && !host.endsWith(STRESS) -> system.lookupByName(host, policy)
+
                     host.startsWith(GONE) -> throw UnknownHostException("$host: Name or service not known")
+
+                    // Loopback too, and nothing listens there: the port refuses.
+                    down(host) -> Stream.of(InetAddress.getByAddress(host, byteArrayOf(127, 0, 0, 2)))
+
                     else -> Stream.of(InetAddress.getByAddress(host, byteArrayOf(127, 0, 0, 1)))
                 }
 
@@ -56,5 +61,9 @@ class LoopbackNames : InetAddressResolverProvider() {
 
         /** A name under either opening with this does not exist. */
         const val GONE = "gone-"
+
+        /** Whether the server behind a name is down just now, so its port refuses. */
+        @Volatile
+        var down: (String) -> Boolean = { false }
     }
 }

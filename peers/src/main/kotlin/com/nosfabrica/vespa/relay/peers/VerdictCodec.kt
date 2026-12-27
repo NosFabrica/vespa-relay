@@ -222,6 +222,13 @@ object VerdictCodec {
             else -> name in RelayFacts.OWNED
         }
 
+    /** [text] without the characters the store refuses an event for (`VespaText`), and the few other controls it takes. */
+    internal fun storable(text: String): String {
+        fun refused(cp: Int) = Character.isISOControl(cp) || cp in 0xD800..0xDFFF || cp in 0xFDD0..0xFDEF || cp and 0xFFFE == 0xFFFE
+        if (text.codePoints().noneMatch(::refused)) return text
+        return buildString { text.codePoints().forEach { if (!refused(it)) appendCodePoint(it) } }
+    }
+
     /** [RecordEdits.edit]'s ordinary ownership: these tag names, whole. Wrong for the shared `l`/`L`. */
     internal fun owning(vararg names: String): (Array<String>) -> Boolean = { it.firstOrNull() in names }
 }

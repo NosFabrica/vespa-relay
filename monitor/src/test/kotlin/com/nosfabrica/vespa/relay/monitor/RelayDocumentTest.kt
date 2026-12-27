@@ -306,4 +306,14 @@ class RelayDocumentTest {
 
         assertEquals(300L, timer.openMs)
     }
+
+    @Test
+    fun `a document of any size makes a record of a size`() {
+        val nips = (0 until 30_000).joinToString(",")
+        val doc = RelayDocument.parse("""{"software":"${"s".repeat(20_000)}","version":"${"v".repeat(20_000)}","supported_nips":[1,1,1,$nips]}""")
+        assertEquals((0 until RelayDocument.MAX_NIPS).toSet(), doc?.supportedNips?.toSet())
+        assertEquals(RelayDocument.MAX_NIPS, doc?.supportedNips?.size)
+        assertEquals(RelayDocument.MAX_FACT_CHARS, doc?.software?.length)
+        assertEquals(RelayDocument.MAX_FACT_CHARS, doc?.version?.length)
+    }
 }

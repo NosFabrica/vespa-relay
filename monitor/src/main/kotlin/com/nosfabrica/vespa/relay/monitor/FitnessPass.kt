@@ -69,8 +69,8 @@ internal class FitnessPass(
 
     private val reports = FitnessReport(progress, writes, negOpen.deadlineMs, retryMs)
 
-    /** Of [urls], those still backing off from a deferral; the fast lane leaves them out before any pass dials. */
-    fun backingOff(urls: Collection<NormalizedRelayUrl>): Set<NormalizedRelayUrl> = backoff.backingOff(urls)
+    /** Of [urls], those a dial within the last sweep got no grade from; the fast lane leaves them out before any pass dials. */
+    fun leftToSweep(urls: Collection<NormalizedRelayUrl>): Set<NormalizedRelayUrl> = backoff.leftToSweep(urls)
 
     /**
      * Replay the writes the store did not take, under the same limits as a batch's own, dropping any
@@ -104,7 +104,7 @@ internal class FitnessPass(
             // A url the fold has not decided waits behind its server's stand-in: grading it too would
             // put one server on the roster once per path.
             val heldBack = FoldReading.heldAmong(held, graded, mates)
-            val backingOff = backingOff(graded.filter { it !in heldBack })
+            val backingOff = backoff.backingOff(graded.filter { it !in heldBack })
             val toDial = graded.filter { it !in heldBack && it !in backingOff }
             // Only on a server some url of which answered HTTP last time: one down there is down at every path.
             val answering = answeringServers(held)
@@ -142,9 +142,13 @@ internal class FitnessPass(
                 reports.report(label, candidates.size, startedMs, batch, emptyMap(), written = null)
                 return batch.downloaded
             }
+            backoff.noteUnanswered(batch)
             val stale = if (sweep) backoff.staleWhileDeferring(held, batch.deferring()) else emptySet()
             val trusted = if (vouched) batch.earned else batch.earned - withheldTlsDead(label, toDial, batch.earned, route.tor)
-            val spoken = trusted - withheldUnspoken(label, toDial, trusted, batch, route.tor, clearnetVouched = vouched)
+            val believed = trusted - withheldUnspoken(label, toDial, trusted, batch, route.tor, clearnetVouched = vouched)
+            // Last, so the guards count a relay found gone whether or not it is called so yet.
+            val missedOnce = backoff.firstMisses(held, believed)
+            val spoken = believed - missedOnce
             // After the guards, so a held url inherits only the proof that survived them.
             val outcomes = spoken + inheritedSocketProof(heldBack, spoken)
             // A held path graded here no longer waits; every other one still does.
@@ -158,7 +162,7 @@ internal class FitnessPass(
                     }
                 progress.sharedHosts(PrimeCensus.of(prime, held))
             }
-            reports.report(label, candidates.size, startedMs, batch, outcomes, written)
+            reports.report(label, candidates.size, startedMs, batch, outcomes, written, missedOnce)
             return batch.downloaded
         } finally {
             progress.finish()

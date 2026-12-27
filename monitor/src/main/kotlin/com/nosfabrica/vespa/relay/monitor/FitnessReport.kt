@@ -43,6 +43,8 @@ internal class FitnessReport(
         batch: FitnessBatch,
         outcomes: Map<NormalizedRelayUrl, FitnessOutcome>,
         written: FitnessWrites.Written?,
+        /** Found gone for the first time since they answered; their standing grade stays. */
+        missedOnce: Set<NormalizedRelayUrl> = emptySet(),
     ) {
         val byVerdict =
             if (written == null) {
@@ -58,6 +60,15 @@ internal class FitnessReport(
                 "; ${batch.downloaded} event(s) downloaded",
         )
         reportSetAside(label, batch)
+        print(
+            label,
+            listOf(
+                Line(missedOnce.size) {
+                    "$it url(s) that answered us last time were gone, not called `dead` yet: the next sweep that finds them gone does. " +
+                        named(missedOnce.toList())
+                },
+            ),
+        )
         if (written != null) reportWrites(label, outcomes.size, written)
         val waiting = written?.waiting?.size ?: 0
         progress.counts {

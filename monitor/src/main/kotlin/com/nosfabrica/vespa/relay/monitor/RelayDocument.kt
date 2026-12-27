@@ -236,6 +236,12 @@ class RelayDocument(
         /** Anything larger is a url that answered with something other than a document. */
         const val MAX_DOCUMENT_BYTES = 64L * 1024
 
+        /** Each is a tag on the signed record, and a relay refuses an event with too many: far past any honest document. */
+        const val MAX_NIPS = 256
+
+        /** The most of one `software` or `version` a record quotes. */
+        const val MAX_FACT_CHARS = 256
+
         /** The document address: same host, port and path over the paired http scheme. Null without a host. */
         fun httpAddressOf(url: NormalizedRelayUrl): String? {
             val raw = url.url
@@ -257,7 +263,12 @@ class RelayDocument(
                     version = root.string("version"),
                     supportedNips =
                         runCatching {
-                            root["supported_nips"]?.jsonArray.orEmpty().mapNotNull { it.jsonPrimitive.intOrNull }
+                            root["supported_nips"]
+                                ?.jsonArray
+                                .orEmpty()
+                                .mapNotNull { it.jsonPrimitive.intOrNull }
+                                .distinct()
+                                .take(MAX_NIPS)
                         }.getOrDefault(emptyList()),
                     requirements = requirementsOf(root),
                 )
@@ -289,6 +300,7 @@ class RelayDocument(
                     ?.takeIf { it.isString }
                     ?.content
                     ?.trim()
+                    ?.take(MAX_FACT_CHARS)
                     ?.takeIf { it.isNotEmpty() }
             }.getOrNull()
 
