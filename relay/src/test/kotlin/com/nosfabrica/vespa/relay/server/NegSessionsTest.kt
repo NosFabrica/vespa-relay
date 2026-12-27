@@ -265,15 +265,16 @@ class NegSessionsTest {
             await("the first builds") { asked.size == NegSessions.MIN_BUILDS }
             val other = Client(relay)
             other.send(open("b", 25))
-            // One that is closed as it waits gives its place up.
-            hog.send("""["NEG-CLOSE","a3"]""")
+            // One that is closed as it waits gives its place up. Opens reach the queue in any order.
+            val waiting = (1L..20L).first { it !in asked }
+            hog.send("""["NEG-CLOSE","a$waiting"]""")
             delay(100)
             assertEquals(NegSessions.MIN_BUILDS, builds.get())
             repeat(2) { go.send(Unit) }
             await("the other connection's turn") { 25L in asked }
             repeat(30) { go.send(Unit) }
             await("every open left") { relay.negSessions.heldBytes == 20 * one }
-            assertTrue(3L !in asked)
+            assertTrue(waiting !in asked)
         }
 
     /** The turn is the walk's: quartz answers these two from one it has, or one already running. */
