@@ -1010,11 +1010,15 @@ connection over 20,000 events, each filter its own: 449 MB of heap with the
 negentropy library's sets, 172 with the store's packed ones, and 72 on a 512 MB heap
 where the bound refused 124 of them. A set is counted once it is built, and one
 connection had all 200 of its opens building at once, so only so many are built at a
-time relay-wide: as many of the largest as the budget holds, at least 2, and
-connections take turns (`Turns`). The turn is taken round the store's walk, below
+time relay-wide: as many of the largest as the budget holds, 2 to 4, and
+connections take turns (`Turns`). The 4 is for the store: on 2026-12-27, against a real
+Vespa on the same 4 cores, one connection opened 200 sets of 20,000 ids. Unbounded, Vespa
+stopped answering, the store's gate held every read and write, and 198 opens failed. All
+were answered in 12.6 s at 2, 8.5 at 4 and 11.5 at 11, while another connection's open
+waited up to 0.5, 0.3 and 1 s. The turn is taken round the store's walk, below
 quartz's snapshot cache: taken above it, 20 peers opening one filter under steady
-writes walked it 10 times instead of once, and a cached set waited behind slow walks. The bound does not cover quartz's snapshot cache (2 million ids at most),
-and a client that fills it and stays connected keeps others refused until it leaves. A callback in quartz at a
+writes walked it 10 times instead of once, and a cached set waited behind slow walks.
+The bound does not cover quartz's snapshot cache (2 million ids at most), and a client that fills it and stays connected keeps others refused until it leaves. A callback in quartz at a
 session's end would replace all of the following.
 
 **An ordinary write keeps the NEG-OPEN snapshots it cannot change.** Quartz

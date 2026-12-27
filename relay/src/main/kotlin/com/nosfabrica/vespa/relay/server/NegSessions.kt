@@ -228,7 +228,10 @@ class NegSessions(
         /** So one long walk never holds up every other reconcile. */
         internal const val MIN_BUILDS = 2
 
-        /** For [settings]: the sets being built may take what the open sessions may, so the two together come to twice the budget. */
+        /** Past this the walks only slow each other and every other read; at 200 the store stopped answering. */
+        internal const val MAX_BUILDS = 4
+
+        /** For [settings]: up to [MAX_BUILDS] sets are built at once, fewer where the budget would not hold as many of the largest. */
         fun of(settings: NegentropySettings): NegSessions {
             val budget = defaultBudget(settings)
             return NegSessions(budget, buildsFor(budget, settings.maxSyncEvents))
@@ -237,7 +240,7 @@ class NegSessions(
         internal fun buildsFor(
             budget: Long,
             maxSyncEvents: Int,
-        ): Int = (budget / (maxSyncEvents.coerceAtLeast(1) * BYTES_PER_ID)).coerceIn(MIN_BUILDS.toLong(), Int.MAX_VALUE.toLong()).toInt()
+        ): Int = (budget / (maxSyncEvents.coerceAtLeast(1) * BYTES_PER_ID)).coerceIn(MIN_BUILDS.toLong(), MAX_BUILDS.toLong()).toInt()
 
         /** The connection's sessions in [policy]: itself, or a member of a [PolicyStack], nested too. */
         internal fun of(policy: IRelayPolicy): Connection? = policy as? Connection ?: (policy as? PolicyStack)?.policies?.firstNotNullOfOrNull(::of)

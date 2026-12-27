@@ -303,8 +303,9 @@ class NegSessionsTest {
         }
 
     @Test
-    fun `the sets being built may take what the open sessions may`() {
-        assertEquals(10, NegSessions.buildsFor(budget = 440_000_000, maxSyncEvents = 1_000_000))
+    fun `the sets being built fit the budget, and are never more than the store walks well`() {
+        assertEquals(3, NegSessions.buildsFor(budget = 132_000_000, maxSyncEvents = 1_000_000))
+        assertEquals(NegSessions.MAX_BUILDS, NegSessions.buildsFor(budget = 4_400_000_000, maxSyncEvents = 1_000_000))
         assertEquals(NegSessions.MIN_BUILDS, NegSessions.buildsFor(budget = 44_000_000, maxSyncEvents = 1_000_000))
         assertEquals(NegSessions.MIN_BUILDS, NegSessions.buildsFor(budget = 0, maxSyncEvents = 0))
     }
