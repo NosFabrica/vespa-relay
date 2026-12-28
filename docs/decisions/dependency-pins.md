@@ -73,21 +73,24 @@ for the store's quartz. Neither moves a pin.
 
 ## The pins
 
-**`quartz` 2.42.0** (tag `v2.42.0`, `ef193fd43`). The store pinned
-below is compiled against 2.35.0 and runs here on 2.42.0. Over 2.35.0, what this repo meets: the session
+**`quartz` 2.42.1** (tag `v2.42.1`, `497aa3770`). The store pinned
+below names the same one. Over 2.35.0, what this repo meets: the session
 enforces NIP-70 itself, ahead of the policies (`ProtectedEventAnswer`), and refuses
 a repost that embeds a protected event; `Filter.isEmpty()` no longer counts an empty
 list as absent; the client never sends a filter with one, and splits a REQ past a
 relay's filter cap into sibling REQs; a wrongly-typed profile field is skipped
 without a log line (`ParseAudit` asks the old serializers); three kinds become
 searchable ([migrations.md](../migrations.md)); `mute:` is a named OK prefix, read
-like `duplicate:`; its `IngestQueue` answers what a shutdown leaves unstored. Quartz can answer an
+like `duplicate:`; its `IngestQueue` answers what a shutdown leaves unstored. A relay url whose host has an empty label (`relay..example.com`) no longer
+normalizes to another server. Quartz can answer an
 ephemeral event nobody heard with `mute:` (`reportEphemeralListeners`), and it is left off.
 
-**`vespaEventStore` `50e7f9cfc61c`** (`main`, December 2026). A NEG-OPEN's sealed set
-takes about 43 bytes an id where it took 74 to 113, which is what `NegSessions` counts
-open sessions at (44): move the two together. No schema change, no new setting. The
-merge commit is the tree of the branch commit that was tested.
+**`vespaEventStore` `eb01b7a16149`** (`main`, December 2026). It names quartz 2.42.1, the one
+above. The engine never sorts a match set of unknown size for an id walk (vespa-eventstore#253):
+a page wider than a second is bounded, and a cut one is asked again in narrower slices, for the
+same ids. No schema change, no new setting. The merge commit is the tree of the branch commit
+that was tested. Still held from the pin before it: a NEG-OPEN's sealed set takes about 43 bytes
+an id, which is what `NegSessions` counts open sessions at (44): move the two together.
 
 **`kotlin`, `coroutines`, `serialization`, `ktor`, `okhttp`, `spotless`,
 `ktlint`** follow their releases. Kotlin is the one to check with care: warnings

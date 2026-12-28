@@ -4,7 +4,7 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
-## Quartz 2.42.0: reposts of protected events are refused, three kinds become searchable (December 2026)
+## Quartz 2.42.1: reposts of protected events are refused, three kinds become searchable (December 2026)
 
 Nothing to do, unless `COUNT` finds events of the three kinds ([migrations.md](migrations.md)).
 
@@ -12,6 +12,10 @@ Nothing to do, unless `COUNT` finds events of the three kinds ([migrations.md](m
   mirror's refusals of those count as relay policy, and its bands still close.
 - **A protected event is refused before the ban and allow lists are read**, so a banned author's, sent by a connection
   not signed in, hears `auth-required:` first.
+- **A relay url with an empty host label (`wss://relay..example.com`) is refused**, where it was read as another server
+  (`example.com`), in configuration, relay lists and NIP-62 requests alike.
+- **Vespa no longer runs out of memory on a wide id walk.** Several at once (a NEG-OPEN over a large set) could OOM-kill
+  every content node. The ids served are the same; a large walk is now several smaller queries.
 
 ## A forgotten NEG session is closed after 30 minutes (December 2026)
 
