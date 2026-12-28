@@ -621,3 +621,23 @@ reads `fts: reindex complete`. New writes are correct on arrival.
 ```
 30029
 ```
+
+## Migration: slash commands and gas stations become searchable (quartz 2.42.0)
+
+The relay's quartz pin moves the derivation. Three new event classes are parsed as
+`SearchableEvent`: **31992** (NIP-CD slash command: title, trigger, description),
+**1577** (OpenFumes station name) and **1575** (OpenFumes pledge, its note). Any
+stored before the bump were never indexed; `COUNT` `{"kinds":[1575,1577,31992]}`
+says how many.
+
+**The schema does not move.**
+
+### The procedure
+
+Only if the `COUNT` above is not zero: one boot with `REINDEX_FTS_ON_START=true`
+and `REINDEX_FTS_KINDS` set to the list below; remove both settings once the log
+reads `fts: reindex complete`. New writes are correct on arrival.
+
+```
+1575, 1577, 31992
+```

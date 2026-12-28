@@ -20,46 +20,32 @@
  */
 package com.nosfabrica.vespa.relay.server
 
-import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.MachineReadablePrefix.AUTH_REQUIRED
+import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.MachineReadablePrefix.RESTRICTED
-import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.Message
-import com.vitorpamplona.quartz.nip01Core.relay.commands.toRelay.EventCmd
+import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.OkMessage
+import com.vitorpamplona.quartz.nip01Core.relay.server.EventCommandHandler
 import com.vitorpamplona.quartz.nip01Core.relay.server.backend.RequestContext
-import com.vitorpamplona.quartz.nip01Core.relay.server.policies.PassThroughPolicy
-import com.vitorpamplona.quartz.nip01Core.relay.server.policies.PolicyResult
 import com.vitorpamplona.quartz.nip70ProtectedEvts.isProtected
 
 /**
- * NIP-70: an event tagged `["-"]` is accepted only from a connection signed in as its author. The
- * challenge is [MultiAddressAuthPolicy]'s, sent on connect. Remove when quartz's relay server enforces NIP-70.
+ * NIP-70: quartz's session refuses a protected event (`["-"]`) from anyone but its author, always with
+ * `auth-required:`. The mirror, signed in as this relay's key, reads that as "ask again" and never closes
+ * its band, so a connection signed in as another key is told `restricted:` here, before quartz answers.
+ * Every other event goes to [next]. Remove when quartz tells the two apart.
  */
-class ProtectedEventPolicy : PassThroughPolicy() {
-    /** This connection's context; `@Volatile` because the EVENT can land on another coroutine. */
-    @Volatile
-    private var scope: RequestContext? = null
-
-    override fun onConnect(
-        scope: RequestContext,
-        send: (Message) -> Unit,
-    ) {
-        this.scope = scope
-    }
-
-    override fun accept(cmd: EventCmd): PolicyResult<EventCmd> {
-        if (!cmd.event.isProtected()) return PolicyResult.Accepted(cmd)
-        // Read live: the AUTH may land after the connection opened.
-        val signedIn = scope?.authenticatedUsers.orEmpty()
-        return when {
-            cmd.event.pubKey in signedIn -> PolicyResult.Accepted(cmd)
-            signedIn.isEmpty() -> PolicyResult.Rejected(NOT_SIGNED_IN)
-            else -> PolicyResult.Rejected(NOT_THE_AUTHOR)
-        }
+class ProtectedEventAnswer(
+    private val next: EventCommandHandler? = null,
+) : EventCommandHandler {
+    override suspend fun handle(
+        event: Event,
+        ctx: RequestContext,
+    ): OkMessage? {
+        val signedIn = ctx.authenticatedUsers
+        if (event.isProtected() && signedIn.isNotEmpty() && event.pubKey !in signedIn) return OkMessage(event.id, false, NOT_THE_AUTHOR)
+        return next?.handle(event, ctx)
     }
 
     companion object {
-        /** NIP-70's own sentence. */
-        internal val NOT_SIGNED_IN = AUTH_REQUIRED.format("this event may only be published by its author")
-
         /** NIP-42's `restricted:` (signed in, not allowed), which a mirror reads as final rather than retrying. */
         internal val NOT_THE_AUTHOR = RESTRICTED.format("this event may only be published by its author; sign in as its author to publish it")
     }

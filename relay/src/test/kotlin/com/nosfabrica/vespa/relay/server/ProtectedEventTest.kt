@@ -110,7 +110,8 @@ class ProtectedEventTest {
                 session.receive("""["EVENT",${event.toJson()}]""")
                 val ok = awaitMessage(out) { it.startsWith("""["OK","${event.id}",""") }
                 assertTrue(
-                    ok.startsWith("""["OK","${event.id}",false,"""),
+                    // The prefix matters: the mirror reads `auth-required:` as "ask again" and holds its band open.
+                    ok.startsWith("""["OK","${event.id}",false,"restricted:"""),
                     "NIP-70: a [\"-\"] event may only be published by its author, not by another authenticated key; the relay answered $ok",
                 )
             } finally {

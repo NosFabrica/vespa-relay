@@ -72,7 +72,7 @@ object OkClassifier {
             MachineReadablePrefix.ERROR -> PushVerdict.RETRY
 
             MachineReadablePrefix.INVALID, MachineReadablePrefix.POW, MachineReadablePrefix.DUPLICATE,
-            MachineReadablePrefix.UNSUPPORTED,
+            MachineReadablePrefix.UNSUPPORTED, MachineReadablePrefix.MUTE,
             -> PushVerdict.IGNORE
 
             // NIP-01 asks for a prefix; a relay that gives none has told us nothing to act on.

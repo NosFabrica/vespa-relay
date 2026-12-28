@@ -109,8 +109,6 @@ class NostrRelayServer(
                     // An AUTH event sent as an EVENT is ephemeral, and NIP-42 has no relay broadcast one: always denied.
                     KindAllowDenyPolicy(kindAllow, kindDeny + RelayAuthEvent.KIND),
                     if (rejectFutureSeconds > 0) RejectFutureEventsPolicy(rejectFutureSeconds) else null,
-                    // After the final refusals, so `auth-required:` is heard only where signing in changes the answer.
-                    ProtectedEventPolicy(),
                     if (requireReadLens) LensRequiredPolicy() else null,
                     VerifyAuthOnlyPolicy,
                     MultiAddressAuthPolicy(relayUrl, alsoServedAt(), onAuthenticated),
@@ -134,6 +132,11 @@ class NostrRelayServer(
         listener = negSessions.watching(listener),
         limits = limits,
     ) {
+    init {
+        // Whoever installs a handler of its own wraps it in one of these. A read-only relay refuses every event itself.
+        if (!readOnly) eventCommandHandler = ProtectedEventAnswer()
+    }
+
     /** The queue this server built, and so the one it closes; null when the root handed it an [EventIngest]. */
     private val ownQueue =
         if (ingest != null) {

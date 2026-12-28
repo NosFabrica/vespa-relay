@@ -60,7 +60,7 @@ enum class Refusal {
                 MachineReadablePrefix.UNSUPPORTED,
                 -> POLICY
 
-                MachineReadablePrefix.POW, MachineReadablePrefix.DUPLICATE, null -> UNKNOWN
+                MachineReadablePrefix.POW, MachineReadablePrefix.DUPLICATE, MachineReadablePrefix.MUTE, null -> UNKNOWN
             }
 
         /** A NOTICE, which has no prefix vocabulary: strfry opens every one with `ERROR:`, so that prefix says nothing. */

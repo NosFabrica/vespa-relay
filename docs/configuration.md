@@ -1016,12 +1016,12 @@ The audit rides ingest, so these belong to the **sync process** —
 `QUARTZ_LOG_LEVEL` alone is read by every process.
 
 Mirroring profiles replays every malformed kind 0 ever published through quartz's
-`UserMetadata` deserializer, because `SearchableEvent.indexableContent()` is what
+profile reader, because `SearchableEvent.indexableContent()` is what
 builds the NIP-50 search text. Quartz reports what it cannot read, one line per
 event, which buries the router's own logging:
 
 ```
-[MetadataEvent] Content Parse Error: nostr:naddr1… Expected start of the object '{', but had 'EOF' instead
+[MetadataEvent] Content Parse Error: 3f1c… expected '{' at offset 0
 [TolerantStringSerializer] Ignoring non-primitive string field (JsonObject)
 [BirthdayTolerantSerializer] Ignoring non-object birthday (JsonLiteral)
 ```
@@ -1042,7 +1042,7 @@ entry with a count however many events hit it, each carrying a few whole events:
   "inspected": 412330, "eventsWithFindings": 1876, "distinctFindings": 4,
   "findings": [
     { "tag": "MetadataEvent", "count": 1204,
-      "message": "Content Parse Error: <event> Expected start of the object '{', but had 'EOF' instead at path: $",
+      "message": "Content Parse Error: <hex> expected '{' at offset N",
       "samples": [ { "eventId": "…", "pubkey": "…", "event": { "…the whole event…" } } ] }
   ]
 }
@@ -1052,11 +1052,11 @@ Note the severity split. `MetadataEvent Content Parse Error` means the content w
 not a JSON object at all, so there is no metadata to index and that profile is not
 findable by name. The tolerant-serializer entries mean the parse *succeeded* and one
 wrongly-typed field was skipped by design — noise, unless quartz should be widening
-what it accepts.
+what it accepts. Only the audit reports those: quartz's own reader skips them silently.
 
 The audit runs each parse itself, on the ingest worker, because a `LogSink` receives
 only `(level, tag, message, throwable)` — no event. That is also why it is opt-in: it
-costs one extra parse per mirrored event. See `ParseAudit`.
+costs one extra parse per mirrored event, two for a profile. See `ParseAudit`.
 
 ## Ranges the boot enforces
 
