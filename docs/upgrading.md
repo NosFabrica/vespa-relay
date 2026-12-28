@@ -4,7 +4,7 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
-## Quartz 2.41.0: reposts of protected events are refused, three kinds become searchable (December 2026)
+## Quartz 2.42.0: reposts of protected events are refused, three kinds become searchable (December 2026)
 
 Nothing to do, unless `COUNT` finds events of the three kinds ([migrations.md](migrations.md)).
 

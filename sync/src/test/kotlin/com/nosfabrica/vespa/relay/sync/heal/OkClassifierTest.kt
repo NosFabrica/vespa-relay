@@ -64,6 +64,7 @@ class OkClassifierTest {
     @Test
     fun `duplicate earns nothing, because holding our winner is not dropping the loser`() {
         assertEquals(PushVerdict.IGNORE, classify(false, "duplicate: have this event"))
+        assertEquals(PushVerdict.IGNORE, classify(false, "mute: no one was listening for this"))
     }
 
     @Test

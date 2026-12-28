@@ -622,7 +622,7 @@ reads `fts: reindex complete`. New writes are correct on arrival.
 30029
 ```
 
-## Migration: slash commands and gas stations become searchable (quartz 2.41.0)
+## Migration: slash commands and gas stations become searchable (quartz 2.42.0)
 
 The relay's quartz pin moves the derivation. Three new event classes are parsed as
 `SearchableEvent`: **31992** (NIP-CD slash command: title, trigger, description),
