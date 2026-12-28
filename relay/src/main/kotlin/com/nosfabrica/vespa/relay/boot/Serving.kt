@@ -34,6 +34,7 @@ import com.nosfabrica.vespa.relay.server.MirrorLane
 import com.nosfabrica.vespa.relay.server.Nip86Admin
 import com.nosfabrica.vespa.relay.server.NostrRelayServer
 import com.nosfabrica.vespa.relay.server.OpenRanking
+import com.nosfabrica.vespa.relay.server.ProtectedEventAnswer
 import com.nosfabrica.vespa.relay.server.RelayPages
 import com.nosfabrica.vespa.relay.server.RelayReports
 import com.nosfabrica.vespa.relay.server.TrustDocument
@@ -81,7 +82,7 @@ internal fun buildRelay(
         storeGate = store.gate?.let { gate -> { gate.value } },
     ).also { relay ->
         // The retraction audit's deletes, from a sync that forwards here; see MirrorDelete.
-        if (!boot.readOnly) boot.identity?.let { relay.eventCommandHandler = MirrorDeleteHandler(it.pubKey, purge = { filter -> store.delete(filter) }) }
+        if (!boot.readOnly) boot.identity?.let { relay.eventCommandHandler = ProtectedEventAnswer(MirrorDeleteHandler(it.pubKey, purge = { filter -> store.delete(filter) })) }
     }
 
 /** Administrators only, on its own port: the pulse names the lenses and terms driving the load. */

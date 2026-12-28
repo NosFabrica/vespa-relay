@@ -73,11 +73,15 @@ for the store's quartz. Neither moves a pin.
 
 ## The pins
 
-**`quartz` 2.35.0** (tag `v2.35.0`, `f1956528f`). Over 2.34.0: a request to
-answer a relay's stored challenge that lands while a declining round is still
-signing is queued rather than dropped (quartz#194), which was the race behind
-`GatedPeerTest`'s timeouts; `publishAwaitingOkThroughAuth` keeps its relays
-connected until it returns.
+**`quartz` 2.41.0** (tag `v2.41.0`, `493ed18eb`). 2.42.0 is tagged but had not
+reached Nostr and Blossom on 2026-12-28, so Magpie cannot serve it. The store pinned
+below is compiled against 2.35.0 and runs here on 2.41.0. Over 2.35.0, what this repo meets: the session
+enforces NIP-70 itself, ahead of the policies (`ProtectedEventAnswer`), and refuses
+a repost that embeds a protected event; `Filter.isEmpty()` no longer counts an empty
+list as absent; the client never sends a filter with one, and splits a REQ past a
+relay's filter cap into sibling REQs; a wrongly-typed profile field is skipped
+without a log line (`ParseAudit` asks the old serializers); three kinds become
+searchable ([migrations.md](../migrations.md)).
 
 **`vespaEventStore` `50e7f9cfc61c`** (`main`, December 2026). A NEG-OPEN's sealed set
 takes about 43 bytes an id where it took 74 to 113, which is what `NegSessions` counts

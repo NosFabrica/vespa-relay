@@ -4,6 +4,15 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## Quartz 2.41.0: reposts of protected events are refused, three kinds become searchable (December 2026)
+
+Nothing to do, unless `COUNT` finds events of the three kinds ([migrations.md](migrations.md)).
+
+- **A repost (kinds 6 and 16) that embeds a protected event (NIP-70) is refused**, `invalid:`, whoever sends it. The
+  mirror's refusals of those count as relay policy, and its bands still close.
+- **A protected event is refused before the ban and allow lists are read**, so a banned author's, sent by a connection
+  not signed in, hears `auth-required:` first.
+
 ## A forgotten NEG session is closed after 30 minutes (December 2026)
 
 Nothing to do. A NIP-77 client that sends nothing on a session for 30 minutes gets NEG-ERR `closed: …` for it and has to

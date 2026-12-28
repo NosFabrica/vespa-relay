@@ -1096,12 +1096,12 @@ events of one tag. The limit is not in NIP-11: quartz enforces `created_at_upper
 it advertises, so a margin of 900 there would refuse every event. What the mirror does with each refusal is
 in [ingest.md](ingest.md).
 
-**A protected event is taken from its author only.** NIP-70's `["-"]` went
-unenforced until `ProtectedEventPolicy`, so any connection could republish one.
-It sits after the bans, allowlists and the clock check, so a publish those
-refuse for good hears that, not an `auth-required:` that signing in would not
-change. An unsigned connection hears NIP-70's own `auth-required:` sentence (the
-challenge went out on connect); one signed in as another key hears
+**A protected event is taken from its author only.** Quartz's session
+enforces NIP-70's `["-"]` since 2.40, ahead of the policy stack, so a banned or
+disallowed author's protected event is refused for that first. It answers
+`auth-required:` whoever asks. An unsigned connection hears that (the
+challenge went out on connect); for one signed in as another key
+`ProtectedEventAnswer` answers first, as quartz's command handler, with
 `restricted:`, NIP-42's word for that and the one `RelayWriter` reads as final.
 The mirror signs in as the relay's own key, so a protected event it pulls from
 another relay is refused, recorded by the refusal filter as a relay-policy

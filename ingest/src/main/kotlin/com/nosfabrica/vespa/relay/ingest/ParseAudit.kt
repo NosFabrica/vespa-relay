@@ -26,6 +26,9 @@ import com.nosfabrica.vespa.relay.util.strictInt
 import com.nosfabrica.vespa.relay.util.strictLong
 import com.nosfabrica.vespa.relay.util.writeDurably
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.JsonMapper
+import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
+import com.vitorpamplona.quartz.nip01Core.metadata.UserMetadata
 import com.vitorpamplona.quartz.nip50Search.SearchableEvent
 import com.vitorpamplona.quartz.utils.Log
 import com.vitorpamplona.quartz.utils.LogLevel
@@ -83,6 +86,11 @@ class ParseAudit(
         inFlight.set(ctx)
         try {
             event.indexableContent()
+            // Since 2.40 quartz reads a profile with a hand-written reader that takes a wrongly-typed
+            // field as absent and says nothing. The serializers it replaced still report each one.
+            if (event is MetadataEvent && !ctx.reported && event.content.isNotBlank()) {
+                val _ = JsonMapper.jsonInstance.decodeFromString(UserMetadata.serializer(), event.content)
+            }
         } catch (e: Exception) {
             record(ctx, "thrown:${e.javaClass.simpleName}", LogLevel.ERROR, e.message ?: "")
         } catch (e: StackOverflowError) {
