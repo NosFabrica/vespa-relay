@@ -12,6 +12,8 @@ Nothing to do, unless `COUNT` finds events of the three kinds ([migrations.md](m
   mirror's refusals of those count as relay policy, and its bands still close.
 - **A protected event is refused before the ban and allow lists are read**, so a banned author's, sent by a connection
   not signed in, hears `auth-required:` first.
+- **Vespa no longer runs out of memory on a wide id walk.** Several at once (a NEG-OPEN over a large set) could OOM-kill
+  every content node. The ids served are the same; a large walk is now several smaller queries.
 
 ## A forgotten NEG session is closed after 30 minutes (December 2026)
 
