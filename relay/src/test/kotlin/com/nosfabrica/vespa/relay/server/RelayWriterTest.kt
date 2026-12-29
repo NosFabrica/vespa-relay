@@ -398,4 +398,26 @@ class RelayWriterTest {
         val outcomes = runBlocking { writer.batchInsert(listOf(padded, someone.note(2))) }
         assertEquals(listOf(IEventStore.InsertOutcome.Rejected("invalid: message too large (max $limit)"), IEventStore.InsertOutcome.Accepted), outcomes)
     }
+
+    @Test
+    fun `an event within the character limit but over the socket's byte queue is refused here`() {
+        // 6M CJK characters: inside the relay's default 15.7M-character limit, but ~18 MB in UTF-8, so past
+        // OkHttp's 16 MiB send queue. The character-based limit alone would wave it through and drop the socket.
+        val multibyte = "\u3042".repeat(6_000_000)
+        withSlowRelay(perEventMs = 1, concurrentBatches = 1) { toSlow ->
+            val deadline = System.nanoTime() + 10_000_000_000L
+            while (toSlow.statedMessageLimit() == null && System.nanoTime() < deadline) Thread.sleep(50)
+            val limit = assertNotNull(toSlow.statedMessageLimit(), "the relay's NIP-11 limit was read")
+            assertTrue(multibyte.length <= limit, "the event is within the $limit-character limit")
+            val big = someone.sign<Event>(1_700_000_200L, 1, emptyArray(), multibyte)
+            val outcomes = runBlocking { toSlow.batchInsert(listOf(big, someone.note(5))) }
+            assertEquals(
+                listOf(
+                    IEventStore.InsertOutcome.Rejected("invalid: message too large for the upstream relay's ${RelayWriter.OKHTTP_SEND_QUEUE_BYTES}-byte send queue"),
+                    IEventStore.InsertOutcome.Accepted,
+                ),
+                outcomes,
+            )
+        }
+    }
 }

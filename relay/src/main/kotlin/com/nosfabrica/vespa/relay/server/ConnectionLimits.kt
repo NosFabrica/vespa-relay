@@ -59,6 +59,18 @@ internal class ProcessBudget(
 
     /** Whether [more] on top of what is held passes the limit. */
     fun exhausted(more: Long = 0): Boolean = held.get() + more > limit
+
+    /**
+     * Takes [amount] only if it fits under [limit], as one step: true when taken. For a reader that must refuse
+     * rather than overshoot (the HTTP body budget), where a check-then-[add] would let two callers both pass.
+     */
+    fun tryAcquire(amount: Long): Boolean {
+        while (true) {
+            val cur = held.get()
+            if (cur + amount > limit) return false
+            if (held.compareAndSet(cur, cur + amount)) return true
+        }
+    }
 }
 
 /**
