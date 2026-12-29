@@ -28,8 +28,21 @@ import kotlin.test.assertEquals
 class RouterIngestTuningTest {
     @Test
     fun `the router's ingest sizing reaches the pipeline, each number in its own place`() {
-        val config = RouterConfig(connectionTimeoutSec = 10, streams = emptyList(), ingestConcurrency = 3, ingestBatch = 700, ingestDedupChunk = 2_000, ingestLingerMs = 40)
+        val config =
+            RouterConfig(
+                connectionTimeoutSec = 10,
+                streams = emptyList(),
+                ingestConcurrency = 3,
+                ingestBatch = 700,
+                ingestDedupChunk = 2_000,
+                ingestLingerMs = 40,
+                ingestQueueMb = 256,
+            )
 
-        assertEquals(IngestTuning(concurrency = 3, batch = 700, dedupChunk = 2_000, lingerMs = 40, patient = true), config.ingestTuning())
+        assertEquals(
+            // The byte budget and the shallow queue, as the serving relay's own lanes carry.
+            IngestTuning(concurrency = 3, batch = 700, dedupChunk = 2_000, lingerMs = 40, patient = true, queue = 2_100, queueBytes = 256L * 1_048_576),
+            config.ingestTuning(),
+        )
     }
 }

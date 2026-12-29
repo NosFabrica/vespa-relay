@@ -90,11 +90,20 @@ internal class NativeInbox(
 
                         fun crossed(mark: Long) = held <= mark && held + length > mark
                         if (depth.decrementAndGet() == RESUME_READS_AT || crossed(RESUME_READS_AT_CHARS) || crossed(INBOUND_SHARE_BYTES.toLong())) channel.eventLoop().execute(resumeIfShort)
-                        awaitRoom()
-                        when (item) {
-                            is Errand -> item.run()
-                            is OversizedMessage -> session.receive(refusable(item))
-                            else -> session.receive(item as String)
+                        // The command leaves the per-connection queue accounting above so its reads can resume, but
+                        // it is still in the heap — parsed, and perhaps parked in the ingest pipeline — until it has
+                        // run, so it stays counted against the process budget until then, or a flood of connections
+                        // each running one large command would hold megabytes the budget cannot see.
+                        reads.budget.add(length.toLong())
+                        try {
+                            awaitRoom()
+                            when (item) {
+                                is Errand -> item.run()
+                                is OversizedMessage -> session.receive(refusable(item))
+                                else -> session.receive(item as String)
+                            }
+                        } finally {
+                            reads.budget.add(-length.toLong())
                         }
                     }
                 } catch (e: CancellationException) {

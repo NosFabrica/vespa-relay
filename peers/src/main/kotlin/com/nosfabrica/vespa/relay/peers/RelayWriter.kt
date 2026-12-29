@@ -184,17 +184,29 @@ class RelayWriter(
         }
     }
 
-    /** The relay's refusal for [event], when its EVENT frame is over [limit]; null when it fits. */
+    /**
+     * The relay's refusal for [event], when its EVENT frame is over [limit] characters (the relay's own
+     * `max_message_length`) or over [OKHTTP_SEND_QUEUE_BYTES] bytes; null when it fits both. The byte bound
+     * is the upstream socket's, not the relay's: [limit] counts UTF-16 characters, but OkHttp measures the
+     * frame in bytes, and a message past its 16 MiB send queue drops the socket every unanswered event
+     * shares — so a multi-byte event within the character limit is refused here rather than left to crash it.
+     */
     private fun tooLarge(
         event: Event,
         limit: Int?,
     ): IEventStore.InsertOutcome? {
         if (limit == null) return null
-        // JSON escapes a character into at most six, so most events need no serialization to fit.
+        // JSON escapes a character into at most six bytes, all ASCII, so 6 x strings bounds both the frame's
+        // character length and its UTF-8 byte length: most events need no serialization to clear either cap.
         val strings = event.id.length + event.pubKey.length + event.sig.length + event.content.length + event.tags.sumOf { tag -> tag.sumOf { it.length } }
         val bound = FRAME_OVERHEAD + FIXED_FIELDS + 6L * strings + event.tags.sumOf { tag -> 3L * tag.size + 3 }
-        if (bound <= limit) return null
-        return if (FRAME_OVERHEAD + event.toJson().length > limit) IEventStore.InsertOutcome.Rejected("invalid: message too large (max $limit)") else null
+        if (bound <= limit && bound <= OKHTTP_SEND_QUEUE_BYTES) return null
+        val json = event.toJson()
+        if (FRAME_OVERHEAD + json.length > limit) return IEventStore.InsertOutcome.Rejected("invalid: message too large (max $limit)")
+        if (FRAME_OVERHEAD + utf8Length(json) > OKHTTP_SEND_QUEUE_BYTES) {
+            return IEventStore.InsertOutcome.Rejected("invalid: message too large for the upstream relay's ${OKHTTP_SEND_QUEUE_BYTES}-byte send queue")
+        }
+        return null
     }
 
     /**
@@ -390,6 +402,43 @@ class RelayWriter(
 
         /** Unanswered EVENT bytes on the socket across every batch: Quartz's half of OkHttp's 16 MiB send queue. */
         const val SOCKET_IN_FLIGHT_BYTES = DEFAULT_STREAM_IN_FLIGHT_BYTES
+
+        /**
+         * OkHttp's `RealWebSocket` send queue (`MAX_QUEUE_SIZE`): a frame whose bytes, on top of what is already
+         * queued, pass it is not queued — the socket is closed with 1001. Sent alone (Quartz waits for byte room
+         * only once bytes are in flight), a frame up to this fits, so [tooLarge] refuses one whose bytes exceed it.
+         */
+        const val OKHTTP_SEND_QUEUE_BYTES = 16L * 1024 * 1024
+
+        /** The UTF-8 byte length of [s], without encoding it: a surrogate pair is one 4-byte code point. */
+        private fun utf8Length(s: String): Long {
+            var n = 0L
+            var i = 0
+            while (i < s.length) {
+                val c = s[i].code
+                n +=
+                    when {
+                        c < 0x80 -> {
+                            1
+                        }
+
+                        c < 0x800 -> {
+                            2
+                        }
+
+                        c in 0xD800..0xDBFF && i + 1 < s.length && s[i + 1].code in 0xDC00..0xDFFF -> {
+                            i++
+                            4
+                        }
+
+                        else -> {
+                            3
+                        }
+                    }
+                i++
+            }
+            return n
+        }
 
         private val NOT_SENT = IEventStore.InsertOutcome.Failed("error: the relay went silent before this event was sent")
 

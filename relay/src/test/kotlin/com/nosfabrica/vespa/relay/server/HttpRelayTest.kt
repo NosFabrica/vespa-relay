@@ -106,6 +106,7 @@ class HttpRelayTest {
         commands: Boolean = true,
         admin: Nip86Admin? = null,
         bodyTimeoutMs: Long = HttpRelay.DEFAULT_BODY_TIMEOUT_MS,
+        bodyBudgetBytes: Long? = null,
         page: String? = null,
         block: (base: String) -> Unit,
     ) {
@@ -114,7 +115,7 @@ class HttpRelayTest {
                 relay = relay,
                 port = 0,
                 nip11 = Nip11Info(),
-                httpRelay = if (commands) HttpRelay(gate, deadlineMs, origins = { listOf(origin, onion) }, bodyTimeoutMs = bodyTimeoutMs) else null,
+                httpRelay = if (commands) HttpRelay(gate, deadlineMs, origins = { listOf(origin, onion) }, bodyTimeoutMs = bodyTimeoutMs, bodyBudgetBytes = bodyBudgetBytes) else null,
                 admin = admin,
                 pages = RelayPages(landing = page, observerStats = page, stats = page, trust = page),
                 wait = false,
@@ -228,6 +229,20 @@ class HttpRelayTest {
             val events = lines.dropLast(1)
             assertTrue(events.all { it.startsWith("""["EVENT",""") }, "every other line is an EVENT frame: $lines")
             assertEquals(setOf(first.id, second.id), events.map { l -> listOf(first, second).first { it.id in l }.id }.toSet())
+        }
+    }
+
+    @Test
+    fun `a body past the HTTP body budget is refused 503, and the budget is freed for the next command`() {
+        serving(bodyBudgetBytes = 4096) { base ->
+            // A body larger than the whole body budget is turned away before it is buffered or parsed.
+            val refused = post(base, event(note("x".repeat(20_000)).toJson()))
+            assertEquals(503, refused.status, refused.body)
+            assertTrue(refused.lines.last().startsWith("""["NOTICE","rate-limited:"""), refused.body)
+            // The refusal released what it took, so an ordinary command still runs.
+            val ok = post(base, event(note("small").toJson()))
+            assertEquals(200, ok.status, ok.body)
+            assertTrue(ok.lines.last().startsWith("""["OK","""), ok.body)
         }
     }
 

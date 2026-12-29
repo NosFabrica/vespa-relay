@@ -32,6 +32,8 @@ import kotlin.time.Duration.Companion.seconds
 /** The profiles behind an answer's authors, read through [reads] with no lens; the names lately found are kept ([AuthorNames]). */
 internal class AuthorProfiles(
     private val reads: SessionReads,
+    /** The most profile JSON one name read takes before it stops, as every other read through [reads] is bounded. */
+    private val readBytes: Long,
 ) {
     private val known = AuthorNames()
 
@@ -76,8 +78,10 @@ internal class AuthorProfiles(
                 put("limit", pubkeys.size)
             }
         val newest = HashMap<String, Event>()
+        // Bounded by bytes, not only by frame count: a handful of authors each with a megabytes-long kind-0
+        // would otherwise be held whole here, on a process whose heap is a fraction of the serving relay's.
         val end =
-            reads.req(listOf(ask), pubkeys.size + ROOM_SLACK, within) { json ->
+            reads.req(listOf(ask), pubkeys.size + ROOM_SLACK, within, readBytes) { json ->
                 val p = Event.fromJsonOrNull(json) ?: return@req
                 if ((newest[p.pubKey]?.createdAt ?: -1) < p.createdAt) newest[p.pubKey] = p
             }

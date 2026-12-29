@@ -42,6 +42,12 @@ data class RouterConfig(
     /** Ids per dedup probe query, `VESPA_DEDUP_CHUNK`: the store's knob, taken from its tuning so ingest matches it. */
     val ingestDedupChunk: Int = EngineTuning.DEFAULT_DEDUP_CHUNK,
     /**
+     * What the events waiting in the ingest pipeline may hold together before upstream reads back off,
+     * in MiB (`SYNC_INGEST_QUEUE_MB`): the sync's equivalent of the relay's `RELAY_INGEST_QUEUE_MB`. A
+     * count cap alone let a flood of frame-sized mirrored events hold far more than the heap allows.
+     */
+    val ingestQueueMb: Int = DEFAULT_INGEST_QUEUE_MB,
+    /**
      * Negentropy paging: the events one reconcile window aims to hold, the floor and ceiling
      * the learned per-peer size moves between, and how far below `now` a sweep stops.
      */
@@ -65,6 +71,9 @@ data class RouterConfig(
 
         /** What a mirrored event's arrival may be delayed by, for one write where a live trickle would make many. */
         const val DEFAULT_INGEST_LINGER_MS = 100L
+
+        /** The ingest pipeline's byte budget when unset, in MiB; matches the relay's `DEFAULT_PIPELINE_QUEUE_MB`. */
+        const val DEFAULT_INGEST_QUEUE_MB = 512
 
         const val DEFAULT_VISIT_CONCURRENCY = 128
 

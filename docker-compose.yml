@@ -31,6 +31,9 @@ x-store-tuning: &store-tuning
   VESPA_RECENCY_MEMORY: ${VESPA_RECENCY_MEMORY:-}
   VESPA_ID_FIRST: ${VESPA_ID_FIRST:-}
   VESPA_ID_FIRST_MAX_DIRECT_HITS: ${VESPA_ID_FIRST_MAX_DIRECT_HITS:-}
+  # The form a deploy ships event ids in: `string`, `both`, `ready` or `longs`; unset keeps the
+  # serving one. The string→both→longs migration is staged — the store's docs/upgrading.md.
+  VESPA_ID_FORM: ${VESPA_ID_FORM:-}
   VESPA_SELECT_QUERIES: ${VESPA_SELECT_QUERIES:-}
   VESPA_LEAN_CHAIN: ${VESPA_LEAN_CHAIN:-}
   VESPA_STREAM_READS: ${VESPA_STREAM_READS:-}
@@ -585,6 +588,8 @@ services:
       # (the store serializes writes). Lower the batch to cut memory.
       SYNC_INGEST_BATCH: ${SYNC_INGEST_BATCH:-8192}
       SYNC_INGEST_CONCURRENCY: ${SYNC_INGEST_CONCURRENCY:-2}
+      # Byte budget for the events waiting in the ingest pipeline, before upstream reads back off.
+      SYNC_INGEST_QUEUE_MB: ${SYNC_INGEST_QUEUE_MB:-}
       # How long a narrow batch waits for more mirrored events before it is written.
       SYNC_INGEST_LINGER_MS: ${SYNC_INGEST_LINGER_MS:-}
       # Defaults for `relaySource = [...]` streams, whose relay list is read out of

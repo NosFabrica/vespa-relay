@@ -20,7 +20,16 @@
  */
 package com.nosfabrica.vespa.relay.server
 
+import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
+import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
+import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.Message
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
+import com.vitorpamplona.quartz.nip01Core.relay.server.SessionSink
 import io.netty.channel.embedded.EmbeddedChannel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -64,4 +73,49 @@ class NativeInboxTest {
         assertTrue(small.paused)
         assertEquals(INBOUND_SHARE_BYTES + 1L, short.held())
     }
+
+    @Test
+    fun `a command stays counted against the process budget while it runs, and is counted out when it completes`() =
+        runBlocking {
+            // The command parks in awaitRoom (which the reader enters right after re-charging the budget), so it is
+            // still in the heap, dequeued but not yet run, while we observe the budget.
+            val budget = ProcessBudget(Long.MAX_VALUE)
+            val limits = InboundLimits(1_000_000, null)
+            val arrived = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val inbox =
+                NativeInbox(
+                    channel,
+                    NativeInbound(limits, null, OPEN_MESSAGE_DEADLINE_MS, Keepalive(), budget),
+                    InboundFrameDecoder(limits),
+                    awaitRoom = {
+                        arrived.complete(Unit)
+                        release.await()
+                    },
+                ) { false }
+            val url = RelayUrlNormalizer.normalize("ws://localhost:7777")
+            val store = NostrSemanticsStore(InMemoryEventIndex(), relay = url)
+            val session =
+                NostrRelayServer(store, url).connect(
+                    object : SessionSink {
+                        override fun message(message: Message) = Unit
+
+                        override fun raw(json: String) = Unit
+                    },
+                )
+            inbox.start(session) {}
+
+            val command = """["CLOSE","sub"]"""
+            inbox.queue(command)
+            // While it is parked mid-run its bytes are held against the process budget, not lost once it left the queue.
+            withTimeout(5_000) { arrived.await() }
+            assertEquals(command.length.toLong(), budget.held(), "the parked command is counted against the process budget")
+
+            // Letting it finish hands its bytes back exactly once (the reader's finally).
+            release.complete(Unit)
+            withTimeout(5_000) { while (budget.held() != 0L) delay(10) }
+            assertEquals(0L, budget.held())
+
+            inbox.end()
+        }
 }
