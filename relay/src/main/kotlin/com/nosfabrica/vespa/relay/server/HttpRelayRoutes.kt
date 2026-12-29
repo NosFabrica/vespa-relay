@@ -75,7 +75,12 @@ class HttpRelay(
     }
 }
 
-/** An eighth of the heap, as the websocket's inbound and outbound budgets are: enough for many ordinary commands. */
+/**
+ * An eighth of the heap, as the websocket's inbound and outbound budgets are: enough for many ordinary commands.
+ * These three budgets are independent, so in the worst case they commit three eighths of the heap at once; that
+ * is the intended headroom, leaving the rest for Netty, the store client and the engine's working set. Give them
+ * a shared ceiling here only if that margin proves too thin in practice.
+ */
 internal fun defaultHttpBodyBudgetBytes(): Long = Runtime.getRuntime().maxMemory() / 8
 
 /**
@@ -252,7 +257,13 @@ private suspend fun ApplicationCall.respondNotice(
 
 private suspend fun ApplicationCall.respondBusy(gate: HttpRelayGate) = respondNotice("rate-limited: the relay is running its limit of ${gate.total} HTTP commands", HttpStatusCode.ServiceUnavailable)
 
-/** The body, or null when it is over [max]. The +1 read catches a lying Content-Length and chunked uploads. */
+/**
+ * The body, or null when it is over [max]. The +1 read catches a lying Content-Length and chunked uploads.
+ *
+ * Unlike [receiveBudgeted] this charges no process byte budget, so its callers (the NIP-86, OpenRanking, MCP and
+ * blocked-ids POST routes) must keep [max] small; the NIP-FE path, whose cap is tens of MiB, uses [receiveBudgeted]
+ * instead. Route a caller through [receiveBudgeted] if its [max] ever grows large or its concurrency is unbounded.
+ */
 internal suspend fun ApplicationCall.receiveBounded(max: Long): ByteArray? {
     if ((request.contentLength() ?: 0) > max) return null
     return receiveChannel().readBuffer(max + 1).readByteArray().takeIf { it.size <= max }
@@ -281,15 +292,22 @@ private const val HTTP_BODY_CHUNK = 64L * 1024
  * over [max] bytes is [BoundedBody.TooLarge], a chunk the budget cannot take is [BoundedBody.NoRoom], and both
  * release whatever was charged before returning. A [BoundedBody.Body] keeps its [BoundedBody.Body.charged]
  * bytes in [budget] until the caller gives them back, so the body is counted while the handler still holds it.
+ *
+ * A declared Content-Length over [max] is refused before anything is read; a chunked upload (no Content-Length)
+ * has no size to check up front, so it is read and charged a chunk at a time until it crosses [max], buffering up
+ * to [max] (plus one [chunk]) before the [BoundedBody.TooLarge]. Either way [budget] bounds the total held.
  */
 internal suspend fun ApplicationCall.receiveBudgeted(
     max: Long,
     budget: ProcessBudget,
     chunk: Long = HTTP_BODY_CHUNK,
 ): BoundedBody {
-    if ((request.contentLength() ?: 0) > max) return BoundedBody.TooLarge
+    val declared = request.contentLength()
+    if ((declared ?: 0) > max) return BoundedBody.TooLarge
     val channel = receiveChannel()
-    val body = ByteArrayOutputStream()
+    // Sized to the declared length when it is known and fits, so the stream never doubles its backing array as it
+    // fills (which would hold up to ~2x the body on each regrow); an unknown length starts at one chunk.
+    val body = ByteArrayOutputStream(declared?.takeIf { it in 0..max }?.toInt() ?: chunk.toInt())
     var charged = 0L
     try {
         while (true) {
