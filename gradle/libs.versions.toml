@@ -8,7 +8,7 @@ app = "0.1.0"
 quartz = "2.42.1"
 # A bump also rewrites gradle/verification-metadata.xml, and is not done until the store's integration
 # gate has run against this commit: the steps are in dependency-pins.md.
-vespaEventStore = "1e209ed6901d"
+vespaEventStore = "ecfc701c2cd4"
 coroutines = "1.11.0"
 serialization = "1.13.0"
 ktor = "3.6.3"

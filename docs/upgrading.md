@@ -4,6 +4,17 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## Large trust events no longer fill the query container's heap (December 2026)
+
+Nothing to do if the Vespa package with the `eventheader` summary (the entry below) is deployed; if not, deploy it first.
+
+- **Trust cards and provider lists (kinds 30382 and 10040) are read without their bodies** when the relay projects,
+  replaces or removes them. Every process reads every stored list again on a timer and after each new one, so a few
+  hundred published with bodies of megabytes could have killed the container over and over.
+- **A process that found the summary missing tries it again after five minutes**; before, only a restart did.
+- **`MAX_CONTENT_LENGTH` and `MAX_EVENT_TAGS` still matter**: large tags, and large events served to clients, are read
+  whole. The defaults are 131,072 and 2,000.
+
 ## The trust drain no longer kills the query container: the Vespa package changed (December 2026)
 
 Re-deriving subjects with tens of thousands of trust cards could fill the Vespa query container's heap. It died, came
