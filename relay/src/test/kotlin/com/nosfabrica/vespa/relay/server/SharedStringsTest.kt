@@ -48,16 +48,18 @@ class SharedStringsTest {
     private fun parsed(json: String = frame): Filter = (OptimizedJsonMapper.fromJsonToCommand(json) as ReqCmd).filters.single()
 
     @Test
-    fun `two parsed filters hold one copy of each id, author, tag name and tag value`() {
-        assertNotSame(parsed().authors!![0], parsed().authors!![0], "the parser shares strings itself now, and sharingStrings can go")
+    fun `two parsed filters share one copy of each tag name, but not the high-cardinality fields`() {
         val a = parsed().sharingStrings()
         val b = parsed().sharingStrings()
-        assertSame(a.authors!![0], b.authors!![0])
-        assertSame(a.ids!![0], b.authors!![0])
-        assertSame(a.tags!!.getValue("p")[0], b.authors!![0])
-        assertSame(a.tags!!.getValue("t")[0], b.tags!!.getValue("t")[0])
-        assertSame(a.tagsAll!!.getValue("t")[0], b.tagsAll!!.getValue("t")[0])
+        // The tag NAMES are interned: one copy serves every open subscription that names them.
         assertSame(a.tags!!.keys.first(), b.tags!!.keys.first())
+        assertSame(a.tagsAll!!.keys.first(), b.tagsAll!!.keys.first())
+        // Ids, authors and tag VALUES are left as parsed: interning unique hex saves no heap and bloats
+        // the JVM's global string table, so sharingStrings no longer touches them.
+        assertNotSame(a.ids!![0], b.ids!![0])
+        assertNotSame(a.authors!![0], b.authors!![0])
+        assertNotSame(a.tags!!.getValue("p")[0], b.tags!!.getValue("p")[0])
+        assertNotSame(a.tags!!.getValue("t")[0], b.tags!!.getValue("t")[0])
     }
 
     @Test
@@ -101,7 +103,10 @@ class SharedStringsTest {
                     open.cancel()
                 }
                 assertEquals(2, asked.size)
-                assertSame(asked[0].authors!![0], asked[1].authors!![0])
+                // The open REQ kept sharingStrings' output: its tag names are the shared copy, while its
+                // authors are left as each REQ parsed them.
+                assertSame(asked[0].tags!!.keys.first(), asked[1].tags!!.keys.first())
+                assertNotSame(asked[0].authors!![0], asked[1].authors!![0])
             } finally {
                 ingest.close()
             }

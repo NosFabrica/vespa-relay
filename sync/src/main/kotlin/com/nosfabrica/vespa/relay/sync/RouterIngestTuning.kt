@@ -23,5 +23,20 @@ package com.nosfabrica.vespa.relay.sync
 import com.nosfabrica.vespa.relay.config.RouterConfig
 import com.nosfabrica.vespa.relay.ingest.IngestTuning
 
-/** The mirror's pipeline as the router config sizes it; [IngestTuning]'s own defaults for the rest. */
-internal fun RouterConfig.ingestTuning(): IngestTuning = IngestTuning(ingestConcurrency, ingestBatch, ingestDedupChunk, lingerMs = ingestLingerMs, patient = true)
+/**
+ * The mirror's pipeline as the router config sizes it; [IngestTuning]'s own defaults for the rest.
+ *
+ * A byte budget and a shallow queue, as the serving relay's own publish and mirror lanes carry: without
+ * [IngestTuning.queueBytes] the pipeline bounds only the COUNT of waiting events, and a flood of
+ * frame-sized events pulled from upstream could hold far more than the heap allows before back-pressure.
+ */
+internal fun RouterConfig.ingestTuning(): IngestTuning =
+    IngestTuning(
+        ingestConcurrency,
+        ingestBatch,
+        ingestDedupChunk,
+        lingerMs = ingestLingerMs,
+        patient = true,
+        queue = ingestConcurrency * ingestBatch,
+        queueBytes = ingestQueueMb * 1_048_576L,
+    )

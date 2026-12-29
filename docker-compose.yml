@@ -585,6 +585,8 @@ services:
       # (the store serializes writes). Lower the batch to cut memory.
       SYNC_INGEST_BATCH: ${SYNC_INGEST_BATCH:-8192}
       SYNC_INGEST_CONCURRENCY: ${SYNC_INGEST_CONCURRENCY:-2}
+      # Byte budget for the events waiting in the ingest pipeline, before upstream reads back off.
+      SYNC_INGEST_QUEUE_MB: ${SYNC_INGEST_QUEUE_MB:-}
       # How long a narrow batch waits for more mirrored events before it is written.
       SYNC_INGEST_LINGER_MS: ${SYNC_INGEST_LINGER_MS:-}
       # Defaults for `relaySource = [...]` streams, whose relay list is read out of

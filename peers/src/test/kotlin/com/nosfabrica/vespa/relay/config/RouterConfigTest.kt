@@ -1046,6 +1046,9 @@ class RouterConfigTest {
         assertEquals(2, stock.ingestConcurrency)
         assertEquals(8_192, stock.ingestBatch)
         assertEquals(700, RouterConfigLoader.fromEnv(mapOf("SYNC_CONFIG" to streamsConfig, "SYNC_INGEST_BATCH" to "700"))!!.ingestBatch)
+        // The pipeline's byte budget: the relay's 512 MiB default, overridden by SYNC_INGEST_QUEUE_MB.
+        assertEquals(RouterConfig.DEFAULT_INGEST_QUEUE_MB, stock.ingestQueueMb)
+        assertEquals(256, RouterConfigLoader.fromEnv(mapOf("SYNC_CONFIG" to streamsConfig, "SYNC_INGEST_QUEUE_MB" to "256"))!!.ingestQueueMb)
     }
 
     @Test
