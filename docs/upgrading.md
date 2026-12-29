@@ -4,6 +4,14 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## The relay statistic counts `r` tags alone, and at most 100,000 (December 2026)
+
+Nothing to do. `/stats.json`'s `relayDistribution` made Vespa group every tag of every stored relay list to count the
+relays among them. Someone publishing 60 lists of 20,000 tags could have killed the query container on every pass.
+
+- **Past 100,000 relays**, `total` is a floor and the section says `totalAtLeast: true`.
+- **An author-sharded store takes no such limit**, so there every relay named is still grouped, without the other tags.
+
 ## Large trust events no longer fill the query container's heap (December 2026)
 
 Nothing to do if the Vespa package with the `eventheader` summary (the entry below) is deployed; if not, deploy it first.

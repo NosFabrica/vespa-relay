@@ -57,6 +57,8 @@ class StatsRollupTest {
         private val failing: Set<String> = emptySet(),
         /** Refused with a CancellationException nobody cancelled. */
         private val cancelling: Set<String> = emptySet(),
+        /** Refused as the store refuses a pipeline author sharding cannot answer. */
+        private val refusing: Set<String> = emptySet(),
     ) : StatsQueries {
         data class Ask(
             val pipeline: String,
@@ -73,6 +75,7 @@ class StatsRollupTest {
         ): JsonObject {
             asked += Ask(pipeline, scope, source)
             if (pipeline in cancelling) throw CancellationException("the client gave up on `$pipeline`")
+            if (pipeline in refusing) throw StatsQueryRefused("the store's grouping read failed")
             if (pipeline in failing) error("vespa 400 — refused `$pipeline`")
             val body =
                 when {
@@ -123,6 +126,23 @@ class StatsRollupTest {
                 asked.any { it.pipeline == StatsYql.distinct("pubkey") && 9735 in it.where.kinds },
                 "the zap wallets walk every receipt in the store to return a handful of services",
             )
+        }
+    }
+
+    /** Grouped whole, the other tags of 60 long relay lists were groups enough to kill the query container. */
+    @Test
+    fun `the relay distribution groups relays alone, and no more than a bound where the engine takes one`() {
+        runBlocking {
+            val bounded = FakeQueries()
+            rollup(bounded).compute()
+            val asked = bounded.asked.single { it.pipeline.contains(StatsYql.TAG) }.pipeline
+            assertEquals("all(group(tag_index) filter(regex(\"r:.*\", tag_index)) max(100000) precision(100000) order(-count()) each(output(count())))", asked)
+
+            // An author-sharded store refuses the bound: the relays are still counted, still alone.
+            val sharded = FakeQueries(refusing = setOf(asked))
+            val doc = rollup(sharded).compute()
+            assertEquals(listOf(asked, "all(group(tag_index) filter(regex(\"r:.*\", tag_index)) each(output(count())))"), sharded.asked.map { it.pipeline }.filter { it.contains(StatsYql.TAG) })
+            assertTrue("$doc".contains("NIP-65"), "the section is published")
         }
     }
 
