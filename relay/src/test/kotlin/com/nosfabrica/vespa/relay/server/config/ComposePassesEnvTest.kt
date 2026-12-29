@@ -83,6 +83,12 @@ class ComposePassesEnvTest {
         )
     }
 
+    /** Unset is in-memory in the code, so without a path from compose every restart lifts the bans. */
+    @Test
+    fun `an unset ban list path is a file in the mounted volume`() {
+        assertTrue("RELAY_STATE_FILE: \${RELAY_STATE_FILE:-/var/lib/vespa-relay/" in repoFile("docker-compose.yml").readText())
+    }
+
     @Test
     fun `the pulse ports are published on loopback only`() {
         val compose = repoFile("docker-compose.yml").readText()

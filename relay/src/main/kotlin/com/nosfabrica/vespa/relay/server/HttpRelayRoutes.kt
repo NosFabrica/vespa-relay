@@ -234,9 +234,11 @@ internal suspend fun ApplicationCall.receiveBounded(max: Long): ByteArray? {
 
 /** Unset limits are the defaults', so the body cap and the engine's cap never disagree. */
 private val defaultMaxMessageLength: Int =
-    com.nosfabrica.vespa.relay.server.config
-        .defaultRelayLimits()
-        .maxMessageLength ?: 262_144
+    checkNotNull(
+        com.nosfabrica.vespa.relay.server.config
+            .defaultRelayLimits()
+            .maxMessageLength,
+    )
 
 /**
  * Whether an `Accept-Encoding` admits gzip. A `gzip` entry decides on its own; `*` speaks only for

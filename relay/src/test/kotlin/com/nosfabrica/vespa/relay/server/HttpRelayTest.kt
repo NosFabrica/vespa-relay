@@ -96,7 +96,7 @@ class HttpRelayTest {
     }
 
     private val index = RecordingIndex()
-    private val relay = NostrRelayServer(TrickleStore(NostrSemanticsStore(index, relay = relayUrl)), relayUrl)
+    private val relay = NostrRelayServer(TrickleStore(NostrSemanticsStore(index, relay = relayUrl)), relayUrl, limits = SMALL_MESSAGES)
     private val alice = NostrSignerSync()
     private val client = HttpClient.newHttpClient()
 

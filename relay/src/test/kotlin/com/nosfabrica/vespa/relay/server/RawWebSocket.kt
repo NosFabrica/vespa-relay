@@ -219,9 +219,15 @@ internal class RawWebSocket(
 
 private val relayUrl = RelayUrlNormalizer.normalize("ws://localhost:7777")
 
+/**
+ * A 262,144-character message cap: small enough for a test to pass it, and under the default frame cap,
+ * so a message between the two is refused by id.
+ */
+internal val SMALL_MESSAGES = relayLimitsFromEnv(mapOf("MAX_MESSAGE_LENGTH" to "262144"))
+
 /** A relay on an ephemeral port over an in-memory store, with one upgraded raw socket to it. */
 internal fun <T> withRawRelay(
-    limits: RelayLimits = relayLimitsFromEnv(emptyMap()),
+    limits: RelayLimits = SMALL_MESSAGES,
     maxFrameBytes: Int = defaultMaxFrameBytes(limits),
     ingest: EventIngest? = null,
     openMessageDeadlineMs: Long = OPEN_MESSAGE_DEADLINE_MS,

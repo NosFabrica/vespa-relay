@@ -102,7 +102,7 @@ object RouterConfigLoader {
         }
         val upInterval = env.strictLong("SYNC_UP_INTERVAL_SECONDS", 10L..MAX_SECONDS) ?: 300L
         val ingestConcurrency = env.strictInt("SYNC_INGEST_CONCURRENCY", 1..64) ?: 2
-        val ingestBatch = env.strictInt("SYNC_INGEST_BATCH", 1..20_000) ?: 1000
+        val ingestBatch = env.strictInt("SYNC_INGEST_BATCH", 1..20_000) ?: RouterConfig.DEFAULT_INGEST_BATCH
         val ingestLingerMs = env.strictLong("SYNC_INGEST_LINGER_MS", 0L..10_000L) ?: RouterConfig.DEFAULT_INGEST_LINGER_MS
         // Removed settings are refused, never ignored.
         require(env["SYNC_NEG_MIN_EVENTS"].isNullOrBlank()) {
@@ -203,7 +203,7 @@ object RouterConfigLoader {
         hocon: String? = null,
         upIntervalSec: Long = 300L,
         ingestConcurrency: Int = 2,
-        ingestBatch: Int = 1000,
+        ingestBatch: Int = RouterConfig.DEFAULT_INGEST_BATCH,
         relaySourceDefaults: RelaySourceDefaults = RelaySourceDefaults(),
         syncOrigin: File? = null,
     ): RouterConfig {

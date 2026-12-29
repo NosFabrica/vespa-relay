@@ -99,7 +99,7 @@ class RelayWriterTest {
     @Volatile private var deleteHook: EventCommandHandler? = MirrorDeleteHandler(relayKey.pubKey, purge = { filter -> store.delete(filter) })
 
     private val relay =
-        NostrRelayServer(store, relayUrl, kindDeny = setOf(7), mirrorLane = MirrorLane(relayKey.pubKey, mirror)).also {
+        NostrRelayServer(store, relayUrl, limits = SMALL_MESSAGES, kindDeny = setOf(7), mirrorLane = MirrorLane(relayKey.pubKey, mirror)).also {
             it.eventCommandHandler =
                 object : EventCommandHandler {
                     override suspend fun handle(
@@ -108,7 +108,7 @@ class RelayWriterTest {
                     ): OkMessage? = deleteHook?.handle(event, ctx)
                 }
         }
-    private val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), wait = false)
+    private val server = serveRelay(relay = relay, port = 0, nip11 = Nip11Info(), limits = SMALL_MESSAGES, wait = false)
     private val port =
         runBlocking {
             server.engine

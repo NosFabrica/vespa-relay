@@ -4,6 +4,31 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## New defaults: larger events, wider sync batches, fewer statistics passes (December 2026)
+
+Nothing to do if your `.env` came from `.env.example`, which already set all of these. Only a setting you leave unset
+changes; set the old value to keep it.
+
+| Setting | Was | Now |
+|---|---|---|
+| `MAX_EVENT_TAGS` | 2000 | 20000 |
+| `MAX_CONTENT_LENGTH` | 131072 | 10485760 |
+| `MAX_MESSAGE_LENGTH` | 262144 | 15728640 |
+| `SYNC_INGEST_BATCH` | 1000 | 8192 |
+| `SYNC_TOR_MAX_SOCKETS` | 32 | 128 |
+| `STATS_INTERVAL_SECONDS` | 900 | 21600 |
+| `QUARTZ_LOG_LEVEL` | quartz's `DEBUG` | `WARN` |
+| `RELAY_STATE_FILE`, in `docker-compose.yml` | in memory | `/var/lib/vespa-relay/relay-state.json` |
+
+- **Follow lists over 2,000 follows, and longer posts, are now stored**, from clients and the mirror alike. Those the
+  mirror was refused before come back only on a stream that audits its past (`negentropySyncThePastSeconds`).
+- **A `MAX_FRAME_BYTES` you set must now be at least 47185920**, three times the new `MAX_MESSAGE_LENGTH`, or the relay
+  does not start. Raise it, unset it, or set `MAX_MESSAGE_LENGTH` too.
+- **A client may hold more memory**: up to about 140 MB for one message. Lower `MAX_MESSAGE_LENGTH` on a small heap, and
+  `SYNC_INGEST_BATCH` on a small sync: up to 16,384 mirrored events now wait there, where it was 4,096.
+- **NIP-86 bans survive a restart under compose.** Elsewhere, set `RELAY_STATE_FILE` yourself.
+- **`/stats.html` is up to six hours old**, and the parse reports are quiet unless you ask for `DEBUG`.
+
 ## Large requests no longer kill the query container, and reads no longer come back short (December 2026)
 
 Nothing to do.
@@ -33,7 +58,7 @@ Nothing to do if the Vespa package with the `eventheader` summary (the entry bel
   replaces or removes them. Every process reads every stored list again on a timer and after each new one, so a few
   hundred published with bodies of megabytes could have killed the container over and over.
 - **A process that found the summary missing tries it again after five minutes**; before, only a restart did.
-- **`MAX_CONTENT_LENGTH` and `MAX_EVENT_TAGS` still matter**, for the reason above. The defaults are 131,072 and 2,000.
+- **`MAX_CONTENT_LENGTH` and `MAX_EVENT_TAGS` still matter**, for the reason above.
 
 ## The trust drain no longer kills the query container: the Vespa package changed (December 2026)
 

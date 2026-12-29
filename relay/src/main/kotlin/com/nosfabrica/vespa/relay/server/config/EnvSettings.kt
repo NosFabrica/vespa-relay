@@ -44,17 +44,19 @@ import com.vitorpamplona.quartz.nip77Negentropy.NegentropySettings
  * What one connection may ask for. The engine enforces these and NIP-11 `limitation` is rendered from them.
  * A REQ naming no `limit` is served 500 events, strfry's default, not the 5,000 `max_limit` allows: a client
  * that reconnects and catches up with open filters otherwise pulls ten times the history it shows.
+ * The size limits judge mirrored events too, and a refusal there is final: at 2,000 tags a longer follow
+ * list is never stored.
  */
 fun defaultRelayLimits(): RelayLimits =
     RelayLimits(
-        maxMessageLength = 262_144,
+        maxMessageLength = 15_728_640,
         maxSubscriptions = 50,
         maxFilters = 20,
         maxLimit = 5_000,
         defaultLimit = 500,
         maxSubidLength = 256,
-        maxEventTags = 2_000,
-        maxContentLength = 131_072,
+        maxEventTags = 20_000,
+        maxContentLength = 10_485_760,
         minPowDifficulty = 0,
         // False even with the read-lens gate on: `observer:` and `include:spam` need no signature.
         authRequired = false,
@@ -118,7 +120,7 @@ fun RelayLimits.withRestrictedWrites(): RelayLimits =
     )
 
 /** The most UTF-8 bytes a message of the engine's length can take: three per character, as the HTTP body cap counts it. */
-fun messageBytes(limits: RelayLimits): Long = (limits.maxMessageLength ?: defaultRelayLimits().maxMessageLength ?: 262_144) * 3L
+fun messageBytes(limits: RelayLimits): Long = checkNotNull(limits.maxMessageLength ?: defaultRelayLimits().maxMessageLength) * 3L
 
 /**
  * The websocket's frame cap with `MAX_FRAME_BYTES` unset: [DEFAULT_MAX_FRAME_BYTES], or more when the
@@ -368,7 +370,7 @@ private const val DEFAULT_PUBLISH_CONCURRENCY = 1
 
 /**
  * Parsed publishes the pipeline may hold, in the estimate's (high) megabytes. Measured
- * 2026-10-17: a 256 KB frame, the relay's limit, parses to ~476 KB, so the count cap alone (2,000
+ * 2026-10-17: a 256 KB frame, the relay's limit then, parses to ~476 KB, so the count cap alone (2,000
  * waiting plus two 1,000-event passes) let a flood of full frames hold ~1.9 GB of a ~4.2 GB
  * default heap, where quartz's queue held ~0.55 GB. 512 estimated MB is ~840 such events,
  * ~400 MB real; typical kind 3s (~53 KB) stay under the count cap long before this.

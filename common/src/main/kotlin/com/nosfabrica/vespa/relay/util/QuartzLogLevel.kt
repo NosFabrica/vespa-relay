@@ -24,16 +24,14 @@ import com.vitorpamplona.quartz.utils.Log
 import com.vitorpamplona.quartz.utils.LogLevel
 
 /**
- * `QUARTZ_LOG_LEVEL`, quartz's own log floor, which defaults to a DEBUG line per unparseable
- * event. Read by both processes.
+ * `QUARTZ_LOG_LEVEL`, quartz's own log floor, read by every process. Unset or unreadable is WARN, since
+ * quartz's own floor is DEBUG: a line per unparseable event, thousands of them in a backfill.
  */
 fun applyQuartzLogLevel(env: Map<String, String>) {
-    env["QUARTZ_LOG_LEVEL"]?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.let { name ->
-        val level = LogLevel.entries.firstOrNull { it.name == name }
-        if (level == null) {
-            System.err.println("QUARTZ_LOG_LEVEL '$name' is not one of ${LogLevel.entries.joinToString("/") { it.name }} — ignored")
-        } else {
-            Log.minLevel = level
-        }
+    val name = env["QUARTZ_LOG_LEVEL"]?.trim()?.uppercase().orEmpty()
+    val level = LogLevel.entries.firstOrNull { it.name == name }
+    if (level == null && name.isNotEmpty()) {
+        System.err.println("QUARTZ_LOG_LEVEL '$name' is not one of ${LogLevel.entries.joinToString("/") { it.name }} — running at WARN")
     }
+    Log.minLevel = level ?: LogLevel.WARN
 }

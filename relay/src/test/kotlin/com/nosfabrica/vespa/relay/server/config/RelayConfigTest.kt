@@ -42,6 +42,10 @@ class RelayConfigTest {
         assertEquals(5_000, d.maxLimit)
         // A REQ naming no `limit` gets a tenth of the ceiling; one that wants more asks for it.
         assertEquals(500, d.defaultLimit)
+        // A refusal of a mirrored event is final, so the defaults admit long follow lists and long posts.
+        assertEquals(20_000, d.maxEventTags)
+        assertEquals(10_485_760, d.maxContentLength)
+        assertEquals(15_728_640, d.maxMessageLength)
         assertEquals(false, d.authRequired)
     }
 

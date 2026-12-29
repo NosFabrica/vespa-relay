@@ -406,8 +406,8 @@ silently-inert case, so the boot stops with the file and the bad entry named
 it aside is the explicit way to start empty. Every entry is checked, not only
 the JSON parse, because each field accessor throws in its own right. Writes
 go through `writeDurably`, so a crash leaves the old file or the new one.
-`openBanStore` treats blank as unset because compose's `${RELAY_STATE_FILE:-}`
-delivers `""`.
+`openBanStore` treats blank as unset, since an orchestrator that maps an unset
+variable delivers `""`; compose fills in a file in the mounted volume.
 
 **The NIP-86 body is bounded before buffering.** NIP-98 binds the token to the
 sha256 of the whole body, so the handler can only check size after reading;
@@ -492,7 +492,7 @@ it does (RFC 6455 5.5.3 asks for no more).
 
 **A message the engine cannot take is answered by id, and on the native
 transport it is read without being held.** The websocket cap was the engine's
-length at three bytes per character (786,432 with the default 256 KiB), and it
+length at three bytes per character (786,432 with the 256 KiB of the time), and it
 closed the connection: on 2026-11-24 one real 1,014,148-byte kind 3 in a bulk
 publish dropped the socket and the ~1,500 EVENTs in flight on it, which NIP-01
 owed an OK each. Raising the cap to 4 MiB fixed that and cost memory, because
@@ -521,8 +521,8 @@ then its inbox (paused at 16M characters, below) and the one message being
 read, of at most the engine's length in bytes: those bytes, then the decoded
 string, which is as large again, or twice as large where one character falls
 outside Latin-1 and the JVM stores it in UTF-16. That is up to three times the
-engine's length in bytes, about 2.4 MB at the defaults and about 140 MB at the
-shipped `MAX_MESSAGE_LENGTH=15728640` (45 MiB of bytes), where Netty's path
+engine's length in bytes, about 140 MB at the
+default `MAX_MESSAGE_LENGTH=15728640` (45 MiB of bytes), where Netty's path
 held the frame two or three times over (the cumulation, past 4 MiB grown to
 double, and its copy) before the same string: an operator who raises
 `MAX_MESSAGE_LENGTH` buys that per connection.

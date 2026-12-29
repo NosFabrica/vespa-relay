@@ -56,7 +56,8 @@ data class TorSettings(
         /** A connect timeout, not an idle window: a circuit plus a rendezvous is seconds of work. */
         const val DEFAULT_CONNECT_TIMEOUT_SEC = 90L
 
-        const val DEFAULT_MAX_SOCKETS = 32
+        /** An onion dial mostly waits on Tor's descriptor walk, not on this box, so many can wait at once. */
+        const val DEFAULT_MAX_SOCKETS = 128
 
         const val PROBE_TIMEOUT_MS = 3_000
 
