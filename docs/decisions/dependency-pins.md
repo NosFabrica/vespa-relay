@@ -90,8 +90,11 @@ like `duplicate:`; its `IngestQueue` answers what a shutdown leaves unstored. A 
 normalizes to another server. Quartz can answer an
 ephemeral event nobody heard with `mute:` (`reportEphemeralListeners`), and it is left off.
 
-**`vespaEventStore` `03ec06dde116`** (`main`, December 2026, vespa-eventstore#268). It names quartz 2.42.1, forced up
-to the 2.43.1 above. Over the previous pin (vespa-eventstore#265): event ids are kept as four longs in memory
+**`vespaEventStore` `35c387ba82fa`** (`main`, December 2026, vespa-eventstore#269). It names quartz 2.43.1, the
+version the relay forces. Over the previous relay pin (`03ec06dde116`, vespa-eventstore#268): a search over
+threaded kinds — kind 1 together with 11 or 1111 — now favours recent posts as strongly as a kind-1 search has,
+the median top-10 age across 20 real searches dropping from 918 days to 54; the store sends the weight with the
+query, so nothing on the relay side changes (vespa-eventstore#269). Earlier, over vespa-eventstore#265: event ids are kept as four longs in memory
 rather than a hex string, about 9 GiB less at 200M documents (vespa-eventstore#261) — a **staged Vespa redeploy**,
 the steps in the store's `docs/upgrading.md`; a feed page the engine cut is always re-read exact, and a list of
 ids answers only the ids asked for (vespa-eventstore#266); a bucket move keeps the fields the schema derives
