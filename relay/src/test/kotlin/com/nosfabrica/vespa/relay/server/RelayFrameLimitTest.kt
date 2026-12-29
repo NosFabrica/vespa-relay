@@ -89,7 +89,7 @@ class RelayFrameLimitTest {
 
     @Test
     fun `a fragmented message past the frame cap closes with 1009 after a NOTICE`() {
-        val limits = relayLimitsFromEnv(emptyMap())
+        val limits = SMALL_MESSAGES
         val cap = messageBytes(limits).toInt() * 2
         withRawRelay(limits = limits, maxFrameBytes = cap) { ws ->
             // Fragments each under the cap, together over it: the message is bounded, not just each frame.
@@ -103,12 +103,13 @@ class RelayFrameLimitTest {
 
     @Test
     fun `MAX_FRAME_BYTES is at least the engine's length in bytes`() {
-        val limits = relayLimitsFromEnv(emptyMap())
+        val limits = SMALL_MESSAGES
         assertEquals(DEFAULT_MAX_FRAME_BYTES, maxFrameBytesFromEnv(emptyMap(), limits))
         assertEquals(8_000_000, maxFrameBytesFromEnv(mapOf("MAX_FRAME_BYTES" to "8000000"), limits))
         assertFailsWith<IllegalStateException> { maxFrameBytesFromEnv(mapOf("MAX_FRAME_BYTES" to (messageBytes(limits) - 1).toString()), limits) }
         // Below the floor the refusal names the setting that sets it, and the number.
-        val shipped = relayLimitsFromEnv(mapOf("MAX_MESSAGE_LENGTH" to "15728640"))
+        val shipped = relayLimitsFromEnv(emptyMap())
+        assertEquals(47_185_920, maxFrameBytesFromEnv(emptyMap(), shipped))
         val refusal = assertFailsWith<IllegalStateException> { maxFrameBytesFromEnv(mapOf("MAX_FRAME_BYTES" to "4194304"), shipped) }.message!!
         assertTrue("MAX_MESSAGE_LENGTH" in refusal && "47185920" in refusal, refusal)
         // An engine length past the default raises the default with it.
@@ -118,7 +119,7 @@ class RelayFrameLimitTest {
 
     @Test
     fun `a frame declaring more than the cap is refused from its header`() {
-        val limits = relayLimitsFromEnv(emptyMap())
+        val limits = SMALL_MESSAGES
         val cap = defaultMaxFrameBytes(limits)
         withRawRelay(limits, cap) { ws ->
             // One byte over the cap, a handful sent: a server without the cap would sit waiting for the

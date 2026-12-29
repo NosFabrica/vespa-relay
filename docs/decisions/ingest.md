@@ -45,8 +45,8 @@ run in parallel. `IngestCostBench`'s shape sweep on identical 100k work:
 The cap stays because every other writer (verdict edits, the healer, the
 sweep) queues on that mutex, `RelayVerdictRecord.EDIT_DEADLINE_MS` already
 exists for that wait, and nothing has measured how a wider batch lengthens it.
-The lever is `SYNC_INGEST_CONCURRENCY=2 SYNC_INGEST_BATCH=8192`, and `start`
-says so when the cap bites.
+`SYNC_INGEST_CONCURRENCY=2 SYNC_INGEST_BATCH=8192` is the default since
+December 2026 (the batch was 1000), and `start` says so when the cap bites.
 
 **Duplicates are dropped before the signature check.** A schnorr verify costs
 ~48µs/event isolated and 70-95µs in situ, because the router shares cores with
@@ -441,7 +441,7 @@ is stored:
 
 **The queue in front of the workers is one batch per worker deep for the relay**
 (`IngestTuning.queue`), not the mirror's four batches with a 4,096 floor. Every
-waiting publish is a parsed event in the heap, up to the relay's 256 KiB frame
+waiting publish is a parsed event in the heap, up to the relay's message
 limit each, and a publisher's own window already buffers what it sends; the
 mirror's depth rides out download bursts the relay does not have. At the
 defaults that holds 2,000 waiting plus 2,000 in two batches, against 6,096.

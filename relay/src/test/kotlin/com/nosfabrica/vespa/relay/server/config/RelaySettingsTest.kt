@@ -86,7 +86,7 @@ class RelaySettingsTest {
     @Test
     fun `a stats interval is whole seconds, zero is off, and anything else stops the boot`() {
         val d = statsIntervalsFromEnv(emptyMap())
-        assertEquals(900L, d.chartsSeconds)
+        assertEquals(21_600L, d.chartsSeconds, "every six hours")
         assertEquals(0L, statsIntervalsFromEnv(mapOf("STATS_INTERVAL_SECONDS" to "0")).chartsSeconds)
         for (bad in listOf("-5", "0s", "off", "15m")) {
             assertFailsWith<IllegalStateException>(bad) { statsIntervalsFromEnv(mapOf("STATS_INTERVAL_SECONDS" to bad)) }

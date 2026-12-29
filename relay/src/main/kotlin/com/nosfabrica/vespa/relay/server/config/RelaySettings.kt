@@ -96,7 +96,7 @@ class StatsIntervals(
 /** `STATS_INTERVAL_SECONDS`: `0s` or `off` stops the boot rather than running the default. */
 fun statsIntervalsFromEnv(env: Map<String, String>): StatsIntervals =
     StatsIntervals(
-        chartsSeconds = env.strictLong("STATS_INTERVAL_SECONDS", 0..MAX_INTERVAL_SECONDS) ?: 900L,
+        chartsSeconds = env.strictLong("STATS_INTERVAL_SECONDS", 0..MAX_INTERVAL_SECONDS) ?: DEFAULT_STATS_SECONDS,
     )
 
 /**
@@ -111,6 +111,9 @@ internal fun Map<String, String>.httpUrl(
     key: String,
     what: String,
 ): String? = strictHttpUrl(key, what)?.trimEnd('/')
+
+/** Six hours: a pass walks the whole corpus several times, and competes with client reads while it does. */
+private const val DEFAULT_STATS_SECONDS = 6 * 3_600L
 
 /** A week: a rollup slower than that is one nobody is reading, and the cap keeps seconds-to-millis whole. */
 private const val MAX_INTERVAL_SECONDS = 7 * 24 * 3_600L

@@ -36,7 +36,7 @@ data class RouterConfig(
     val upIntervalSec: Long = 300,
     // The store serializes writes, so ingest throughput comes from the batch size, not the workers.
     val ingestConcurrency: Int = 2,
-    val ingestBatch: Int = 1000,
+    val ingestBatch: Int = DEFAULT_INGEST_BATCH,
     /** How long a narrow batch of mirrored events waits for more. SYNC_INGEST_LINGER_MS. */
     val ingestLingerMs: Long = DEFAULT_INGEST_LINGER_MS,
     /** Ids per dedup probe query, `VESPA_DEDUP_CHUNK`: the store's knob, taken from its tuning so ingest matches it. */
@@ -60,6 +60,9 @@ data class RouterConfig(
     val peers: Map<NormalizedRelayUrl, PeerSettings> = emptyMap(),
 ) {
     companion object {
+        /** With two workers, the widest batch the pipeline's 16,384-event queue gives each. */
+        const val DEFAULT_INGEST_BATCH = 8_192
+
         /** What a mirrored event's arrival may be delayed by, for one write where a live trickle would make many. */
         const val DEFAULT_INGEST_LINGER_MS = 100L
 

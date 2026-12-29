@@ -272,7 +272,11 @@ class ParseAuditTest {
 
     @Test
     fun `installFromEnv is off without a file and sets the quartz log floor`() {
-        assertEquals(null, ParseAudit.installFromEnv(emptyMap()))
+        for (unread in listOf(emptyMap(), mapOf("QUARTZ_LOG_LEVEL" to ""), mapOf("QUARTZ_LOG_LEVEL" to "loud"))) {
+            Log.minLevel = LogLevel.DEBUG
+            assertEquals(null, ParseAudit.installFromEnv(unread))
+            assertEquals(LogLevel.WARN, Log.minLevel, "$unread")
+        }
 
         assertEquals(null, ParseAudit.installFromEnv(mapOf("QUARTZ_LOG_LEVEL" to "ERROR")))
         assertEquals(LogLevel.ERROR, Log.minLevel)

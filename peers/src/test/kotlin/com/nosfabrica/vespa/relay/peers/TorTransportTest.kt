@@ -321,6 +321,7 @@ class TorTransportTest {
         assertTrue(s.routeAll)
         assertEquals(30, s.connectTimeoutSec)
         assertEquals(64, s.maxSockets)
+        assertEquals(128, TorSettings.fromEnv(base)?.maxSockets)
         // A sub-5s connect timeout cannot survive a rendezvous.
         assertFailsWith<IllegalStateException> { TorSettings.fromEnv(base + ("SYNC_TOR_CONNECT_TIMEOUT_SECONDS" to "1")) }
         assertFailsWith<IllegalStateException> { TorSettings.fromEnv(base + ("SYNC_TOR_MAX_SOCKETS" to "9000")) }

@@ -1039,6 +1039,15 @@ class RouterConfigTest {
         }
     }
 
+    /** The pipeline splits its queue between the workers, so a default batch wider than a share would be cut. */
+    @Test
+    fun `the default ingest shape spends the whole queue on two wide batches`() {
+        val stock = RouterConfigLoader.fromEnv(mapOf("SYNC_CONFIG" to streamsConfig))!!
+        assertEquals(2, stock.ingestConcurrency)
+        assertEquals(8_192, stock.ingestBatch)
+        assertEquals(700, RouterConfigLoader.fromEnv(mapOf("SYNC_CONFIG" to streamsConfig, "SYNC_INGEST_BATCH" to "700"))!!.ingestBatch)
+    }
+
     @Test
     fun `negentropy paging is on by default and sized from the env`() {
         val stock = RouterConfigLoader.fromEnv(mapOf("SYNC_CONFIG" to streamsConfig))

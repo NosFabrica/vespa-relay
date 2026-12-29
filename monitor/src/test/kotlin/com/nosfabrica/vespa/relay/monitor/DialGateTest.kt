@@ -135,7 +135,7 @@ class DialGateTest {
     /** A Tor permit means a socket, so the gate is the dispatcher's width capped by the operator's knob. */
     @Test
     fun `the Tor gate is the Tor dispatcher's width, and never wider than the operators knob`() {
-        DialGate.over(concurrency = 100, tor = tor(maxSockets = TorSettings.DEFAULT_MAX_SOCKETS)).let {
+        DialGate.over(concurrency = 100, tor = tor(maxSockets = 32)).let {
             assertEquals(100, it.clearnetPermits)
             assertEquals(32, it.torPermits)
         }

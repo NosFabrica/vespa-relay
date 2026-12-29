@@ -243,9 +243,8 @@ services:
       # slow-read log that quotes the query. Off unless you say so.
       PULSE_CLIENT_DETAIL: ${PULSE_CLIENT_DETAIL:-}
       PULSE_SLOW_READ_MS: ${PULSE_SLOW_READ_MS:-}
-      # NIP-86 ban state that must outlive the container — put it in the
-      # mounted volume, e.g. /var/lib/vespa-relay/relay-state.json.
-      RELAY_STATE_FILE: ${RELAY_STATE_FILE:-}
+      # NIP-86 ban state, in the mounted volume so it outlives the container.
+      RELAY_STATE_FILE: ${RELAY_STATE_FILE:-/var/lib/vespa-relay/relay-state.json}
       # The ids of the events a pubkey ban erased, shared with the sync so its
       # reconciles count them as held instead of downloading them again.
       BLOCKED_IDS_DIR: ${BLOCKED_IDS_DIR:-/var/lib/vespa-relay/blocked}
@@ -367,7 +366,8 @@ services:
       FTS_CURSOR_FILE: ${FTS_CURSOR_FILE:-/var/lib/vespa-relay/fts-cursor.txt}
       # How often the corpus statistics behind GET /stats.json are recomputed.
       # The grouping queries compete with client reads, so 0 (off) is a
-      # legitimate choice on a busy box — the endpoint then answers 503. The
+      # legitimate choice on a busy box — the endpoint then answers 503. Empty
+      # is every six hours. The
       # document is held in memory only: the pass runs behind the server, a
       # first one over this corpus is minutes, no restart waits on it, and the
       # page shows its waiting card until it lands.
@@ -379,9 +379,8 @@ services:
       # needs to be. Unset, the page skips the question. The relay reads
       # nothing the sync writes; this address is all it knows of it.
       SYNC_PUBLIC_URL: ${SYNC_PUBLIC_URL:-}
-      # Write limits on every published event, the mirror's included: a
-      # refusal is final, so at the defaults a follow list over 2,000 follows
-      # is never stored (.env.example). Empty keeps quartz's defaults.
+      # Write limits on every published event, the mirror's included, where a
+      # refusal is final (.env.example). Empty keeps the code defaults.
       MAX_EVENT_TAGS: ${MAX_EVENT_TAGS:-}
       MAX_CONTENT_LENGTH: ${MAX_CONTENT_LENGTH:-}
       MAX_MESSAGE_LENGTH: ${MAX_MESSAGE_LENGTH:-}
@@ -419,7 +418,7 @@ services:
       RELAY_INGEST_LINGER_MS: ${RELAY_INGEST_LINGER_MS:-}
       RELAY_INGEST_VERIFY_THREADS: ${RELAY_INGEST_VERIFY_THREADS:-}
       RELAY_MIRROR_INGEST_VERIFY_THREADS: ${RELAY_MIRROR_INGEST_VERIFY_THREADS:-}
-      # Quartz's own log floor; its own default is DEBUG, one line per malformed event.
+      # Quartz's own log floor. Empty is WARN; DEBUG is one line per malformed event.
       QUARTZ_LOG_LEVEL: ${QUARTZ_LOG_LEVEL:-}
       # Seconds between this process's `store-metrics` log lines; 0 logs none. Set on all three.
       STORE_METRICS_LOG_SECONDS: ${STORE_METRICS_LOG_SECONDS:-}
@@ -584,7 +583,7 @@ services:
       SYNC_UP_INTERVAL_SECONDS: ${SYNC_UP_INTERVAL_SECONDS:-300}
       # Ingest tuning. Throughput comes from the batch size, not the worker count
       # (the store serializes writes). Lower the batch to cut memory.
-      SYNC_INGEST_BATCH: ${SYNC_INGEST_BATCH:-1000}
+      SYNC_INGEST_BATCH: ${SYNC_INGEST_BATCH:-8192}
       SYNC_INGEST_CONCURRENCY: ${SYNC_INGEST_CONCURRENCY:-2}
       # How long a narrow batch waits for more mirrored events before it is written.
       SYNC_INGEST_LINGER_MS: ${SYNC_INGEST_LINGER_MS:-}
