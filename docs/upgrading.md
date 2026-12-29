@@ -4,6 +4,16 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## The trust drain no longer kills the query container: the Vespa package changed (December 2026)
+
+Re-deriving subjects with tens of thousands of trust cards could fill the Vespa query container's heap. It died, came
+back, and died again on the same cards, and the relay stored nothing meanwhile.
+
+- **The cards are now read at most 2,000 a request**, so the memory a derive takes no longer grows with them.
+- **The package adds a document summary**, `eventheader`: no re-feed. It is deployed as usual; where you deploy the
+  package yourself, redeploy it. Until then the drain still reads in pages, with more bytes in each.
+- **On the pulse** these reads count as `Visit`, where they were `Search`.
+
 ## Quartz 2.42.1: reposts of protected events are refused, three kinds become searchable (December 2026)
 
 Nothing to do, unless `COUNT` finds events of the three kinds ([migrations.md](migrations.md)).
