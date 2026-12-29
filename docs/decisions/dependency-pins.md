@@ -85,9 +85,10 @@ like `duplicate:`; its `IngestQueue` answers what a shutdown leaves unstored. A 
 normalizes to another server. Quartz can answer an
 ephemeral event nobody heard with `mute:` (`reportEphemeralListeners`), and it is left off.
 
-**`vespaEventStore` `0fe22e29b49d`** (`main`, December 2026). It names quartz 2.42.1, the one
+**`vespaEventStore` `1e209ed6901d`** (`main`, December 2026). It names quartz 2.42.1, the one
 above. The trust derive reads its cards in pages of 2,000 (vespa-eventstore#257): read whole, two
-groups of ~36,000 killed staging's query container on every retry. The schema gains the
+groups of ~36,000 killed staging's query container on every retry. The pages are read side by
+side, four in flight for all groups together (vespa-eventstore#259). The schema gains the
 `eventheader` document summary: a deploy and no re-feed, and a store on a schema without it reads
 full documents in the same pages. No new setting. Still held from the pins before it: a NEG-OPEN's
 sealed set takes about 43 bytes an id, which is what `NegSessions` counts open sessions at (44):
