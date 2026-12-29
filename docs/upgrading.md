@@ -4,6 +4,37 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## Large requests no longer kill the query container, and reads no longer come back short (December 2026)
+
+Nothing to do.
+
+- **Large reads and writes are cut to size.** A few readers of long follow lists, or a batch of notes of megabytes,
+  could fill the query container's heap and restart it. A page of large events is now read in parts, for one round
+  trip more, and `search.split` counts those reads; a relay process has at most about 128 MB of them in flight.
+- **A read could miss stored events without a sign** on a Vespa of several content nodes, when one held more of the
+  answer than its even share: 75 of 100 ids that all sat on one of two nodes. Nothing was lost from storage. Every
+  search now asks each node for the whole page. A small or unevenly spread store is likeliest to have been affected.
+- **`MAX_CONTENT_LENGTH` and `MAX_EVENT_TAGS` still matter**: a single huge event is read and stored whole, and each
+  process counts its own bytes in flight.
+
+## The relay statistic counts `r` tags alone, and at most 100,000 (December 2026)
+
+Nothing to do. `/stats.json`'s `relayDistribution` made Vespa group every tag of every stored relay list to count the
+relays among them. Someone publishing 60 lists of 20,000 tags could have killed the query container on every pass.
+
+- **Past 100,000 relays**, `total` is a floor and the section says `totalAtLeast: true`.
+- **An author-sharded store takes no such limit**, so there every relay named is still grouped, without the other tags.
+
+## Large trust events no longer fill the query container's heap (December 2026)
+
+Nothing to do if the Vespa package with the `eventheader` summary (the entry below) is deployed; if not, deploy it first.
+
+- **Trust cards and provider lists (kinds 30382 and 10040) are read without their bodies** when the relay projects,
+  replaces or removes them. Every process reads every stored list again on a timer and after each new one, so a few
+  hundred published with bodies of megabytes could have killed the container over and over.
+- **A process that found the summary missing tries it again after five minutes**; before, only a restart did.
+- **`MAX_CONTENT_LENGTH` and `MAX_EVENT_TAGS` still matter**, for the reason above. The defaults are 131,072 and 2,000.
+
 ## The trust drain no longer kills the query container: the Vespa package changed (December 2026)
 
 Re-deriving subjects with tens of thousands of trust cards could fill the Vespa query container's heap. It died, came

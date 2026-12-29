@@ -76,6 +76,13 @@ class StatsVespaTest {
         assertContains(logged.toString(), "IllegalStateException")
     }
 
+    /** The relay distribution asks another way when the store refuses its group limit, and only then. */
+    @Test
+    fun `a pipeline the store refuses is told apart from one that failed`() {
+        val vespa = StatsVespa({ _, _, _ -> throw IllegalArgumentException("a grouping limit cannot be answered across clusters") })
+        assertFailsWith<StatsQueryRefused> { runBlocking { vespa.group(StatsYql.TOTAL) } }
+    }
+
     @Test
     fun `a shutdown is not a failed statistic`() {
         val vespa = StatsVespa({ _, _, _ -> throw CancellationException("shutting down") })

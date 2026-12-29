@@ -214,7 +214,7 @@ internal class StatsRollup(
                     "walk over kind $KIND_RELAY_LIST.",
         ) { attempts ->
             val pairs =
-                attempts.attempt("relays") { vespa.longsByGroup(StatsYql.countsBy(StatsYql.TAG), StatsYql.ofKind(KIND_RELAY_LIST)) }
+                attempts.attempt("relays") { relayGroups() }
                     ?: return@statsSection buildJsonObject { }
             // Summed per canonical url: the grouping returns one row per distinct string, and a
             // trailing slash makes two strings for one relay.
@@ -225,6 +225,7 @@ internal class StatsRollup(
                     .fold(0L) { sum, (_, count) -> sum + count }
             buildJsonObject {
                 put("total", relays.size)
+                if (pairs.size >= MAX_RELAYS) put("totalAtLeast", true)
                 put("shown", minOf(relays.size, TOP_RELAYS))
                 putJsonArray("top") {
                     relays.entries
@@ -241,6 +242,21 @@ internal class StatsRollup(
                 }
             }
         }
+
+    /**
+     * The `r` pairs of the relay lists and their counts, at most [MAX_RELAYS], the most named first. The engine
+     * holds every group it is asked for, and 1.2 million killed its query container: 60 lists of 20,000 tags of any
+     * letter were that many when this grouped `tag_index` whole. An author-sharded store refuses a group limit
+     * ([StatsQueryRefused]) and is asked without one: still relays alone, but as many as there are.
+     */
+    private suspend fun relayGroups(): Map<String, Long> {
+        val lists = StatsYql.ofKind(KIND_RELAY_LIST)
+        return try {
+            vespa.longsByGroup(StatsYql.largestBy(StatsYql.TAG, MAX_RELAYS, matching = RELAY_VALUES, precision = MAX_RELAYS), lists)
+        } catch (_: StatsQueryRefused) {
+            vespa.longsByGroup(StatsYql.countsBy(StatsYql.TAG, matching = RELAY_VALUES), lists)
+        }
+    }
 
     /**
      * Zap receipts: how many, from how many wallets, and their shape over time. No sats: the amount
@@ -286,6 +302,12 @@ internal class StatsRollup(
 
         /** The pass's name under `tiers`, which the page's footer reads its timing from. */
         const val TIER = "charts"
+
+        /** The most relay strings the distribution groups; a relay's lists name tens of thousands. */
+        const val MAX_RELAYS = 100_000
+
+        /** The `tag_index` pairs of an `r` tag. */
+        const val RELAY_VALUES = "r:.*"
 
         /** The sections every pass computes. */
         val SECTIONS = setOf("corpus", "trust", "kinds", "authors", "activity", "kindActivity", "zaps", "relayDistribution")

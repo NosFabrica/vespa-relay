@@ -48,6 +48,11 @@ internal class StatsQueryTimedOut(
     message: String,
 ) : StatsQueryFailed(message)
 
+/** A statistic the store or the engine will not compute as asked: another pipeline may answer. */
+internal class StatsQueryRefused(
+    message: String,
+) : StatsQueryFailed(message)
+
 /**
  * What `/stats.json` may say about [e]: a [StatsQueryFailed]'s own message, otherwise only the
  * exception's class, since any other message may quote a host, a path or a response body.
@@ -85,7 +90,7 @@ internal class StatsVespa(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                failed("the store's grouping read failed (${e::class.simpleName})", pipeline, scope, if (logDetail) e.toString() else e::class.simpleName.orEmpty(), ::StatsQueryFailed)
+                failed("the store's grouping read failed (${e::class.simpleName})", pipeline, scope, if (logDetail) e.toString() else e::class.simpleName.orEmpty(), if (e is IllegalArgumentException) ::StatsQueryRefused else ::StatsQueryFailed)
             }
         return root ?: failed("vespa did not answer within $requestTimeout", pipeline, scope, "timed out", ::StatsQueryTimedOut)
     }

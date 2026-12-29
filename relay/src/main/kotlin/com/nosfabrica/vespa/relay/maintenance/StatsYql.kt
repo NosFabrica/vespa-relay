@@ -54,8 +54,16 @@ internal object StatsYql {
     /** Distinct values of [field]: `count()` on the group list, so the values are never materialised. */
     fun distinct(field: String) = "all(group($field) output(count()))"
 
-    /** One leaf group per [field] value, each carrying its document count. */
-    fun countsBy(field: String) = "all(group($field) each(output(count())))"
+    /** One leaf group per [field] value, only values [matching] the regex when given, each carrying its document count. */
+    fun countsBy(
+        field: String,
+        matching: String? = null,
+    ) = "all(group($field)" + filtered(field, matching) + " each(output(count())))"
+
+    private fun filtered(
+        field: String,
+        matching: String?,
+    ): String = matching?.let { " filter(regex(\"$it\", $field))" } ?: ""
 
     /**
      * The [max] largest groups of [field] by document count, only values [matching] the regex when given, so the answer is
@@ -67,7 +75,7 @@ internal object StatsYql {
         max: Int,
         matching: String? = null,
         precision: Int? = null,
-    ) = "all(group($field)" + (matching?.let { " filter(regex(\"$it\", $field))" } ?: "") + " max($max)" + (precision?.let { " precision($it)" } ?: "") +
+    ) = "all(group($field)" + filtered(field, matching) + " max($max)" + (precision?.let { " precision($it)" } ?: "") +
         " order(-count()) each(output(count())))"
 
     /** Oldest and newest `created_at` per [field] value. */
