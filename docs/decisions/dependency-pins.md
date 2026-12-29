@@ -90,8 +90,15 @@ like `duplicate:`; its `IngestQueue` answers what a shutdown leaves unstored. A 
 normalizes to another server. Quartz can answer an
 ephemeral event nobody heard with `mute:` (`reportEphemeralListeners`), and it is left off.
 
-**`vespaEventStore` `ffcf47c76f7e`** (`main`, December 2026). It names quartz 2.42.1, forced up
-to the 2.43.1 above. The trust derive reads its cards in pages of 2,000 (vespa-eventstore#257): read whole, two
+**`vespaEventStore` `03ec06dde116`** (`main`, December 2026, vespa-eventstore#268). It names quartz 2.42.1, forced up
+to the 2.43.1 above. Over the previous pin (vespa-eventstore#265): event ids are kept as four longs in memory
+rather than a hex string, about 9 GiB less at 200M documents (vespa-eventstore#261) — a **staged Vespa redeploy**,
+the steps in the store's `docs/upgrading.md`; a feed page the engine cut is always re-read exact, and a list of
+ids answers only the ids asked for (vespa-eventstore#266); a bucket move keeps the fields the schema derives
+(vespa-eventstore#267); and supersession is address-keyed, with a live move for existing stores
+(vespa-eventstore#268). No API the relay calls moved: it compiles and its tests pass against the new jar, and
+dependency verification holds the new JitPack sums. The store's integration gate against this pin needs a Vespa
+and was not run here. Still held from the pins before it: the trust derive reads its cards in pages of 2,000 (vespa-eventstore#257): read whole, two
 groups of ~36,000 killed staging's query container on every retry. The pages are read side by
 side, four in flight for all groups together (vespa-eventstore#259). The schema gains the
 `eventheader` document summary: a deploy and no re-feed, and a store on a schema without it reads
