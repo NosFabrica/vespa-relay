@@ -73,8 +73,13 @@ for the store's quartz. Neither moves a pin.
 
 ## The pins
 
-**`quartz` 2.42.1** (tag `v2.42.1`, `497aa3770`). The store pinned
-below names the same one. Over 2.35.0, what this repo meets: the session
+**`quartz` 2.43.1** (tag `v2.43.1`, `742d84234`). Over 2.42.1 (through 2.43.0), what this
+repo meets: kind 33401 also parses as a Catallax task proposal (`CatallaxTaskEvent`) when its
+tags say so, which the store indexes for search — nothing the relay serves itself changes; and
+the NIP-46 remote signer hears an EOSE that arrives before it opens, a client this relay does not
+run. No filter or store contract the relay calls moved, and no dependency moved. The store pinned
+below still names 2.42.1, forced up to this (`force(libs.quartz)`); the APIs the store calls did
+not move between them. Over 2.35.0, what this repo meets: the session
 enforces NIP-70 itself, ahead of the policies (`ProtectedEventAnswer`), and refuses
 a repost that embeds a protected event; `Filter.isEmpty()` no longer counts an empty
 list as absent; the client never sends a filter with one, and splits a REQ past a
@@ -85,8 +90,8 @@ like `duplicate:`; its `IngestQueue` answers what a shutdown leaves unstored. A 
 normalizes to another server. Quartz can answer an
 ephemeral event nobody heard with `mute:` (`reportEphemeralListeners`), and it is left off.
 
-**`vespaEventStore` `ffcf47c76f7e`** (`main`, December 2026). It names quartz 2.42.1, the one
-above. The trust derive reads its cards in pages of 2,000 (vespa-eventstore#257): read whole, two
+**`vespaEventStore` `ffcf47c76f7e`** (`main`, December 2026). It names quartz 2.42.1, forced up
+to the 2.43.1 above. The trust derive reads its cards in pages of 2,000 (vespa-eventstore#257): read whole, two
 groups of ~36,000 killed staging's query container on every retry. The pages are read side by
 side, four in flight for all groups together (vespa-eventstore#259). The schema gains the
 `eventheader` document summary: a deploy and no re-feed, and a store on a schema without it reads
