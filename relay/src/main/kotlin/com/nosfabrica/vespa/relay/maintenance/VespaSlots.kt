@@ -35,16 +35,16 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.Locale
+import kotlin.math.ceil
 
 /**
  * The document slots of one type on one content node; [limit] is what its memory is sized for, [used] what is stored.
- * A compaction moves the document at [highest] to [lowest], the first free slot, until the two meet; only then does [limit] fall.
+ * Only [highest], the last slot in use, follows a compaction: [limit] falls once, at its end.
  */
 internal data class Slots(
     val type: String,
     val used: Long,
     val limit: Long,
-    val lowest: Long,
     val highest: Long,
     val pace: Pace? = null,
 ) {
@@ -57,10 +57,17 @@ internal data class Slots(
     val bloat: Double get() = if (limit > 0) free.toDouble() / limit else 0.0
 }
 
-/** How many slots a second the highest used one [fell] and the lowest free one [rose] by, between two reads. */
+/** How [Slots.highest] comes down: slots a second [now], between two reads, and [vacated] over [seconds] since the compaction began. */
 internal data class Pace(
-    val fell: Double,
-    val rose: Double,
+    val now: Double,
+    val vacated: Long,
+    val seconds: Double,
+)
+
+/** The time a node still takes; not [measured], it is reckoned from [SlotReport.USUAL_PACE]. */
+internal data class TimeLeft(
+    val seconds: Double,
+    val measured: Boolean,
 )
 
 /** One content node as its own state port tells it, or [unread]: why that could not be read. */
@@ -102,20 +109,35 @@ internal class SlotReport(
 
     private fun over(node: SlotNode): List<Slots> = node.slots.filter { it.free > 0 && it.bloat >= allowed }
 
-    /** This report with each [Slots.pace] since [earlier], read [seconds] before it. */
+    /** This report, read at [atMillis], with each [Slots.pace]: [earlier] was read [seconds] before it, and [starts] are its [CompactionStarts]. */
     fun since(
         earlier: SlotReport,
         seconds: Double,
+        starts: Map<String, SlotStart>,
+        atMillis: Long,
     ): SlotReport {
-        val before = earlier.nodes.flatMap { node -> node.slots.map { (node.name to it.type) to it } }.toMap()
-        return SlotReport(
-            allowed,
-            converged,
-            nodes.map { node ->
-                node.copy(slots = node.slots.map { s -> s.copy(pace = before[node.name to s.type]?.let { Pace((it.highest - s.highest).coerceAtLeast(0) / seconds, (s.lowest - it.lowest).coerceAtLeast(0) / seconds) }) })
-            },
-        )
+        val before = earlier.nodes.flatMap { node -> node.slots.map { CompactionStarts.key(node.name, it.type) to it.highest } }.toMap()
+
+        fun paced(
+            node: SlotNode,
+            s: Slots,
+        ): Slots {
+            val key = CompactionStarts.key(node.name, s.type)
+            val was = before[key] ?: return s
+            val start = starts[key] ?: return s
+            return s.copy(pace = Pace((was - s.highest).coerceAtLeast(0) / seconds, (start.highest - s.highest).coerceAtLeast(0), (atMillis - start.atMillis) / 1e3))
+        }
+        return SlotReport(allowed, converged, nodes.map { node -> node.copy(slots = node.slots.map { paced(node, it) }) })
     }
+
+    /** What compacting every free slot would take, for whoever is about to hold writes that long; null with none to speak of. */
+    fun outlook(): String? {
+        val node = nodes.maxByOrNull { it.free } ?: return null
+        val seconds = node.free / USUAL_PACE
+        return if (seconds < 60) null else "Compacting takes ${minutes(seconds)} on ${node.name}, which has the most free slots, and writes stay held throughout"
+    }
+
+    private val SlotNode.free: Long get() = slots.sumOf { it.free }
 
     /** Why holding now would end badly, or null: a node missing, or one with too little memory to compact in. */
     fun notReady(memoryLine: Double): String? {
@@ -148,24 +170,26 @@ internal class SlotReport(
             else -> "done: deploy the package with allowedlidbloatfactor 1.0, then run release"
         }
 
-    /** The seconds [slots] of one node have left, whose jobs take turns; infinite when none moves, null when that was not measured. */
-    private fun left(slots: List<Slots>): Double? {
-        val paces = slots.mapNotNull { it.pace }.ifEmpty { return null }
-        val fell = paces.sumOf { it.fell }
-        val rose = paces.sumOf { it.rose }
-        if (fell == 0.0) return Double.POSITIVE_INFINITY
-        val above = slots.sumOf { it.free - it.vacated } / fell
-        // Whichever closes first ends it: the free slots may all be low, the used ones all high.
-        return if (rose > 0) minOf(above, slots.sumOf { (it.used + 1 - it.lowest).coerceAtLeast(0) } / rose) else above
+    /** Null for a node with nothing left to vacate, or that has vacated nothing yet: then there is no telling. */
+    private fun left(node: SlotNode): TimeLeft? {
+        val slots = over(node)
+        val paces = slots.mapNotNull { it.pace }
+        // A node's jobs take turns, so its types share one pace, since the first of them began.
+        val vacated = paces.sumOf { it.vacated }
+        if (vacated == 0L) return null
+        val seconds = paces.filter { it.vacated > 0 }.maxOf { it.seconds }
+        val measured = seconds >= SETTLED_SECONDS
+        return TimeLeft(slots.sumOf { it.free - it.vacated } / if (measured) vacated / seconds else USUAL_PACE, measured)
     }
 
     private fun progress(): String {
-        val left = nodes.mapNotNull { node -> left(over(node))?.let { node.name to it } }
-        val still = left.filter { it.second.isInfinite() }.map { it.first }
-        val seconds = left.map { it.second }.filter { it.isFinite() }.maxOrNull()
+        val busy = nodes.filter { node -> over(node).any { it.pace != null } }
+        val left = busy.mapNotNull { node -> left(node)?.let { node.name to it } }
+        val last = left.maxByOrNull { it.second.seconds }
+        val still = busy.filter { node -> over(node).sumOf { it.pace?.now ?: 0.0 } == 0.0 }.map { it.name }
         return buildList {
             when {
-                seconds != null -> add("Vespa is compacting, about ${(seconds / 60).toLong() + 1} min to go at this pace")
+                last != null -> add("Vespa is compacting, ${if (left.size < busy.size) "at least " else ""}${last.second.words("to go")}, for ${last.first}")
                 compacting -> add("Vespa is compacting")
                 still.isEmpty() -> add("Vespa starts within 10 s on every node over the factor")
             }
@@ -173,17 +197,30 @@ internal class SlotReport(
         }.joinToString("; ")
     }
 
+    private fun TimeLeft.words(ending: String) = "${minutes(seconds)} $ending" + if (measured) "" else " at the usual pace (it has just begun, ask again in a few minutes)"
+
+    private fun minutes(seconds: Double) = if (seconds < 60) "under a minute" else "about ${ceil(seconds / 60).toLong()} min"
+
     private fun SlotNode.words(): String =
         buildList {
             for (s in slots) {
                 add("${s.type} ${s.used} of ${s.limit - 1} slots used, ${(s.bloat * 100).short()}% free")
-                if (mayCompact && s in over(this@words)) add("${s.vacated} of its ${s.free} free slots vacated, highest used ${s.highest}" + s.pace?.let { ", falling ${it.fell.toLong()} a second" }.orEmpty())
+                if (mayCompact && s in over(this@words)) add("${s.vacated} of its ${s.free} free slots vacated, highest used ${s.highest}" + s.pace?.let { ", falling ${it.now.toLong()} a second" }.orEmpty())
             }
+            left(this@words)?.let { add(it.words("left")) }
             memory?.let { add("memory ${(it * 100).short()}%") }
             if (compacting) add("COMPACTING")
         }.joinToString("; ")
 
     private fun Double.short(): String = String.format(Locale.ROOT, "%.2f", this).trimEnd('0').trimEnd('.')
+
+    companion object {
+        /** Slots a second a node's highest used one comes down by, with others compacting beside it. */
+        const val USUAL_PACE = 6_500.0
+
+        /** Before this, a node's own average says less than [USUAL_PACE]. */
+        const val SETTLED_SECONDS = 60.0
+    }
 }
 
 /**
@@ -236,7 +273,7 @@ internal class VespaSlots(
         subdb: String,
     ): Slots {
         val store = json("$root/documentdb/$type/subdb/$subdb/documentmetastore")
-        return Slots(if (subdb == "ready") type else "$type ($subdb)", store.count("usedLids"), store.count("lidLimit"), store.count("lowestFreeLid"), store.count("highestUsedLid"))
+        return Slots(if (subdb == "ready") type else "$type ($subdb)", store.count("usedLids"), store.count("lidLimit"), store.count("highestUsedLid"))
     }
 
     private fun json(

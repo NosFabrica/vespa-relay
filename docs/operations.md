@@ -355,9 +355,11 @@ To compact:
 
 4. Ask `status` until its `next:` says `done`. The slots used and their limit stay as they are until a node has moved
    everything, and then the limit falls at once. What falls meanwhile is `highest used`: `status` looks twice, five
-   seconds apart, and says how fast, how many of the free slots are vacated and about how long is left. Vespa moves some
-   10,000 to 17,000 documents a second on a node. A node that vacates nothing is named; give up only if the same one is
-   named for ten minutes.
+   seconds apart, and says how fast, how many of the free slots are vacated and about how long is left, for each node and
+   for the last one. Six nodes with 18% of 230M slots free each took 38 to 107 minutes; `hold` gives its own figure
+   beforehand. The time left is each node's average since it began, kept in `compaction-starts.json` beside
+   `RELAY_STATE_FILE` (in `/tmp` without one), so ask once right after the deploy. A node that vacates nothing is named;
+   give up only if the same one is named for ten minutes.
 5. Deploy it with 1.0 again: step 3 with the two factors swapped. Then let writes go on. `release` refuses while Vespa
    could still compact.
 
@@ -365,7 +367,8 @@ To compact:
    docker compose exec relay /app/relay/bin/vespa-compaction release
    ```
 
-6. Flush each content node, which is when the memory goes back.
+6. Flush each content node. The command waits for it, which took over half an hour on a node of 190M documents. Do one at
+   a time. That node's process had not shrunk 40 minutes later: if yours does not either, restart it as above.
 
    ```bash
    docker compose exec vespa vespa-proton-cmd --local triggerFlush

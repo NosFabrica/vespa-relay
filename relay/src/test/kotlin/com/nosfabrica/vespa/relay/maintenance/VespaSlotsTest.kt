@@ -35,7 +35,6 @@ class VespaSlotsTest {
         val used: Long = 800,
         val limit: Long = 1_001,
         val highest: Long = limit - 1,
-        val lowest: Long = 1,
         val running: Boolean = false,
         val blocked: Boolean = false,
         val converged: Boolean = true,
@@ -51,7 +50,7 @@ class VespaSlotsTest {
                 url.endsWith("/component") -> """{"documentdb":{"event":{"status":{"state":"$state"}},"reputation":{"status":{"state":"ONLINE"}}}}"""
                 url.endsWith("/resourceusage") -> """{"memory":$memory}"""
                 url.endsWith("/maintenancecontroller") -> """{"runningJobs":[${if (running) """{"name":"lid_space_compaction.event.0.ready"}""" else ""}],"allJobs":[{"name":"heart_beat","blocked":true},{"name":"lid_space_compaction.event.0.ready","blocked":$blocked}]}"""
-                url.endsWith("event/subdb/ready/documentmetastore") -> """{"usedLids":$used,"lowestFreeLid":$lowest,"highestUsedLid":$highest,"lidLimit":$limit}"""
+                url.endsWith("event/subdb/ready/documentmetastore") -> """{"usedLids":$used,"lowestFreeLid":1,"highestUsedLid":$highest,"lidLimit":$limit}"""
                 url.endsWith("/documentmetastore") -> """{"usedLids":0,"lowestFreeLid":1,"highestUsedLid":0,"lidLimit":1}"""
                 else -> error("asked $url")
             }
@@ -64,7 +63,7 @@ class VespaSlotsTest {
         val report = Fake().read()
         assertEquals(listOf("c0:19113", "c1:19113"), report.nodes.map { it.name })
         val slots = report.nodes[0].slots.single()
-        assertEquals(Slots("event", 800, 1_001, 1, 1_000), slots)
+        assertEquals(Slots("event", 800, 1_001, 1_000), slots)
         assertEquals(200, slots.free)
         assertContains(report.lines()[1], "event 800 of 1000 slots used, 19.98% free; memory 41.37%")
     }
@@ -82,20 +81,79 @@ class VespaSlotsTest {
 
     @Test
     fun `a compaction that moves documents is told by its highest slot though Vespa calls every job blocked`() {
-        val before = Fake("0.05", used = 100_000, limit = 300_001, highest = 240_000, blocked = true).read()
-        val report = Fake("0.05", used = 100_000, limit = 300_001, highest = 220_000, blocked = true).read().since(before, 10.0)
+        fun at(highest: Long) = Fake("0.05", used = 100_000, limit = 300_001, highest = highest, blocked = true).read()
+        val report = at(220_000).since(at(240_000), 10.0, starts("c0:19113 event" to 300_000L, "c1:19113 event" to 300_000L), 80_000)
         assertContains(report.lines()[1], "80000 of its 200000 free slots vacated, highest used 220000, falling 2000 a second")
+        assertContains(report.lines()[1], "about 2 min left")
         val next = report.next(held = true)
         assertContains(next, "wait: Vespa is compacting, about 2 min to go")
         assertFalse("release" in next, next)
         assertContains(Fake("0.05", used = 1_000, blocked = true).read().next(held = true), "done")
     }
 
+    /** Nodes with 40M of 200M slots free, by where their highest used one is. */
+    private fun big(vararg highest: Pair<String, Long>) = SlotReport(0.05, true, highest.map { (name, at) -> SlotNode(name, listOf(Slots("event", 160_000_000, 200_000_001, at))) })
+
+    private fun starts(vararg highest: Pair<String, Long>) = highest.associate { (key, at) -> key to SlotStart(0, at, 200_000_001) }
+
+    private val begun = starts("c0 event" to 200_000_000L, "c1 event" to 200_000_000L)
+
     @Test
-    fun `what is left is told by the lowest free slot where the free ones are not spread evenly`() {
-        val before = Fake("0.05", used = 1_000_000, limit = 9_000_001, highest = 8_010_000, lowest = 890_000).read()
-        val report = Fake("0.05", used = 1_000_000, limit = 9_000_001, highest = 8_000_000, lowest = 900_000).read().since(before, 10.0)
-        assertContains(report.next(held = true), "about 2 min to go")
+    fun `a dip or a burst just now does not move the time left`() {
+        // 13M in 2,000 s, so 27M more in 4,154 s, whatever the last five seconds were.
+        for (fell in listOf(0L, 500L, 32_500L, 90_000L)) {
+            val next = big("c0" to 187_000_000L).since(big("c0" to 187_000_000L + fell), 5.0, begun, 2_000_000).next(held = true)
+            assertContains(next, "about 70 min to go, for c0", message = "after $fell")
+        }
+    }
+
+    @Test
+    fun `the node with the most left is the one waited for though it moved nothing just now`() {
+        val report = big("c0" to 170_000_000L, "c1" to 187_000_000L).since(big("c0" to 170_050_000L, "c1" to 187_000_000L), 5.0, begun, 2_000_000)
+        val next = report.next(held = true)
+        assertContains(next, "about 70 min to go, for c1")
+        assertContains(next, "vacated just now on c1.")
+        assertContains(report.lines()[1], "about 12 min left")
+        assertContains(report.lines()[2], "about 70 min left")
+    }
+
+    @Test
+    fun `a node that has not begun makes it at least what the others take`() {
+        val next = big("c0" to 187_000_000L, "c1" to 200_000_000L).since(big("c0" to 187_050_000L, "c1" to 200_000_000L), 5.0, begun, 2_000_000).next(held = true)
+        assertContains(next, "at least about 70 min to go, for c0")
+        assertContains(next, "vacated just now on c1.")
+    }
+
+    @Test
+    fun `one that has just begun is reckoned at the usual pace and says so`() {
+        val next = big("c0" to 199_990_000L).since(big("c0" to 200_000_000L), 5.0, begun, 5_000).next(held = true)
+        assertContains(next, "about 103 min to go at the usual pace")
+    }
+
+    @Test
+    fun `a hold says beforehand how long it will be`() {
+        assertContains(assertNotNull(big("c0" to 200_000_000L).outlook()), "about 103 min on c0")
+        assertNull(Fake(used = 1_000).read().outlook())
+    }
+
+    @Test
+    fun `under a minute is not called one`() {
+        val next = big("c0" to 160_100_000L).since(big("c0" to 160_150_000L), 5.0, begun, 6_000_000).next(held = true)
+        assertContains(next, "compacting, under a minute to go")
+    }
+
+    @Test
+    fun `a node that vacates nothing is named and says when to stop`() {
+        val next = big("c0" to 200_000_000L, "c1" to 200_000_000L).since(big("c0" to 200_000_000L, "c1" to 200_000_000L), 5.0, begun, 5_000).next(held = true)
+        assertContains(next, "wait: no slot was vacated just now on c0, c1.")
+        assertContains(next, "run release")
+        assertFalse("done" in next)
+    }
+
+    @Test
+    fun `a node first read just now is not called still`() {
+        val next = Fake("0.05").read().since(Fake("0.05", state = "REPLAY_TRANSACTION_LOG").read(), 5.0, emptyMap(), 0).next(held = true)
+        assertContains(next, "wait: Vespa starts")
     }
 
     @Test
@@ -103,27 +161,6 @@ class VespaSlotsTest {
         assertTrue(Fake("0.05").read().needsPace(held = true))
         assertFalse(Fake("0.05").read().needsPace(held = false), "UNSAFE is not to be waited for")
         for (fake in listOf(Fake(), Fake("0.05", used = 1_000), Fake("0.05", converged = false), Fake("0.05", down = "c1"))) assertFalse(fake.read().needsPace(held = true))
-    }
-
-    @Test
-    fun `a node that vacates nothing is named and says when to stop whether or not another one moves`() {
-        fun at(
-            c0: Long,
-            c1: Long,
-        ) = SlotReport(0.05, true, listOf("c0" to c0, "c1" to c1).map { (name, highest) -> SlotNode(name, listOf(Slots("event", 800, 1_001, 1, highest))) })
-        val one = at(900, 1_000).since(at(950, 1_000), 5.0).next(held = true)
-        assertContains(one, "Vespa is compacting, about")
-        assertContains(one, "vacated just now on c1.")
-        assertContains(one, "run release")
-        val both = at(900, 1_000).since(at(900, 1_000), 5.0).next(held = true)
-        assertContains(both, "wait: no slot was vacated just now on c0, c1.")
-        assertFalse("done" in both)
-    }
-
-    @Test
-    fun `a node first read just now is not called still`() {
-        val next = Fake("0.05").read().since(Fake("0.05", state = "REPLAY_TRANSACTION_LOG").read(), 5.0).next(held = true)
-        assertContains(next, "wait: Vespa starts")
     }
 
     @Test

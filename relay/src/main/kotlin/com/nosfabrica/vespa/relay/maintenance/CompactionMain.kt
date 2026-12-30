@@ -23,12 +23,14 @@ package com.nosfabrica.vespa.relay.maintenance
 import com.nosfabrica.vespa.eventstore.SchemaDeploy
 import com.nosfabrica.vespa.eventstore.VespaEventStore
 import com.nosfabrica.vespa.relay.server.config.readOnlyFromEnv
+import com.nosfabrica.vespa.relay.server.config.relayFilesFromEnv
 import com.nosfabrica.vespa.relay.store.STORE_WRITERS
 import com.nosfabrica.vespa.relay.store.storeGateFromEnv
 import com.nosfabrica.vespa.relay.store.vespaEndpoints
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import kotlin.system.exitProcess
 
 /**
@@ -62,10 +64,14 @@ private class Compaction(
     private val configUrl = env["VESPA_CONFIG_URL"]?.trim()?.ifEmpty { null } ?: VespaEventStore.deriveConfigUrl(vespaUrl)
     private val slots = VespaSlots(configUrl)
 
+    /** Beside the relay's own state where it keeps any, so that a new container goes on from it. */
+    private val starts = CompactionStarts(File(relayFilesFromEnv(env).banState?.let { File(it).absoluteFile.parentFile } ?: File(System.getProperty("java.io.tmpdir")), "compaction-starts.json"))
+
     fun status(): Int {
         val first = slots.read()
         val from = System.nanoTime()
         val hold = open(readOnly = true).use { runBlocking { holdOf(it) } }
+        if (hold.on == false || !first.mayCompact) starts.forget()
         val report = if (first.needsPace(hold.on)) paced(first, from) else first
         report.lines().forEach(::println)
         println("hold: ${hold.words}" + if (gateOff) "; RELAY_WRITE_GATE=false here, so THIS container's process is not held by it" else "")
@@ -78,8 +84,11 @@ private class Compaction(
         first: SlotReport,
         from: Long,
     ): SlotReport {
+        val firstMillis = System.currentTimeMillis() - (System.nanoTime() - from) / 1_000_000
         Thread.sleep((PACE_MS - (System.nanoTime() - from) / 1_000_000).coerceAtLeast(0))
-        return slots.read().since(first, (System.nanoTime() - from) / 1e9)
+        val kept = starts.advance(first, firstMillis)
+        val second = slots.read()
+        return second.since(first, (System.nanoTime() - from) / 1e9, kept, System.currentTimeMillis())
     }
 
     fun hold(anyway: Boolean): Int {
@@ -89,8 +98,10 @@ private class Compaction(
         report.lines().forEach(::println)
         val refusal = report.notReady(MEMORY_LINE)
         check(refusal == null || anyway) { "$refusal. This changed nothing. --anyway holds regardless" }
+        report.outlook()?.let(::println)
         println("Holding writes, in every process on this Vespa. This takes a minute. If it is stopped or fails, the hold stays until release.")
         open(readOnly = false).use { runBlocking { it.holdForCompaction() } }
+        starts.forget()
         println("HELD. Every process whose gate is on now refuses writes. One with RELAY_WRITE_GATE=false, or an older version, does not: stop it.")
         println("next: ${report.next(held = true)}")
         return 0
@@ -103,7 +114,8 @@ private class Compaction(
         check(!report.compacting) { "Vespa is still compacting. The hold stands" }
         check(!report.down) { "${report.away}, so nothing says it has stopped compacting. The hold stands. Bring it back, or deploy the package without that node" }
         open(readOnly = false).use { store -> runBlocking { store.releaseAfterCompaction(configUrl) } }
-        println("RELEASED. Writes resume within a minute. To hand the memory back, flush each content node: vespa-proton-cmd --local triggerFlush")
+        starts.forget()
+        println("RELEASED. Writes resume within a minute. To hand the memory back, flush each content node, one at a time: vespa-proton-cmd --local triggerFlush. It can take over half an hour")
         return 0
     }
 

@@ -373,7 +373,10 @@ and restarting the relay and the sync against nodes at 0.90 of memory lost three
 - **Progress is `highestUsedLid`, and never the job's `blocked` flag.** `usedLids` and `lidLimit` stay flat until a pass
   ends. `blocked` is set for any reason, unnamed, and the usual ones are healthy: a job's own hundred moves in flight, or
   another job of the node holding the one token. Read as "paused", it had an operator stop a compaction of seven nodes
-  that was moving 13,000 to 17,000 documents a second. `status` keeps no state between runs, so it reads twice and
-  measures the fall itself. The time left is
-  the nearer of two ends, the highest used slot coming down to the count and the lowest free one coming up to it: with
-  the free slots all low, the limit fell by 160,000 at once and the first alone would have said eight times too long.
+  that was moving 13,000 to 17,000 documents a second. `status` reads twice, five seconds
+  apart, and that pair says only whether a node moves now.
+- **The time left is each node's average since it began.** From the five seconds alone it swung between 1 and 2,230
+  minutes on a run of 107: one node's pace went from 0 to 18,000 slots a second and back between reads. The starts are
+  kept in a file, since the hold's marker carries no time. For its first minute a node is reckoned at a usual pace, that
+  run's average. `lowestFreeLid` is not used: it leaps over whatever was already in use. With the free slots all low the
+  limit falls before the highest used slot has come all the way down, so there the estimate is too long.
