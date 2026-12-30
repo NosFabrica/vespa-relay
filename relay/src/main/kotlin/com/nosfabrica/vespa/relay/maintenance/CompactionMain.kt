@@ -66,7 +66,7 @@ private class Compaction(
         val first = slots.read()
         val from = System.nanoTime()
         val hold = open(readOnly = true).use { runBlocking { holdOf(it) } }
-        val report = if (first.mayCompact) paced(first, from) else first
+        val report = if (first.needsPace(hold.on)) paced(first, from) else first
         report.lines().forEach(::println)
         println("hold: ${hold.words}" + if (gateOff) "; RELAY_WRITE_GATE=false here, so THIS container's process is not held by it" else "")
         println("next: ${report.next(hold.on)}")

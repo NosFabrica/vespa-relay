@@ -35,6 +35,7 @@ class VespaSlotsTest {
         val used: Long = 800,
         val limit: Long = 1_001,
         val highest: Long = limit - 1,
+        val lowest: Long = 1,
         val running: Boolean = false,
         val blocked: Boolean = false,
         val converged: Boolean = true,
@@ -50,7 +51,7 @@ class VespaSlotsTest {
                 url.endsWith("/component") -> """{"documentdb":{"event":{"status":{"state":"$state"}},"reputation":{"status":{"state":"ONLINE"}}}}"""
                 url.endsWith("/resourceusage") -> """{"memory":$memory}"""
                 url.endsWith("/maintenancecontroller") -> """{"runningJobs":[${if (running) """{"name":"lid_space_compaction.event.0.ready"}""" else ""}],"allJobs":[{"name":"heart_beat","blocked":true},{"name":"lid_space_compaction.event.0.ready","blocked":$blocked}]}"""
-                url.endsWith("event/subdb/ready/documentmetastore") -> """{"usedLids":$used,"lowestFreeLid":1,"highestUsedLid":$highest,"lidLimit":$limit}"""
+                url.endsWith("event/subdb/ready/documentmetastore") -> """{"usedLids":$used,"lowestFreeLid":$lowest,"highestUsedLid":$highest,"lidLimit":$limit}"""
                 url.endsWith("/documentmetastore") -> """{"usedLids":0,"lowestFreeLid":1,"highestUsedLid":0,"lidLimit":1}"""
                 else -> error("asked $url")
             }
@@ -63,7 +64,7 @@ class VespaSlotsTest {
         val report = Fake().read()
         assertEquals(listOf("c0:19113", "c1:19113"), report.nodes.map { it.name })
         val slots = report.nodes[0].slots.single()
-        assertEquals(Slots("event", 800, 1_001, 1_000), slots)
+        assertEquals(Slots("event", 800, 1_001, 1, 1_000), slots)
         assertEquals(200, slots.free)
         assertContains(report.lines()[1], "event 800 of 1000 slots used, 19.98% free; memory 41.37%")
     }
@@ -91,11 +92,25 @@ class VespaSlotsTest {
     }
 
     @Test
+    fun `what is left is told by the lowest free slot where the free ones are not spread evenly`() {
+        val before = Fake("0.05", used = 1_000_000, limit = 9_000_001, highest = 8_010_000, lowest = 890_000).read()
+        val report = Fake("0.05", used = 1_000_000, limit = 9_000_001, highest = 8_000_000, lowest = 900_000).read().since(before, 10.0)
+        assertContains(report.next(held = true), "about 2 min to go")
+    }
+
+    @Test
+    fun `a second read is only for a held compaction that is under way`() {
+        assertTrue(Fake("0.05").read().needsPace(held = true))
+        assertFalse(Fake("0.05").read().needsPace(held = false), "UNSAFE is not to be waited for")
+        for (fake in listOf(Fake(), Fake("0.05", used = 1_000), Fake("0.05", converged = false), Fake("0.05", down = "c1"))) assertFalse(fake.read().needsPace(held = true))
+    }
+
+    @Test
     fun `a node that vacates nothing is named and says when to stop whether or not another one moves`() {
         fun at(
             c0: Long,
             c1: Long,
-        ) = SlotReport(0.05, true, listOf("c0" to c0, "c1" to c1).map { (name, highest) -> SlotNode(name, listOf(Slots("event", 800, 1_001, highest))) })
+        ) = SlotReport(0.05, true, listOf("c0" to c0, "c1" to c1).map { (name, highest) -> SlotNode(name, listOf(Slots("event", 800, 1_001, 1, highest))) })
         val one = at(900, 1_000).since(at(950, 1_000), 5.0).next(held = true)
         assertContains(one, "Vespa is compacting, about")
         assertContains(one, "vacated just now on c1.")

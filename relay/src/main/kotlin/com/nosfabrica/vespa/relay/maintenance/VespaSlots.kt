@@ -38,26 +38,30 @@ import java.util.Locale
 
 /**
  * The document slots of one type on one content node; [limit] is what its memory is sized for, [used] what is stored.
- * Only [highest], the last slot in use, follows a compaction: [limit] falls once, at its end.
+ * A compaction moves the document at [highest] to [lowest], the first free slot, until the two meet; only then does [limit] fall.
  */
 internal data class Slots(
     val type: String,
     val used: Long,
     val limit: Long,
+    val lowest: Long,
     val highest: Long,
-    /** How many slots a second [highest] fell by between two reads; null after one. */
-    val pace: Double? = null,
+    val pace: Pace? = null,
 ) {
     val free: Long get() = (limit - 1 - used).coerceAtLeast(0)
 
     /** The free slots already at the end, where the limit can come down over them. */
     val vacated: Long get() = (limit - 1 - highest).coerceIn(0, free)
 
-    val left: Long get() = free - vacated
-
     /** The share Vespa holds against `allowedlidbloatfactor`. */
     val bloat: Double get() = if (limit > 0) free.toDouble() / limit else 0.0
 }
+
+/** How many slots a second the highest used one [fell] and the lowest free one [rose] by, between two reads. */
+internal data class Pace(
+    val fell: Double,
+    val rose: Double,
+)
 
 /** One content node as its own state port tells it, or [unread]: why that could not be read. */
 internal data class SlotNode(
@@ -91,7 +95,10 @@ internal class SlotReport(
     private val back: String get() = "$away: bring it back, then ask again. For good without it, deploy the package without that node"
 
     /** Whether a node still has more free slots than the active factor allows, so Vespa has yet to finish, or to start. */
-    val overAllowed: Boolean get() = nodes.any { over(it).isNotEmpty() }
+    private val overAllowed: Boolean get() = nodes.any { over(it).isNotEmpty() }
+
+    /** Whether [next] turns on how fast the slots are vacated, which takes a second read. */
+    fun needsPace(held: Boolean?): Boolean = held == true && mayCompact && converged && !unread && overAllowed
 
     private fun over(node: SlotNode): List<Slots> = node.slots.filter { it.free > 0 && it.bloat >= allowed }
 
@@ -100,12 +107,12 @@ internal class SlotReport(
         earlier: SlotReport,
         seconds: Double,
     ): SlotReport {
-        val before = earlier.nodes.flatMap { node -> node.slots.map { (node.name to it.type) to it.highest } }.toMap()
+        val before = earlier.nodes.flatMap { node -> node.slots.map { (node.name to it.type) to it } }.toMap()
         return SlotReport(
             allowed,
             converged,
             nodes.map { node ->
-                node.copy(slots = node.slots.map { s -> s.copy(pace = before[node.name to s.type]?.let { (it - s.highest).coerceAtLeast(0) / seconds }) })
+                node.copy(slots = node.slots.map { s -> s.copy(pace = before[node.name to s.type]?.let { Pace((it.highest - s.highest).coerceAtLeast(0) / seconds, (s.lowest - it.lowest).coerceAtLeast(0) / seconds) }) })
             },
         )
     }
@@ -141,11 +148,21 @@ internal class SlotReport(
             else -> "done: deploy the package with allowedlidbloatfactor 1.0, then run release"
         }
 
-    /** One node's jobs take turns, so what is left of a node is shared by one pace; the nodes run side by side. */
+    /** The seconds [slots] of one node have left, whose jobs take turns; infinite when none moves, null when that was not measured. */
+    private fun left(slots: List<Slots>): Double? {
+        val paces = slots.mapNotNull { it.pace }.ifEmpty { return null }
+        val fell = paces.sumOf { it.fell }
+        val rose = paces.sumOf { it.rose }
+        if (fell == 0.0) return Double.POSITIVE_INFINITY
+        val above = slots.sumOf { it.free - it.vacated } / fell
+        // Whichever closes first ends it: the free slots may all be low, the used ones all high.
+        return if (rose > 0) minOf(above, slots.sumOf { (it.used + 1 - it.lowest).coerceAtLeast(0) } / rose) else above
+    }
+
     private fun progress(): String {
-        val paces = nodes.associate { node -> node.name to over(node).mapNotNull { it.pace }.ifEmpty { null }?.sum() }
-        val seconds = nodes.mapNotNull { node -> paces[node.name]?.takeIf { it > 0 }?.let { pace -> over(node).sumOf { it.left } / pace } }.maxOrNull()
-        val still = paces.filterValues { it == 0.0 }.keys
+        val left = nodes.mapNotNull { node -> left(over(node))?.let { node.name to it } }
+        val still = left.filter { it.second.isInfinite() }.map { it.first }
+        val seconds = left.map { it.second }.filter { it.isFinite() }.maxOrNull()
         return buildList {
             when {
                 seconds != null -> add("Vespa is compacting, about ${(seconds / 60).toLong() + 1} min to go at this pace")
@@ -160,7 +177,7 @@ internal class SlotReport(
         buildList {
             for (s in slots) {
                 add("${s.type} ${s.used} of ${s.limit - 1} slots used, ${(s.bloat * 100).short()}% free")
-                if (mayCompact && s in over(this@words)) add("${s.vacated} of its ${s.free} free slots vacated, highest used ${s.highest}" + s.pace?.let { ", falling ${it.toLong()} a second" }.orEmpty())
+                if (mayCompact && s in over(this@words)) add("${s.vacated} of its ${s.free} free slots vacated, highest used ${s.highest}" + s.pace?.let { ", falling ${it.fell.toLong()} a second" }.orEmpty())
             }
             memory?.let { add("memory ${(it * 100).short()}%") }
             if (compacting) add("COMPACTING")
@@ -219,7 +236,7 @@ internal class VespaSlots(
         subdb: String,
     ): Slots {
         val store = json("$root/documentdb/$type/subdb/$subdb/documentmetastore")
-        return Slots(if (subdb == "ready") type else "$type ($subdb)", store.count("usedLids"), store.count("lidLimit"), store.count("highestUsedLid"))
+        return Slots(if (subdb == "ready") type else "$type ($subdb)", store.count("usedLids"), store.count("lidLimit"), store.count("lowestFreeLid"), store.count("highestUsedLid"))
     }
 
     private fun json(
