@@ -24,7 +24,6 @@ import com.nosfabrica.vespa.relay.blocked.BlockedId
 import com.nosfabrica.vespa.relay.blocked.BlockedLedger
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
-import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropyLocalIndex
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.store.IdAndTime
 import java.io.IOException
@@ -36,16 +35,31 @@ import java.util.concurrent.atomic.AtomicLong
  * cannot be pushed, and a retraction audit must not read it as ours.
  */
 internal class BlockedIndex(
-    private val inner: NegentropyLocalIndex,
+    private val inner: HeldIndex,
     private val ledger: BlockedLedger,
-) : NegentropyLocalIndex {
+) : HeldIndex {
     override suspend fun count(window: Filter): Int? = inner.count(window)?.let { held -> (held.toLong() + ledger.count(window)).coerceAtMost(Int.MAX_VALUE.toLong()).toInt() }
 
     override suspend fun entriesFor(window: Filter): List<IdAndTime> {
         // The store first: an event is recorded before it is erased, so one gone from the store by now is in the
         // relay's ledger. A copy can be a poll behind it: what that misses is downloaded once, dropped and recorded.
         val held = inner.entriesFor(window)
-        val blocked = ledger.entries(window)
+        return withBlocked(held, ledger.entries(window))
+    }
+
+    override suspend fun heldAmong(
+        window: Filter,
+        ids: List<String>,
+    ): List<IdAndTime> {
+        val held = inner.heldAmong(window, ids)
+        val asked = ids.toHashSet()
+        return withBlocked(held, ledger.entries(window).filter { it.id in asked })
+    }
+
+    private fun withBlocked(
+        held: List<IdAndTime>,
+        blocked: List<IdAndTime>,
+    ): List<IdAndTime> {
         if (blocked.isEmpty()) return held
         // Once each: a negentropy set refuses a repeated id.
         val seen = HashSet<String>((held.size + blocked.size) * 2)

@@ -114,6 +114,7 @@ internal class AuditRunner(
         var received = 0
         ongoingVisit.stage = Stage.NEGENTROPY
         val window = ask.filter.windowed(olderEdge, newerEdge, now)
+        val turnedAway = limits.deferred(stream.name, VisitPool.POOL_NEGENTROPY)
         val outcome =
             pager.sweep(
                 // The cursor's identity. Band-qualified, or every band of a stream would resume
@@ -131,6 +132,7 @@ internal class AuditRunner(
                     ongoingVisit.pagingUntil = since
                 },
                 awaitStored = { intake.storedAll(it, stream.name, url, ongoingVisit) },
+                othersWait = { limits.deferred(stream.name, VisitPool.POOL_NEGENTROPY) > turnedAway },
             ) { event ->
                 received++
                 intake.arrived(url, ongoingVisit)
@@ -161,6 +163,8 @@ internal class AuditRunner(
         if (outcome.complete) {
             // The sweep stops `slackSeconds` short of its start, so the claim does too.
             bands.recordStreamAudit(stream, url, ask.filter, window, olderEdge, newerEdge, verifiedAt = auditStarted - pager.slackSeconds, band = band)
+        } else if (outcome.stoppedByUs) {
+            bands.asks.releaseAttempt(stream.name, url, ask.filter, band)
         } else if (outcome.negentropyUsable && outcome.refusedWindows > 0 && !outcome.advanced) {
             // Nothing new was read and the relay refused what is left: wait longer before asking again.
             bands.asks.noteIncompleteAudit(stream.name, url, ask.filter, band, auditStarted)
@@ -170,6 +174,8 @@ internal class AuditRunner(
                 (
                     if (outcome.complete) {
                         "history verified"
+                    } else if (outcome.stoppedByUs) {
+                        "stopped by us, resumes at the next visit"
                     } else if (outcome.negentropyUsable) {
                         "incomplete"
                     } else {
@@ -178,6 +184,8 @@ internal class AuditRunner(
                 ) +
                 (if (outcome.refusedWindows > 0) ", ${outcome.refusedWindows} window(s) REFUSED and not claimed" else "") +
                 (if (outcome.unstoredWindows > 0) ", ${outcome.unstoredWindows} window(s) read but not stored and not claimed" else "") +
+                ", ${outcome.reconciledWindows} window(s) reconciled (${outcome.listedWindows} by the relay's list) and ${outcome.pagedWindows} paged" +
+                " in ${outcome.tookMs / 1_000}s, ${outcome.localMs / 1_000}s of it our own id reads" +
                 ", last verified ${verifiedBefore?.let { "${auditStarted - it}s ago" } ?: "never"}",
         )
     }

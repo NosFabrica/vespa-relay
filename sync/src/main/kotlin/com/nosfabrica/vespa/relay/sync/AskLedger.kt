@@ -132,6 +132,16 @@ internal class AskLedger(
         return true
     }
 
+    /** Hands back the attempt [claimAudit] took: the audit stopped for a reason of ours, so its spacing is not owed. */
+    fun releaseAttempt(
+        stream: String,
+        url: NormalizedRelayUrl,
+        filter: Filter,
+        band: String = "",
+    ) {
+        attempts.remove(AskKey(stream, filter.toJson(), url.url, band))
+    }
+
     /** When this band's audit was last attempted, or 0. */
     fun auditAttemptedAt(
         stream: String,

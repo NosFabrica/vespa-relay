@@ -30,6 +30,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropyLoc
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropySyncException
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropySyncResult
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.fetchByIds
+import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.negentropyReconcile
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.negentropySync
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
@@ -74,6 +75,19 @@ internal interface WindowSync {
     ): NegentropySyncResult
 
     /**
+     * Every id the relay holds in [window], or null once there are more than [limit]. [onListed] is
+     * told how many so far.
+     *
+     * @throws NegentropySyncException when NIP-77 cannot enumerate this window.
+     */
+    suspend fun list(
+        url: NormalizedRelayUrl,
+        window: Filter,
+        limit: Int,
+        onListed: (Int) -> Unit,
+    ): List<String>?
+
+    /**
      * The terminal fallback: walk this window over a plain REQ. Says whether it was refused as
      * its own fact, since a refusal delivers zero events exactly as an empty window does.
      */
@@ -107,10 +121,7 @@ internal class ClientWindowSync(
     /** How long a by-id answer may bring nothing it was asked for before the window is given up. */
     private val quietMs: Long = LEG_QUIET_GIVE_UP_MS,
 ) : WindowSync {
-    /**
-     * The predicate quartz consults for every id the reconcile names. Null when suppression is
-     * off, since quartz skips the per-batch copy for an absent predicate.
-     */
+    /** Whether an id the reconcile names is worth fetching, or null when suppression is off. */
     private fun wantIdFor(window: Filter): ((String) -> Boolean)? =
         if (!refused.enabled) {
             null
@@ -130,42 +141,78 @@ internal class ClientWindowSync(
         // The NEG-OPEN, the by-id fetches and the truncation probe all read through this filter.
         val wire = waivers.onWire(url, window)
         val gate = wantIdFor(window)
-        if (!fetchesOwnIds(url, wire)) {
-            return client.boundedNegentropy(url, wire, quietMs = quietMs) {
-                client.negentropySync(
-                    relay = url,
-                    filter = wire,
-                    idleTimeoutMs = probeIdleMs(url, tor, idleTimeoutMs),
-                    localIndex = local,
-                    targetWindow = targetWindow,
-                    onUnreconcilableWindow = onUnreconcilable,
-                    wantId = gate,
-                    onProgress = onProgress,
-                    onEvent = onEvent,
-                )
-            }
-        }
+        val ownFetch = fetchesOwnIds(url, wire)
         val named = Collections.synchronizedList(ArrayList<String>())
-        val result =
-            client.boundedNegentropy(url, wire, quietMs = quietMs) {
-                client.negentropySync(
-                    relay = url,
-                    filter = wire,
-                    idleTimeoutMs = probeIdleMs(url, tor, idleTimeoutMs),
-                    localIndex = local,
-                    targetWindow = targetWindow,
-                    onUnreconcilableWindow = onUnreconcilable,
-                    wantId = { id ->
-                        if (gate?.invoke(id) != false) named += id
-                        false
-                    },
-                    onProgress = onProgress,
-                    onEvent = onEvent,
-                )
-            }
-        val fetched = client.boundedNegentropy(url, wire, quietMs = quietMs) { fetchWaived(url, window, wire, named.toList(), onEvent) }
-        return NegentropySyncResult(result.needCount, result.haveCount, result.downloaded + fetched, result.windows, result.peerCap, result.skipped - named.size)
+        val owed = OwedIds(url)
+        val deliver: suspend (Event) -> Unit = { event ->
+            onEvent(event)
+            owed.delivered(event.id)
+        }
+        client.addConnectionListener(owed)
+        try {
+            var walkedBack: ListedIndex.WalkedBack? = null
+            val result =
+                try {
+                    client.boundedNegentropy(url, wire, quietMs = quietMs) {
+                        client.negentropySync(
+                            relay = url,
+                            filter = wire,
+                            idleTimeoutMs = probeIdleMs(url, tor, idleTimeoutMs),
+                            localIndex = owed.settledBy(local),
+                            targetWindow = targetWindow,
+                            onUnreconcilableWindow = onUnreconcilable,
+                            wantId = { id ->
+                                val wanted = gate?.invoke(id) != false
+                                if (wanted) owed.named(id)
+                                if (wanted && ownFetch) named += id
+                                wanted && !ownFetch
+                            },
+                            onProgress = onProgress,
+                            onEvent = deliver,
+                        )
+                    }
+                } catch (e: ListedIndex.WalkedBack) {
+                    // Said once what it did name is in: the caller claims the part above its reach.
+                    walkedBack = e
+                    null
+                }
+            val byId = if (ownFetch) window.copy(search = LensWaivers.TOKEN) else wire
+            var fetched = 0
+            if (ownFetch) fetched += fetchByIds(url, wire, byId, named.toList(), BY_ID_FETCHES, deliver)
+            // One more ask, a REQ at a time: what silenced or closed them is often how many ran at once.
+            owed.left().takeIf { it.isNotEmpty() }?.let { fetched += fetchByIds(url, wire, byId, it, 1, deliver) }
+            if (owed.left().isNotEmpty()) throw downloadsGaveUp(url, wire)
+            if (result == null) throw checkNotNull(walkedBack)
+            return NegentropySyncResult(result.needCount, result.haveCount, result.downloaded + fetched, result.windows, result.peerCap, result.skipped - named.size)
+        } finally {
+            client.removeConnectionListener(owed)
+        }
     }
+
+    /** A reconcile against nothing: the relay names its whole set, by id. */
+    override suspend fun list(
+        url: NormalizedRelayUrl,
+        window: Filter,
+        limit: Int,
+        onListed: (Int) -> Unit,
+    ): List<String>? {
+        val wire = waivers.onWire(url, window)
+        val ids = ArrayList<String>()
+        return try {
+            client.boundedNegentropy(url, wire, quietMs = quietMs) {
+                client.negentropyReconcile(relay = url, filter = wire, idleTimeoutMs = probeIdleMs(url, tor, idleTimeoutMs)) { batch ->
+                    if (ids.size + batch.size > limit) throw ListTooLong()
+                    ids += batch
+                    onListed(ids.size)
+                }
+            }
+            ids
+        } catch (_: ListTooLong) {
+            null
+        }
+    }
+
+    private class ListTooLong : Exception()
 
     /**
      * Quartz fetches a reconcile's ids bare when its search has words, and re-asks with the search
@@ -181,33 +228,35 @@ internal class ClientWindowSync(
     }
 
     /**
-     * [ids] by batch, [BY_ID_FETCHES] at once over one [DownloadPace], as quartz's pipeline fetches
+     * [ids] by batch, [atOnce] over one [DownloadPace], as quartz's pipeline fetches
      * them; throws its `DOWNLOADS_FAILED` once the pace gives up, so the window is never claimed.
      */
-    private suspend fun fetchWaived(
+    private suspend fun fetchByIds(
         url: NormalizedRelayUrl,
-        window: Filter,
         wire: Filter,
+        byId: Filter,
         ids: List<String>,
+        atOnce: Int,
         onEvent: suspend (Event) -> Unit,
     ): Int {
-        val byId = window.copy(search = LensWaivers.TOKEN)
         val pace = DownloadPace()
         val fetched = AtomicInteger()
         // One caller's onEvent at a time, as quartz's single consumer delivers.
         val delivering = Mutex()
-        coroutineScope {
-            val batches = Channel<List<String>>(Channel.UNLIMITED)
-            ids.chunked(ID_FETCH_BATCH).forEach(batches::trySend)
-            batches.close()
-            repeat(BY_ID_FETCHES) {
-                launch {
-                    for (batch in batches) {
-                        for (event in client.fetchByIds(url, batch, probeIdleMs(url, tor, idleTimeoutMs), byId, pace)) {
-                            delivering.withLock { onEvent(event) }
-                            fetched.incrementAndGet()
+        client.boundedNegentropy(url, wire, quietMs = quietMs) {
+            coroutineScope {
+                val batches = Channel<List<String>>(Channel.UNLIMITED)
+                ids.chunked(ID_FETCH_BATCH).forEach(batches::trySend)
+                batches.close()
+                repeat(atOnce) {
+                    launch {
+                        for (batch in batches) {
+                            for (event in client.fetchByIds(url, batch, probeIdleMs(url, tor, idleTimeoutMs), byId, pace)) {
+                                delivering.withLock { onEvent(event) }
+                                fetched.incrementAndGet()
+                            }
+                            if (pace.gaveUp) throw downloadsGaveUp(url, wire)
                         }
-                        if (pace.gaveUp) throw downloadsGaveUp(url, wire)
                     }
                 }
             }

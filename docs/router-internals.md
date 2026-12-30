@@ -203,6 +203,16 @@ cursor keeps the rest for the next one. A relay that refuses its first window on
 three separate attempts is recorded as unable to reconcile for a week.
 `NegentropyDrops` records who ended each socket.
 
+A wide window is first read by the relay's own list (`ListedWindow.kt`): its ids,
+then the ones of them we hold, then a reconcile against those, so a small relay's
+audit costs what the relay holds and not what we do. A list too long, or one that
+does not come, leaves the window to be cut by our own count. Every id a relay
+names is owed (`OwedIds`): one it neither sends nor answers for is asked for once
+more, and then the window is not claimed. A sweep gives its slot up after 15
+minutes when another audit waits, and one our own full ingest queue silenced is
+not struck; both resume at the next visit. The audit's log line says how many
+windows it read, how many by list, and how much of its time went to our own reads.
+
 A stream with `deleteMissing` runs `RetractionAudit` instead: ids we hold in its
 owned kinds and the relay no longer serves are deleted. It downloads the missing
 half first. An author its sources name at more than one relay is never judged,

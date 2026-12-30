@@ -214,6 +214,7 @@ class SyncEngine(
             ),
             complaints,
             negentropyDrops,
+            stalledByUs = { ingest.parkedOn(it) > 0 },
         )
 
     /** One socket refcount across every stream. */

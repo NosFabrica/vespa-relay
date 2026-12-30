@@ -195,6 +195,36 @@ split at the first space was upstream's too (amethyst#3877).
 
 ## NegentropyPager
 
+**A wide window is read by the relay's list before ours.** quartz reads every id
+of ours in a window before its NEG-OPEN, so an audit cost what we hold whatever
+the relay held: on staging (2026-12-30, #291) three audits of relays with a few
+events each held their slots for 72 minutes, eight slots finished 9 audits in 74
+minutes where about 10 an hour were due, and 976 of 1,658 relays had never been
+audited. A reconcile against nothing names the relay's whole set, and only those
+ids are looked up here. In `AuditFleetTest`'s first form (86 relays, 200k ids of
+ours, a store read at staging's measured latencies) the roster took 15 s instead
+of more than 90 and read 1.7M ids instead of 15.5M. On a one-node Vespa of 120k
+notes a lookup of 500 ids took 65 ms and the whole window 1.4 s: an id looked up
+costs about 12 read, hence `oursPerListed` = 16.
+
+**What the relay lists short is found by quartz's own second pass.** A relay that
+reconciles only its newest N lists only those, and "ours" would then be drawn from
+a truncated list. quartz probes below what it reconciled and starts a second pass
+there; `ListedIndex` answers that with `WalkedBack`, the part above is claimed and
+the rest listed again. Letting the second pass run would compare the relay's older
+part against a list that never named it.
+
+**An id named and never answered for fails the window.** quartz ends a by-id REQ
+that goes quiet, or that the relay closes, by returning what came, and its sync
+succeeds unless six rounds in a row fail: a stalled batch cost up to 500 events
+in a window then recorded verified. `OwedIds` keeps what was named until it is
+delivered or an EOSE answers for it. By delivery, not off the wire: an event that
+arrives after quartz closed the REQ reaches nobody.
+
+**Our own full queue strikes no relay.** A hook parked in ingest holds the
+socket's reader, so a healthy relay reads as silent; that was a strike toward
+"cannot reconcile" and a day of paging. The attempt is handed back as well.
+
 **`WindowSync.page` says whether it was refused as its own fact.** It
 returned an `Int`, and a refusal (a capped filter width, an auth wall, a
 policy `CLOSED`) delivers zero exactly as an empty window does, so the sweep

@@ -50,6 +50,13 @@ internal data class NegPageTuning(
      * [NegentropyPager.DROPS_BEFORE_PAGING_ONLY] windows in a row; then they try it again.
      */
     val pagingOnlySeconds: Long = 86_400,
+    /** A window we hold more than this in asks for the relay's list first; under it, reading ours is as cheap. */
+    val listFrom: Int = 20_000,
+    /** The longest list taken: past it, or past 1/[oursPerListed] of ours, reading our own side costs less. */
+    val maxListed: Int = 100_000,
+    val oursPerListed: Int = 16,
+    /** How long a sweep keeps its slot while another audit waits for one; the cursor resumes the rest. */
+    val sliceMs: Long = 15 * 60_000,
 )
 
 /**
@@ -58,7 +65,7 @@ internal data class NegPageTuning(
  */
 internal class StoreWindowIndex(
     store: IEventStore,
-) : NegentropyLocalIndex {
+) : HeldIndex {
     private val inner = NegentropyLocalIndex.of(store)
 
     override suspend fun count(window: Filter): Int? =
@@ -76,8 +83,18 @@ internal class StoreWindowIndex(
             inner.entriesFor(window)
         }
 
+    override suspend fun heldAmong(
+        window: Filter,
+        ids: List<String>,
+    ): List<IdAndTime> = ids.chunked(IDS_PER_LOOKUP).flatMap { entriesFor(window.copy(ids = it)) }
+
     /** Carries quartz's null through [storeCall] as the failure it was; never escapes [count]. */
     private object CountUnanswered : Exception()
+
+    private companion object {
+        /** Ids per lookup, a by-id fetch's own batch. */
+        const val IDS_PER_LOOKUP = 500
+    }
 }
 
 /** The count the pager already took, handed to quartz's own sizing check instead of a second query. */
@@ -114,6 +131,13 @@ internal class SweepOutcome(
     val unstoredWindows: Int = 0,
     /** The cursor reaches further down than when the sweep began. */
     val advanced: Boolean = false,
+    /** Stopped before its end for a reason of ours, not the relay's: the next visit may resume it at once. */
+    val stoppedByUs: Boolean = false,
+    /** Of [reconciledWindows], the ones read off the relay's own list. */
+    val listedWindows: Int = 0,
+    val tookMs: Long = 0,
+    /** Of [tookMs], what our own counts and id reads took. */
+    val localMs: Long = 0,
 )
 
 /**
@@ -122,7 +146,7 @@ internal class SweepOutcome(
  * contiguous slice growing down from the ceiling and the cursor can be one timestamp.
  */
 internal class NegentropyPager(
-    private val local: NegentropyLocalIndex,
+    private val local: HeldIndex,
     private val peer: WindowSync,
     private val state: SweepState,
     private val tuning: NegPageTuning,
@@ -130,6 +154,8 @@ internal class NegentropyPager(
     private val complaints: RelayComplaints = RelayComplaints.DEAF,
     /** Why each window that could not reconcile failed, and how often. */
     private val drops: NegentropyDrops = NegentropyDrops(),
+    /** Whether a hook of ours, parked in our full ingest queue, holds this relay's socket right now. */
+    private val stalledByUs: (NormalizedRelayUrl) -> Boolean = { false },
 ) {
     private val dense = DenseDrain(local, peer, drops)
 
@@ -154,6 +180,8 @@ internal class NegentropyPager(
         onWindow: ((Long, Long) -> Unit)? = null,
         /** The bounded wait for one window's verdicts, asked only of a window answered or last in line. */
         awaitStored: suspend (IngestAcks) -> IngestAcks.Verdicts = { it.awaitWithin(LEG_QUIET_GIVE_UP_MS) },
+        /** Whether another audit was turned away since this one began; it then ends after [NegPageTuning.sliceMs]. */
+        othersWait: () -> Boolean = { false },
         /** Runs on the acks of the window that read the event: a submission is tracked there or the cursor outruns the store. */
         onEvent: suspend IngestAcks.(Event) -> Unit,
     ): SweepOutcome {
@@ -165,7 +193,7 @@ internal class NegentropyPager(
             // The whole leg is inside the live head: not an error and not complete.
             return SweepOutcome(0, 0, 0, complete = false, negentropyUsable = true, outstanding = null, failure = null, refusedWindows = 0)
         }
-        return Sweep(url, shape, SweepState.keyFor(stream, url, shape), floor, ceiling, onProgress, onWindow, awaitStored, onEvent).run()
+        return Sweep(url, shape, SweepState.keyFor(stream, url, shape), floor, ceiling, onProgress, onWindow, awaitStored, othersWait, onEvent).run()
     }
 
     /** One call of [sweep]: its window stack, the target it sizes them by, and what it has done so far. */
@@ -178,11 +206,16 @@ internal class NegentropyPager(
         private val onProgress: ((Int, Int) -> Unit)?,
         private val onWindow: ((Long, Long) -> Unit)?,
         private val awaitStored: suspend (IngestAcks) -> IngestAcks.Verdicts,
+        private val othersWait: () -> Boolean,
         private val onEvent: suspend IngestAcks.(Event) -> Unit,
     ) {
         private val size = WindowSize(url, state, tuning)
         private val startedTarget = size.target
         private val stack = resumedStack()
+        private val startedMs = System.currentTimeMillis()
+        private val ours = TimedIndex(local)
+        private val listing = ListingBackoff()
+        private var listed = 0
 
         /** A cursor was earned by an earlier sweep, so a failed first window here is a drop, not a refusal. */
         private val resumedAt = state.reconciled(cursor)?.downTo
@@ -209,6 +242,9 @@ internal class NegentropyPager(
         private var pagedEvents = 0L
         private var lastFailure: NegentropySyncException? = null
 
+        /** A read of this relay went quiet because our own full queue held its socket. */
+        private var heldUpByUs = false
+
         suspend fun run(): SweepOutcome {
             while (stack.isNotEmpty()) {
                 // Newest first, the invariant the cursor rests on.
@@ -216,11 +252,21 @@ internal class NegentropyPager(
                 val minimal = sweepWindow.last - sweepWindow.first <= MIN_WINDOW_SECONDS
 
                 // Our side first: this sizes the checkpoint.
-                val ours = if (minimal) null else local.count(windowFilter(sweepWindow))
-                if (ours != null && ours > size.target) {
+                val held = if (minimal) null else ours.count(windowFilter(sweepWindow))
+                if (held != null && worthListing(sweepWindow, held)) {
+                    val read = reconcileListed(sweepWindow, held)
+                    if (read is Listed.Stopped) return read.outcome
+                    if (read is Listed.Read) {
+                        confirmStored(wait = false)
+                        if (outOfTurn()) return yielded()
+                        continue
+                    }
+                }
+                if (held != null && held > size.target) {
                     bisect(sweepWindow)
                     continue
                 }
+                listing.skipped()
                 // After the cut, so the reported depth only descends.
                 onWindow?.invoke(sweepWindow.first, sweepWindow.last)
                 acks = IngestAcks()
@@ -232,12 +278,136 @@ internal class NegentropyPager(
                         pageWindow(sweepWindow, askedAtMs, "the page was refused or cut short")
                         stopAfterPaging(sweepWindow)
                     } else {
-                        reconcileWindow(sweepWindow, ours, askedAtMs)
+                        reconcileWindow(sweepWindow, held, askedAtMs)
                     }
                 if (stopped != null) return stopped
                 confirmStored(wait = false)
+                if (outOfTurn()) return yielded()
             }
             return finished()
+        }
+
+        private fun worthListing(
+            sweepWindow: LongRange,
+            held: Int,
+        ): Boolean = !pagingOnly && held > tuning.listFrom && sweepWindow.last - sweepWindow.first >= MIN_LISTED_SECONDS && listing.due()
+
+        /**
+         * Reads a window by the relay's list: its ids, then the ones of them we hold, then a reconcile
+         * against those. What it costs follows what the relay holds, where [reconcileWindow] first reads
+         * every id of ours in the window. A list too long, or one that does not come, leaves the window to that.
+         */
+        private suspend fun reconcileListed(
+            sweepWindow: LongRange,
+            held: Int,
+        ): Listed {
+            val window = windowFilter(sweepWindow)
+            val askedAtMs = System.currentTimeMillis()
+            acks = IngestAcks()
+            var refusedHere = false
+            var pagedHere = 0
+            try {
+                val bound = (held / tuning.oursPerListed).coerceAtMost(tuning.maxListed)
+                val theirs = peer.list(url, window, bound) { onProgress?.invoke(it, downloaded) }
+                if (theirs == null) {
+                    listing.overran()
+                    return Listed.Unread
+                }
+                onWindow?.invoke(sweepWindow.first, sweepWindow.last)
+                if (theirs.isNotEmpty()) {
+                    val base = downloaded
+                    var got = 0
+                    try {
+                        val result =
+                            peer.reconcile(
+                                url = url,
+                                window = window,
+                                local = ListedIndex(ours.heldAmong(window, theirs)),
+                                // Already bounded by the list; quartz is to split only what the relay refuses.
+                                targetWindow = 0,
+                                onProgress = onProgress?.let { report -> { need: Int, now: Int -> report(need, base + now) } },
+                                onUnreconcilable = { slice ->
+                                    val drained = dense.drain(url, shape, slice, size.target, deliver)
+                                    downloaded += drained.downloaded
+                                    if (drained.refused) refusedHere = true
+                                    pagedHere++
+                                },
+                                onEvent = { event ->
+                                    got++
+                                    deliver(event)
+                                },
+                            )
+                        result.peerCap?.let(size::refused)
+                    } finally {
+                        downloaded += got
+                    }
+                }
+                paged += pagedHere
+                landed()
+                if (refusedHere) {
+                    refusedWindows++
+                    sayRefused(sweepWindow, "a dense slice was refused or cut short", askedAtMs)
+                } else {
+                    unconfirmed.addLast(sweepWindow to acks)
+                }
+                return Listed.Read
+            } catch (e: ListedIndex.WalkedBack) {
+                val reach = e.reach
+                if (reach == null || reach !in sweepWindow || reach == sweepWindow.last) {
+                    listing.failed()
+                    return Listed.Unread
+                }
+                // Everything above the second it reached was compared; the rest is listed again from there.
+                landed()
+                unconfirmed.addLast((reach + 1)..sweepWindow.last to acks)
+                stack.addLast(sweepWindow.first..reach)
+                return Listed.Read
+            } catch (e: NegentropySyncException) {
+                lastFailure = e
+                if (silencedByUs(e)) return Listed.Stopped(stoppedByUs())
+                val refused = e.failure == NegentropySyncException.Failure.REFUSED || e.failure == NegentropySyncException.Failure.CONNECT_TIMEOUT
+                if (refused && nothingReadYet()) return Listed.Stopped(unusable(e, sweepWindow, held))
+                // A window this wide may be more than the relay builds in time: narrower ones decide.
+                drops.record(url, held, e)
+                listing.failed()
+                return Listed.Unread
+            }
+        }
+
+        /** The relay answered a window off its own list. */
+        private fun landed() {
+            reconciled++
+            listed++
+            listing.landed()
+            unclaimedInARow = 0
+            droppedInARow = 0
+            state.stopPagingOnly(url)
+        }
+
+        /** Silence while our own queue holds the socket says nothing about the relay. */
+        private fun silencedByUs(e: NegentropySyncException): Boolean = (e.failure == NegentropySyncException.Failure.SILENT || e.failure == NegentropySyncException.Failure.DOWNLOADS_FAILED) && stalledByUs(url)
+
+        /** Nothing was read on this sweep or an earlier one, so a failure here is the relay not doing negentropy. */
+        private fun nothingReadYet(): Boolean = reconciled == 0 && paged == 0 && resumedAt == null
+
+        private fun outOfTurn(): Boolean = stack.isNotEmpty() && System.currentTimeMillis() - startedMs >= tuning.sliceMs && othersWait()
+
+        /** Ends the sweep's turn with ground left, so another audit gets the slot. */
+        private suspend fun yielded(): SweepOutcome {
+            confirmStored(wait = true)
+            System.err.println(
+                "router: sweep ${url.url} gives its slot up after ${tuning.sliceMs / 60_000} min, others wait" +
+                    " — cursor holds at ${state.reconciled(cursor)?.downTo ?: "the top"} and the next visit resumes below it",
+            )
+            // Its attempt is handed back only if it got somewhere, or the slot would go round on one relay.
+            val advanced = advanced()
+            return outcome(complete = false, advanced, stoppedByUs = advanced)
+        }
+
+        private suspend fun stoppedByUs(): SweepOutcome {
+            System.err.println("router: sweep ${url.url} stopped: our full ingest queue held its socket quiet — not counted against the relay")
+            confirmStored(wait = true)
+            return outcome(complete = false, advanced(), stoppedByUs = true)
         }
 
         /**
@@ -257,7 +427,7 @@ internal class NegentropyPager(
         /** Reconciles one window; the outcome when the sweep stops here, else null. */
         private suspend fun reconcileWindow(
             sweepWindow: LongRange,
-            ours: Int?,
+            held: Int?,
             askedAtMs: Long,
         ): SweepOutcome? {
             var pagedHere = 0
@@ -271,7 +441,7 @@ internal class NegentropyPager(
                     peer.reconcile(
                         url = url,
                         window = windowFilter(sweepWindow),
-                        local = PrimedIndex(local, windowFilter(sweepWindow), ours),
+                        local = PrimedIndex(ours, windowFilter(sweepWindow), held),
                         targetWindow = size.target,
                         onProgress = progress,
                         // A second the peer will not reconcile at any size is drained inside the call.
@@ -299,6 +469,7 @@ internal class NegentropyPager(
                 return null
             } catch (e: NegentropySyncException) {
                 lastFailure = e
+                if (silencedByUs(e)) return stoppedByUs()
                 return when (e.reason) {
                     NegentropySyncException.Reason.OVER_MAX_SYNC_EVENTS -> {
                         overCap(e, sweepWindow, askedAtMs)
@@ -306,7 +477,7 @@ internal class NegentropyPager(
                     }
 
                     NegentropySyncException.Reason.UNAVAILABLE -> {
-                        dropped(e, sweepWindow, ours, askedAtMs)
+                        dropped(e, sweepWindow, held, askedAtMs)
                     }
                 }
             }
@@ -341,26 +512,11 @@ internal class NegentropyPager(
         private suspend fun dropped(
             e: NegentropySyncException,
             sweepWindow: LongRange,
-            ours: Int?,
+            held: Int?,
             askedAtMs: Long,
         ): SweepOutcome? {
-            val why = drops.record(url, ours, e)
-            if (reconciled == 0 && paged == 0 && resumedAt == null) {
-                System.err.println(
-                    "router: sweep ${url.url} window [${sweepWindow.first}, ${sweepWindow.last}] could not reconcile ($why) — the first window, so negentropy is not used on this sweep",
-                )
-                // The first window never landed: this peer does not do negentropy for us.
-                return SweepOutcome(
-                    downloaded,
-                    0,
-                    0,
-                    complete = false,
-                    negentropyUsable = false,
-                    outstanding = outstanding(),
-                    failure = e,
-                    refusedWindows = refusedWindows,
-                )
-            }
+            if (nothingReadYet()) return unusable(e, sweepWindow, held)
+            val why = drops.record(url, held, e)
             // Mid-sweep: page this window so the sweep keeps its contiguity.
             System.err.println(
                 "router: sweep ${url.url} window [${sweepWindow.first}, ${sweepWindow.last}] could not reconcile ($why) — paging this window",
@@ -380,6 +536,30 @@ internal class NegentropyPager(
             return stopAfterPaging(sweepWindow)
         }
 
+        /** The first window never landed: this peer does not do negentropy for us. */
+        private fun unusable(
+            e: NegentropySyncException,
+            sweepWindow: LongRange,
+            held: Int?,
+        ): SweepOutcome {
+            System.err.println(
+                "router: sweep ${url.url} window [${sweepWindow.first}, ${sweepWindow.last}] could not reconcile (${drops.record(url, held, e)})" +
+                    " — the first window, so negentropy is not used on this sweep",
+            )
+            return SweepOutcome(
+                downloaded,
+                0,
+                0,
+                complete = false,
+                negentropyUsable = false,
+                outstanding = outstanding(),
+                failure = e,
+                refusedWindows = refusedWindows,
+                tookMs = System.currentTimeMillis() - startedMs,
+                localMs = ours.ms,
+            )
+        }
+
         /** Walks [sweepWindow] over plain REQs, claiming it only if it was served to the end. */
         private suspend fun pageWindow(
             sweepWindow: LongRange,
@@ -391,6 +571,7 @@ internal class NegentropyPager(
             pagedEvents += walked.downloaded
             paged++
             if (walked.refused) {
+                if (stalledByUs(url)) heldUpByUs = true
                 refusedWindows++
                 unclaimedInARow++
                 sayRefused(sweepWindow, why, askedAtMs)
@@ -425,6 +606,7 @@ internal class NegentropyPager(
 
         /** The outcome of a sweep stopped after a paged window, or null to keep going. */
         private suspend fun stopAfterPaging(sweepWindow: LongRange): SweepOutcome? {
+            if (heldUpByUs) return stoppedByUs()
             val gaveUp = unclaimedInARow >= MAX_UNCLAIMED_IN_A_ROW
             if (!gaveUp && (pagedEvents < tuning.pagedEventsPerSweep || stack.isEmpty())) return null
             confirmStored(wait = true)
@@ -465,6 +647,7 @@ internal class NegentropyPager(
         private fun outcome(
             complete: Boolean,
             advanced: Boolean,
+            stoppedByUs: Boolean = false,
         ) = SweepOutcome(
             downloaded,
             reconciled,
@@ -476,6 +659,10 @@ internal class NegentropyPager(
             refusedWindows = refusedWindows,
             unstoredWindows = unstoredWindows,
             advanced = advanced,
+            stoppedByUs = stoppedByUs,
+            listedWindows = listed,
+            tookMs = System.currentTimeMillis() - startedMs,
+            localMs = ours.ms,
         )
 
         /** The slice of the leg below what the cursor claims. */
@@ -525,7 +712,48 @@ internal class NegentropyPager(
         private fun windowFilter(sweepWindow: LongRange): Filter = shape.copy(since = sweepWindow.first, until = sweepWindow.last, limit = null)
     }
 
+    /** How [Sweep.reconcileListed] left a window. */
+    private sealed interface Listed {
+        data object Read : Listed
+
+        /** Not by a list: the window is still to be read from our side. */
+        data object Unread : Listed
+
+        class Stopped(
+            val outcome: SweepOutcome,
+        ) : Listed
+    }
+
+    /** [inner], adding up how long its reads take. One sweep's, read one at a time. */
+    private class TimedIndex(
+        private val inner: HeldIndex,
+    ) : HeldIndex {
+        var ms = 0L
+            private set
+
+        private inline fun <T> timed(read: () -> T): T {
+            val from = System.currentTimeMillis()
+            try {
+                return read()
+            } finally {
+                ms += System.currentTimeMillis() - from
+            }
+        }
+
+        override suspend fun count(window: Filter): Int? = timed { inner.count(window) }
+
+        override suspend fun entriesFor(window: Filter): List<IdAndTime> = timed { inner.entriesFor(window) }
+
+        override suspend fun heldAmong(
+            window: Filter,
+            ids: List<String>,
+        ): List<IdAndTime> = timed { inner.heldAmong(window, ids) }
+    }
+
     companion object {
+        /** Narrower than this a window is read from our side: [ListedIndex] tells quartz's one-second probe by its width. */
+        const val MIN_LISTED_SECONDS = 3_600L
+
         /** Where bisection bottoms out: NIP-01 timestamps are seconds. */
         const val MIN_WINDOW_SECONDS = 1L
 

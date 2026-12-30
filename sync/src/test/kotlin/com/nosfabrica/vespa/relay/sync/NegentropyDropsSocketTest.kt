@@ -21,7 +21,6 @@
 package com.nosfabrica.vespa.relay.sync
 
 import com.nosfabrica.vespa.relay.peers.PeerClient
-import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropyLocalIndex
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.store.IdAndTime
@@ -83,7 +82,7 @@ class NegentropyDropsSocketTest {
         return server
     }
 
-    private object EmptyIndex : NegentropyLocalIndex {
+    private object EmptyIndex : WholeReadIndex {
         override suspend fun count(window: Filter): Int = 0
 
         override suspend fun entriesFor(window: Filter): List<IdAndTime> = emptyList()

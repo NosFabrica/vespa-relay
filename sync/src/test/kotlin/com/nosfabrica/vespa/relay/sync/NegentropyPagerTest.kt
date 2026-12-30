@@ -62,7 +62,7 @@ class NegentropyPagerTest {
 
     private class FakeIndex(
         val density: Density,
-    ) : NegentropyLocalIndex {
+    ) : WholeReadIndex {
         val counted = mutableListOf<LongRange>()
         val read = mutableListOf<LongRange>()
         var answersCount = true
@@ -90,7 +90,7 @@ class NegentropyPagerTest {
         val statesCap: Boolean = true,
         // Every window from this call on is dropped as well.
         val failFrom: Int = Int.MAX_VALUE,
-    ) : WindowSync {
+    ) : UnlistedSync {
         val asked = mutableListOf<LongRange>()
         val reconciled = mutableListOf<LongRange>()
         val pagedRanges = mutableListOf<LongRange>()
@@ -178,7 +178,7 @@ class NegentropyPagerTest {
     }
 
     private fun pager(
-        index: NegentropyLocalIndex,
+        index: HeldIndex,
         peer: WindowSync,
         state: SweepState = SweepState(null),
         tuning: NegPageTuning = NegPageTuning(target = 1_000, minTarget = 10, maxTarget = 100_000, slackSeconds = 60),
@@ -477,7 +477,7 @@ class NegentropyPagerTest {
             // quartz's shape: the hook runs inside the enclosing reconcile, on its socket, so the
             // per-kind drop ends the enclosing session too, with the same end.
             val peer =
-                object : WindowSync {
+                object : UnlistedSync {
                     override suspend fun reconcile(
                         url: NormalizedRelayUrl,
                         window: Filter,
@@ -532,7 +532,7 @@ class NegentropyPagerTest {
             val hot = Density(perSecond = 10, spikes = mapOf(1_500L to 100_000))
             val peer = FakePeer(hot, cap = 20_000)
             val checking =
-                object : NegentropyLocalIndex {
+                object : WholeReadIndex {
                     val inner = FakeIndex(Density(perSecond = 10))
 
                     override suspend fun count(window: Filter): Int? {

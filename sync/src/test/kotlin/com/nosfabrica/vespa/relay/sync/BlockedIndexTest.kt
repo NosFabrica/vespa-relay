@@ -70,7 +70,7 @@ class BlockedIndexTest {
 
     private fun remembered(events: List<Event>) = events.map { BlockedId(it.id, it.createdAt, it.kind) }
 
-    private fun held(events: List<Event>) = NegentropyLocalIndex.of(events.map { IdAndTime(it.createdAt, it.id) })
+    private fun held(events: List<Event>) = NegentropyLocalIndex.of(events.map { IdAndTime(it.createdAt, it.id) }).held()
 
     @AfterTest
     fun clean() {
@@ -146,6 +146,16 @@ class BlockedIndexTest {
             val ids = BlockedIndex(held(spam.take(10) + wanted), ledger).entriesFor(notes).map { it.id }
             assertEquals((spam + wanted).map { it.id }.toSet(), ids.toSet())
             assertEquals(ids.toSet().size, ids.size)
+        }
+
+    @Test
+    fun `a lookup among a relay's ids counts the erased ones as ours, and no others`() =
+        runBlocking {
+            relaySide.block(spammer.pubKey)
+            relaySide.record(spammer.pubKey, remembered(spam))
+            val asked = (spam.take(5) + wanted.take(3)).map { it.id }
+            val found = BlockedIndex(held(spam.take(2) + wanted.take(1)), ledger).heldAmong(notes, asked).map { it.id }
+            assertEquals((spam.take(5) + wanted.take(1)).map { it.id }.sorted(), found.sorted())
         }
 
     @Test
