@@ -70,17 +70,24 @@ internal class SlotReport(
 
     val unread: Boolean get() = nodes.any { it.unread != null }
 
+    /** A node this process alone cannot reach is [unread] too; Vespa's own word tells the two apart. */
+    val down: Boolean get() = unread && !converged
+
+    /** Who is [unread]. */
+    val away: String get() = nodes.filter { it.unread != null }.joinToString { it.name } + " could not be read, or is still loading"
+
     val compacting: Boolean get() = nodes.any { it.compacting }
+
+    private val back: String get() = "$away: bring it back, then ask again. For good without it, deploy the package without that node"
 
     /** Whether a node still has more free slots than the active factor allows, so Vespa has yet to finish, or to start. */
     val overAllowed: Boolean get() = nodes.any { node -> node.slots.any { it.free > 0 && it.bloat >= allowed } }
 
     /** Why holding now would end badly, or null: a node missing, or one with too little memory to compact in. */
     fun notReady(memoryLine: Double): String? {
-        val missing = nodes.filter { it.unread != null }
         val full = nodes.filter { it.unread == null && (it.memory ?: 1.0) >= memoryLine }
         return when {
-            missing.isNotEmpty() -> "${missing.joinToString { it.name }} could not be read, and a hold needs every node"
+            unread -> "$away, and a hold needs every node"
             full.isNotEmpty() -> "${full.joinToString { it.name }} at or over ${(memoryLine * 100).toInt()}% of memory, or not saying, and compacting takes more until it is flushed. Restart it first (docs/operations.md)"
             else -> null
         }
@@ -92,15 +99,18 @@ internal class SlotReport(
             for (node in nodes) add("node ${node.name}: " + (node.unread?.let { "NOT READ ($it)" } ?: node.words()))
         }
 
-    /** What to do now, in one line an agent can act on. */
-    fun next(held: Boolean): String =
+    /** What to do now, in one line an agent can act on; [held] is null when that could not be read. */
+    fun next(held: Boolean?): String =
         when {
+            held == null && down -> back
+            held == null -> "the hold could not be read, so nothing here is safe to decide; ask again"
             !held && mayCompact -> "UNSAFE: Vespa may compact and nothing is held. Run hold now, or deploy the package with allowedlidbloatfactor 1.0"
             !held -> "nothing is running. To compact, run hold first"
+            down -> back
             !converged -> "wait: a deploy is still reaching the services"
             compacting -> "wait: Vespa is compacting"
             !mayCompact -> "to compact, deploy the package with a lower allowedlidbloatfactor. If it is done, or to give up, run release"
-            unread -> "a node could not be read: look for lidspace.compaction.complete in its vespa.log before deploying allowedlidbloatfactor 1.0"
+            unread -> "$away from here, though Vespa has it: look for lidspace.compaction.complete in its vespa.log before deploying allowedlidbloatfactor 1.0"
             overAllowed && nodes.any { it.blocked } -> "wait: Vespa has paused compacting. It does so between moves; if the slots stop falling for ten minutes, a node is short of memory or disk: deploy allowedlidbloatfactor 1.0 and run release"
             overAllowed -> "wait: Vespa starts within 10 s on every node over the factor"
             else -> "done: deploy the package with allowedlidbloatfactor 1.0, then run release"
@@ -111,7 +121,7 @@ internal class SlotReport(
             for (s in slots) add("${s.type} ${s.used} of ${s.limit - 1} slots used, ${(s.bloat * 100).short()}% free")
             memory?.let { add("memory ${(it * 100).short()}%") }
             if (compacting) add("COMPACTING")
-            if (blocked) add("compaction paused by Vespa")
+            if (blocked && mayCompact) add("compaction paused by Vespa")
         }.joinToString("; ")
 
     private fun Double.short(): String = String.format(Locale.ROOT, "%.2f", this).trimEnd('0').trimEnd('.')
@@ -123,23 +133,27 @@ internal class SlotReport(
  */
 internal class VespaSlots(
     private val configUrl: String,
-    private val get: (String) -> String = ::httpGet,
+    private val get: (String, Duration) -> String = ::httpGet,
 ) {
     fun read(): SlotReport {
         val app = configUrl.trimEnd('/') + INSTANCE
-        val converge = json("$app/serviceconverge")
+        val converge = json("$app/serviceconverge", CONFIG_PATIENCE)
         val nodes =
             converge.getValue("services").jsonArray.map { it.jsonObject }.filter { it.text("type") == "searchnode" }.map {
                 "${it.text("host")}:${it.text("port")}"
             }
         check(nodes.isNotEmpty()) { "the config server at $configUrl names no content node" }
-        return SlotReport(allowedBloat(get("$app/content/services.xml")), converge["converged"]?.jsonPrimitive?.contentOrNull == "true", nodes.parallelStream().map(::node).toList())
+        return SlotReport(allowedBloat(get("$app/content/services.xml", CONFIG_PATIENCE)), converge["converged"]?.jsonPrimitive?.contentOrNull == "true", nodes.parallelStream().map(::node).toList())
     }
 
     private fun node(address: String): SlotNode {
         val root = "http://$address$COMPONENT"
         return try {
-            val types = json(root).getValue("documentdb").jsonObject.keys
+            val databases = json(root).getValue("documentdb").jsonObject
+            // One replaying its log counts its slots up from nothing, none of them free: what a finished compaction looks like.
+            val loading = databases.values.map { it.jsonObject["status"]?.jsonObject?.text("state") }.firstOrNull { it != "ONLINE" }
+            check(databases.isNotEmpty() && loading == null) { "still loading${loading?.let { ": $it" }.orEmpty()}" }
+            val types = databases.keys
             val jobs = types.map { json("$root/documentdb/$it/maintenancecontroller") }
             SlotNode(
                 name = address,
@@ -167,7 +181,10 @@ internal class VespaSlots(
         return Slots(if (subdb == "ready") type else "$type ($subdb)", store.count("usedLids"), store.count("lidLimit"))
     }
 
-    private fun json(url: String): JsonObject = Json.parseToJsonElement(get(url)).jsonObject
+    private fun json(
+        url: String,
+        patience: Duration = NODE_PATIENCE,
+    ): JsonObject = Json.parseToJsonElement(get(url, patience)).jsonObject
 
     private fun JsonObject.text(key: String): String = this[key]?.jsonPrimitive?.contentOrNull.orEmpty()
 
@@ -199,12 +216,21 @@ internal class VespaSlots(
 
         private fun lowest(xml: String): Double? = FACTOR.findAll(xml).map { it.groupValues[1].trim().toDoubleOrNull() ?: 0.0 }.minOrNull()
 
+        /** The config server asks every service before it answers, and waits 10 s for a host that has just gone. */
+        private val CONFIG_PATIENCE = Duration.ofSeconds(30)
+
+        /** A hung node takes the connection and never answers; a live one answers in milliseconds. */
+        private val NODE_PATIENCE = Duration.ofSeconds(5)
+
         private val http: HttpClient by lazy { HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build() }
 
-        private fun httpGet(url: String): String {
+        private fun httpGet(
+            url: String,
+            patience: Duration,
+        ): String {
             val answer =
                 try {
-                    http.send(HttpRequest.newBuilder(URI(url)).timeout(Duration.ofSeconds(10)).build(), HttpResponse.BodyHandlers.ofString())
+                    http.send(HttpRequest.newBuilder(URI(url)).timeout(patience).build(), HttpResponse.BodyHandlers.ofString())
                 } catch (e: IOException) {
                     // A ConnectException names nobody.
                     throw IOException("$url did not answer (${e::class.simpleName})", e)

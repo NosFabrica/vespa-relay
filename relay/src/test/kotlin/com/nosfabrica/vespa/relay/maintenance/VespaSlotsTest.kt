@@ -38,6 +38,7 @@ class VespaSlotsTest {
         val blocked: Boolean = false,
         val converged: Boolean = true,
         val down: String? = null,
+        val state: String = "ONLINE",
         val memory: String = """{"usage":0.4137}""",
     ) {
         fun get(url: String): String =
@@ -45,7 +46,7 @@ class VespaSlotsTest {
                 down != null && down in url -> throw java.net.ConnectException("refused")
                 url.endsWith("/serviceconverge") -> """{"services":[{"host":"q0","port":8080,"type":"container"},{"host":"c0","port":19113,"type":"searchnode"},{"host":"c1","port":19113,"type":"searchnode"}],"converged":$converged}"""
                 url.endsWith("/services.xml") -> "<services><content id='content'><allowedlidbloatfactor>$factor</allowedlidbloatfactor></content></services>"
-                url.endsWith("/component") -> """{"documentdb":{"event":{},"reputation":{}}}"""
+                url.endsWith("/component") -> """{"documentdb":{"event":{"status":{"state":"$state"}},"reputation":{"status":{"state":"ONLINE"}}}}"""
                 url.endsWith("/resourceusage") -> """{"memory":$memory}"""
                 url.endsWith("/maintenancecontroller") -> """{"runningJobs":[${if (running) """{"name":"lid_space_compaction.event.0.ready"}""" else ""}],"allJobs":[{"name":"heart_beat","blocked":true},{"name":"lid_space_compaction.event.0.ready","blocked":$blocked}]}"""
                 url.endsWith("event/subdb/ready/documentmetastore") -> """{"usedLids":$used,"lidLimit":$limit}"""
@@ -53,7 +54,7 @@ class VespaSlotsTest {
                 else -> error("asked $url")
             }
 
-        fun read(): SlotReport = VespaSlots("http://config:19071/", ::get).read()
+        fun read(): SlotReport = VespaSlots("http://config:19071/", { url, _ -> get(url) }).read()
     }
 
     @Test
@@ -98,6 +99,29 @@ class VespaSlotsTest {
         assertNotNull(report.nodes[1].unread)
         assertContains(report.next(held = true), "could not be read")
         assertFalse("done" in report.next(held = true))
+    }
+
+    @Test
+    fun `a node replaying its log is not read though no slot of it is free`() {
+        val report = Fake("0.05", used = 1_000, state = "REPLAY_TRANSACTION_LOG").read()
+        assertContains(report.lines()[1], "NOT READ (still loading: REPLAY_TRANSACTION_LOG)")
+        assertFalse("done" in report.next(held = true))
+        assertNotNull(report.notReady(0.80))
+    }
+
+    @Test
+    fun `a node that is away is named and not taken for a deploy on its way`() {
+        val next = Fake("0.05", down = "c1", converged = false).read().next(held = true)
+        assertContains(next, "c1:19113 could not be read")
+        assertFalse("c0" in next)
+        assertTrue(Fake(down = "c1", converged = false).read().down)
+        assertFalse(Fake(down = "c1").read().down, "out of this process's reach only, which must not keep a hold from being released")
+    }
+
+    @Test
+    fun `a hold that could not be read decides nothing and still names the node that is down`() {
+        assertContains(Fake("0.05", used = 1_000).read().next(held = null), "ask again")
+        assertContains(Fake("0.05", down = "c1", converged = false).read().next(held = null), "c1:19113 could not be read")
     }
 
     @Test

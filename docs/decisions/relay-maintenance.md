@@ -368,4 +368,5 @@ and restarting the relay and the sync against nodes at 0.90 of memory lost three
   needs to read.
 - **Slots come from the content nodes' state ports.** `/metrics/v2/values` does not carry them, and the state API's
   `documentmetastore` and `maintenancecontroller` are live, where the same node's metrics are up to a minute old. A node
-  that cannot be read is never reported done.
+  that cannot be read is never reported done, and one that is loading counts as such: it replays its log with every slot
+  so far in use, as a finished compaction has them.

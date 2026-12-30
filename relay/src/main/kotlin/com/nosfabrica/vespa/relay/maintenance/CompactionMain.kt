@@ -67,7 +67,7 @@ private class Compaction(
         val hold = open(readOnly = true).use { runBlocking { holdOf(it) } }
         report.lines().forEach(::println)
         println("hold: ${hold.words}" + if (gateOff) "; RELAY_WRITE_GATE=false here, so THIS container's process is not held by it" else "")
-        println("next: ${if (hold.on == null) "the hold could not be read, so nothing here is safe to decide; ask again" else report.next(hold.on)}")
+        println("next: ${report.next(hold.on)}")
         return 0
     }
 
@@ -88,7 +88,9 @@ private class Compaction(
     fun release(): Int {
         writable()
         // The store refuses while the package could still compact; this adds the nodes' own word.
-        check(!slots.read().compacting) { "Vespa is still compacting. The hold stands" }
+        val report = slots.read()
+        check(!report.compacting) { "Vespa is still compacting. The hold stands" }
+        check(!report.down) { "${report.away}, so nothing says it has stopped compacting. The hold stands. Bring it back, or deploy the package without that node" }
         open(readOnly = false).use { store -> runBlocking { store.releaseAfterCompaction(configUrl) } }
         println("RELEASED. Writes resume within a minute. To hand the memory back, flush each content node: vespa-proton-cmd --local triggerFlush")
         return 0
