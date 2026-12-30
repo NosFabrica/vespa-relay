@@ -27,6 +27,7 @@ import com.vitorpamplona.quartz.nip19Bech32.entities.NEvent
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -60,7 +61,8 @@ internal object EventRows {
 
     /**
      * One row. [full] adds the signed event as stored, so an agent can verify or re-publish it; [names] are
-     * author display names by hex pubkey, and [words] those searched, which the excerpt is quoted around.
+     * author display names by hex pubkey, [words] those searched, which the excerpt is quoted around, and [fields] what
+     * its kind keeps in tags ([EventFields]).
      */
     fun row(
         event: Event,
@@ -68,6 +70,7 @@ internal object EventRows {
         names: Map<String, String>,
         full: Boolean,
         words: List<String> = emptyList(),
+        fields: RowFields? = null,
     ): JsonObject =
         buildJsonObject {
             put("id", event.id)
@@ -89,8 +92,24 @@ internal object EventRows {
             if (hashtags.isNotEmpty()) putJsonArray("hashtags") { hashtags.take(HASHTAGS_SHOWN).forEach { add(JsonPrimitive(cut(it, HASHTAG_CHARS))) } }
             val refs = listOf("p", "e", "a").associateWith { letter -> event.tags.count { it.size > 1 && it[0] == letter } }.filterValues { it > 0 }
             if (refs.isNotEmpty()) putJsonObject("refs") { refs.forEach { (k, v) -> put(k, v) } }
+            fields?.let { putFields(it) }
             if (full) put("event", Json.parseToJsonElement(json))
         }
+
+    /** [row] with [fields] at its end, as [row] places them. */
+    fun fielded(
+        row: JsonObject,
+        fields: RowFields,
+    ): JsonObject =
+        buildJsonObject {
+            row.forEach { (k, v) -> put(k, v) }
+            putFields(fields)
+        }
+
+    private fun JsonObjectBuilder.putFields(fields: RowFields) {
+        if (fields.values.isNotEmpty()) put("fields", fields.values)
+        if (fields.cut) put("fields_cut", true)
+    }
 
     /** [row] with its author's display [name] placed after its author, as [row] places one. */
     fun named(

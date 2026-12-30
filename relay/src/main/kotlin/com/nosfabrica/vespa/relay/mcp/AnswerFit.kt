@@ -34,8 +34,9 @@ private const val ROWS_CONSIDERED = 500
 
 /**
  * The rows an answer may show, built as events arrive: at most [ROWS_CONSIDERED], and only while their text together
- * fits the answer's [budget], so a read of large events keeps none of them past what could be shown. A name only lengthens
- * a row, so rows measured without one are every row that can be shown; [mostThatFit] cuts them to the answer.
+ * fits the answer's [budget], so a read of large events keeps none of them past what could be shown. A name, or a list
+ * item's fields, only lengthens a row, so rows measured without them are every row that can be shown; [mostThatFit] cuts
+ * them to the answer.
  */
 internal class HeadRows(
     private val full: Boolean,
@@ -44,6 +45,9 @@ internal class HeadRows(
 ) {
     val rows = mutableListOf<JsonObject>()
     val authors = mutableListOf<String>()
+
+    /** For each row a list item whose fields wait for its list's header, else null. */
+    val items = mutableListOf<ListItem?>()
 
     /** A profile among the rows names its own author. */
     val profileNames = HashMap<String, String>()
@@ -61,7 +65,9 @@ internal class HeadRows(
         if (closed || rows.size >= ROWS_CONSIDERED) return
         val whole = full && json.length <= budget / 2
         compacted = compacted || (full && !whole)
-        val row = EventRows.row(event, json, emptyMap(), whole, words)
+        // The signed event has its tags already.
+        val item = if (whole) null else ListItem.of(event)
+        val row = EventRows.row(event, json, emptyMap(), whole, words, if (whole || item != null) null else EventFields.of(event))
         chars += row.toString().length + 1 // and its comma
         if (chars > budget) {
             closed = true
@@ -69,6 +75,7 @@ internal class HeadRows(
         }
         rows += row
         authors += event.pubKey
+        items += item
         if (event.kind == 0) EventRows.nameOf(event)?.let { profileNames.putIfAbsent(event.pubKey, it) }
     }
 }

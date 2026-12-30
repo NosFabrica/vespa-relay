@@ -188,7 +188,8 @@ private suspend fun RelayMcp.get(
     val replies = lens?.let { repliesTo(targets, found, wantReplies, it, ctx, notices) }
     val shown = found.map { it.event } + replies?.events.orEmpty()
     val own = found.filter { it.event.kind == 0 }.mapNotNull { f -> EventRows.nameOf(f.event)?.let { f.event.pubKey to it } }.toMap()
-    val names = if (end == ReadEnd.Deadline) own else authors.namesFor(shown.map { it.pubKey }, own, shown.map { Seen(it) }, ctx.left())
+    val parents = found.flatMap { ListItem.of(it.event)?.parents.orEmpty() }
+    val behind = if (end == ReadEnd.Deadline) Behind(own) else authors.behind(shown.map { it.pubKey }, own, shown.map { Seen(it) }, parents, ctx.left())
     val missing = targets.filter { it.key !in held }.map { it.typed }
     val notes =
         buildList {
@@ -216,7 +217,7 @@ private suspend fun RelayMcp.get(
         }
     val took = ctx.took().inWholeMilliseconds
     return ToolResult.answer(
-        fitted(found, replies?.events, offset, args.string("format") == "full", names, targets, answerChars(ctx)) { results, replyRows, cuts ->
+        fitted(found, replies?.events, offset, args.string("format") == "full", behind, targets, answerChars(ctx)) { results, replyRows, cuts ->
             buildJsonObject {
                 put("returned", found.size)
                 put("complete", end == ReadEnd.Answered && (replies == null || replies.end == ReadEnd.Answered))
@@ -301,6 +302,9 @@ private class Stored(
 /** Of the room the answer has, the part the texts may take before the replies get theirs. */
 private const val TEXT_SHARE = 0.6
 
+/** The part of the answer the events' fields may take together. */
+private const val FIELDS_SHARE = 0.5
+
 /** What a row may still gain once its text is cut (`next_offset`), and the answer's notes about cuts. */
 private const val ROW_SLACK = 40
 private const val CUT_SLACK = 700
@@ -314,7 +318,7 @@ private fun fitted(
     replies: List<Event>?,
     offset: Int,
     full: Boolean,
-    names: Map<String, String>,
+    behind: Behind,
     targets: List<Target>,
     budget: Int,
     render: (List<JsonObject>, List<JsonObject>, List<String>) -> JsonObject,
@@ -322,10 +326,16 @@ private fun fitted(
     val asked = targets.map { it.key }.toSet() + found.flatMap { listOfNotNull(it.event.id, EventRows.addressOf(it.event)) }
     val replyRows =
         replies.orEmpty().map { r ->
-            val row = EventRows.row(r, "", names, full = false)
+            val row = EventRows.row(r, "", behind.names, full = false)
             JsonObject(row + ("reply_to" to JsonPrimitive(EventRows.cut(repliedTo(r, asked).orEmpty(), EventRows.ADDRESS_CHARS))))
         }
-    var bare = found.map { f -> JsonObject(EventRows.row(f.event, "", names, full = false) - "excerpt" + ("content_chars" to JsonPrimitive(f.event.content.length))) }
+    // Together at most half the answer, however many are asked for, so fields never cost an event its row.
+    val fieldRoom = minOf(EventFields.ROW_CHARS, (budget * FIELDS_SHARE).toInt() / found.size.coerceAtLeast(1))
+    var bare =
+        found.map { f ->
+            val fields = if (full) null else EventFields.of(f.event, behind.headers, fieldRoom)
+            JsonObject(EventRows.row(f.event, "", behind.names, full = false, fields = fields) - "excerpt" + ("content_chars" to JsonPrimitive(f.event.content.length)))
+        }
     val frame = render(emptyList(), emptyList(), emptyList()).toString().length + CUT_SLACK
     while (bare.isNotEmpty() && frame + bare.sumOf { it.toString().length + ROW_SLACK + CONTENT_KEY } > budget) bare = bare.dropLast(1)
     val room = (budget - frame - bare.sumOf { it.toString().length + ROW_SLACK + CONTENT_KEY }).coerceAtLeast(0)
