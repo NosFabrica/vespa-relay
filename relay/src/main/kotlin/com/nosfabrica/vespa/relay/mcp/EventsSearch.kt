@@ -57,7 +57,8 @@ private fun searchDescription(mcp: RelayMcp): String =
         "else include:spam, which reads the corpus unranked, else the npub in this server's URL (/mcp/<npub>); a search naming none of them is refused, " +
         "as this server has no default. The query's prefixes become relay filters, so from:<npub> lora finds that person's notes " +
         "mentioning lora. Each result gives the event id and its nevent/naddr, kind, author (npub) and author_name, created_at (UTC), an excerpt around the words searched (events_get reads the whole text), an addressable " +
-        "event's address (kind:pubkey:d), d, title, hashtags, and counts of the people, events and addresses it references. Words are ranked by relevance; " +
+        "event's address (kind:pubkey:d), d, title, hashtags, counts of the people, events and addresses it references, and fields, what its kind keeps in tags: a review's " +
+        "rates (what it is of) and stars, a Trusted List's members, a calendar event's start, end and location, an RSVP's event and status, a list item's own tags. Words are ranked by relevance; " +
         "a ranked search with a limit over ${AgentQuery.RERANK_WINDOW} is a heavy read, of which the server runs ${mcp.config.deepConcurrency} at once. sort:recent orders words newest first instead: " +
         "other events, and much faster when the words are very common (bitcoin, nostr), as a since or until window is. took_ms says what the call took. " +
         "A search without words (from:, #tag, kind:) is newest first and streams, so it is the cheap way to read thousands. A search can also " +
@@ -110,9 +111,15 @@ private suspend fun RelayMcp.search(
             is Slotted.Busy -> return ToolResult.text(read.reason, isError = true)
         }
     if (events.isEmpty() && end != ReadEnd.Answered) return ToolResult.text(refusal(end), isError = true)
-    // A read that ran to the deadline leaves nothing for names: the rows go out without them.
-    val names = if (end == ReadEnd.Deadline) HashMap(head.profileNames) else authors.namesFor(head.authors, head.profileNames, events, ctx.left())
-    val rows = head.rows.mapIndexed { i, row -> EventRows.named(row, names[head.authors[i]]) }
+    // A read that ran to the deadline leaves nothing for names and headers: the rows go out without them.
+    val parents = head.items.filterNotNull().flatMap { it.parents }
+    val behind = if (end == ReadEnd.Deadline) Behind(head.profileNames) else authors.behind(head.authors, head.profileNames, events, parents, ctx.left())
+    val names = behind.names
+    val rows =
+        head.rows.mapIndexed { i, row ->
+            val named = EventRows.named(row, names[head.authors[i]])
+            head.items[i]?.let { EventRows.fielded(named, it.fields(behind.headers)) } ?: named
+        }
     val summary = EventRows.summary(events, names)
     val export = exportUrl(args, q)
     val notes =

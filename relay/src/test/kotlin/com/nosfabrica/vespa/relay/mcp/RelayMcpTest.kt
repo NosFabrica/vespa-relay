@@ -1375,6 +1375,88 @@ class RelayMcpTest {
             assertTrue(result.text().length <= ANSWER_CHARS)
         }
 
+    @Test
+    fun `a list item's row is read against its header, asked for with the names in one read`(): Unit =
+        testApplication {
+            val relay = relay()
+            val header = note(alice, "", kind = 39998, tags = arrayOf(arrayOf("d", "writers"), arrayOf("names", "Writer", "Writers"), arrayOf("required", "beat")))
+            val byId = note(alice, "", kind = 9998, tags = arrayOf(arrayOf("names", "Editor", "Editors"), arrayOf("optional", "desk")))
+            val item = note(bob, "", at = 1_764_000_002L, kind = 39999, tags = arrayOf(arrayOf("d", "ann"), arrayOf("z", "39998:${alice.pubKey}:writers"), arrayOf("beat", "news"), arrayOf("other", "x")))
+            val editor = note(bob, "", at = 1_764_000_001L, kind = 9999, tags = arrayOf(arrayOf("z", byId.id), arrayOf("desk", "world"), arrayOf("other", "x")))
+            val orphan = note(bob, "", kind = 39999, tags = arrayOf(arrayOf("d", "eve"), arrayOf("z", "39998:${bob.pubKey}:gone"), arrayOf("other", "x")))
+            publish(relay, header, byId, item, editor, orphan, note(bob, """{"name":"bob"}""", kind = 0))
+            serving(mcp(relay))
+            val expected = listOf("""{"list":"Writers","beat":"news"}""", """{"list":"Editors","desk":"world"}""", """{"other":"x"}""")
+            val asks = store.deadlines.size
+            val rows = client.call("events_search", """{"query":"include:spam","kinds":[9999,39999]}""").answer().rows()
+            assertEquals(2, store.deadlines.size - asks, "the search, and one read behind it")
+            assertEquals(expected, rows.map { it["fields"].toString() })
+            assertEquals(listOf("bob", "bob", "bob"), rows.map { it.string("author_name") })
+            val got = client.call("events_get", """{"ids":["${item.id}","${editor.id}","${orphan.id}"]}""").answer().rows()
+            assertEquals(expected, got.map { it["fields"].toString() })
+            val full = client.call("events_search", """{"query":"include:spam","kinds":[39999],"format":"full"}""").answer().rows()
+            assertTrue(full.all { "event" in it && "fields" !in it }, "the signed event has its tags already")
+        }
+
+    @Test
+    fun `a relay that takes too few filters for the headers still names the authors`(): Unit =
+        testApplication {
+            val relay = relay(RelayLimits(maxFilters = 1, maxLimit = 5_000, defaultLimit = 500))
+            publish(relay, note(bob, "", kind = 39999, tags = arrayOf(arrayOf("d", "ann"), arrayOf("z", "39998:${alice.pubKey}:writers"), arrayOf("beat", "news"))), note(bob, """{"name":"bob"}""", kind = 0))
+            serving(mcp(relay))
+            val row =
+                client
+                    .call("events_search", """{"query":"include:spam","kinds":[39999]}""")
+                    .answer()
+                    .rows()
+                    .single()
+            assertEquals("bob", row.string("author_name"))
+            assertEquals("""{"beat":"news"}""", row["fields"].toString())
+        }
+
+    @Test
+    fun `events_get gives one list among events without fields the room they leave`(): Unit =
+        testApplication {
+            val relay = relay()
+            val list = note(alice, "", kind = 30392, tags = arrayOf(arrayOf("d", "l"), *(1..100).map { arrayOf("p", it.toString(16).padStart(64, '0')) }.toTypedArray()))
+            val notes = (1..19).map { note(bob, "note $it", at = 1_764_000_000L + it) }
+            publish(relay, list, *notes.toTypedArray())
+            serving(mcp(relay))
+            val got = client.call("events_get", """{"ids":[${(notes + list).joinToString(",") { "\"${it.id}\"" }}]}""", version = "2025-06-18").answer().rows()
+            assertEquals(20, got.size)
+            assertEquals(
+                100,
+                got
+                    .last()["fields"]!!
+                    .jsonObject["members"]!!
+                    .jsonArray.size,
+            )
+        }
+
+    @Test
+    fun `rows with fields keep the answer to its budget at the relay's most`(): Unit =
+        testApplication {
+            val relay = relay()
+            val header = note(alice, "", kind = 39998, tags = arrayOf(arrayOf("d", "l"), arrayOf("names", "Thing", "Things " + "x".repeat(150)), *(1..30).map { arrayOf("optional", "f$it") }.toTypedArray()))
+            val items = (1..150).map { n -> note(bob, "", at = 1_764_000_000L + n, kind = 39999, tags = arrayOf(arrayOf("d", "$n"), arrayOf("z", "39998:${alice.pubKey}:l"), *(1..30).map { arrayOf("f$it", "v".repeat(100)) }.toTypedArray())) }
+            val lists = (1..40).map { n -> note(bob, "", at = 1_764_000_000L + n, kind = 30392, tags = arrayOf(arrayOf("d", "$n"), *(1..300).map { arrayOf("p", (n * 1_000 + it).toString(16).padStart(64, '0')) }.toTypedArray())) }
+            publish(relay, header, *items.toTypedArray(), *lists.toTypedArray())
+            serving(mcp(relay))
+            for (kind in listOf(39999, 30392)) {
+                for ((version, budget) in listOf(null to ANSWER_CHARS, "2025-06-18" to ANSWER_CHARS / 2)) {
+                    val result = client.call("events_search", """{"query":"include:spam","kinds":[$kind],"limit":5000}""", version = version)
+                    val rows = result.answer().rows()
+                    assertTrue(result.text().length <= budget, "kind $kind: ${result.text().length} characters")
+                    assertTrue(rows.size >= 3 && rows.all { "fields" in it }, "kind $kind: ${rows.size} rows")
+                }
+            }
+            val ids = lists.take(20)
+            val got = client.call("events_get", """{"ids":[${ids.joinToString(",") { "\"${it.id}\"" }}]}""", version = "2025-06-18")
+            assertEquals(ids.map { it.id }, got.answer().rows().map { it.string("id") }, "fields share the room, so no event asked for loses its row")
+            assertTrue(got.answer().rows().all { it["fields"]!!.jsonObject["members_total"]!!.jsonPrimitive.int == 300 })
+            assertTrue(got.text().length <= ANSWER_CHARS / 2)
+        }
+
     /** Where [value] departs from [schema], read with the keywords the tools' output schemas use; a property no schema names is one. */
     private fun departures(
         value: JsonElement,
@@ -1429,7 +1511,9 @@ class RelayMcpTest {
             val relay = relay()
             val article = note(alice, "a long read", tags = arrayOf(arrayOf("d", "perma"), arrayOf("title", "Permaculture"), arrayOf("t", "garden"), arrayOf("p", bob.pubKey)), kind = 30023)
             val answer = note(bob, "a comment", tags = arrayOf(arrayOf("e", article.id)), kind = 1111)
-            publish(relay, article, answer, note(alice, """{"name":"alice"}""", kind = 0), *(1..60).map { note(bob, "word ".repeat(200) + it, at = 1_764_000_000L + it) }.toTypedArray())
+            val review = note(alice, "good", tags = arrayOf(arrayOf("d", "q"), arrayOf("rating", "0.9"), arrayOf("m", "book")), kind = 34259)
+            val item = note(alice, "", tags = arrayOf(arrayOf("d", "i"), *(1..30).map { arrayOf("n", "$it") }.toTypedArray()), kind = 39999)
+            publish(relay, article, answer, review, item, note(alice, """{"name":"alice"}""", kind = 0), *(1..60).map { note(bob, "word ".repeat(200) + it, at = 1_764_000_000L + it) }.toTypedArray())
             serving(mcp(relay, profiles = { _, _, _ -> ScoredSearch(listOf(ScoredSearch.Hit(alice.pubKey, 1.5)), house) }))
             val schemas =
                 Json
@@ -1443,6 +1527,8 @@ class RelayMcpTest {
                     "events_search" to """{"query":"include:spam","kinds":[30023]}""",
                     "events_search" to """{"query":"include:spam","kinds":[30023],"format":"full"}""",
                     "events_search" to """{"query":"include:spam","limit":200}""",
+                    "events_search" to """{"query":"include:spam","kinds":[34259,39999]}""",
+                    "events_get" to """{"ids":["${review.id}","${item.id}"]}""",
                     "events_search" to """{"query":"include:spam kind:2","kinds":[1]}""",
                     "events_search" to """{"query":"nothing like it observer:${NPub.create(alice.pubKey)}"}""",
                     "events_get" to """{"ids":["${article.id}","${"ab".repeat(32)}"],"replies":5,"observer":"include:spam"}""",
