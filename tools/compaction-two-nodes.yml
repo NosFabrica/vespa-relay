@@ -1,0 +1,11 @@
+# A second content node beside docker-compose.yml's `vespa`, and a relay that leaves the package to its operator:
+# tools/compaction-it.sh with NODES=2.
+services:
+  vespa-1:
+    image: vespaengine/vespa:8.763.13@sha256:a7694f0ddbece111ef9de25b5fbaf6ca7cc2540dcc40ec089a338fb13d295b50
+    container_name: vespa-1
+    hostname: vespa-1
+    command: services
+    mem_limit: ${VESPA_MEM_LIMIT:-6g}
+    environment:
+      VESPA_CONFIGSERVERS: vespa

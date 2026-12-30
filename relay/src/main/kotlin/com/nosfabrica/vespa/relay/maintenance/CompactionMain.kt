@@ -88,7 +88,9 @@ private class Compaction(
     fun release(): Int {
         writable()
         // The store refuses while the package could still compact; this adds the nodes' own word.
-        check(!slots.read().compacting) { "Vespa is still compacting. The hold stands" }
+        val report = slots.read()
+        check(!report.compacting) { "Vespa is still compacting. The hold stands" }
+        check(!report.down) { "${report.away}, so nothing says it has stopped compacting. The hold stands. Bring it back, or deploy the package without that node" }
         open(readOnly = false).use { store -> runBlocking { store.releaseAfterCompaction(configUrl) } }
         println("RELEASED. Writes resume within a minute. To hand the memory back, flush each content node: vespa-proton-cmd --local triggerFlush")
         return 0

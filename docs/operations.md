@@ -372,13 +372,18 @@ To compact:
   document above the new limit is moved one by one, so a large node takes long.
 - **The hold outlives everything but `release`**: a stopped command, and a restart of any process.
 - **A relay that boots half-way stops the compaction**, not the hold: its `AUTO_DEPLOY` puts the bundled package back.
-  Repeat step 3, or go on to `release`.
+  Repeat step 3, or go on to `release`. Over a package of your own (`AUTO_DEPLOY=false`) it goes on.
+- **A content node lost half-way** loses nothing: it compacts again once it is back, and `next:` names it until then.
+  `release` refuses while one is away or loading. If it is gone for good, deploy the package without it first. After it
+  returns, writes can stay held for some minutes past `release`. With fewer searchable copies than copies, the other
+  nodes index its documents while it is away and are left with those slots free: ask `status` again once it is back.
 - **To give up**, go to step 5 at any time. What has moved stays moved.
-- `status` reads the content nodes' state ports, which the config server names. Where the relay cannot reach one it
-  says `NOT READ`, and that node's `vespa.log` has `lidspace.compaction.complete`.
+- `status` and `release` read the content nodes' state ports, which the config server names, so the relay has to reach
+  them. A node it cannot reach is `NOT READ`, up or not. For one that is up, that node's `vespa.log` has
+  `lidspace.compaction.complete`, and `release` goes by the config server's word.
 
-`tools/compaction-it.sh` runs all of this on a disposable stack, under load. Why searches miss documents, and what each
-step was measured to give back, is in the store's `docs/lid-space.md`.
+`tools/compaction-it.sh` runs all of this on a disposable stack, under load, on one content node or two. Why
+searches miss documents, and what each step was measured to give back, is in the store's `docs/lid-space.md`.
 
 **Two levers delete data.** Both default to a dry run that reports and removes
 nothing; run that first, and read the number before believing it.

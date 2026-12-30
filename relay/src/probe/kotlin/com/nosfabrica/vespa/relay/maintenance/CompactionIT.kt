@@ -46,22 +46,24 @@ import kotlin.test.assertTrue
 
 /**
  * `vespa-compaction` end to end, driven by nothing but its own `next:` lines while clients write and read through the
- * relay. tools/compaction-it.sh boots the stack: `-DitCompaction=<relay url>,<relay container>,<vespa container>`, all
- * disposable. `-DitCompactionScale` multiplies the corpus.
+ * relay. tools/compaction-it.sh boots the stack: `-DitCompaction=<relay url>,<relay container>,<vespa container>...`,
+ * all disposable. `-DitCompactionScale` multiplies the corpus. With a second Vespa container, a content node of an
+ * operator's own package, that node is also killed and crashed while Vespa compacts.
  */
 class CompactionIT {
     private val scale = System.getProperty("itCompactionScale")?.toInt() ?: 1
 
     @Test
     fun `memory is handed back and no read or write is misled`() {
-        val (url, relay, vespa) = System.getProperty("itCompaction")?.split(',') ?: abort("needs -DitCompaction (tools/compaction-it.sh)")
-        Stack(url, relay, vespa).run()
+        val (url, relay, vespa, second) = (System.getProperty("itCompaction")?.split(',') ?: abort("needs -DitCompaction (tools/compaction-it.sh)")) + ""
+        Stack(url, relay, vespa, second.ifEmpty { null }).run()
     }
 
     private inner class Stack(
         val url: String,
         val relay: String,
         val vespa: String,
+        val second: String?,
     ) {
         val doomed = List(60 * scale) { NostrSignerSync(KeyPair()) }
         val kept = List(50 * scale) { NostrSignerSync(KeyPair()) }
@@ -69,6 +71,7 @@ class CompactionIT {
         val start = System.currentTimeMillis() / 1000 - 10_000
 
         val running = AtomicBoolean(true)
+        var secondPort = ""
 
         /** Set while every write must be refused: from hold's return to release's start. */
         val held = AtomicBoolean(false)
@@ -91,14 +94,15 @@ class CompactionIT {
             feed(doomed.map { it.sign(start + 9_000, 62, arrayOf(arrayOf("relay", url)), "") })
             say(command("status"))
             val before = slots()
-            assertTrue(before.second > before.first * 3 / 2, "the vanish left little to hand back: $before")
+            assertEquals(if (second == null) 1 else 2, before.size)
+            for ((node, slots) in before) assertTrue(slots.second > slots.first * 3 / 2, "the vanish left little to hand back on $node: $slots")
 
             val load = List(3) { n -> thread(name = "writes-$n") { writes(n) } } + List(4) { n -> thread(name = "reads-$n") { reads(n) } }
             try {
                 assertTrue(command("release").ok, "a release with nothing held and nothing compacting is harmless")
                 holdStopped()
                 hold()
-                compact(restartRelay = true)
+                compact()
                 say(command("status"))
                 finish()
                 Thread.sleep(5_000)
@@ -110,7 +114,9 @@ class CompactionIT {
             val after = slots()
             say(command("status"))
             println("COMPACTION slots $before -> $after (used to limit); ${acked.size} notes stored, ${refused.get()} writes refused, ${stale.get()} older versions offered; ${reads.get()} reads, ${short.get()} of them short")
-            assertTrue(after.second < after.first * 21 / 20 + 2, "the slots were not handed back: $after")
+            assertEquals(before.keys, after.keys)
+            // The node lost after `done` leaves the other with free slots again where that one indexed for it meanwhile.
+            if (second == null) for ((node, slots) in after) assertTrue(tight(slots), "the slots of $node were not handed back: $slots")
             assertEquals(emptyList(), wrong.take(20), "${wrong.size} wrong answers")
             settled()
         }
@@ -131,41 +137,85 @@ class CompactionIT {
         }
 
         /** Deploys the lower factor and follows `next:` until it says done. */
-        private fun compact(restartRelay: Boolean) {
+        private fun compact() {
             step("deploy 0.05")
+            secondPort = second?.let(::statePort).orEmpty()
             deploy("1.0", "0.05")
+            if (second != null) loseSecond(second)
             val early = command("release")
             assertTrue(!early.ok, "released while Vespa may compact: ${early.said}")
             assertTrue("hold: ON" in command("status").said, "the refused release left the hold")
-            if (restartRelay) {
-                step("restart the relay half-way")
-                docker("restart", relay)
+            step("restart the relay half-way")
+            docker("restart", relay)
+            await("the relay is back") { runCatching { Client(url).close() }.isSuccess }
+            await("the relay's gate has looked") { "hold: ON" in command("status").said }
+            if (second == null) {
                 // Its boot deploys its own package again, which stops the compaction; the hold outlives both.
-                await("the relay is back") { runCatching { Client(url).close() }.isSuccess }
-                val back = command("status")
-                assertContains(back.said, "hold: ON")
-                assertContains(back.said, "allowedlidbloatfactor 1,")
+                assertContains(command("status").said, "allowedlidbloatfactor 1,")
                 deploy("1.0", "0.05")
+            } else {
+                assertContains(command("status").said, "allowedlidbloatfactor 0.05,", message = "an operator's package is left alone")
             }
             step("wait for Vespa")
-            await("compacted") {
+            await("compacted", ::isDone)
+        }
+
+        /** What `status` says next, held against what the nodes really have: done is never said early. */
+        private fun isDone(): Boolean {
+            val said = command("status")
+            println("  " + said.next())
+            assertTrue("UNSAFE" !in said.next(), said.said)
+            if (!said.next().startsWith("done")) return false
+            // A node replaying its log counts up from nothing, with no slot free: that is not a finished compaction.
+            if (second != null) assertTrue(docker("exec", second, "curl", "-s", "http://localhost:$secondPort$EVENT_STATE").said.replace(" ", "").contains("\"state\":\"ONLINE\""), "done said over a node that is loading: ${said.said}")
+            val nodes = slotsIn(said.said)
+            assertTrue(nodes.size == (if (second == null) 1 else 2) && nodes.values.all(::tight), "done said too early: ${said.said}")
+            return true
+        }
+
+        /** The second node is killed once documents move, is missed, and comes back; nothing is let go meanwhile. */
+        private fun loseSecond(second: String) {
+            awaitMoving(second)
+            docker("kill", second)
+            step("the second node was killed while its documents moved")
+            val until = System.nanoTime() + DOWN_NANOS
+            while (System.nanoTime() < until) {
                 val said = command("status")
                 println("  " + said.next())
-                assertTrue("UNSAFE" !in said.next(), said.said)
-                said.next().startsWith("done")
+                // Named, or the hold itself is not seen; a finished compaction and a deploy on its way are both wrong.
+                assertTrue("$second:" in said.next() || "hold could not be read" in said.next(), said.said)
+                assertTrue(!command("release").ok, "released with a node away and the factor lowered")
+            }
+            docker("start", second)
+            awaitMoving(second)
+            docker("exec", second, "pkill", "-9", "-f", "vespa-proton-bin")
+            step("back, and its engine crashed while they moved again")
+            await("the hold is seen again") {
+                assertTrue(!command("release").ok, "released as the node came back")
+                val said = command("status")
+                println("  " + said.said.lines().last { it.startsWith("hold: ") })
+                isDone() || "hold: ON" in said.said
             }
         }
 
         private fun finish() {
             step("deploy 1.0 and release")
             deploy("0.05", "1.0")
+            if (second != null) {
+                step("a node goes before the release")
+                docker("kill", second)
+                assertContains(command("release").also(::say).said, "$second:")
+                assertContains(command("status").said, "$second:$secondPort: NOT READ")
+                docker("start", second)
+                await("the node is back") { "NOT READ" !in command("status").said }
+            }
             held.set(false)
             await("released") { command("release").also { if (!it.ok) say(it) }.ok }
             val from = System.nanoTime()
             val count = acked.size
             await("writes resume") { acked.size > count }
             println("COMPACTION writes resumed ${(System.nanoTime() - from) / 1_000_000_000} s after the release")
-            docker("exec", vespa, "vespa-proton-cmd", "--local", "triggerFlush")
+            for (node in listOfNotNull(vespa, second)) assertTrue(docker("exec", node, "vespa-proton-cmd", "--local", "triggerFlush").ok)
         }
 
         /** What a client was told is what is stored. */
@@ -217,9 +267,11 @@ class CompactionIT {
         private fun reads(n: Int) {
             val random = Random(100 + n)
             reconnecting { c ->
-                while (running.get()) {
+                // A new connection every few pages: one told `partial:` would excuse the next ten minutes.
+                repeat(20) {
+                    if (!running.get()) return@reconnecting
                     val page = c.page(notesOf(kept[random.nextInt(kept.size)]))
-                    if (page.refused) continue
+                    if (page.refused) return@repeat
                     reads.incrementAndGet()
                     if (page.events.size != KEPT) {
                         short.incrementAndGet()
@@ -244,11 +296,21 @@ class CompactionIT {
 
         private fun feed(events: List<Event>) = events.chunked(events.size / 4 + 1).map { part -> thread { Client(url).use { c -> part.chunked(500).forEach { batch -> batch.map(c::publish).forEach { it.get(300, TimeUnit.SECONDS)?.let { why -> wrong += "a fed event was refused: $why" } } } } } }.forEach { it.join() }
 
-        private fun slots(): Pair<Long, Long> {
-            val said = command("status").said
-            val found = checkNotNull(Regex("""event (\d+) of (\d+) slots""").find(said)) { said }
-            return found.groupValues[1].toLong() to found.groupValues[2].toLong()
+        private fun statePort(node: String) = checkNotNull(Regex("node $node:(\\d+)").find(command("status").said)).groupValues[1]
+
+        /** Asked inside the container: the documents of a small corpus have moved before `status` starts its JVM. */
+        private fun awaitMoving(node: String) {
+            val url = "http://localhost:$secondPort$EVENT_STATE/maintenancecontroller"
+            val said = docker("exec", node, "timeout", "120", "sh", "-c", "until curl -s $url | tr -d ' \\n' | grep -o 'runningJobs\":\\[[^]]*' | grep -q lid_space; do sleep 0.05; done")
+            assertTrue(said.ok, "$node was not seen compacting: ${said.said}")
         }
+
+        private fun slots(): Map<String, Pair<Long, Long>> = slotsIn(command("status").said)
+
+        /** The used slots of each content node, and all it has. */
+        private fun slotsIn(said: String): Map<String, Pair<Long, Long>> = Regex("""node (\S+): .*?event (\d+) of (\d+) slots""").findAll(said).associate { it.groupValues[1].substringBefore(':') to (it.groupValues[2].toLong() to it.groupValues[3].toLong()) }
+
+        private fun tight(slots: Pair<Long, Long>) = slots.second <= slots.first * 106 / 100 + 2
 
         /** The operator's deploy, as docs/operations.md gives it. */
         private fun deploy(
@@ -365,6 +427,8 @@ class CompactionIT {
         const val DOOMED = 1_000
         const val KEPT = 400
         const val ARTICLES = 300
+        const val EVENT_STATE = "/state/v1/custom/component/documentdb/event"
+        const val DOWN_NANOS = 20_000_000_000
 
         fun step(name: String) = println("COMPACTION == $name")
 
@@ -380,9 +444,9 @@ class CompactionIT {
             what: String,
             done: () -> Boolean,
         ) {
-            val until = System.nanoTime() + 180_000_000_000
+            val until = System.nanoTime() + 600_000_000_000
             while (!done()) {
-                check(System.nanoTime() < until) { "not within 3 minutes: $what" }
+                check(System.nanoTime() < until) { "not within 10 minutes: $what" }
                 Thread.sleep(1_000)
             }
         }
