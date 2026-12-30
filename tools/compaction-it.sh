@@ -20,7 +20,15 @@ export RELAY_URL="ws://localhost:$RELAY_PORT"
 # An operator's .env is not what is under test.
 COMPOSE=(docker compose --env-file /dev/null -f docker-compose.yml)
 NODES=${NODES:-1} COPIES=${COPIES:-1}
-[ "$NODES" = 1 ] || COMPOSE+=(-f tools/compaction-two-nodes.yml)
+case "$NODES" in
+  1) ;;
+  2)
+    COMPOSE+=(-f tools/compaction-two-nodes.yml)
+    VESPA_IMAGE=$(sed -n 's/^ *image: \(vespaengine[^ ]*\).*/\1/p' docker-compose.yml)
+    export VESPA_IMAGE
+    ;;
+  *) echo "compaction-it: NODES is 1 or 2" >&2; exit 2 ;;
+esac
 
 finish() {
   code=$?

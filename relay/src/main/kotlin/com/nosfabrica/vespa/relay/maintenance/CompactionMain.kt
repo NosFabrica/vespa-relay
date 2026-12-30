@@ -67,7 +67,7 @@ private class Compaction(
         val hold = open(readOnly = true).use { runBlocking { holdOf(it) } }
         report.lines().forEach(::println)
         println("hold: ${hold.words}" + if (gateOff) "; RELAY_WRITE_GATE=false here, so THIS container's process is not held by it" else "")
-        println("next: ${if (hold.on == null) "the hold could not be read, so nothing here is safe to decide; ask again" else report.next(hold.on)}")
+        println("next: ${report.next(hold.on)}")
         return 0
     }
 

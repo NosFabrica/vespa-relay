@@ -54,7 +54,7 @@ class VespaSlotsTest {
                 else -> error("asked $url")
             }
 
-        fun read(): SlotReport = VespaSlots("http://config:19071/", ::get).read()
+        fun read(): SlotReport = VespaSlots("http://config:19071/", { url, _ -> get(url) }).read()
     }
 
     @Test
@@ -116,6 +116,12 @@ class VespaSlotsTest {
         assertFalse("c0" in next)
         assertTrue(Fake(down = "c1", converged = false).read().down)
         assertFalse(Fake(down = "c1").read().down, "out of this process's reach only, which must not keep a hold from being released")
+    }
+
+    @Test
+    fun `a hold that could not be read decides nothing and still names the node that is down`() {
+        assertContains(Fake("0.05", used = 1_000).read().next(held = null), "ask again")
+        assertContains(Fake("0.05", down = "c1", converged = false).read().next(held = null), "c1:19113 could not be read")
     }
 
     @Test

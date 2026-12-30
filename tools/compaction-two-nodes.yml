@@ -2,7 +2,8 @@
 # tools/compaction-it.sh with NODES=2.
 services:
   vespa-1:
-    image: vespaengine/vespa:8.763.13@sha256:a7694f0ddbece111ef9de25b5fbaf6ca7cc2540dcc40ec089a338fb13d295b50
+    # The one docker-compose.yml pins, read off it by the script: two versions would be another test.
+    image: ${VESPA_IMAGE:?}
     container_name: vespa-1
     hostname: vespa-1
     command: services

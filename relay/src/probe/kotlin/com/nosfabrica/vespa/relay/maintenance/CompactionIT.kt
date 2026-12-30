@@ -117,6 +117,7 @@ class CompactionIT {
             assertEquals(before.keys, after.keys)
             // The node lost after `done` leaves the other with free slots again where that one indexed for it meanwhile.
             if (second == null) for ((node, slots) in after) assertTrue(tight(slots), "the slots of $node were not handed back: $slots")
+            assertTrue(reads.get() > 0 && refused.get() > 0 && stale.get() > 0, "the load never ran, so nothing was tested")
             assertEquals(emptyList(), wrong.take(20), "${wrong.size} wrong answers")
             settled()
         }
@@ -182,14 +183,21 @@ class CompactionIT {
             while (System.nanoTime() < until) {
                 val said = command("status")
                 println("  " + said.next())
-                // Named, or the hold itself is not seen; a finished compaction and a deploy on its way are both wrong.
-                assertTrue("$second:" in said.next() || "hold could not be read" in said.next(), said.said)
+                // Named, whether or not the hold is seen: a finished compaction and a deploy on its way are both wrong.
+                assertContains(said.next(), "$second:")
                 assertTrue(!command("release").ok, "released with a node away and the factor lowered")
             }
             docker("start", second)
             awaitMoving(second)
+            step("back, moving again, and hung")
+            docker("pause", second)
+            val asked = System.nanoTime()
+            val hung = command("status")
+            docker("unpause", second)
+            assertContains(hung.next(), "$second:")
+            assertTrue(System.nanoTime() - asked < 30_000_000_000, "status waited too long for a hung node")
             docker("exec", second, "pkill", "-9", "-f", "vespa-proton-bin")
-            step("back, and its engine crashed while they moved again")
+            step("then its engine crashed")
             await("the hold is seen again") {
                 assertTrue(!command("release").ok, "released as the node came back")
                 val said = command("status")
