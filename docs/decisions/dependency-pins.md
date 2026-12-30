@@ -90,18 +90,19 @@ like `duplicate:`; its `IngestQueue` answers what a shutdown leaves unstored. A 
 normalizes to another server. Quartz can answer an
 ephemeral event nobody heard with `mute:` (`reportEphemeralListeners`), and it is left off.
 
-**`vespaEventStore` `35c387ba82fa`** (`main`, December 2026, vespa-eventstore#269). It names quartz 2.43.1, the
-version the relay forces. Over the previous relay pin (`03ec06dde116`, vespa-eventstore#268): a search over
-threaded kinds — kind 1 together with 11 or 1111 — now favours recent posts as strongly as a kind-1 search has,
-the median top-10 age across 20 real searches dropping from 918 days to 54; the store sends the weight with the
-query, so nothing on the relay side changes (vespa-eventstore#269). Earlier, over vespa-eventstore#265: event ids are kept as four longs in memory
+**`vespaEventStore` `fa15d14c2014`** (`main`, December 2026, vespa-eventstore#271). It names quartz 2.43.1, the
+version the relay forces. Over the previous relay pin (`35c387ba82fa`, vespa-eventstore#269), all of it in how the store
+writes and reads around a node that is gone, returning or busy: a node left alone is no longer taken for the whole
+corpus while the other one returns, and a store being moved to address keys answers a write only once no node was
+missing (vespa-eventstore#270); a strict read that lands on hits being removed waits up to 1.3 s for them instead of
+failing (vespa-eventstore#271). No schema change, no new setting, and no API the relay calls moved. The store's
+integration gate is its own CI's, green on this tree. Still held from the pins before it: a search over threaded kinds,
+kind 1 together with 11 or 1111, favours recent posts as strongly as a kind-1 search (vespa-eventstore#269). Earlier, over vespa-eventstore#265: event ids are kept as four longs in memory
 rather than a hex string, about 9 GiB less at 200M documents (vespa-eventstore#261) — a **staged Vespa redeploy**,
 the steps in the store's `docs/upgrading.md`; a feed page the engine cut is always re-read exact, and a list of
 ids answers only the ids asked for (vespa-eventstore#266); a bucket move keeps the fields the schema derives
 (vespa-eventstore#267); and supersession is address-keyed, with a live move for existing stores
-(vespa-eventstore#268). No API the relay calls moved: it compiles and its tests pass against the new jar, and
-dependency verification holds the new JitPack sums. The store's integration gate against this pin needs a Vespa
-and was not run here. Still held from the pins before it: the trust derive reads its cards in pages of 2,000 (vespa-eventstore#257): read whole, two
+(vespa-eventstore#268). Still held from the pins before it: the trust derive reads its cards in pages of 2,000 (vespa-eventstore#257): read whole, two
 groups of ~36,000 killed staging's query container on every retry. The pages are read side by
 side, four in flight for all groups together (vespa-eventstore#259). The schema gains the
 `eventheader` document summary: a deploy and no re-feed, and a store on a schema without it reads
