@@ -4,7 +4,7 @@ The history behind `relay/.../mcp/` (RelayMcp, McpProtocol, CallSlots,
 TrustGap, McpEras, McpRoutes, ExportRoute, ExportLink, EventsSearch,
 EventsCount, EventsTools, AnswerFit, ToolOutputs, EventsGet, PeopleFind,
 AgentQuery, Prefixes, TimeBounds, SearchBox, SessionReads, EventRows,
-AuthorNames, Excerpts, EventGroupings, ToolArgs) and `RELAY_READ_ONLY`
+EventFields, AuthorNames, Excerpts, EventGroupings, ToolArgs) and `RELAY_READ_ONLY`
 (`server/ReadOnlyPolicy.kt`, `config/ReadOnlySettings.kt`), moved out of the
 source so the code reads on its own. One paragraph per decision; `git log -L`
 on the function finds the commit.
@@ -636,3 +636,16 @@ an agent waited on it, though an ORE search over the same store function was cou
 **A slot won as its caller is cancelled goes back.** `acquire` could return and the
 cancel land before the caller heard, which leaked the permit for good. `acquireWithin`
 (server/TimedPermit.kt) is the one timed acquire.
+
+**A row says what its kind keeps in tags (2026-12-30, #358).** A compact row counted an
+event's tags, so "which places does my network rate highest" needed `format: full`, whose
+signed events ran the budget out after far fewer rows. `fields` holds them by kind
+(`EventFields`), read by quartz's own event classes. Two rules are ours: a rating that
+names an aspect is passed over for the overall one, and a score of 0 is no stars. On
+search.brainstorm.world most 39998 headers name no tags at all, so an item under one
+shows every tag, as an item with no header here does. The headers come in the read that
+names the authors, so a list search costs no extra one. One row's fields take at most
+8,000 characters: a hundred npubs fit, a hundred long addresses may not, and
+`members_total` or `fields_cut` says so. In `events_get` the events asked for share half
+the answer for them, since a list's members would otherwise cost another event its row.
+A row that carries the signed event has no `fields`: it has the tags.

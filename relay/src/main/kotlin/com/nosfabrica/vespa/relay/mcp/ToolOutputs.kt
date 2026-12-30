@@ -96,6 +96,15 @@ internal object ToolOutputs {
                     put("description", "How many people (p), events (e) and addresses (a) it references.")
                     put("additionalProperties", buildJsonObject { put("type", "integer") })
                 },
+            "fields" to
+                typed(
+                    "object",
+                    "What its kind keeps in tags, each only when it has a value. Trusted List (30392-30395): title, observer (npub), members (people as npubs), members_total when " +
+                        "not all are here. Review (34259): rates (the address reviewed), mark (what sort of thing), stars (out of 5). Calendar event (31922, 31923): title, start, end, " +
+                        "start_tzid, location. RSVP (31925): event (its address), status. List item (39999, 9999): list (what its list is called) and the tags the list's header " +
+                        "names, or all of them; a tag given once is a string, more than once an array.",
+                ),
+            "fields_cut" to flag("Present when some of the event's values did not fit fields: events_get with format full has them all."),
             "event" to typed("object", "The signed event as stored, with format full."),
         )
 

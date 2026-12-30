@@ -201,7 +201,7 @@ relay/…/relay/
                               EventsTools (what the tools share), AnswerFit (rows cut to the answer's budget), FilterTally, EventsGet (events_get: ids and pointers to whole events and their replies), PeopleFind (people_find, the store's
                               profile search), AgentQuery (observer resolution, kind:), Prefixes (a prefix that cannot be read is refused), TimeBounds, Nip19, Spellings (the forms a tag value is asked in), SearchBox (query.js ported; its parity
                               fixture is web/src/test/js/fixtures/query-parity.json), SessionReads (every read a relay session),
-                              EventRows, Excerpts (a row's text cut around the words), AuthorProfiles + AuthorNames (display names kept ten minutes), EventGroupings (group_by's guards over StatsVespa), ToolArgs, ToolOutputs (each tool's outputSchema), Slots (the client,
+                              EventRows, EventFields (a row's `fields`, by kind; ListItem and ListHeader), Excerpts (a row's text cut around the words), AuthorProfiles + AuthorNames (display names kept ten minutes), EventGroupings (group_by's guards over StatsVespa), ToolArgs, ToolOutputs (each tool's outputSchema), Slots (the client,
                               server, deep and export permits, held while a read runs on), ExportPages (a newest-first export a page at a time)
   maintenance/                SchemaDeploy (the every-boot schema deploy), ExpirationSweeper, BanSweeper (a NIP-86 ban's background erase), TrustReconcile (TRUST_RECONCILE_ON_START), FtsReindex (REINDEX_FTS_ON_START, REINDEX_FTS_KINDS),
                               OrphanScoreSweep (SWEEP_ORPHAN_SCORES_ON_START), TrustVerify (VERIFY_TRUST_ON_START),

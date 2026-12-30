@@ -331,9 +331,11 @@ in turn sends event questions here.
   search matches. Each row gives the event id and its `nevent`/`naddr`, kind,
   author (npub) and display name, `created_at` (UTC), an excerpt around the words
   searched, an addressable
-  event's address (`kind:pubkey:d`), its `d` and title, its hashtags, and how many
-  people, events and addresses it references; `format: "full"` adds the signed
-  event. An answer over about 60 KB (30 KB to a client that also takes it as
+  event's address (`kind:pubkey:d`), its `d` and title, its hashtags, how many
+  people, events and addresses it references, and `fields`, what its kind keeps in
+  tags: a review's stars and what it is of, a Trusted List's members, a calendar
+  event's start, end and location, an RSVP's event and status, a list item's own
+  tags by its list's header. `format: "full"` gives the signed event instead of `fields`. An answer over about 60 KB (30 KB to a client that also takes it as
   structured data) shows the first rows, a summary (counts by kind, top authors,
   time span) and an export link.
 - `events_count` `{query, kinds?, group_by?, since?, until?}`: how many events the
