@@ -30,6 +30,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** What an answer's rows are read with: their authors' display names by pubkey, and their lists' headers by address or id. */
 internal class Behind(
@@ -69,8 +70,12 @@ internal class AuthorProfiles(
             }
         val profiles = HashMap<String, Event>()
         val headers = HashMap<String, Event>()
-        val asks = listOfNotNull(profilesAsk(unknown)) + headerAsks(parents)
-        val end = newest(asks, unknown.toSet(), parents.toSet(), minOf(NAMES_DEADLINE, within), profiles, headers)
+        val due = TimeSource.Monotonic.markNow() + minOf(NAMES_DEADLINE, within)
+        val people = listOfNotNull(profilesAsk(unknown))
+        val lists = headerAsks(parents)
+        var end = newest(people + lists, unknown.toSet(), parents.toSet(), -due.elapsedNow(), profiles, headers)
+        // A read refused for its headers (a small MAX_FILTERS) must not cost the names, which one filter reads.
+        if (end is ReadEnd.Closed && lists.isNotEmpty() && profiles.isEmpty()) end = newest(people, unknown.toSet(), emptySet(), -due.elapsedNow(), profiles, headers)
         for (pubkey in unknown) {
             val profile = profiles[pubkey]
             val name = profile?.let { EventRows.nameOf(it) }

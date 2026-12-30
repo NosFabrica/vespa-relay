@@ -31,7 +31,6 @@ import com.vitorpamplona.quartz.experimental.decentralizedLists.item.ListItemEve
 import com.vitorpamplona.quartz.experimental.ratings.EntityRatingEvent
 import com.vitorpamplona.quartz.experimental.trustedLists.TrustedListEvent
 import com.vitorpamplona.quartz.experimental.trustedLists.users.UserTrustedListEvent
-import com.vitorpamplona.quartz.nip01Core.core.Address
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
 import com.vitorpamplona.quartz.nip52Calendar.appt.day.CalendarDateSlotEvent
@@ -69,7 +68,8 @@ internal object EventFields {
                 fields.text("title", event.title())
                 fields.text("observer", event.observer()?.let(::npub))
                 val members = event.memberValues().distinct()
-                val shown = fields.texts("members", if (event is UserTrustedListEvent) members.mapNotNull(::npub) else members, MEMBERS_SHOWN)
+                val first = members.take(MEMBERS_SHOWN)
+                val shown = fields.texts("members", if (event is UserTrustedListEvent) first.mapNotNull(::npub) else first, of = members.size)
                 if (shown < members.size) fields.number("members_total", members.size)
             }
 
@@ -156,7 +156,9 @@ internal class ListItem private constructor(
     /** The headers it names, as an address or an event id; a list named by a word has none. */
     val parents: List<String>,
     private val tags: Map<String, List<String>>,
-    private val cut: Boolean,
+    /** The tags some value of which was not kept, and whether there are more of them than are named here. */
+    private val lost: Set<String>,
+    private val lostMore: Boolean,
 ) {
     /** The tags its headers name and what the lists are called; every tag but [NOT_FIELDS] where no header held here names any. */
     fun fields(
@@ -165,10 +167,11 @@ internal class ListItem private constructor(
     ): RowFields {
         val found = parents.mapNotNull { headers[it] }
         val named = found.flatMapTo(LinkedHashSet()) { it.tags }
-        val fields = FieldsWriter(room, cut)
+        // Only a tag that would have been a field is missing from them.
+        val shown = if (named.isEmpty()) (tags.keys + lost) - NOT_FIELDS else named
+        val fields = FieldsWriter(room, cut = lostMore || shown.any { it in lost })
         fields.oneOrMore(LIST, found.mapNotNull { it.name }.distinct())
         // What the header calls the list stands over a tag of the item's that has the same name.
-        val shown = if (named.isEmpty()) tags.keys - NOT_FIELDS else named
         for (tag in shown) if (tag !in fields) fields.oneOrMore(tag, tags[tag].orEmpty())
         return fields.done()
     }
@@ -176,6 +179,7 @@ internal class ListItem private constructor(
     companion object {
         private const val LIST = "list"
         private const val PARENTS_READ = 5
+        private const val LOST_NAMED = 100
 
         /** Twice what a row's fields may take, since the header has yet to choose among them. */
         private const val HELD_CHARS = 2 * EventFields.ROW_CHARS
@@ -191,13 +195,17 @@ internal class ListItem private constructor(
             if (event !is ListItemEvent && event !is AddressableListItemEvent) return null
             val tags = LinkedHashMap<String, LinkedHashSet<String>>()
             var held = 0
-            var cut = false
+            val lost = LinkedHashSet<String>()
+            var lostMore = false
             for (tag in event.tags) {
                 val name = tag.firstOrNull()?.takeIf { it.isNotBlank() } ?: continue
                 val given = tag.getOrNull(1)?.takeIf { it.isNotBlank() } ?: continue
+                // One past those shown says there are more, and leaves the room to the tags after it.
+                val kept = tags[name]
+                if (kept != null && kept.size > FieldValues.SHOWN) continue
                 val value = if (name == "p") npub(given) ?: FieldValues.text(given) else FieldValues.text(given)
                 if (name.length > FieldValues.KEY_CHARS || value == null || held + name.length + value.length > HELD_CHARS) {
-                    cut = true
+                    if (name.length <= FieldValues.KEY_CHARS && lost.size < LOST_NAMED) lost += name else lostMore = lostMore || name !in lost
                     continue
                 }
                 if (tags.getOrPut(name, ::LinkedHashSet).add(value)) held += name.length + value.length
@@ -208,7 +216,7 @@ internal class ListItem private constructor(
                     .filter { it.length <= EventRows.ADDRESS_CHARS && POINTER.matches(it) }
                     .distinct()
                     .take(PARENTS_READ)
-            return ListItem(parents, tags.mapValues { it.value.toList() }, cut)
+            return ListItem(parents, tags.mapValues { it.value.toList() }, lost, lostMore)
         }
     }
 }
@@ -216,15 +224,23 @@ internal class ListItem private constructor(
 /** How long a field's name and values may be. */
 internal object FieldValues {
     const val KEY_CHARS = 100
+
+    /** How many values of one tag a field shows. */
+    const val SHOWN = 20
     private const val VALUE_CHARS = 200
+    private val ADDRESS = Regex("\\d{1,5}:[0-9a-fA-F]{64}:")
 
     /** [value] cut to [VALUE_CHARS]; an address goes whole or, past the longest a row carries, not at all: cut, it names another event. */
     fun text(value: String): String? {
         val trimmed = value.trim()
         return when {
             trimmed.isEmpty() -> null
+
             trimmed.length <= VALUE_CHARS -> trimmed
-            Address.parse(trimmed) == null -> EventRows.cut(trimmed, VALUE_CHARS)
+
+            // Not `Address.parse`, which logs the text it cannot read.
+            !ADDRESS.matchesAt(trimmed, 0) -> EventRows.cut(trimmed, VALUE_CHARS)
+
             else -> trimmed.takeIf { it.length <= EventRows.ADDRESS_CHARS }
         }
     }
@@ -244,27 +260,29 @@ private class FieldsWriter(
         value: String?,
     ) {
         if (value.isNullOrBlank()) return
-        fitting(key, listOf(value), 1).firstOrNull()?.let { fields[key] = it }
+        fitting(key, listOf(value)).firstOrNull()?.let { fields[key] = it }
     }
 
-    /** [values] as an array whatever their number; how many of them it holds. */
+    /** [values], the first [of] so many, as an array whatever their number; how many of them it holds. */
     fun texts(
         key: String,
         values: List<String>,
-        most: Int = VALUES_SHOWN,
+        of: Int,
     ): Int {
-        val shown = fitting(key, values, most)
+        val shown = fitting(key, values)
+        if (shown.size < of) cut = true
         if (shown.isNotEmpty()) fields[key] = JsonArray(shown)
         return shown.size
     }
 
-    /** One value as itself, several as an array. */
+    /** One value as itself, several as an array, even where only one of them fits. */
     fun oneOrMore(
         key: String,
         values: List<String>,
     ) {
-        val shown = fitting(key, values, VALUES_SHOWN)
-        if (shown.isNotEmpty()) fields[key] = shown.singleOrNull() ?: JsonArray(shown)
+        val shown = fitting(key, values.take(FieldValues.SHOWN))
+        if (shown.size < values.size) cut = true
+        if (shown.isNotEmpty()) fields[key] = if (values.size == 1) shown.single() else JsonArray(shown)
     }
 
     fun number(
@@ -276,15 +294,14 @@ private class FieldsWriter(
 
     fun done() = RowFields(JsonObject(fields), cut)
 
-    /** The first [most] of [values] there is room for, taken out of it. */
+    /** The first of [values] there is room for, taken out of it. */
     private fun fitting(
         key: String,
         values: List<String>,
-        most: Int,
     ): List<JsonPrimitive> {
         val shown = mutableListOf<JsonPrimitive>()
         var left = room - JsonPrimitive(key).toString().length - FIELD_FRAME
-        for (value in values.take(most)) {
+        for (value in values) {
             val text = FieldValues.text(value)?.let { JsonPrimitive(it) } ?: continue
             left -= text.toString().length + 1
             if (left < 0) break
@@ -296,8 +313,6 @@ private class FieldsWriter(
     }
 
     private companion object {
-        const val VALUES_SHOWN = 20
-
         /** The colon, comma and brackets around a field. */
         const val FIELD_FRAME = 4
     }

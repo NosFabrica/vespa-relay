@@ -188,7 +188,9 @@ private suspend fun RelayMcp.get(
     val replies = lens?.let { repliesTo(targets, found, wantReplies, it, ctx, notices) }
     val shown = found.map { it.event } + replies?.events.orEmpty()
     val own = found.filter { it.event.kind == 0 }.mapNotNull { f -> EventRows.nameOf(f.event)?.let { f.event.pubKey to it } }.toMap()
-    val parents = found.flatMap { ListItem.of(it.event)?.parents.orEmpty() }
+    val full = args.string("format") == "full"
+    // A row with the signed event has no fields to read a header for.
+    val parents = if (full) emptyList() else found.flatMap { ListItem.of(it.event)?.parents.orEmpty() }
     val behind = if (end == ReadEnd.Deadline) Behind(own) else authors.behind(shown.map { it.pubKey }, own, shown.map { Seen(it) }, parents, ctx.left())
     val missing = targets.filter { it.key !in held }.map { it.typed }
     val notes =
@@ -217,7 +219,7 @@ private suspend fun RelayMcp.get(
         }
     val took = ctx.took().inWholeMilliseconds
     return ToolResult.answer(
-        fitted(found, replies?.events, offset, args.string("format") == "full", behind, targets, answerChars(ctx)) { results, replyRows, cuts ->
+        fitted(found, replies?.events, offset, full, behind, targets, answerChars(ctx)) { results, replyRows, cuts ->
             buildJsonObject {
                 put("returned", found.size)
                 put("complete", end == ReadEnd.Answered && (replies == null || replies.end == ReadEnd.Answered))
@@ -329,12 +331,13 @@ private fun fitted(
             val row = EventRows.row(r, "", behind.names, full = false)
             JsonObject(row + ("reply_to" to JsonPrimitive(EventRows.cut(repliedTo(r, asked).orEmpty(), EventRows.ADDRESS_CHARS))))
         }
+    var fields = found.map { if (full) null else EventFields.of(it.event, behind.headers) }
     // Together at most half the answer, however many are asked for, so fields never cost an event its row.
-    val fieldRoom = minOf(EventFields.ROW_CHARS, (budget * FIELDS_SHARE).toInt() / found.size.coerceAtLeast(1))
+    val fieldRooms = shares(fields.map { it?.values?.toString()?.length ?: 0 }, (budget * FIELDS_SHARE).toInt())
+    fields = fields.mapIndexed { i, f -> if (f == null || f.values.toString().length <= fieldRooms[i]) f else EventFields.of(found[i].event, behind.headers, fieldRooms[i]) }
     var bare =
-        found.map { f ->
-            val fields = if (full) null else EventFields.of(f.event, behind.headers, fieldRoom)
-            JsonObject(EventRows.row(f.event, "", behind.names, full = false, fields = fields) - "excerpt" + ("content_chars" to JsonPrimitive(f.event.content.length)))
+        found.mapIndexed { i, f ->
+            JsonObject(EventRows.row(f.event, "", behind.names, full = false, fields = fields[i]) - "excerpt" + ("content_chars" to JsonPrimitive(f.event.content.length)))
         }
     val frame = render(emptyList(), emptyList(), emptyList()).toString().length + CUT_SLACK
     while (bare.isNotEmpty() && frame + bare.sumOf { it.toString().length + ROW_SLACK + CONTENT_KEY } > budget) bare = bare.dropLast(1)

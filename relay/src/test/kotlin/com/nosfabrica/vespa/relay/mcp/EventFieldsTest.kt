@@ -174,6 +174,31 @@ class EventFieldsTest {
     }
 
     @Test
+    fun `a tag that repeats leaves room for the header's tags after it`() {
+        val headers = mapOf(listAt to ListHeader.of(event(39998, listOf("d", "writers"), listOf("names", "Writer", "Writers"), listOf("required", "name"))))
+        val item = event(39999, listOf("d", "x"), listOf("z", listAt), *(1..500).map { listOf("p", key(it)) }.toTypedArray(), listOf("name", "Ann"))
+        val fields = fields(item, headers)
+        assertEquals("""{"list":"Writers","name":"Ann"}""", fields.values.toString())
+        assertFalse(fields.cut, "the tag cut short is none of the fields")
+    }
+
+    @Test
+    fun `fields are called cut only for a tag that would be one of them`() {
+        val far = "39999:${key(1)}:" + "y".repeat(2_000)
+        assertFalse(fields(event(39999, listOf("d", "x"), listOf("z", far), listOf("alt", far), listOf("name", "Ann"))).cut)
+        assertTrue(fields(event(39999, listOf("d", "x"), listOf("near", far), listOf("name", "Ann"))).cut)
+        assertTrue(fields(event(39999, listOf("d", "x"), listOf("n".repeat(101), "v"), listOf("name", "Ann"))).cut)
+    }
+
+    @Test
+    fun `a tag given more than once is an array even where one value fits`() {
+        val item = event(39999, listOf("d", "x"), listOf("n", "a".repeat(150)), listOf("n", "b".repeat(150)))
+        val fields = assertNotNull(EventFields.of(item, room = 200))
+        assertEquals(listOf("a".repeat(150)), fields.values.texts("n"))
+        assertTrue(fields.cut)
+    }
+
+    @Test
     fun `an item asks only for headers a REQ can name`() {
         val id = key(5)
         val item = event(39999, listOf("d", "x"), listOf("z", listAt), listOf("z", id), listOf("z", "dogs"), listOf("z", "39998:NOTHEX:x"), listOf("z", "0:${key(1)}:"), listOf("z", "39998:${key(1)}:" + "y".repeat(600)))

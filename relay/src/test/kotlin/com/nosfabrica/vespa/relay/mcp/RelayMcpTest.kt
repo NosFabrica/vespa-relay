@@ -1399,6 +1399,41 @@ class RelayMcpTest {
         }
 
     @Test
+    fun `a relay that takes too few filters for the headers still names the authors`(): Unit =
+        testApplication {
+            val relay = relay(RelayLimits(maxFilters = 1, maxLimit = 5_000, defaultLimit = 500))
+            publish(relay, note(bob, "", kind = 39999, tags = arrayOf(arrayOf("d", "ann"), arrayOf("z", "39998:${alice.pubKey}:writers"), arrayOf("beat", "news"))), note(bob, """{"name":"bob"}""", kind = 0))
+            serving(mcp(relay))
+            val row =
+                client
+                    .call("events_search", """{"query":"include:spam","kinds":[39999]}""")
+                    .answer()
+                    .rows()
+                    .single()
+            assertEquals("bob", row.string("author_name"))
+            assertEquals("""{"beat":"news"}""", row["fields"].toString())
+        }
+
+    @Test
+    fun `events_get gives one list among events without fields the room they leave`(): Unit =
+        testApplication {
+            val relay = relay()
+            val list = note(alice, "", kind = 30392, tags = arrayOf(arrayOf("d", "l"), *(1..100).map { arrayOf("p", it.toString(16).padStart(64, '0')) }.toTypedArray()))
+            val notes = (1..19).map { note(bob, "note $it", at = 1_764_000_000L + it) }
+            publish(relay, list, *notes.toTypedArray())
+            serving(mcp(relay))
+            val got = client.call("events_get", """{"ids":[${(notes + list).joinToString(",") { "\"${it.id}\"" }}]}""", version = "2025-06-18").answer().rows()
+            assertEquals(20, got.size)
+            assertEquals(
+                100,
+                got
+                    .last()["fields"]!!
+                    .jsonObject["members"]!!
+                    .jsonArray.size,
+            )
+        }
+
+    @Test
     fun `rows with fields keep the answer to its budget at the relay's most`(): Unit =
         testApplication {
             val relay = relay()
