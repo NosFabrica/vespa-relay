@@ -34,6 +34,26 @@ application {
     applicationName = "vespa-relay"
 }
 
+// The operator's `vespa-compaction`, beside the relay in its container: a heap of its own, or JAVA_TOOL_OPTIONS sizes it like the relay's.
+val compactionScripts =
+    tasks.register<CreateStartScripts>("compactionScripts") {
+        applicationName = "vespa-compaction"
+        mainClass = "com.nosfabrica.vespa.relay.maintenance.CompactionMainKt"
+        outputDir =
+            layout.buildDirectory
+                .dir("compactionScripts")
+                .get()
+                .asFile
+        classpath = tasks.startScripts.get().classpath
+        defaultJvmOpts = listOf("--enable-native-access=ALL-UNNAMED", "-Xms32m", "-Xmx256m")
+    }
+
+distributions.main {
+    contents {
+        from(compactionScripts) { into("bin") }
+    }
+}
+
 // The NIP-11 `version` field reads this generated resource.
 val generatedVersionDir = layout.buildDirectory.dir("generated/version")
 val generateVersionProperties =
@@ -93,6 +113,8 @@ tasks.probe {
         "deepRerankService",
         "deepRerankWord",
         "deflateBench",
+        "itCompaction",
+        "itCompactionScale",
         "itCorpus",
         "itRelay",
         "itVespa",

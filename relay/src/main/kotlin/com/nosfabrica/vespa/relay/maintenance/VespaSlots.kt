@@ -1,0 +1,216 @@
+/*
+ * Copyright (c) 2026 NosFabrica
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of
+ * this software and associated documentation files (the "Software"), to deal in
+ * the Software without restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+ * Software, and to permit persons to whom the Software is furnished to do so,
+ * subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ * FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+ * AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+package com.nosfabrica.vespa.relay.maintenance
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import java.io.IOException
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.time.Duration
+import java.util.Locale
+
+/** The document slots of one type on one content node; [limit] is what its memory is sized for, [used] what is stored. */
+internal data class Slots(
+    val type: String,
+    val used: Long,
+    val limit: Long,
+) {
+    val free: Long get() = (limit - 1 - used).coerceAtLeast(0)
+
+    /** The share Vespa holds against `allowedlidbloatfactor`. */
+    val bloat: Double get() = if (limit > 0) free.toDouble() / limit else 0.0
+}
+
+/** One content node as its own state port tells it, or [unread]: why that could not be read. */
+internal data class SlotNode(
+    val name: String,
+    val slots: List<Slots> = emptyList(),
+    /** The share of the node's memory in use, as Vespa counts it. */
+    val memory: Double? = null,
+    val compacting: Boolean = false,
+    /** Vespa holds the job back: for a moment while its moves land, or for as long as the node is over a resource limit. */
+    val blocked: Boolean = false,
+    val unread: String? = null,
+)
+
+/** What Vespa has to hand back, and whether the application it runs lets it; [allowed] is that application's lowest bloat factor. */
+internal class SlotReport(
+    val allowed: Double,
+    val converged: Boolean,
+    val nodes: List<SlotNode>,
+) {
+    val mayCompact: Boolean get() = allowed < 1.0
+
+    val unread: Boolean get() = nodes.any { it.unread != null }
+
+    val compacting: Boolean get() = nodes.any { it.compacting }
+
+    /** Whether a node still has more free slots than the active factor allows, so Vespa has yet to finish, or to start. */
+    val overAllowed: Boolean get() = nodes.any { node -> node.slots.any { it.free > 0 && it.bloat >= allowed } }
+
+    /** Why holding now would end badly, or null: a node missing, or one with too little memory to compact in. */
+    fun notReady(memoryLine: Double): String? {
+        val missing = nodes.filter { it.unread != null }
+        val full = nodes.filter { it.unread == null && (it.memory ?: 1.0) >= memoryLine }
+        return when {
+            missing.isNotEmpty() -> "${missing.joinToString { it.name }} could not be read, and a hold needs every node"
+            full.isNotEmpty() -> "${full.joinToString { it.name }} at or over ${(memoryLine * 100).toInt()}% of memory, or not saying, and compacting takes more until it is flushed. Restart it first (docs/operations.md)"
+            else -> null
+        }
+    }
+
+    fun lines(): List<String> =
+        buildList {
+            add("package: allowedlidbloatfactor ${allowed.short()}, so Vespa ${if (mayCompact) "MAY COMPACT" else "does not compact"}" + if (converged) "" else "; not every service runs it yet")
+            for (node in nodes) add("node ${node.name}: " + (node.unread?.let { "NOT READ ($it)" } ?: node.words()))
+        }
+
+    /** What to do now, in one line an agent can act on. */
+    fun next(held: Boolean): String =
+        when {
+            !held && mayCompact -> "UNSAFE: Vespa may compact and nothing is held. Run hold now, or deploy the package with allowedlidbloatfactor 1.0"
+            !held -> "nothing is running. To compact, run hold first"
+            !converged -> "wait: a deploy is still reaching the services"
+            compacting -> "wait: Vespa is compacting"
+            !mayCompact -> "to compact, deploy the package with a lower allowedlidbloatfactor. If it is done, or to give up, run release"
+            unread -> "a node could not be read: look for lidspace.compaction.complete in its vespa.log before deploying allowedlidbloatfactor 1.0"
+            overAllowed && nodes.any { it.blocked } -> "wait: Vespa has paused compacting. It does so between moves; if the slots stop falling for ten minutes, a node is short of memory or disk: deploy allowedlidbloatfactor 1.0 and run release"
+            overAllowed -> "wait: Vespa starts within 10 s on every node over the factor"
+            else -> "done: deploy the package with allowedlidbloatfactor 1.0, then run release"
+        }
+
+    private fun SlotNode.words(): String =
+        buildList {
+            for (s in slots) add("${s.type} ${s.used} of ${s.limit - 1} slots used, ${(s.bloat * 100).short()}% free")
+            memory?.let { add("memory ${(it * 100).short()}%") }
+            if (compacting) add("COMPACTING")
+            if (blocked) add("compaction paused by Vespa")
+        }.joinToString("; ")
+
+    private fun Double.short(): String = String.format(Locale.ROOT, "%.2f", this).trimEnd('0').trimEnd('.')
+}
+
+/**
+ * Reads a [SlotReport] off the config server at [configUrl] and each content node's state port, which it names.
+ * Nothing the query container serves carries the slots.
+ */
+internal class VespaSlots(
+    private val configUrl: String,
+    private val get: (String) -> String = ::httpGet,
+) {
+    fun read(): SlotReport {
+        val app = configUrl.trimEnd('/') + INSTANCE
+        val converge = json("$app/serviceconverge")
+        val nodes =
+            converge.getValue("services").jsonArray.map { it.jsonObject }.filter { it.text("type") == "searchnode" }.map {
+                "${it.text("host")}:${it.text("port")}"
+            }
+        check(nodes.isNotEmpty()) { "the config server at $configUrl names no content node" }
+        return SlotReport(allowedBloat(get("$app/content/services.xml")), converge["converged"]?.jsonPrimitive?.contentOrNull == "true", nodes.parallelStream().map(::node).toList())
+    }
+
+    private fun node(address: String): SlotNode {
+        val root = "http://$address$COMPONENT"
+        return try {
+            val types = json(root).getValue("documentdb").jsonObject.keys
+            val jobs = types.map { json("$root/documentdb/$it/maintenancecontroller") }
+            SlotNode(
+                name = address,
+                slots = types.sorted().flatMap { type -> SUBDBS.map { slots(root, type, it) } }.filter { it.used + it.free > 0 },
+                memory =
+                    json("$root/resourceusage")["memory"]
+                        ?.jsonObject
+                        ?.get("usage")
+                        ?.jsonPrimitive
+                        ?.doubleOrNull,
+                compacting = jobs.any { it.compactions("runningJobs").isNotEmpty() },
+                blocked = jobs.any { job -> job.compactions("allJobs").any { it["blocked"]?.jsonPrimitive?.contentOrNull == "true" } },
+            )
+        } catch (e: Exception) {
+            SlotNode(address, unread = e.message ?: e.toString())
+        }
+    }
+
+    private fun slots(
+        root: String,
+        type: String,
+        subdb: String,
+    ): Slots {
+        val store = json("$root/documentdb/$type/subdb/$subdb/documentmetastore")
+        return Slots(if (subdb == "ready") type else "$type ($subdb)", store.count("usedLids"), store.count("lidLimit"))
+    }
+
+    private fun json(url: String): JsonObject = Json.parseToJsonElement(get(url)).jsonObject
+
+    private fun JsonObject.text(key: String): String = this[key]?.jsonPrimitive?.contentOrNull.orEmpty()
+
+    private fun JsonObject.compactions(list: String): List<JsonObject> = getValue(list).jsonArray.map { it.jsonObject }.filter { COMPACTION_JOB in it.text("name") }
+
+    private fun JsonObject.count(key: String): Long = checkNotNull(this[key]?.jsonPrimitive?.longOrNull) { "no $key" }
+
+    companion object {
+        private const val INSTANCE = "/application/v2/tenant/default/application/default/environment/prod/region/default/instance/default"
+        private const val COMPONENT = "/state/v1/custom/component"
+        private const val COMPACTION_JOB = "lid_space_compaction"
+
+        /** The third, `removed`, holds only the ids Vespa remembers removals by. */
+        private val SUBDBS = listOf("ready", "notready")
+
+        /** What Vespa allows a content cluster whose configuration does not say. */
+        private const val VESPA_DEFAULT = 0.01
+
+        private val COMMENT = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL)
+        private val FACTOR = Regex("<allowedlidbloatfactor>([^<]*)</allowedlidbloatfactor>")
+        private val CLUSTER = Regex("<content\\b[^>]*/>|<content[\\s>].*?</content>", RegexOption.DOT_MATCHES_ALL)
+
+        /** The lowest factor any content cluster of [servicesXml] runs with; one that is no number counts as 0. */
+        fun allowedBloat(servicesXml: String): Double {
+            val xml = COMMENT.replace(servicesXml, "")
+            val inherited = lowest(CLUSTER.replace(xml, "")) ?: VESPA_DEFAULT
+            return CLUSTER.findAll(xml).map { lowest(it.value) ?: inherited }.minOrNull() ?: inherited
+        }
+
+        private fun lowest(xml: String): Double? = FACTOR.findAll(xml).map { it.groupValues[1].trim().toDoubleOrNull() ?: 0.0 }.minOrNull()
+
+        private val http: HttpClient by lazy { HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build() }
+
+        private fun httpGet(url: String): String {
+            val answer =
+                try {
+                    http.send(HttpRequest.newBuilder(URI(url)).timeout(Duration.ofSeconds(10)).build(), HttpResponse.BodyHandlers.ofString())
+                } catch (e: IOException) {
+                    // A ConnectException names nobody.
+                    throw IOException("$url did not answer (${e::class.simpleName})", e)
+                }
+            check(answer.statusCode() == 200) { "$url answered ${answer.statusCode()}" }
+            return answer.body()
+        }
+    }
+}

@@ -73,6 +73,7 @@ node web/src/test/js/run.mjs       # the same suite, run directly
 
 node web/src/test/browser/csp.probe.mjs   # Chromium; the other browser probes are in docs/probes.md
 tools/contract-it.sh               # the built image on a real Vespa, held to RelayContractIT
+tools/compaction-it.sh             # the same stack, compacted by vespa-compaction under load
 
 # A sandbox may ship docker with no daemon.
 DOCKER_MIN_API_VERSION=1.24 dockerd > /tmp/dockerd.log 2>&1 &

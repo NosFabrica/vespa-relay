@@ -317,6 +317,69 @@ three minutes, and with the relay down for three and a half: the line counted
 climbing means the store keeps failing, and the mirror cannot move forward until
 it is fixed.
 
+### Handing memory back
+
+After a mass delete Vespa's content nodes stay sized for what they used to hold. Vespa can hand that back by
+compacting, but **searches miss documents while it does**, and a write decided from such a search can store an old
+version over a new one for good. So the package keeps it off, and `vespa-compaction`, in the relay's image, holds every
+process's writes while you let it run. `status` changes nothing and ends in what to do `next:`.
+
+**Try a restart first.** On one node with 14% of its events deleted it gave back two thirds of the used memory that a
+compaction did. One content node at a time, waiting until everything is searchable again:
+
+```bash
+docker compose exec vespa vespa-proton-cmd --local prepareRestart
+docker compose restart vespa
+```
+
+To compact:
+
+1. Every process on this Vespa needs its gate on (`RELAY_WRITE_GATE`, the default) and a build with this command. Stop
+   one that has neither: nothing holds it.
+2. See what there is to gain, then hold. It takes a minute, and refuses when a node cannot be read or is at 80% of its
+   memory or more, since compacting takes more until the flush in step 6. If it fails, go no further: run it again, or `release`.
+
+   ```bash
+   docker compose exec relay /app/relay/bin/vespa-compaction status
+   docker compose exec relay /app/relay/bin/vespa-compaction hold
+   ```
+
+3. Let Vespa compact, by deploying the package it runs with a lower factor. `0.05` compacts every node with more than
+   5% of its slots free.
+
+   ```bash
+   docker compose exec vespa sh -ec 'rm -rf /tmp/app; vespa-deploy fetch /tmp/app
+     sed -i "s#<allowedlidbloatfactor>1.0<#<allowedlidbloatfactor>0.05<#" /tmp/app/services.xml
+     vespa-deploy prepare /tmp/app; vespa-deploy activate'
+   ```
+
+4. Ask `status` until its `next:` says `done`.
+5. Deploy it with 1.0 again: step 3 with the two factors swapped. Then let writes go on. `release` refuses while Vespa
+   could still compact.
+
+   ```bash
+   docker compose exec relay /app/relay/bin/vespa-compaction release
+   ```
+
+6. Flush each content node, which is when the memory goes back.
+
+   ```bash
+   docker compose exec vespa vespa-proton-cmd --local triggerFlush
+   ```
+
+- **The relay refuses writes from step 2 to step 5, and tells each reader `partial:`** (once in ten minutes per
+  connection): pages can be short while documents move. The sync and the monitor wait. Every
+  document above the new limit is moved one by one, so a large node takes long.
+- **The hold outlives everything but `release`**: a stopped command, and a restart of any process.
+- **A relay that boots half-way stops the compaction**, not the hold: its `AUTO_DEPLOY` puts the bundled package back.
+  Repeat step 3, or go on to `release`.
+- **To give up**, go to step 5 at any time. What has moved stays moved.
+- `status` reads the content nodes' state ports, which the config server names. Where the relay cannot reach one it
+  says `NOT READ`, and that node's `vespa.log` has `lidspace.compaction.complete`.
+
+`tools/compaction-it.sh` runs all of this on a disposable stack, under load. Why searches miss documents, and what each
+step was measured to give back, is in the store's `docs/lid-space.md`.
+
 **Two levers delete data.** Both default to a dry run that reports and removes
 nothing; run that first, and read the number before believing it.
 

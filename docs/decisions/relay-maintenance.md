@@ -355,3 +355,17 @@ and restarting the relay and the sync against nodes at 0.90 of memory lost three
   refuses for its storage and sends it again, instead of counting the batch as failed.
 - **Nothing resumes at once.** A hold leaves every periodic job overdue in three processes, and a node that has just
   come back has cold caches.
+
+## vespa-compaction (`CompactionMain.kt`, `VespaSlots.kt`)
+
+- **A command and not an environment switch or an admin route.** It is run a few times a year, by whoever has a shell on
+  the deployment, and it has to work while the relay refuses writes or is down.
+- **A JVM of its own, 256 MB.** The container's `JAVA_TOOL_OPTIONS` gives a JVM 70% of the relay's memory limit; beside
+  the relay, that is the relay's OOM kill.
+- **It opens the store without the projection's drainer**, which the relay already runs, and always gated, `release` too:
+  opening for writing starts the store's own migrations, which must not write while Vespa compacts.
+- **The deploys stay the operator's.** A deployment with its own package owns it, and what is active is all this command
+  needs to read.
+- **Slots come from the content nodes' state ports.** `/metrics/v2/values` does not carry them, and the state API's
+  `documentmetastore` and `maintenancecontroller` are live, where the same node's metrics are up to a minute old. A node
+  that cannot be read is never reported done.
