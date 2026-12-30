@@ -4,6 +4,13 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## `vespa-compaction` hands back the memory a mass delete frees (December 2026)
+
+Nothing to do. The image has a second command beside the relay, `/app/relay/bin/vespa-compaction status|hold|release`,
+which holds every process's writes while an operator lets Vespa compact. The steps, and what to try before them, are in
+[operations.md](operations.md#handing-memory-back). Upgrade the relay, the sync and the monitor together before using
+it: a process on an older build holds nothing.
+
 ## New defaults: larger events, wider sync batches, fewer statistics passes (December 2026)
 
 Nothing to do if your `.env` came from `.env.example`, which already set all of these. Only a setting you leave unset

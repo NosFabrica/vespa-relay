@@ -1,0 +1,114 @@
+/*
+ * Copyright (c) 2026 NosFabrica
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of
+ * this software and associated documentation files (the "Software"), to deal in
+ * the Software without restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+ * Software, and to permit persons to whom the Software is furnished to do so,
+ * subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ * FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+ * AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+package com.nosfabrica.vespa.relay.maintenance
+
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** The answers are shaped as Vespa 8.763.13 gave them. */
+class VespaSlotsTest {
+    private class Fake(
+        val factor: String = "1.0",
+        val used: Long = 800,
+        val limit: Long = 1_001,
+        val running: Boolean = false,
+        val blocked: Boolean = false,
+        val converged: Boolean = true,
+        val down: String? = null,
+    ) {
+        fun get(url: String): String =
+            when {
+                down != null && down in url -> throw java.net.ConnectException("refused")
+                url.endsWith("/serviceconverge") -> """{"services":[{"host":"q0","port":8080,"type":"container"},{"host":"c0","port":19113,"type":"searchnode"},{"host":"c1","port":19113,"type":"searchnode"}],"converged":$converged}"""
+                url.endsWith("/services.xml") -> "<services><content id='content'><allowedlidbloatfactor>$factor</allowedlidbloatfactor></content></services>"
+                url.endsWith("/component") -> """{"documentdb":{"event":{},"reputation":{}}}"""
+                url.endsWith("/resourceusage") -> """{"memory":{"usage":0.4137}}"""
+                url.endsWith("/maintenancecontroller") -> """{"runningJobs":[${if (running) """{"name":"lid_space_compaction.event.0.ready"}""" else ""}],"allJobs":[{"name":"heart_beat","blocked":true},{"name":"lid_space_compaction.event.0.ready","blocked":$blocked}]}"""
+                url.endsWith("event/subdb/ready/documentmetastore") -> """{"usedLids":$used,"lidLimit":$limit}"""
+                url.endsWith("/documentmetastore") -> """{"usedLids":0,"lidLimit":1}"""
+                else -> error("asked $url")
+            }
+
+        fun read(): SlotReport = VespaSlots("http://config:19071/", ::get).read()
+    }
+
+    @Test
+    fun `every content node is read and an empty type is left out`() {
+        val report = Fake().read()
+        assertEquals(listOf("c0:19113", "c1:19113"), report.nodes.map { it.name })
+        val slots = report.nodes[0].slots.single()
+        assertEquals(Slots("event", 800, 1_001), slots)
+        assertEquals(200, slots.free)
+        assertContains(report.lines()[1], "event 800 of 1000 slots used, 19.98% free; memory 41.37%")
+    }
+
+    @Test
+    fun `each step names the one after it`() {
+        assertContains(Fake().read().next(held = false), "run hold first")
+        assertContains(Fake().read().next(held = true), "with a lower allowedlidbloatfactor")
+        assertContains(Fake("0.05", converged = false).read().next(held = true), "wait")
+        // Deployed, and Vespa has not begun: its slots are not a finished compaction's.
+        assertContains(Fake("0.05").read().next(held = true), "wait")
+        assertContains(Fake("0.05", used = 1_000, running = true).read().next(held = true), "wait")
+        assertContains(Fake("0.05", used = 1_000).read().next(held = true), "done")
+    }
+
+    @Test
+    fun `a paused compaction is waited for and says when to stop`() {
+        val next = Fake("0.05", blocked = true).read().next(held = true)
+        assertContains(next, "wait: Vespa has paused")
+        assertContains(next, "run release")
+        assertContains(Fake("0.05", used = 1_000, blocked = true).read().next(held = true), "done")
+    }
+
+    @Test
+    fun `a package that may compact with nothing held is unsafe whatever else is true`() {
+        for (fake in listOf(Fake("0.05"), Fake("0.05", used = 1_000), Fake("0.05", converged = false), Fake("0.05", down = "c1"))) {
+            assertContains(fake.read().next(held = false), "UNSAFE")
+        }
+    }
+
+    @Test
+    fun `a node that cannot be read is never taken for a finished one`() {
+        val report = Fake("0.05", used = 1_000, down = "c1").read()
+        assertNotNull(report.nodes[1].unread)
+        assertContains(report.next(held = true), "could not be read")
+        assertFalse("done" in report.next(held = true))
+    }
+
+    @Test
+    fun `the factor is the lowest any content cluster runs with`() {
+        fun factor(xml: String) = VespaSlots.allowedBloat("<services>$xml</services>")
+
+        fun lids(value: String) = "<config><allowedlidbloatfactor>$value</allowedlidbloatfactor></config>"
+        assertEquals(1.0, factor("<content id='a'>${lids("1.0")}</content>"))
+        assertEquals(0.05, factor("<content id='a'>${lids("1.0")}</content><content id='b'>${lids(" 0.05 ")}</content>"))
+        assertEquals(1.0, factor("${lids("1.0")}<content id='a'/><content id='b'></content>"), "declared once for every cluster")
+        assertEquals(0.01, factor("<content id='a'>${lids("1.0")}</content><content id='b'></content>"), "one cluster has Vespa's own")
+        assertEquals(0.01, factor("<content id='a'><!-- ${lids("1.0")} --></content>"))
+        assertEquals(0.0, factor("<content id='a'>${lids("one")}</content>"))
+        assertTrue(factor("") < 1.0, "nothing said is not a no")
+    }
+}

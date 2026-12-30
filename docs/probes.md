@@ -79,5 +79,7 @@ docker run -d --name vespa -p 8080:8080 -p 19071:19071 vespaengine/vespa:8.763.1
 `tools/contract-it.sh` builds the relay image, boots it on a fresh Vespa under a
 compose project of its own, and runs `RelayContractIT` against it. CI runs it
 nightly, on `main` and on a change to a pin (`.github/workflows/contract.yml`).
+`tools/compaction-it.sh` boots the same stack and compacts it with `vespa-compaction` while clients write and read
+(`CompactionIT`); `SCALE=4` for four times the corpus. For both,
 `NO_BUILD=1` reuses the image already built; `RELAY_NOFILE=20000` lowers the
 relay's file limit where a sandbox cannot grant it.
