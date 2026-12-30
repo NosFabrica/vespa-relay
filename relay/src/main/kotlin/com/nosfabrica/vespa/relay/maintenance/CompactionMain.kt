@@ -63,12 +63,23 @@ private class Compaction(
     private val slots = VespaSlots(configUrl)
 
     fun status(): Int {
-        val report = slots.read()
+        val first = slots.read()
+        val from = System.nanoTime()
         val hold = open(readOnly = true).use { runBlocking { holdOf(it) } }
+        val report = if (first.mayCompact) paced(first, from) else first
         report.lines().forEach(::println)
         println("hold: ${hold.words}" + if (gateOff) "; RELAY_WRITE_GATE=false here, so THIS container's process is not held by it" else "")
         println("next: ${report.next(hold.on)}")
         return 0
+    }
+
+    /** A second look, far enough from [first] at [from] to tell slots that are being vacated from ones that are not. */
+    private fun paced(
+        first: SlotReport,
+        from: Long,
+    ): SlotReport {
+        Thread.sleep((PACE_MS - (System.nanoTime() - from) / 1_000_000).coerceAtLeast(0))
+        return slots.read().since(first, (System.nanoTime() - from) / 1e9)
     }
 
     fun hold(anyway: Boolean): Int {
@@ -139,6 +150,8 @@ private class Compaction(
     private companion object {
         /** The settle wait of a node that came back is longer; that is reported, not waited out. */
         const val LOOK_MS = 10_000L
+
+        const val PACE_MS = 5_000L
 
         const val MEMORY_LINE = 0.80
 

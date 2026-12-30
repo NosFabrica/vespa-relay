@@ -353,7 +353,11 @@ To compact:
      vespa-deploy prepare /tmp/app; vespa-deploy activate'
    ```
 
-4. Ask `status` until its `next:` says `done`.
+4. Ask `status` until its `next:` says `done`. The slots used and their limit stay as they are until a node has moved
+   everything, and then the limit falls at once. What falls meanwhile is `highest used`: `status` looks twice, five
+   seconds apart, and says how fast, how many of the free slots are vacated and about how long is left. Vespa moves some
+   10,000 to 17,000 documents a second on a node. A node that vacates nothing is named; give up only if the same one is
+   named for ten minutes.
 5. Deploy it with 1.0 again: step 3 with the two factors swapped. Then let writes go on. `release` refuses while Vespa
    could still compact.
 
