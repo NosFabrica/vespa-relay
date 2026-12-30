@@ -370,3 +370,10 @@ and restarting the relay and the sync against nodes at 0.90 of memory lost three
   `documentmetastore` and `maintenancecontroller` are live, where the same node's metrics are up to a minute old. A node
   that cannot be read is never reported done, and one that is loading counts as such: it replays its log with every slot
   so far in use, as a finished compaction has them.
+- **Progress is `highestUsedLid`, and never the job's `blocked` flag.** `usedLids` and `lidLimit` stay flat until a pass
+  ends. `blocked` is set for any reason, unnamed, and the usual ones are healthy: a job's own hundred moves in flight, or
+  another job of the node holding the one token. Read as "paused", it had an operator stop a compaction of seven nodes
+  that was moving 13,000 to 17,000 documents a second. `status` keeps no state between runs, so it reads twice and
+  measures the fall itself. The time left is
+  the nearer of two ends, the highest used slot coming down to the count and the lowest free one coming up to it: with
+  the free slots all low, the limit fell by 160,000 at once and the first alone would have said eight times too long.

@@ -36,17 +36,32 @@ import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.Locale
 
-/** The document slots of one type on one content node; [limit] is what its memory is sized for, [used] what is stored. */
+/**
+ * The document slots of one type on one content node; [limit] is what its memory is sized for, [used] what is stored.
+ * A compaction moves the document at [highest] to [lowest], the first free slot, until the two meet; only then does [limit] fall.
+ */
 internal data class Slots(
     val type: String,
     val used: Long,
     val limit: Long,
+    val lowest: Long,
+    val highest: Long,
+    val pace: Pace? = null,
 ) {
     val free: Long get() = (limit - 1 - used).coerceAtLeast(0)
+
+    /** The free slots already at the end, where the limit can come down over them. */
+    val vacated: Long get() = (limit - 1 - highest).coerceIn(0, free)
 
     /** The share Vespa holds against `allowedlidbloatfactor`. */
     val bloat: Double get() = if (limit > 0) free.toDouble() / limit else 0.0
 }
+
+/** How many slots a second the highest used one [fell] and the lowest free one [rose] by, between two reads. */
+internal data class Pace(
+    val fell: Double,
+    val rose: Double,
+)
 
 /** One content node as its own state port tells it, or [unread]: why that could not be read. */
 internal data class SlotNode(
@@ -54,9 +69,8 @@ internal data class SlotNode(
     val slots: List<Slots> = emptyList(),
     /** The share of the node's memory in use, as Vespa counts it. */
     val memory: Double? = null,
+    /** Seen at work. False says little: a job waiting for its own moves to land, or for another's turn, is not listed as running. */
     val compacting: Boolean = false,
-    /** Vespa holds the job back: for a moment while its moves land, or for as long as the node is over a resource limit. */
-    val blocked: Boolean = false,
     val unread: String? = null,
 )
 
@@ -81,7 +95,27 @@ internal class SlotReport(
     private val back: String get() = "$away: bring it back, then ask again. For good without it, deploy the package without that node"
 
     /** Whether a node still has more free slots than the active factor allows, so Vespa has yet to finish, or to start. */
-    val overAllowed: Boolean get() = nodes.any { node -> node.slots.any { it.free > 0 && it.bloat >= allowed } }
+    private val overAllowed: Boolean get() = nodes.any { over(it).isNotEmpty() }
+
+    /** Whether [next] turns on how fast the slots are vacated, which takes a second read. */
+    fun needsPace(held: Boolean?): Boolean = held == true && mayCompact && converged && !unread && overAllowed
+
+    private fun over(node: SlotNode): List<Slots> = node.slots.filter { it.free > 0 && it.bloat >= allowed }
+
+    /** This report with each [Slots.pace] since [earlier], read [seconds] before it. */
+    fun since(
+        earlier: SlotReport,
+        seconds: Double,
+    ): SlotReport {
+        val before = earlier.nodes.flatMap { node -> node.slots.map { (node.name to it.type) to it } }.toMap()
+        return SlotReport(
+            allowed,
+            converged,
+            nodes.map { node ->
+                node.copy(slots = node.slots.map { s -> s.copy(pace = before[node.name to s.type]?.let { Pace((it.highest - s.highest).coerceAtLeast(0) / seconds, (s.lowest - it.lowest).coerceAtLeast(0) / seconds) }) })
+            },
+        )
+    }
 
     /** Why holding now would end badly, or null: a node missing, or one with too little memory to compact in. */
     fun notReady(memoryLine: Double): String? {
@@ -108,20 +142,45 @@ internal class SlotReport(
             !held -> "nothing is running. To compact, run hold first"
             down -> back
             !converged -> "wait: a deploy is still reaching the services"
-            compacting -> "wait: Vespa is compacting"
+            compacting || (overAllowed && mayCompact && !unread) -> "wait: ${progress()}"
             !mayCompact -> "to compact, deploy the package with a lower allowedlidbloatfactor. If it is done, or to give up, run release"
             unread -> "$away from here, though Vespa has it: look for lidspace.compaction.complete in its vespa.log before deploying allowedlidbloatfactor 1.0"
-            overAllowed && nodes.any { it.blocked } -> "wait: Vespa has paused compacting. It does so between moves; if the slots stop falling for ten minutes, a node is short of memory or disk: deploy allowedlidbloatfactor 1.0 and run release"
-            overAllowed -> "wait: Vespa starts within 10 s on every node over the factor"
             else -> "done: deploy the package with allowedlidbloatfactor 1.0, then run release"
         }
 
+    /** The seconds [slots] of one node have left, whose jobs take turns; infinite when none moves, null when that was not measured. */
+    private fun left(slots: List<Slots>): Double? {
+        val paces = slots.mapNotNull { it.pace }.ifEmpty { return null }
+        val fell = paces.sumOf { it.fell }
+        val rose = paces.sumOf { it.rose }
+        if (fell == 0.0) return Double.POSITIVE_INFINITY
+        val above = slots.sumOf { it.free - it.vacated } / fell
+        // Whichever closes first ends it: the free slots may all be low, the used ones all high.
+        return if (rose > 0) minOf(above, slots.sumOf { (it.used + 1 - it.lowest).coerceAtLeast(0) } / rose) else above
+    }
+
+    private fun progress(): String {
+        val left = nodes.mapNotNull { node -> left(over(node))?.let { node.name to it } }
+        val still = left.filter { it.second.isInfinite() }.map { it.first }
+        val seconds = left.map { it.second }.filter { it.isFinite() }.maxOrNull()
+        return buildList {
+            when {
+                seconds != null -> add("Vespa is compacting, about ${(seconds / 60).toLong() + 1} min to go at this pace")
+                compacting -> add("Vespa is compacting")
+                still.isEmpty() -> add("Vespa starts within 10 s on every node over the factor")
+            }
+            if (still.isNotEmpty()) add("no slot was vacated just now on ${still.joinToString()}. Vespa takes 10 s to start and pauses between passes; if status says this of the same node for ten minutes, that node is short of memory or disk: deploy allowedlidbloatfactor 1.0 and run release")
+        }.joinToString("; ")
+    }
+
     private fun SlotNode.words(): String =
         buildList {
-            for (s in slots) add("${s.type} ${s.used} of ${s.limit - 1} slots used, ${(s.bloat * 100).short()}% free")
+            for (s in slots) {
+                add("${s.type} ${s.used} of ${s.limit - 1} slots used, ${(s.bloat * 100).short()}% free")
+                if (mayCompact && s in over(this@words)) add("${s.vacated} of its ${s.free} free slots vacated, highest used ${s.highest}" + s.pace?.let { ", falling ${it.fell.toLong()} a second" }.orEmpty())
+            }
             memory?.let { add("memory ${(it * 100).short()}%") }
             if (compacting) add("COMPACTING")
-            if (blocked && mayCompact) add("compaction paused by Vespa")
         }.joinToString("; ")
 
     private fun Double.short(): String = String.format(Locale.ROOT, "%.2f", this).trimEnd('0').trimEnd('.')
@@ -164,8 +223,7 @@ internal class VespaSlots(
                         ?.get("usage")
                         ?.jsonPrimitive
                         ?.doubleOrNull,
-                compacting = jobs.any { it.compactions("runningJobs").isNotEmpty() },
-                blocked = jobs.any { job -> job.compactions("allJobs").any { it["blocked"]?.jsonPrimitive?.contentOrNull == "true" } },
+                compacting = jobs.any { job -> job.getValue("runningJobs").jsonArray.any { COMPACTION_JOB in it.jsonObject.text("name") } },
             )
         } catch (e: Exception) {
             SlotNode(address, unread = e.message ?: e.toString())
@@ -178,7 +236,7 @@ internal class VespaSlots(
         subdb: String,
     ): Slots {
         val store = json("$root/documentdb/$type/subdb/$subdb/documentmetastore")
-        return Slots(if (subdb == "ready") type else "$type ($subdb)", store.count("usedLids"), store.count("lidLimit"))
+        return Slots(if (subdb == "ready") type else "$type ($subdb)", store.count("usedLids"), store.count("lidLimit"), store.count("lowestFreeLid"), store.count("highestUsedLid"))
     }
 
     private fun json(
@@ -187,8 +245,6 @@ internal class VespaSlots(
     ): JsonObject = Json.parseToJsonElement(get(url, patience)).jsonObject
 
     private fun JsonObject.text(key: String): String = this[key]?.jsonPrimitive?.contentOrNull.orEmpty()
-
-    private fun JsonObject.compactions(list: String): List<JsonObject> = getValue(list).jsonArray.map { it.jsonObject }.filter { COMPACTION_JOB in it.text("name") }
 
     private fun JsonObject.count(key: String): Long = checkNotNull(this[key]?.jsonPrimitive?.longOrNull) { "no $key" }
 
