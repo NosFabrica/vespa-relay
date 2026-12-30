@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.maintenance
 
 import com.nosfabrica.vespa.eventstore.SchemaDeploy
 import com.nosfabrica.vespa.eventstore.VespaEventStore
+import com.nosfabrica.vespa.relay.server.config.readOnlyFromEnv
 import com.nosfabrica.vespa.relay.store.STORE_WRITERS
 import com.nosfabrica.vespa.relay.store.storeGateFromEnv
 import com.nosfabrica.vespa.relay.store.vespaEndpoints
@@ -65,19 +66,18 @@ private class Compaction(
         val report = slots.read()
         val hold = open(readOnly = true).use { runBlocking { holdOf(it) } }
         report.lines().forEach(::println)
-        println("hold: ${hold.words}")
+        println("hold: ${hold.words}" + if (gateOff) "; RELAY_WRITE_GATE=false here, so THIS container's process is not held by it" else "")
         println("next: ${if (hold.on == null) "the hold could not be read, so nothing here is safe to decide; ask again" else report.next(hold.on)}")
         return 0
     }
 
     fun hold(anyway: Boolean): Int {
-        gate()
+        writable()
+        check(!gateOff) { "RELAY_WRITE_GATE=false: this container's process would not hold, so do not compact" }
         val report = slots.read()
         report.lines().forEach(::println)
-        val full = report.nodes.filter { (it.memory ?: 0.0) >= MEMORY_LINE }
-        if (full.isNotEmpty() && !anyway) {
-            error("${full.joinToString { it.name }} at or over ${(MEMORY_LINE * 100).toInt()}% of memory, and compacting takes more until it is flushed. Nothing is held. Restart the node first (docs/operations.md), or pass --anyway")
-        }
+        val refusal = report.notReady(MEMORY_LINE)
+        check(refusal == null || anyway) { "$refusal. This changed nothing. --anyway holds regardless" }
         println("Holding writes, in every process on this Vespa. This takes a minute. If it is stopped or fails, the hold stays until release.")
         open(readOnly = false).use { runBlocking { it.holdForCompaction() } }
         println("HELD. Every process whose gate is on now refuses writes. One with RELAY_WRITE_GATE=false, or an older version, does not: stop it.")
@@ -86,9 +86,10 @@ private class Compaction(
     }
 
     fun release(): Int {
+        writable()
         // The store refuses while the package could still compact; this adds the nodes' own word.
         check(!slots.read().compacting) { "Vespa is still compacting. The hold stands" }
-        open(readOnly = false, gated = false).use { store -> runBlocking { store.releaseAfterCompaction(configUrl) } }
+        open(readOnly = false).use { store -> runBlocking { store.releaseAfterCompaction(configUrl) } }
         println("RELEASED. Writes resume within a minute. To hand the memory back, flush each content node: vespa-proton-cmd --local triggerFlush")
         return 0
     }
@@ -112,12 +113,11 @@ private class Compaction(
         }
     }
 
-    private fun gate() = checkNotNull(storeGateFromEnv(env)) { "RELAY_WRITE_GATE=false: nothing here would hold, so do not compact" }
+    private val gateOff = storeGateFromEnv(env) == null
 
-    private fun open(
-        readOnly: Boolean,
-        gated: Boolean = true,
-    ): VespaEventStore {
+    private fun writable() = check(!readOnlyFromEnv(env)) { "RELAY_READ_ONLY=true: run it beside the relay that writes" }
+
+    private fun open(readOnly: Boolean): VespaEventStore {
         val endpoints = vespaEndpoints(env)
         return VespaEventStore.open(
             vespaUrl,
@@ -129,7 +129,8 @@ private class Compaction(
             deferTrustProjection = false,
             writers = STORE_WRITERS,
             readOnly = readOnly,
-            gate = if (gated) gate() else null,
+            // Always: opening for writing starts the store's own migrations, which must wait out a hold too.
+            gate = checkNotNull(storeGateFromEnv(env - "RELAY_WRITE_GATE")),
         )
     }
 

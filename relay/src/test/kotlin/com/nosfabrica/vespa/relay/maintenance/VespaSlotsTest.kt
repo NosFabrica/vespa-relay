@@ -25,6 +25,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The answers are shaped as Vespa 8.763.13 gave them. */
@@ -37,6 +38,7 @@ class VespaSlotsTest {
         val blocked: Boolean = false,
         val converged: Boolean = true,
         val down: String? = null,
+        val memory: String = """{"usage":0.4137}""",
     ) {
         fun get(url: String): String =
             when {
@@ -44,7 +46,7 @@ class VespaSlotsTest {
                 url.endsWith("/serviceconverge") -> """{"services":[{"host":"q0","port":8080,"type":"container"},{"host":"c0","port":19113,"type":"searchnode"},{"host":"c1","port":19113,"type":"searchnode"}],"converged":$converged}"""
                 url.endsWith("/services.xml") -> "<services><content id='content'><allowedlidbloatfactor>$factor</allowedlidbloatfactor></content></services>"
                 url.endsWith("/component") -> """{"documentdb":{"event":{},"reputation":{}}}"""
-                url.endsWith("/resourceusage") -> """{"memory":{"usage":0.4137}}"""
+                url.endsWith("/resourceusage") -> """{"memory":$memory}"""
                 url.endsWith("/maintenancecontroller") -> """{"runningJobs":[${if (running) """{"name":"lid_space_compaction.event.0.ready"}""" else ""}],"allJobs":[{"name":"heart_beat","blocked":true},{"name":"lid_space_compaction.event.0.ready","blocked":$blocked}]}"""
                 url.endsWith("event/subdb/ready/documentmetastore") -> """{"usedLids":$used,"lidLimit":$limit}"""
                 url.endsWith("/documentmetastore") -> """{"usedLids":0,"lidLimit":1}"""
@@ -99,6 +101,14 @@ class VespaSlotsTest {
     }
 
     @Test
+    fun `a hold is refused over a node that is missing or full or does not say`() {
+        assertNull(Fake().read().notReady(0.80))
+        assertContains(assertNotNull(Fake(down = "c1").read().notReady(0.80)), "c1:19113 could not be read")
+        assertContains(assertNotNull(Fake().read().notReady(0.41)), "c0:19113, c1:19113 at or over 41%")
+        assertNotNull(Fake(memory = "{}").read().notReady(0.80))
+    }
+
+    @Test
     fun `the factor is the lowest any content cluster runs with`() {
         fun factor(xml: String) = VespaSlots.allowedBloat("<services>$xml</services>")
 
@@ -107,6 +117,8 @@ class VespaSlotsTest {
         assertEquals(0.05, factor("<content id='a'>${lids("1.0")}</content><content id='b'>${lids(" 0.05 ")}</content>"))
         assertEquals(1.0, factor("${lids("1.0")}<content id='a'/><content id='b'></content>"), "declared once for every cluster")
         assertEquals(0.01, factor("<content id='a'>${lids("1.0")}</content><content id='b'></content>"), "one cluster has Vespa's own")
+        assertEquals(0.01, factor("<content id='a'>${lids("1.0")}${lids("1.0")}</content><content id='b'></content>"), "said twice for one is not said for both")
+        assertEquals(0.01, factor("<content id='a'/><content id='b'>${lids("1.0")}</content>"))
         assertEquals(0.01, factor("<content id='a'><!-- ${lids("1.0")} --></content>"))
         assertEquals(0.0, factor("<content id='a'>${lids("one")}</content>"))
         assertTrue(factor("") < 1.0, "nothing said is not a no")

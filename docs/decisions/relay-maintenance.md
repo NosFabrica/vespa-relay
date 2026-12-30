@@ -362,7 +362,8 @@ and restarting the relay and the sync against nodes at 0.90 of memory lost three
   the deployment, and it has to work while the relay refuses writes or is down.
 - **A JVM of its own, 256 MB.** The container's `JAVA_TOOL_OPTIONS` gives a JVM 70% of the relay's memory limit; beside
   the relay, that is the relay's OOM kill.
-- **It opens the store without the projection's drainer**, which the relay already runs.
+- **It opens the store without the projection's drainer**, which the relay already runs, and always gated, `release` too:
+  opening for writing starts the store's own migrations, which must not write while Vespa compacts.
 - **The deploys stay the operator's.** A deployment with its own package owns it, and what is active is all this command
   needs to read.
 - **Slots come from the content nodes' state ports.** `/metrics/v2/values` does not carry them, and the state API's

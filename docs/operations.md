@@ -336,8 +336,8 @@ To compact:
 
 1. Every process on this Vespa needs its gate on (`RELAY_WRITE_GATE`, the default) and a build with this command. Stop
    one that has neither: nothing holds it.
-2. See what there is to gain, then hold. It takes a minute, and refuses when a node is at 80% of its memory or more,
-   since compacting takes more until the flush in step 6. If it fails, go no further: run it again, or `release`.
+2. See what there is to gain, then hold. It takes a minute, and refuses when a node cannot be read or is at 80% of its
+   memory or more, since compacting takes more until the flush in step 6. If it fails, go no further: run it again, or `release`.
 
    ```bash
    docker compose exec relay /app/relay/bin/vespa-compaction status

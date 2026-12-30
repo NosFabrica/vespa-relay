@@ -75,6 +75,17 @@ internal class SlotReport(
     /** Whether a node still has more free slots than the active factor allows, so Vespa has yet to finish, or to start. */
     val overAllowed: Boolean get() = nodes.any { node -> node.slots.any { it.free > 0 && it.bloat >= allowed } }
 
+    /** Why holding now would end badly, or null: a node missing, or one with too little memory to compact in. */
+    fun notReady(memoryLine: Double): String? {
+        val missing = nodes.filter { it.unread != null }
+        val full = nodes.filter { it.unread == null && (it.memory ?: 1.0) >= memoryLine }
+        return when {
+            missing.isNotEmpty() -> "${missing.joinToString { it.name }} could not be read, and a hold needs every node"
+            full.isNotEmpty() -> "${full.joinToString { it.name }} at or over ${(memoryLine * 100).toInt()}% of memory, or not saying, and compacting takes more until it is flushed. Restart it first (docs/operations.md)"
+            else -> null
+        }
+    }
+
     fun lines(): List<String> =
         buildList {
             add("package: allowedlidbloatfactor ${allowed.short()}, so Vespa ${if (mayCompact) "MAY COMPACT" else "does not compact"}" + if (converged) "" else "; not every service runs it yet")
@@ -122,7 +133,7 @@ internal class VespaSlots(
                 "${it.text("host")}:${it.text("port")}"
             }
         check(nodes.isNotEmpty()) { "the config server at $configUrl names no content node" }
-        return SlotReport(allowedBloat(get("$app/content/services.xml")), converge["converged"]?.jsonPrimitive?.contentOrNull == "true", nodes.map(::node))
+        return SlotReport(allowedBloat(get("$app/content/services.xml")), converge["converged"]?.jsonPrimitive?.contentOrNull == "true", nodes.parallelStream().map(::node).toList())
     }
 
     private fun node(address: String): SlotNode {
@@ -177,16 +188,16 @@ internal class VespaSlots(
 
         private val COMMENT = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL)
         private val FACTOR = Regex("<allowedlidbloatfactor>([^<]*)</allowedlidbloatfactor>")
-        private val CLUSTER = Regex("<content[\\s>]")
+        private val CLUSTER = Regex("<content\\b[^>]*/>|<content[\\s>].*?</content>", RegexOption.DOT_MATCHES_ALL)
 
         /** The lowest factor any content cluster of [servicesXml] runs with; one that is no number counts as 0. */
         fun allowedBloat(servicesXml: String): Double {
             val xml = COMMENT.replace(servicesXml, "")
-            val factors = FACTOR.findAll(xml).map { it.groupValues[1].trim().toDoubleOrNull() ?: 0.0 }.toList()
-            val inherited = FACTOR.find(xml.substringBefore("<content"))
-            val undeclared = inherited == null && factors.size < CLUSTER.findAll(xml).count()
-            return minOf(factors.minOrNull() ?: VESPA_DEFAULT, if (undeclared) VESPA_DEFAULT else 1.0)
+            val inherited = lowest(CLUSTER.replace(xml, "")) ?: VESPA_DEFAULT
+            return CLUSTER.findAll(xml).map { lowest(it.value) ?: inherited }.minOrNull() ?: inherited
         }
+
+        private fun lowest(xml: String): Double? = FACTOR.findAll(xml).map { it.groupValues[1].trim().toDoubleOrNull() ?: 0.0 }.minOrNull()
 
         private val http: HttpClient by lazy { HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build() }
 
