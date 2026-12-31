@@ -73,6 +73,7 @@ node web/src/test/js/run.mjs       # the same suite, run directly
 
 node web/src/test/browser/csp.probe.mjs   # Chromium; the other browser probes are in docs/probes.md
 tools/contract-it.sh               # the built image on a real Vespa, held to RelayContractIT
+tools/address-keys-it.sh           # the same stack, moved to address keys by vespa-address-keys, the relay killed on the way
 tools/compaction-it.sh             # the same stack, compacted by vespa-compaction under load; NODES=2 loses a node on the way
 
 # A sandbox may ship docker with no daemon.
@@ -204,6 +205,7 @@ relay/…/relay/
                               EventRows, EventFields (a row's `fields`, by kind; ListItem and ListHeader), Excerpts (a row's text cut around the words), AuthorProfiles + AuthorNames (display names kept ten minutes), EventGroupings (group_by's guards over StatsVespa), ToolArgs, ToolOutputs (each tool's outputSchema), Slots (the client,
                               server, deep and export permits, held while a read runs on), ExportPages (a newest-first export a page at a time)
   maintenance/                SchemaDeploy (the every-boot schema deploy), ExpirationSweeper, BanSweeper (a NIP-86 ban's background erase), TrustReconcile (TRUST_RECONCILE_ON_START), FtsReindex (REINDEX_FTS_ON_START, REINDEX_FTS_KINDS),
+                              AddressKeyMove (ADDRESS_KEYS_FILE: the move vespa-address-keys asks for) + AddressKeysMain, CompactionMain and BesideRelay (the commands run beside the relay),
                               OrphanScoreSweep (SWEEP_ORPHAN_SCORES_ON_START), TrustVerify (VERIFY_TRUST_ON_START),
                               RelayProfile, StatsYql / StatsVespa /
                               StatsRollup (STATS_INTERVAL_SECONDS) + StatsActivity (its time series), StatsSection (a section's status), StatsReads
