@@ -107,6 +107,19 @@ upstream every `SYNC_UP_INTERVAL_SECONDS` and publishes only what the
 upstream is missing — set reconciliation gives echo-suppression for free, so an
 event just pulled *down* from a relay is never pushed back *up* to it.
 
+## Protected events (NIP-70)
+
+An event tagged `["-"]` may be published by its author only, so the mirror does
+not bring it, with one exception, for what changes an event the relay holds: a replaceable or addressable event the relay
+already holds a version of is updated, and a deletion (kind 5) or vanish (62) that
+erases something it holds is applied, or the relay would serve what its author
+replaced or deleted. The rest are dropped on arrival and counted as `protectedNotMirrored`,
+a rule kept and not a failure; `protectedBy` beside it on `stats.json` names the
+relays that sent the most and the commonest kinds. Set `SYNC_REFUSED_DIR` so that a negentropy sync
+stops downloading them; a protected replaceable or deletion that changes nothing
+held is never remembered, because what it changes may still arrive. Neither a repair (`heal`) nor an `up`
+stream hands one to an upstream, except that `up` pushes those the relay's own key signed.
+
 ## Resuming a paged relay
 
 Negentropy relays need no band: reconciliation compares id sets and downloads
@@ -1005,6 +1018,14 @@ a bad signature or a failing store doesn't hide inside that number:
 router: outbox syncing 3184 relay(s) from [kinds 10002/10050/30002/30166 x3 select(s), kinds 1 x1 select(s)] against 88412 local id(s) (top: wss://relay.damus.io/ x8214, ...)
 router: outbox cycle done — 214,880 event(s) from 1102/3184 relay(s) in 1:12:41; unreachable: timeout x938, Connection refused x421; next in 21600s
 router: ingested 214880 accepted, 402113 rejected [duplicate: already have this event x401980]; 14 relay(s) connected, 12 pinned + dynamic
+```
+
+Bad signatures are also named by the relay that sent them. In any minute that had some, the log prints
+one line per relay and failed check (the ten largest, the rest summed) with one event to fetch and look at,
+and `stats.json` keeps the count since boot as `rejections.badSignatureBy` on the `ingest` processor:
+
+```
+router: bad signature x1140 from wss://relay.example/: its id does not match its content, e.g. kind 1 <event id>
 ```
 
 ## Answering for one author

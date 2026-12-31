@@ -26,6 +26,7 @@ import com.nosfabrica.vespa.eventstore.StoreGateState
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.server.config.DEFAULT_REJECT_FUTURE_SECONDS
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.server.RelayServerBase
@@ -57,10 +58,10 @@ import kotlin.coroutines.CoroutineContext
  * that queue, never a given [ingest] or the store, which the composition root owns.
  */
 class NostrRelayServer(
-    store: IEventStore,
-    relayUrl: NormalizedRelayUrl,
+    private val store: IEventStore,
+    private val relayUrl: NormalizedRelayUrl,
     // Asked per connection: the hidden service's address can appear after this server started.
-    alsoServedAt: () -> Set<NormalizedRelayUrl> = { emptySet() },
+    private val alsoServedAt: () -> Set<NormalizedRelayUrl> = { emptySet() },
     parentContext: CoroutineContext = SupervisorJob(),
     listener: RelayServerListener = RelayServerListener.None,
     limits: RelayLimits? = defaultRelayLimits(),
@@ -89,6 +90,8 @@ class NostrRelayServer(
     ingest: EventIngest? = null,
     // The sync process's lane: what a connection signed in as this relay's own key publishes.
     private val mirrorLane: MirrorLane? = null,
+    // The operator's bulk publishers' lane: what a connection signed in as a listed key publishes.
+    private val publisherLane: PublisherLane? = null,
     // Publishes one connection may have unanswered on the clients' lane; see PublishSlots.
     private val publishSlots: PublishSlots = PublishSlots(),
     // RELAY_READ_ONLY: every EVENT refused, before any other policy reads it.
@@ -120,8 +123,10 @@ class NostrRelayServer(
                     ReadTimeLimit(),
                     // After what refuses: a tag must mean every other policy accepted the event.
                     mirrorLane?.policy(),
-                    // After the tag it reads; it refuses nothing, so a tag still means accepted.
-                    publishSlots.policy(skip = mirrorLane?.let { it::carries }),
+                    // A connection signed in as both keys writes on the mirror lane.
+                    publisherLane?.policy(skip = mirrorLane?.let { it::carries }),
+                    // After the tags it reads; it refuses nothing, so a tag still means accepted.
+                    publishSlots.policy(skip = { event -> mirrorLane?.carries(event) == true || publisherLane?.carries(event) == true }),
                     // The very last: a NEG-OPEN it accepts is one quartz opens, and a message it reads is one quartz runs.
                     negSessions.policy(),
                 ).toTypedArray<IRelayPolicy>(),
@@ -151,8 +156,11 @@ class NostrRelayServer(
             )
         }
 
-    // Both lanes behind one, so an id they accept together is fanned out once; only the clients' lane is held per connection.
-    private val acceptedOnce = AcceptedOnce(publishSlots.over(ingest ?: ownQueue!!).let { clients -> mirrorLane?.over(clients) ?: clients })
+    // Every lane behind one, so an id two of them accept together is fanned out once; only the clients' lane is held per connection.
+    private val acceptedOnce =
+        AcceptedOnce(
+            listOfNotNull(publisherLane, mirrorLane).fold(publishSlots.over(ingest ?: ownQueue!!)) { rest, lane -> lane.over(rest) },
+        )
 
     private val ingest: EventIngest = acceptedOnce
 
@@ -162,6 +170,9 @@ class NostrRelayServer(
 
     override val backend: SessionBackend =
         ObserverBackend(liveEventStore(negSessions.pacing(store), this.ingest), onObserver, servingPressure, searchGate, (store as? LensedEventStore)?.let { it::liveGate }, coldChecks, replays)
+
+    /** What lets the mirror, signed in as [relayPubkey], update or delete what this relay holds with a protected event; for whoever installs the command handler. */
+    fun protectedUpdates(relayPubkey: HexKey) = ProtectedUpdates(relayPubkey, store, backend) { alsoServedAt() + relayUrl }
 
     /** Connections with a ranked read running or queued right now. */
     val searchLanesOpen: Int get() = searchGate.lanesOpen

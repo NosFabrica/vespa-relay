@@ -48,16 +48,22 @@ class RouterRefusalSink(
     private val forwarded: Boolean = false,
     /** Whether an event is a blocked author's, and so dropped here rather than forwarded to be refused. */
     private val blocked: (Event) -> Boolean = { false },
+    /** What drops and counts the protected events (NIP-70); null where no relay refuses them. */
+    private val protectedDrops: ProtectedDrops? = null,
 ) : RefusalSink {
-    override val tracksOrigins: Boolean = healingPossible
+    override val tracksOrigins: Boolean = healingPossible || protectedDrops != null
 
-    override fun isSuppressed(event: Event): Boolean = blocked(event) || (suppressionEnabled && refused.suppressed(event.id, event.createdAt))
+    override fun isSuppressed(
+        event: Event,
+        origin: IngestOrigin,
+    ): Boolean = blocked(event) || protectedDrops?.drops(event, origin) == true || (suppressionEnabled && refused.suppressed(event.id, event.createdAt))
 
     override fun onRefused(
         event: Event,
         origin: IngestOrigin,
         reason: String,
     ) {
+        if (PermanentRefusals.NOTHING_HELD in reason) protectedDrops?.refusedByRelay(event, origin)
         if (!PermanentRefusals.isPermanent(reason) && !(forwarded && PermanentRefusals.isRelayPolicy(reason))) return
 
         // A local, not a smart cast: `origin` is another module's type.

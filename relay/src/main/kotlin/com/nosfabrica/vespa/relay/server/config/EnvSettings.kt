@@ -328,21 +328,76 @@ fun relayIngestFromEnv(
 fun mirrorIngestFromEnv(
     env: Map<String, String>,
     engine: EngineTuning = EngineTuning.fromEnv(env),
-): IngestTuning {
-    val batch = env.strictInt("RELAY_MIRROR_INGEST_BATCH", 1..20_000) ?: DEFAULT_PIPELINE_BATCH
-    val concurrency = env.strictInt("RELAY_MIRROR_INGEST_CONCURRENCY", 1..64) ?: DEFAULT_PIPELINE_CONCURRENCY
-    val queueMb = env.strictInt("RELAY_MIRROR_INGEST_QUEUE_MB", 16..65_536) ?: DEFAULT_PIPELINE_QUEUE_MB
-    return IngestTuning(
-        concurrency,
-        batch,
-        dedupChunk = engine.dedupWidth(),
-        queue = batch * concurrency,
-        queueBytes = queueMb * 1_048_576L,
-        lingerMs = (env.strictInt("RELAY_MIRROR_INGEST_LINGER_MS", 0..MAX_PUBLISH_LINGER_MS) ?: DEFAULT_MIRROR_LINGER_MS).toLong(),
-        patient = true,
+): IngestTuning =
+    laneTuning(
+        engine,
+        batch = env.strictInt("RELAY_MIRROR_INGEST_BATCH", 1..MAX_LANE_BATCH),
+        concurrency = env.strictInt("RELAY_MIRROR_INGEST_CONCURRENCY", 1..64),
+        queueMb = env.strictInt("RELAY_MIRROR_INGEST_QUEUE_MB", 16..65_536),
+        lingerMs = env.strictInt("RELAY_MIRROR_INGEST_LINGER_MS", 0..MAX_PUBLISH_LINGER_MS),
         verifyThreads = verifyThreadsFromEnv(env, "RELAY_MIRROR_INGEST_VERIFY_THREADS"),
     )
+
+/** The publisher lane: who writes on it ([com.nosfabrica.vespa.relay.server.PublisherLane]) and its pipeline's shape. */
+data class PublisherIngest(
+    val pubkeys: Set<String>,
+    val tuning: IngestTuning,
+)
+
+/**
+ * `RELAY_PUBLISHER_PUBKEYS`, and `RELAY_PUBLISHER_INGEST_*` with the mirror lane's ranges and, but for the batch, its defaults; null while no key
+ * is listed. [self], the relay's own key, stops the boot: listed, it would read as moving the sync's writes here.
+ */
+fun publisherIngestFromEnv(
+    env: Map<String, String>,
+    self: String?,
+    engine: EngineTuning = EngineTuning.fromEnv(env),
+): PublisherIngest? {
+    val pubkeys = PubKeys.decodeSet(env["RELAY_PUBLISHER_PUBKEYS"], "RELAY_PUBLISHER_PUBKEYS")
+    check(self == null || self !in pubkeys) {
+        "RELAY_PUBLISHER_PUBKEYS lists this relay's own key (RELAY_NSEC), which always writes on the mirror lane: give the publisher a key of its own."
+    }
+    // Read with no key listed too: a malformed value stops the boot either way, like every strict setting.
+    val tuning =
+        laneTuning(
+            engine,
+            batch = env.strictInt("RELAY_PUBLISHER_INGEST_BATCH", 1..MAX_LANE_BATCH) ?: DEFAULT_PUBLISHER_BATCH,
+            concurrency = env.strictInt("RELAY_PUBLISHER_INGEST_CONCURRENCY", 1..64),
+            queueMb = env.strictInt("RELAY_PUBLISHER_INGEST_QUEUE_MB", 16..65_536),
+            lingerMs = env.strictInt("RELAY_PUBLISHER_INGEST_LINGER_MS", 0..MAX_PUBLISH_LINGER_MS),
+            verifyThreads = verifyThreadsFromEnv(env, "RELAY_PUBLISHER_INGEST_VERIFY_THREADS"),
+        )
+    return if (pubkeys.isEmpty()) null else PublisherIngest(pubkeys, tuning)
 }
+
+/** The pipeline of a lane that takes wide, deep writes; null is that setting's default. */
+private fun laneTuning(
+    engine: EngineTuning,
+    batch: Int?,
+    concurrency: Int?,
+    queueMb: Int?,
+    lingerMs: Int?,
+    verifyThreads: Int,
+): IngestTuning {
+    val width = batch ?: DEFAULT_PIPELINE_BATCH
+    val workers = concurrency ?: DEFAULT_PIPELINE_CONCURRENCY
+    return IngestTuning(
+        workers,
+        width,
+        dedupChunk = engine.dedupWidth(),
+        queue = width * workers,
+        queueBytes = (queueMb ?: DEFAULT_PIPELINE_QUEUE_MB) * 1_048_576L,
+        lingerMs = (lingerMs ?: DEFAULT_MIRROR_LINGER_MS).toLong(),
+        patient = true,
+        verifyThreads = verifyThreads,
+    )
+}
+
+/** Wider than the mirror's, since a bulk publisher fills it: one account's cards share the cost of a commit (docs/ingest-benchmark.md). */
+private const val DEFAULT_PUBLISHER_BATCH = 2_000
+
+/** The widest write a lane may be set to. */
+private const val MAX_LANE_BATCH = 20_000
 
 /** How many threads one pipeline's batch may check signatures on (`1`-`64`); 1, the default, checks them on its worker. */
 private fun verifyThreadsFromEnv(

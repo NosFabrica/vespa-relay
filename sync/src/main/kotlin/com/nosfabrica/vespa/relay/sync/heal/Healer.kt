@@ -33,6 +33,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import com.vitorpamplona.quartz.nip01Core.tags.dTag.dTag
 import com.vitorpamplona.quartz.nip62RequestToVanish.RequestToVanishEvent
+import com.vitorpamplona.quartz.nip70ProtectedEvts.isProtected
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicLong
@@ -227,7 +228,8 @@ class Healer(
 
     /**
      * What to hand over, resolved now rather than when queued: a version superseded since
-     * pushes the newest, and an event retracted since pushes the retraction instead.
+     * pushes the newest, and an event retracted since pushes the retraction instead. Never a protected
+     * one (NIP-70): only its author may publish it, and the relay's refusal would close it to every repair.
      */
     private suspend fun resolve(
         key: HealKey,
@@ -242,7 +244,7 @@ class Healer(
                         authors = listOf(key.pubkey),
                         tags = key.dTag?.takeIf { it.isNotEmpty() }?.let { mapOf("d" to listOf(it)) },
                     ),
-                ).filter { key.dTag == null || it.dTag() == key.dTag }.maxByOrNull { it.createdAt }
+                ).filter { key.dTag == null || it.dTag() == key.dTag }.maxByOrNull { it.createdAt }?.takeUnless { it.isProtected() }
             }
 
             HealMode.DELETION -> {
@@ -252,13 +254,14 @@ class Healer(
                         authors = listOf(key.pubkey),
                         tags = key.victimId?.let { mapOf("e" to listOf(it)) },
                     ),
-                ).maxByOrNull { it.createdAt }
+                ).filterNot { it.isProtected() }.maxByOrNull { it.createdAt }
             }
 
             HealMode.VANISH -> {
                 VanishTargets.pushableTo(
                     read(Filter(kinds = listOf(RequestToVanishEvent.KIND), authors = listOf(key.pubkey)))
-                        .filterIsInstance<RequestToVanishEvent>(),
+                        .filterIsInstance<RequestToVanishEvent>()
+                        .filterNot { it.isProtected() },
                     url,
                 )
             }

@@ -313,3 +313,41 @@ back. What broke is in [decisions/visit-pool.md](decisions/visit-pool.md); the r
 | 600 contact lists of 3,000 tags (~219 KB each) through a 512 MB sync and a 1 GB relay | complete in 31 s with `MAX_EVENT_TAGS=20000`; at 2,000, the default then, the relay refuses them, and the sync's log line now says so |
 | 700 events dated three days ahead at every upstream, then the sync down | complete in 4 s: a future date moves no band |
 | every upstream refusing upgrades for 9 s | complete 11 s after they return; before, still short after 5 min 18 s |
+
+### The publisher lane beside clients
+
+`MODE=lanes bench.sh NAME [VAR=value …]` runs `LaneBench` instead of a corpus: a kind 10040 naming one provider, that
+provider's cards over 4 connections with 2,000 unanswered on each, then every card re-signed (what a recalculation
+sends), beside 20 clients that each publish a note every 500 ms. The publisher signs in with `NSEC`; list its npub in
+`RELAY_PUBLISHER_PUBKEYS` for the publisher lane, leave `NSEC` unset for the clients'.
+
+Measured 2026-12-31 in a 4-core, 15 GB sandbox with every process on all four cores, 30,000 cards a pass, one store
+kept across arms, `VESPA_FEED_BATCH=100`, `VESPA_FEED_COMPRESSION=none`, `VESPA_ACCESS_LOG=disabled`, two alternated runs:
+
+| lane | fresh cards/s | re-signed cards/s | longest gap between OKs | clients' OK p50 / p99, fresh pass |
+|---|---|---|---|---|
+| clients' | 1,619 · 1,464 | 2,406 · 2,224 | 0.6 s | 410 / 878 · 432 / 892 ms |
+| publisher, batch 1,000 | 1,889 · 1,888 | 2,955 · 2,967 | 1.3 s | 91 / 238 · 85 / 145 ms |
+| publisher, batch 2,000 (the default) | 1,813 · 1,972 | 3,100 · 3,111 | 1.5 s | 75 / 178 · 90 / 259 ms |
+| publisher, batch 4,096 | 2,114 · 2,022 | 2,981 · 3,032 | 2.2 s | 71 / 192 · 76 / 257 ms |
+
+- **A later run with more pairs, at the shipped defaults** (four pairs over 4 connections, two over 1; averages):
+
+  | connections | lane | fresh cards/s | re-signed cards/s | clients' OK p50, fresh pass |
+  |---|---|---|---|---|
+  | 4 | clients' | 1,705 | 2,594 | 407 ms |
+  | 4 | publisher | 2,184 | 3,230 | 78 ms |
+  | 1 | clients' | 922 | 1,557 | 136 ms |
+  | 1 | publisher | 2,006 | 3,476 | 72 ms |
+
+  Over one connection the clients' lane is held to 128 unanswered, so its writes are ~80 cards wide.
+- **One pair is not enough for fresh cards.** The same arm ran from 1,590 to 2,600 a second between runs. Batches of
+  4,096 looked faster in the table above and level with 2,000 when run again.
+- **Skipping verification, or three threads for it, changed nothing measurable:** a second worker checks while the
+  first writes, and the store's trust lock is held about 95% of the time.
+- **The clients' lane cannot have this by settings alone.** With 2 workers and 1,000 in flight a connection it took
+  1,923 fresh and 3,298 re-signed cards/s, and its clients waited 1,646 ms (p50) for an `OK`.
+- **Pace the clients when comparing lanes.** Clients that publish as fast as they are answered write four times the
+  notes once the cards leave their lane, on the same four cores, and the lane then looks slower on fresh cards.
+- **Let a fresh store settle.** For its first minutes a new store is still moving to address-keyed documents; the
+  harness waits for that before it starts the clock.

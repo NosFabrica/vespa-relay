@@ -50,7 +50,10 @@ class IngestArrivalsTest {
     private class OddsSuppressed : RefusalSink {
         override val tracksOrigins = false
 
-        override fun isSuppressed(event: Event) = event.createdAt % 2 == 1L
+        override fun isSuppressed(
+            event: Event,
+            origin: IngestOrigin,
+        ) = event.createdAt % 2 == 1L
 
         override fun onRefused(
             event: Event,

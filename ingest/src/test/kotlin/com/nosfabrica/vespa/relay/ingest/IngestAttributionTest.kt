@@ -59,7 +59,10 @@ class IngestAttributionTest {
 
         val refusals: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
 
-        override fun isSuppressed(event: Event) = false
+        override fun isSuppressed(
+            event: Event,
+            origin: IngestOrigin,
+        ) = false
 
         override fun onRefused(
             event: Event,
@@ -144,7 +147,10 @@ class IngestAttributionTest {
                 object : RefusalSink {
                     override val tracksOrigins = true
 
-                    override fun isSuppressed(event: Event) = false
+                    override fun isSuppressed(
+                        event: Event,
+                        origin: IngestOrigin,
+                    ) = false
 
                     override fun onRefused(
                         event: Event,

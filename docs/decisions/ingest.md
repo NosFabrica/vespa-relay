@@ -230,6 +230,16 @@ rejected against 524k accepted on the run this came from. The split between
 "already have this", "a newer version exists" and a bad signature is what makes
 that readable, and it existed only inside a log string.
 
+**A bad signature is counted against the relay that sent it, and one is named.** The total alone climbed
+by about 1,140 every few minutes on staging, and nothing said whether one relay served the same forged set on
+every visit or many sent a little (issue 402). `BadSignatures` takes the origin at each of the three
+places a copy is refused: its id does not hash, its signature loses a contest here, or the relay refuses it. A copy
+is hashed again, to say which check failed, only where its id was never checked: a trusted stream's, or one behind its id's first. The log's sample is the first copy of each minute, so a set
+served in the same order on every visit shows as a repeated id. The refusal is still not remembered: an id says nothing of
+the signature it arrived with, and whether a (relay, id) memory pays is what these counts are for.
+
+One the relay refused used to be booked twice, as `bad signature` and in the relay's own words, so the reasons summed past `rejected`.
+
 **Two cuckoo filters per epoch, and the candidate gate is the safety property.**
 A first refusal only makes an id a candidate; it is downloaded again and must
 be refused a second time before it is suppressed, so a `needIds` id that
@@ -535,7 +545,7 @@ clocks, the audits) and sends its writes over a plain NIP-01 socket (`RelayWrite
 EVENT, rather than a private RPC, so the relay's rules, signature check and live fan-out apply
 to mirrored events exactly as to anyone's publish, with no second path to keep in step.
 
-**The mirror lane is chosen by who signed in, not by a port or a header.** `MirrorLane`
+**The mirror lane is chosen by who signed in, not by a port or a header.** `MirrorLane` (a `SignedInLane`)
 tags an event when its connection authenticated (NIP-42) as the relay's own key, which only a
 process holding `RELAY_NSEC` can do; the tagger runs last in the policy stack, so a refused
 event leaves no tag. Tagged events go to a pipeline of their own, so a backfill filling its
@@ -566,6 +576,16 @@ pipeline, the refusal filter and the band gate read a forwarded write as they re
 What may succeed later (`error:`, a `rate-limited:` the stream already waited out,
 `auth-required:`, no answer) is `Failed`, never `Rejected`: a `Rejected` id can end up
 suppressed, and a `Failed` one only withholds the band, so the walk retries it.
+
+**Protected events are dropped by the sync, not refused by the relay.** The relay refuses each one
+(NIP-70), after it was queued and sent. `ProtectedDrops` drops them at submit and, with
+`SYNC_REFUSED_DIR` set, remembers the id on the first sight: the refusal is a rule about the event, so a
+second download proves nothing. Only an id that hashes to its content is remembered, since a peer can add
+the tag to a copy of someone's public event. Replaceables and deletions go on to the relay, which alone
+knows whether it holds what they change;
+those it refuses are counted with the dropped, by relay and by kind (`protectedBy`), so one community relay
+can be told from a little from everywhere. In a batch a protected version contests nothing, like one dated ahead: the relay
+may refuse it, and the public version beaten by it would fail with it on every offer.
 
 **Deletes go as a signed ephemeral request** (`MirrorDelete`, kind 29391), because the
 retraction audit's delete-by-id has no Nostr command: it removes what an upstream stopped
@@ -729,3 +749,37 @@ so keeping them would let one author fill the volume with files. No walk asks fo
 
 **What a peer offers of a blocked author is verified before it is remembered.** An event claiming the
 blocked pubkey and someone else's id would otherwise make that other event count as held for good.
+
+## The publisher lane: a write lane for named keys
+
+**A third lane, chosen by the sign-in like the mirror's** ([issue 401](https://github.com/NosFabrica/vespa-relay/issues/401)).
+Brainstorm's server publishes an account's score cards here, ~187,000 events at a time. On the clients' lane it
+filled the queue every client shares and backed off for nobody; on the mirror lane it would have needed
+`RELAY_NSEC`, which also signs `MirrorDelete`. `RELAY_PUBLISHER_PUBKEYS` gives a key of its own a queue and nothing
+else. `MirrorLane` and `PublisherLane` are the two `SignedInLane`s, so the tag, its claim and what a refusal leaves
+behind are one piece of code. A connection signed in as a listed key and as the relay's is the mirror's, and the
+publisher's tagger skips what the mirror's tagged: a tag nobody claims would stay in the map for good.
+
+**It takes turns with the sync by the store's locks, with nothing added here.** The store's two write mutexes
+(`WriteLocks`) are fair, so two lanes with writes waiting alternate and neither can starve the other. They also
+overlap less than "one write at a time" suggests: a batch of cards (30382) takes the trust gate alone, so plain notes
+do not wait for it on a lock at all, only for Vespa's CPU.
+
+**It yields to slow reads, and not to clients' publishes.** The reads' back-off is the mirror lane's own, at the same
+`SERVING_PRESSURE_THRESHOLD_MS`: a capped delay per batch (2 s), never a pause, because the publisher reconnects after
+30 s without an `OK`. Yielding to clients' publishes too was built and measured (each batch waiting up to 1 s for their
+lane to empty) and dropped. Twenty clients that each await their `OK` never leave that lane empty, so every batch paid
+the cap: 40,000 cards took 127 s against 34 s on the clients' lane, with an `OK` 40 s late. And it bought little: with
+no yield at all a client's note already waits a fifth of what it does when the cards share its lane
+([the numbers](../ingest-benchmark.md#the-publisher-lane-beside-clients)).
+
+**The batch is 2,000, twice the other lanes'.** A set of one observer's cards is one card per subject, so there is
+nothing to merge across it: every card is one update of its own subject's reputation. What a commit shares is its fixed
+part (the crash marker, the guards, the lock), and the store already applies a commit's reputation in one pass, so
+taking more of the set per commit is how to do the set together. 4,096 measured no reliable gain over
+it, and doubles the longest gap between `OK`s, which on a store a few times slower is what a publisher's timeout counts.
+
+**No bound of its own on unanswered publishes.** The lane's queue (one batch per worker, and its megabytes) already
+holds back a connection that outruns it, and the only connections it can hold back are other listed ones. Which lane a
+publisher is on is in the relay's log: the boot line, `first event submitted`, and `relay: publisher lane ingest …` in
+trouble.

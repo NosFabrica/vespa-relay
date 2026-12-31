@@ -394,6 +394,9 @@ class StoreCalls(
 
         const val CALLER_INGEST_WRITE = "ingest.write"
 
+        /** The relay asking whether it holds what a protected event from the mirror would update or delete. */
+        const val CALLER_PROTECTED_UPDATE = "protected.update"
+
         const val CALLER_VISIT_NEGENTROPY = "visit.negentropy"
 
         const val CALLER_AUDIT_RETRACTION = "audit.retraction"

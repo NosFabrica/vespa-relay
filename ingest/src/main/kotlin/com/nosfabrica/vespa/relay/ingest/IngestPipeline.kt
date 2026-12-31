@@ -130,6 +130,9 @@ class IngestPipeline(
 
     fun rejectionBreakdown(): String = tally.rejectionBreakdown()
 
+    /** Which relays sent the copies whose id or signature did not check. */
+    val badSignatures: BadSignatures get() = tally.badSignatureOrigins
+
     /** What each drop-probe is currently doing, for the stats line. Empty until a gate has judged anything. */
     fun probeStatus(): String = admission.probeStatus()
 
@@ -202,7 +205,7 @@ class IngestPipeline(
         onOutcome: ((IEventStore.InsertOutcome) -> Unit)? = null,
     ) {
         // Checked after the caller's SyncCoverage.observe, so the leg keeps its per-kind evidence.
-        if (refusals.isSuppressed(event)) {
+        if (refusals.isSuppressed(event, origin)) {
             tally.suppressed.incrementAndGet()
             deliver(onOutcome, SUPPRESSED, faults)
             return

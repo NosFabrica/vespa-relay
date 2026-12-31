@@ -103,9 +103,13 @@ internal class BatchWrite(
                         }
 
                         is IEventStore.InsertOutcome.Rejected -> {
-                            // The relay's verdict on an event left to its check, in the pipeline's own words.
-                            if (outcome.reason == BAD_SIGNATURE.reason) tally.badSignatureElsewhere()
-                            tally.reject(outcome.reason.take(48), 1L)
+                            if (outcome.reason == BAD_SIGNATURE.reason) {
+                                // The relay's verdict on an event left to its check, booked as our own would be.
+                                if (aligned) indexOf[written[i]]?.let { noteBadSignature(batch[it]) }
+                                tally.badSignatures(1)
+                            } else {
+                                tally.reject(outcome.reason.take(48), 1L)
+                            }
                             // Only the Rejected branch reports: a Failed outcome is the store's fault.
                             if (aligned) {
                                 written.getOrNull(i)?.let { event ->
@@ -154,6 +158,9 @@ internal class BatchWrite(
             },
         )
     }
+
+    /** An untrusted event's id was checked before it was sent, so only its signature is left to have failed. */
+    private fun noteBadSignature(msg: Inbound) = tally.badSignatureOrigins.note(msg.event, msg.origin, BadSignatures.Check.SIGNATURE.takeIf { !msg.skipVerify })
 
     /**
      * Which of [events] the store holds after a write it refused whole: reads still answer while the
