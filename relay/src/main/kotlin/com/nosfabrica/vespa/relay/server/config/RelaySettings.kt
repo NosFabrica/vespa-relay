@@ -123,12 +123,15 @@ class RelayFiles(
     val ftsCursor: File,
     /** Null for in-memory ban lists. */
     val banState: String?,
+    /** What the move to address keys has done; the request for it lies beside it. */
+    val addressKeys: File,
 )
 
 fun relayFilesFromEnv(env: Map<String, String>): RelayFiles =
     RelayFiles(
         ftsCursor = File(env.setting("FTS_CURSOR_FILE") ?: "/var/lib/vespa-relay/fts-cursor.txt"),
         banState = env.setting("RELAY_STATE_FILE"),
+        addressKeys = File(env.setting("ADDRESS_KEYS_FILE") ?: "/var/lib/vespa-relay/address-keys.json"),
     )
 
 /** The switches that start background work at boot. */

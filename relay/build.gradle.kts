@@ -21,6 +21,7 @@ dependencies {
     testImplementation(project(":peers"))
     testImplementation(testFixtures(project(":ingest")))
     testImplementation(libs.kotlinx.serialization.json)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.server.test.host)
     // McpMetadataTest: server.json against the MCP Registry's schema, the server card against the extension's.
     testImplementation(libs.json.schema.validator)
@@ -34,23 +35,31 @@ application {
     applicationName = "vespa-relay"
 }
 
-// The operator's `vespa-compaction`, beside the relay in its container: a heap of its own, or JAVA_TOOL_OPTIONS sizes it like the relay's.
-val compactionScripts =
-    tasks.register<CreateStartScripts>("compactionScripts") {
-        applicationName = "vespa-compaction"
-        mainClass = "com.nosfabrica.vespa.relay.maintenance.CompactionMainKt"
-        outputDir =
-            layout.buildDirectory
-                .dir("compactionScripts")
-                .get()
-                .asFile
-        classpath = tasks.startScripts.get().classpath
-        defaultJvmOpts = listOf("--enable-native-access=ALL-UNNAMED", "-Xms32m", "-Xmx256m")
-    }
+// The operator's commands, beside the relay in its container: a heap of their own, or JAVA_TOOL_OPTIONS sizes them like the relay's.
+fun operatorCommand(
+    name: String,
+    main: String,
+) = tasks.register<CreateStartScripts>("${name}Scripts") {
+    applicationName = name
+    mainClass = "com.nosfabrica.vespa.relay.maintenance.$main"
+    outputDir =
+        layout.buildDirectory
+            .dir("${name}Scripts")
+            .get()
+            .asFile
+    classpath = tasks.startScripts.get().classpath
+    defaultJvmOpts = listOf("--enable-native-access=ALL-UNNAMED", "-Xms32m", "-Xmx256m")
+}
+
+val operatorCommands =
+    listOf(
+        operatorCommand("vespa-compaction", "CompactionMainKt"),
+        operatorCommand("vespa-address-keys", "AddressKeysMainKt"),
+    )
 
 distributions.main {
     contents {
-        from(compactionScripts) { into("bin") }
+        for (command in operatorCommands) from(command) { into("bin") }
     }
 }
 
@@ -113,6 +122,7 @@ tasks.probe {
         "deepRerankService",
         "deepRerankWord",
         "deflateBench",
+        "itAddressKeys",
         "itCompaction",
         "itCompactionScale",
         "itCorpus",

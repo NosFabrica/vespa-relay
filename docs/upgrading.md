@@ -4,6 +4,19 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## `vespa-address-keys` moves an older store to address keys (December 2026)
+
+Nothing to do. A store that began before December 2026 goes on as it was until you ask for the move, and there is no way
+back from it. The image has the command beside the relay, `/app/relay/bin/vespa-address-keys start|status|stop`; the steps
+are in [operations.md](operations.md#moving-to-address-keys).
+
+- **The relay does the work**, and goes on with it after a restart. Its request and progress are in `ADDRESS_KEYS_FILE`,
+  which `docker-compose.yml` keeps on the state volume. Elsewhere, keep `/var/lib/vespa-relay` or that file on one.
+- **Upgrade the relay, the sync and the monitor together first**: an older one looks for events where they no longer are.
+- **The image carries the store's `engine` jar** at `/app/relay/lib/*`, so a deployment that deploys its own package
+  can write each step's with `PackageWriter` and check it with `DeployGuard`. The commands are in
+  [operations.md](operations.md#writing-a-vespa-package-by-hand).
+
 ## `vespa-compaction` hands back the memory a mass delete frees (December 2026)
 
 Nothing to do. The image has a second command beside the relay, `/app/relay/bin/vespa-compaction status|hold|release`,

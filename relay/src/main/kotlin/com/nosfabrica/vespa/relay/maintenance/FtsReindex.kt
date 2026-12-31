@@ -28,6 +28,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.store.FtsReindexProgress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -45,7 +46,7 @@ fun launchFtsReindex(
     kinds: List<Int>? = null,
     /** Waited on before each page: a store holding writes takes none. */
     ready: suspend () -> Unit = {},
-) {
+): Job =
     scope.launch {
         val startedMs = System.currentTimeMillis()
         val what = if (kinds == null) "the whole corpus" else "${kinds.size} kind(s)"
@@ -119,7 +120,6 @@ fun launchFtsReindex(
             System.err.println("fts: reindex FAILED after $total event(s): ${e.message} — $resume")
         }
     }
-}
 
 /**
  * One page of the walk from [cursor], retried [FTS_PAGE_RETRIES] times before giving up. A store that
