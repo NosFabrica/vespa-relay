@@ -389,6 +389,64 @@ To compact:
 `tools/compaction-it.sh` runs all of this on a disposable stack, under load, on one content node or two. Why
 searches miss documents, and what each step was measured to give back, is in the store's `docs/lid-space.md`.
 
+### Moving to address keys
+
+A store that held events before vespa-eventstore#268 keeps each replaceable and addressable event under its event id. Moved
+to address keys, a new version overwrites the old one in place. `vespa-address-keys`, in the relay's image, has the relay
+beside it do that while everything serves and writes. **There is no way back**, and an older version must never open the
+store again. The store's `docs/upgrading.md` ("A new store is address-keyed, and an existing one can be moved") says what
+it costs; event ids to four longs is another move, made first if at all.
+
+1. Upgrade every process on this Vespa: relay, sync, monitor and any reader. One on an older version does not see the move.
+2. Have the memory free: about 38 bytes for each event moved, across the content nodes, for 14 days. That is 4 GB for 100
+   million.
+3. Start it, and ask for the status now and then.
+
+   ```bash
+   docker compose exec relay /app/relay/bin/vespa-address-keys start
+   docker compose exec relay /app/relay/bin/vespa-address-keys status
+   ```
+
+`status` changes nothing. It says the stage (`documents.keying.stage`, 0 to 3), the events moved, the rate over the last five
+minutes and on average, whether writes are held, each content node's memory, and what to do `next:`. Its memory is a share
+of what proton may use, the figure `RELAY_WRITE_GATE_MEMORY` holds writes by. The relay logs the same once a minute,
+`address keys:`.
+
+- **It takes three minutes of notice, then at least two walks over the store.** The second finds little to move, so the
+  rate falls to near nothing before the end.
+- **A restart goes on with it.** The request stands in `ADDRESS_KEYS_FILE` until the move is done or stopped. Each start
+  waits up to a minute for the dead run's claim to lapse, then gives the notice again. A run that fails is run again within
+  ten minutes, and `status` quotes why.
+- **Keep that file on a volume.** Lost, nothing goes on with the move: the relay logs `UNFINISHED` when it boots, `status`
+  says so, and `start` goes on from what is left.
+- **`start` never starts a second one.** It says so when one is asked for, and the store lets one process move it at a time.
+- **`start` refuses** while writes are held (a compaction, a content node away or coming back, memory), while Vespa's
+  package lets it compact, with `RELAY_WRITE_GATE=false`, and on a read-only relay. A hold that begins later makes the move
+  wait.
+- **`REINDEX_FTS_ON_START` goes first.** The two must not run together, so on a boot with both the move waits for the
+  reindex. Turn it off once it is done, or every restart runs it again.
+- **`stop` ends it early** and leaves the store working. Run `start` again some time: an event deleted as it was being
+  moved can be served until then.
+
+`tools/address-keys-it.sh` runs all of this on a disposable stack, the relay killed half-way.
+
+### Writing a Vespa package by hand
+
+With `AUTO_DEPLOY=false` you write each package yourself, and check it before you deploy it. Every jar of the store, the
+`engine` one included, is in the image under `/app/relay/lib`:
+
+```bash
+docker compose exec relay java -Xmx256m -cp "/app/relay/lib/*" com.nosfabrica.vespa.eventstore.engine.app.PackageWriter --id-form string --out /tmp/app
+```
+
+```bash
+docker compose exec relay java -Xmx256m -cp "/app/relay/lib/*" com.nosfabrica.vespa.eventstore.engine.app.DeployGuard --config-url http://vespa:19071 --query-url http://vespa:8080 /tmp/app
+```
+
+Lay your own `services.xml` and `hosts.xml` over `/tmp/app` between the two. `DeployGuard` exits 0 when the package may
+deploy. `-Xmx` keeps the JVM from sizing itself like the relay's. Which `--id-form` belongs to which step is in the store's
+`docs/upgrading.md`.
+
 **Two levers delete data.** Both default to a dry run that reports and removes
 nothing; run that first, and read the number before believing it.
 

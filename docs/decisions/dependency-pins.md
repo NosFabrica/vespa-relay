@@ -90,13 +90,19 @@ like `duplicate:`; its `IngestQueue` answers what a shutdown leaves unstored. A 
 normalizes to another server. Quartz can answer an
 ephemeral event nobody heard with `mute:` (`reportEphemeralListeners`), and it is left off.
 
-**`vespaEventStore` `fa15d14c2014`** (`main`, December 2026, vespa-eventstore#271). It names quartz 2.43.1, the
-version the relay forces. Over the previous relay pin (`35c387ba82fa`, vespa-eventstore#269), all of it in how the store
+**`vespaEventStore` `6101b21f3a8812`** (`main`, December 2026, vespa-eventstore#273). It names quartz 2.43.1, the
+version the relay forces. Fourteen digits, because JitPack holds a failed build of the first twelve from an hour quartz's
+relay could not be reached. Over the previous relay pin (`fa15d14c2014`, vespa-eventstore#271) it adds one command to the
+`engine` jar, `PackageWriter`, which writes the Vespa package for a chosen form of event ids; the `store` jar is the same,
+byte for byte. The store's integration gate, run on this commit: one failure, `QuietAuthorFeedIT`, where a feed read
+under a capped query profile was refused as partial. It passed three times of three run alone, on this commit and on the
+last pin, and nothing it runs differs between them. `RelayContractIT` and `AddressKeysIT` pass.
+Still held from the pins before it, over vespa-eventstore#269, all of it in how the store
 writes and reads around a node that is gone, returning or busy: a node left alone is no longer taken for the whole
 corpus while the other one returns, and a store being moved to address keys answers a write only once no node was
 missing (vespa-eventstore#270); a strict read that lands on hits being removed waits up to 1.3 s for them instead of
 failing (vespa-eventstore#271). No schema change, no new setting, and no API the relay calls moved. The store's
-integration gate is its own CI's, green on this tree. Still held from the pins before it: a search over threaded kinds,
+integration gate was its own CI's, green on that tree. Still held from the pins before it: a search over threaded kinds,
 kind 1 together with 11 or 1111, favours recent posts as strongly as a kind-1 search (vespa-eventstore#269). Earlier, over vespa-eventstore#265: event ids are kept as four longs in memory
 rather than a hex string, about 9 GiB less at 200M documents (vespa-eventstore#261) — a **staged Vespa redeploy**,
 the steps in the store's `docs/upgrading.md`; a feed page the engine cut is always re-read exact, and a list of

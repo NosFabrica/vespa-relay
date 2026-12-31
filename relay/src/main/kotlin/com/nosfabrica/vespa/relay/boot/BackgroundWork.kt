@@ -22,10 +22,13 @@ package com.nosfabrica.vespa.relay.boot
 
 import com.nosfabrica.vespa.eventstore.ErasedEvent
 import com.nosfabrica.vespa.eventstore.VespaEventStore
+import com.nosfabrica.vespa.relay.maintenance.AddressKeyMover
 import com.nosfabrica.vespa.relay.maintenance.BanSweeper
+import com.nosfabrica.vespa.relay.maintenance.MoveFiles
 import com.nosfabrica.vespa.relay.maintenance.RelayProfile
 import com.nosfabrica.vespa.relay.maintenance.RelayProfilePublisher
 import com.nosfabrica.vespa.relay.maintenance.StatsRollup
+import com.nosfabrica.vespa.relay.maintenance.keyingStage
 import com.nosfabrica.vespa.relay.maintenance.launchFtsReindex
 import com.nosfabrica.vespa.relay.maintenance.launchOrphanScoreSweep
 import com.nosfabrica.vespa.relay.maintenance.launchStatsRollup
@@ -40,6 +43,7 @@ import com.nosfabrica.vespa.relay.web.StatsSnapshot
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip11RelayInfo.Nip11RelayInformation
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import java.io.IOException
@@ -51,9 +55,18 @@ internal fun startMaintenance(
     store: VespaEventStore,
     scope: CoroutineScope,
 ) {
+    val reindex =
+        if (boot.switches.reindexFts) {
+            scope.launch {
+                store.awaitCorpus(heavy = true)
+                launchFtsReindex(scope, store, boot.files.ftsCursor.path, boot.reindexKinds, ready = { store.awaitWritable(heavy = true) }).join()
+            }
+        } else {
+            null
+        }
+    if (!boot.readOnly) launchAddressKeyMover(scope, store, MoveFiles(boot.files.addressKeys), reindex)
     scope.launch {
         store.awaitCorpus(heavy = true)
-        if (boot.switches.reindexFts) launchFtsReindex(scope, store, boot.files.ftsCursor.path, boot.reindexKinds, ready = { store.awaitWritable(heavy = true) })
         boot.orphanSweepDryRun?.let { dryRun -> launchOrphanScoreSweep(scope, store, dryRun) }
     }
     // On by default: the page is gated, these counters are not, and a diagnostic nobody enables is missing.
@@ -64,6 +77,35 @@ internal fun startMaintenance(
         verify = boot.trustVerifyRepair?.let { repair -> { verifyTrustOnStart(store, repair) } },
         ready = { store.awaitWritable(heavy = true) },
     )
+}
+
+/** What runs `vespa-address-keys start`, at any time while the relay is up; never beside [reindex], which rewrites the same documents. */
+private fun launchAddressKeyMover(
+    scope: CoroutineScope,
+    store: VespaEventStore,
+    files: MoveFiles,
+    reindex: Job?,
+) {
+    val mover =
+        AddressKeyMover(
+            files,
+            move = { onMoved -> store.migrateToAddressKeys(onMoved) },
+            ready = { waitingFor ->
+                if (reindex?.isActive == true) {
+                    waitingFor("the full-text reindex of this boot (REINDEX_FTS_ON_START) goes first")
+                    reindex.join()
+                }
+                if (store.gate?.value?.writes != null) waitingFor("the store holds writes")
+                store.awaitWritable(heavy = true)
+            },
+        )
+    scope.launch { mover.watch() }
+    scope.launch {
+        store.awaitCorpus(heavy = true)
+        // A request lost with its disk leaves a move that nothing would go on with.
+        val stage = runCatching { store.keyingStage() }.getOrNull()
+        if (stage?.begun == true && !files.wanted) System.err.println("address keys: this store's move to address keys is UNFINISHED and nothing is asked to go on with it: run vespa-address-keys start")
+    }
 }
 
 /** The trust [reconcile] once the store is [ready], then [verify]: beside it, a service the reconcile is still walking would read as drift. */
