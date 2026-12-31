@@ -86,7 +86,8 @@ internal class StoreWindowIndex(
     override suspend fun heldAmong(
         window: Filter,
         ids: List<String>,
-    ): List<IdAndTime> = ids.chunked(IDS_PER_LOOKUP).flatMap { entriesFor(window.copy(ids = it)) }
+        // Once each: a relay may name an id in two parts of a split window, and a negentropy set refuses a repeat.
+    ): List<IdAndTime> = ids.distinct().chunked(IDS_PER_LOOKUP).flatMap { entriesFor(window.copy(ids = it)) }
 
     /** Carries quartz's null through [storeCall] as the failure it was; never escapes [count]. */
     private object CountUnanswered : Exception()
