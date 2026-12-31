@@ -107,6 +107,19 @@ upstream every `SYNC_UP_INTERVAL_SECONDS` and publishes only what the
 upstream is missing — set reconciliation gives echo-suppression for free, so an
 event just pulled *down* from a relay is never pushed back *up* to it.
 
+## Protected events (NIP-70)
+
+An event tagged `["-"]` may be published by its author only, so the mirror does
+not bring it, with one exception, for what changes an event the relay holds: a replaceable or addressable event the relay
+already holds a version of is updated, and a deletion (kind 5) or vanish (62) that
+erases something it holds is applied, or the relay would serve what its author
+replaced or deleted. The rest are dropped on arrival and counted as `protectedNotMirrored`,
+a rule kept and not a failure; `protectedBy` beside it on `stats.json` names the
+relays that sent the most and the commonest kinds. Set `SYNC_REFUSED_DIR` so that a negentropy sync
+stops downloading them; a protected replaceable or deletion that changes nothing
+held is never remembered, because what it changes may still arrive. Neither a repair (`heal`) nor an `up`
+stream hands one to an upstream, except that `up` pushes those the relay's own key signed.
+
 ## Resuming a paged relay
 
 Negentropy relays need no band: reconciliation compares id sets and downloads

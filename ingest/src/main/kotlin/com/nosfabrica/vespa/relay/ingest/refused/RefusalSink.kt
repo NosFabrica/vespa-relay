@@ -21,8 +21,12 @@
 package com.nosfabrica.vespa.relay.ingest.refused
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.isAddressable
+import com.vitorpamplona.quartz.nip01Core.core.isReplaceable
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.store.RejectionReason
+import com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent
+import com.vitorpamplona.quartz.nip62RequestToVanish.RequestToVanishEvent
 
 /**
  * Which store refusals mean the event is unstorable here as a property of the event, not of
@@ -42,14 +46,24 @@ object PermanentRefusals {
      * upstream for it again only draws the same refusal on every re-fetch and reconcile. Not
      * healable: nothing an upstream could be handed changes the relay's rules. Left out: a bad
      * signature (the same id can arrive correctly signed), a clock check (`created_at` too far
-     * ahead today is not tomorrow), text the engine cannot store (as for a local write), and the
+     * ahead today is not tomorrow), a protected event that would change nothing the relay holds (it may by
+     * the next offer), text the engine cannot store (as for a local write), and the
      * pipeline's own suppression answer.
      */
     fun isRelayPolicy(reason: String): Boolean = RELAY_POLICY.any { reason.startsWith(it) } && NOT_FOR_GOOD.none { it in reason }
 
+    /**
+     * Whether an event of [kind] can replace or delete another, so that the relay takes a protected one
+     * (NIP-70) from the mirror when it holds what it changes. Any other protected event it always refuses.
+     */
+    fun mayChangeWhatIsHeld(kind: Int): Boolean = kind.isReplaceable() || kind.isAddressable() || kind == DeletionRequestEvent.KIND || kind == RequestToVanishEvent.KIND
+
+    /** In the relay's refusal of such an event when it holds nothing the event changes. */
+    const val NOTHING_HELD = "nothing it would update or delete is held here"
+
     private val RELAY_POLICY = listOf("invalid:", "blocked:", "restricted:", "pow:")
 
-    private val NOT_FOR_GOOD = listOf("bad signature", "created_at is too far", "seconds in the future", "cannot store", "refused twice before")
+    private val NOT_FOR_GOOD = listOf("bad signature", "created_at is too far", "seconds in the future", "cannot store", "refused twice before", NOTHING_HELD)
 
     /** The subset a repair could plausibly fix by handing the relay something newer. */
     fun isHealable(reason: String): Boolean =
@@ -76,7 +90,10 @@ interface RefusalSink {
     val tracksOrigins: Boolean
 
     /** True when this event has been twice refused, or its author is blocked, and it should not be stored. */
-    fun isSuppressed(event: Event): Boolean
+    fun isSuppressed(
+        event: Event,
+        origin: IngestOrigin = IngestOrigin.Local,
+    ): Boolean
 
     /** The store refused [event], which arrived via [origin]. Called on an ingest worker. */
     fun onRefused(
@@ -91,7 +108,10 @@ interface RefusalSink {
             object : RefusalSink {
                 override val tracksOrigins = false
 
-                override fun isSuppressed(event: Event) = false
+                override fun isSuppressed(
+                    event: Event,
+                    origin: IngestOrigin,
+                ) = false
 
                 override fun onRefused(
                     event: Event,

@@ -4,6 +4,27 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## Protected events from the mirror update and delete what the relay holds, and nothing else is forwarded (December 2026)
+
+Nothing to do; upgrade the relay and the sync together.
+
+- **A protected (NIP-70) profile, list or other replaceable is mirrored when the relay already holds a version of it**,
+  so an author who starts protecting one no longer leaves the old version served here. With none held it is still refused.
+- **A protected deletion (kind 5) or vanish (62) is mirrored when it erases something the relay holds**, so an event its
+  author deleted elsewhere is no longer served here.
+- **Every other protected event is dropped by the sync before it is queued**, unless the relay's own key signed it. The
+  `restricted:` count on the `router: ingested` line falls, and the drops are counted as `protected (NIP-70) … not
+  mirrored, by design` there and `protectedNotMirrored` on `/stats.json`, whose `protectedBy` says which relays and kinds.
+- **With `SYNC_REFUSED_DIR` set, a dropped event's id is remembered at once**, and a negentropy sync does not download it
+  again. Unset, it is downloaded again on every pass.
+- **If `SYNC_REFUSED_DIR` was already set, delete its `refused-e*.cf` files once, with the sync stopped.** They may
+  remember protected profiles and deletions the relay refused before this, which would never be offered to it again.
+  They fill up again on their own; the cost is one more download of what they held.
+- **A repair never sends a protected event to an upstream that serves an old copy**: it would refuse it, and the sync
+  would then send that upstream no repairs for six hours.
+- **An `up` stream no longer pushes other authors' protected events.** An upstream you keep as a full copy of this relay
+  will not receive them. They still count among what the `router: up … pushed` line says it lacks.
+
 ## A write lane for bulk publishers you run (December 2026)
 
 Nothing to do: with `RELAY_PUBLISHER_PUBKEYS` empty, the default, nothing changes. To move a bulk publisher off the

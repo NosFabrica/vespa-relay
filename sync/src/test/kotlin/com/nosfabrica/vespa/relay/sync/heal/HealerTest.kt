@@ -30,6 +30,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.relay.sockets.okhttp.BasicOkHttpWebSocket
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
+import com.vitorpamplona.quartz.nip70ProtectedEvts.isProtected
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -302,6 +303,36 @@ class HealerTest {
 
                 s.healer.drain(url)
                 assertEquals(listOf(unnamed.id), sent.map { it.id })
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun `a protected event is not handed to a relay, so its refusal closes nothing`(): Unit =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            try {
+                val sent = ArrayList<Event>()
+                val s =
+                    setup(scope, 1, quick) {
+                        sent += it
+                        if (it.isProtected()) PublishResult(false, "blocked: event marked as protected") else PublishResult(true, "")
+                    }
+                val author = NostrSignerSync()
+                val protect = arrayOf("-")
+                val victim = "%064x".format(77)
+                s.store.insert(author.sign<Event>(1_700_000_000L, 0, arrayOf(protect), "{}"))
+                s.store.insert(author.sign<Event>(1_700_000_001L, 5, arrayOf(arrayOf("e", victim)), ""))
+                s.store.insert(author.sign<Event>(1_700_000_002L, 5, arrayOf(arrayOf("e", victim), protect), ""))
+                s.queue.offer(url, HealKey.content(0, author.pubKey, null), StaleRef("%064x".format(78), 1_699_000_000L))
+                s.queue.offer(url, HealKey.deletion(author.pubKey, victim), StaleRef(victim, 1_699_000_000L))
+                s.healer.drain(url)
+
+                assertFalse(s.caps.isClosed(url), "or one author's tag would end every other repair here")
+                assertEquals(setOf(0, 5), sent.map { it.kind }.toSet())
+                assertTrue(sent.none { it.isProtected() }, "the open deletion is sent in the protected one's place")
+                assertEquals(0, s.queue.sizeFor(url))
             } finally {
                 scope.cancel()
             }

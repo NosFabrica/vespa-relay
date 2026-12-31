@@ -346,6 +346,7 @@ operator page shows and why is
   `could not derive <label>` when a discovery source fails. `SYNC_WIRE_LOG`
   (`sent` / `full`; empty still logs `NOTICE` and `CLOSED`), `SYNC_STREAMS` to
   run one stream alone, `QUARTZ_LOG_LEVEL`.
+- `protectedNotMirrored` and `protectedBy` on the `ingest` processor: the NIP-70 events the mirror did not bring, by relay and by kind.
 - `rejections.badSignatureBy` on the `ingest` processor and the `router: bad signature x… from …` lines: which
   relay sent events whose id or signature did not check, which check failed, and one event id to fetch.
 - The probes ([docs/probes.md](docs/probes.md)): `RelayReachLiveProbe` before believing "the router cannot

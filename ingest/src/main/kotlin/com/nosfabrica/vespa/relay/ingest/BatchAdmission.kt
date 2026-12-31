@@ -35,6 +35,7 @@ import com.vitorpamplona.quartz.nip01Core.crypto.verifySignature
 import com.vitorpamplona.quartz.nip01Core.store.RejectionReason
 import com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent
 import com.vitorpamplona.quartz.nip62RequestToVanish.RequestToVanishEvent
+import com.vitorpamplona.quartz.nip70ProtectedEvts.isProtected
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -265,7 +266,8 @@ internal class BatchAdmission(
      * Each event's [copies] as one contest, except that every version of a plain replaceable's
      * address joins one contest, newest first, minus those the store already beats via
      * [DropProbes.newestVersions]. Addressables stay the store's business. Read before the writer lock, so not exact.
-     * A version dated ahead of the clock contests nothing: the relay may refuse it for its date, and the current one must still be written.
+     * A version dated ahead of the clock or protected (NIP-70) beats nothing in the batch: the relay may refuse
+     * it for its date or its publisher, and the current one must still be written. A protected one may still lose to the store's.
      */
     private suspend fun dropSuperseded(
         batch: List<Inbound>,
@@ -280,26 +282,30 @@ internal class BatchAdmission(
 
         val contests = ArrayList<MutableList<List<Int>>>(copies.size)
         val byAddress = HashMap<Pair<Int, String>, MutableList<List<Int>>>()
+        val protectedVersions = ArrayList<Pair<Pair<Int, String>, MutableList<List<Int>>>>()
         val now = nowSeconds()
         for (c in copies) {
             val e = batch[c[0]].event
             if (!e.kind.isReplaceable() || e.kind.isAddressable() || e.createdAt > now) {
                 contests.add(mutableListOf(c))
+            } else if (e.isProtected()) {
+                protectedVersions.add((e.kind to e.pubKey) to mutableListOf(c).also { contests.add(it) })
             } else {
                 byAddress.getOrPut(e.kind to e.pubKey) { ArrayList<List<Int>>(1).also { contests.add(it) } }.add(c)
             }
         }
-        if (byAddress.isEmpty()) return contests
+        if (byAddress.isEmpty() && protectedVersions.isEmpty()) return contests
         // NIP-01 newest-wins, tie to the lower id.
         val newestFirst = compareByDescending<List<Int>> { batch[it[0]].event.createdAt }.thenBy { batch[it[0]].event.id }
         for (versions in byAddress.values) versions.sortWith(newestFirst)
 
+        val addressed = byAddress.toList() + protectedVersions
         val probe = probes.newestVersions
-        if (probe == null || byAddress.size < PROBE_MIN_VERIFIABLE || !versionProbeTrouble.ready() || !versionGate.worthIt()) return contests
-        val stored = readNewestVersions(probe, byAddress.keys) ?: return contests
+        if (probe == null || addressed.size < PROBE_MIN_VERIFIABLE || !versionProbeTrouble.ready() || !versionGate.worthIt()) return contests
+        val stored = readNewestVersions(probe, addressed.mapTo(HashSet()) { it.first }) ?: return contests
         val beaten = ArrayList<List<Int>>()
         var beatenAddresses = 0
-        for ((key, versions) in byAddress) {
+        for ((key, versions) in addressed) {
             val held = stored[key] ?: continue
             // Newest first, so whatever the stored version beats is a suffix.
             val cut = versions.indexOfFirst { held.beats(batch[it[0]].event) }
@@ -309,7 +315,7 @@ internal class BatchAdmission(
             lost.clear()
             if (cut == 0) beatenAddresses++
         }
-        versionGate.record(byAddress.size, beatenAddresses)
+        versionGate.record(addressed.size, beatenAddresses)
         // The stored version is verified, so these lose before any signature is checked.
         if (beaten.isNotEmpty()) answers.reportSuperseded(beaten)
         return contests.filter { it.isNotEmpty() }

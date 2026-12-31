@@ -84,7 +84,15 @@ internal fun buildRelay(
         storeGate = store.gate?.let { gate -> { gate.value } },
     ).also { relay ->
         // The retraction audit's deletes, from a sync that forwards here; see MirrorDelete.
-        if (!boot.readOnly) boot.identity?.let { relay.eventCommandHandler = ProtectedEventAnswer(MirrorDeleteHandler(it.pubKey, purge = { filter -> store.delete(filter) })) }
+        if (!boot.readOnly) {
+            boot.identity?.let {
+                relay.eventCommandHandler =
+                    ProtectedEventAnswer(
+                        next = MirrorDeleteHandler(it.pubKey, purge = { filter -> store.delete(filter) }),
+                        mirrored = relay.protectedUpdates(it.pubKey),
+                    )
+            }
+        }
     }
 
 /** Administrators only, on its own port: the pulse names the lenses and terms driving the load. */

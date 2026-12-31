@@ -219,7 +219,10 @@ class IngestOutcomesTest {
             object : RefusalSink {
                 override val tracksOrigins = false
 
-                override fun isSuppressed(event: Event) = false
+                override fun isSuppressed(
+                    event: Event,
+                    origin: IngestOrigin,
+                ) = false
 
                 override fun onRefused(
                     event: Event,
@@ -253,6 +256,23 @@ class IngestOutcomesTest {
 
         assertEquals(IEventStore.InsertOutcome.Accepted, heard.getValue(0).single())
         assertRejected("invalid:", heard.getValue(1).single())
+    }
+
+    /** Otherwise the public version fails with it on every offer, and neither is ever stored. */
+    @Test
+    fun `a protected version the relay refuses does not take the public one with it`() {
+        val author = NostrSignerSync()
+        val offer = listOf(profile(author, 1_000), author.sign<Event>(2_000, 0, arrayOf(arrayOf("-")), "{}"))
+        val refusingProtected: (InMemoryEventIndex) -> IEventStore = { index ->
+            val inner = NostrSemanticsStore(index, relay = relayUrl)
+            object : IEventStore by inner {
+                override suspend fun batchInsert(events: List<Event>): List<IEventStore.InsertOutcome> = events.map { if (it.id == offer[1].id) IEventStore.InsertOutcome.Rejected("restricted: only by its author") else inner.batchInsert(listOf(it)).single() }
+            }
+        }
+        val heard = outcomes(emptyList(), offer, refusingProtected)
+
+        assertEquals(IEventStore.InsertOutcome.Accepted, heard.getValue(0).single())
+        assertRejected("restricted:", heard.getValue(1).single())
     }
 
     @Test

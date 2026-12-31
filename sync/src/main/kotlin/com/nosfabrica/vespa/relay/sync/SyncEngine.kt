@@ -65,6 +65,7 @@ import com.nosfabrica.vespa.relay.sync.WaivedReads
 import com.nosfabrica.vespa.relay.sync.heal.HealQueue
 import com.nosfabrica.vespa.relay.sync.heal.Healer
 import com.nosfabrica.vespa.relay.sync.heal.WriteCapability
+import com.nosfabrica.vespa.relay.sync.refused.ProtectedDrops
 import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.nosfabrica.vespa.relay.sync.refused.RouterRefusalSink
 import com.nosfabrica.vespa.relay.util.OurRelay
@@ -180,8 +181,11 @@ class SyncEngine(
     /** Whether ingest has to carry per-event origins at all. */
     private val healingPossible = config.streams.any { it.healContent || it.healRetractions }
     private val blockedDrops = blockedIds?.let(::BlockedDrops)
+
+    /** Only where the relay is what refuses them. */
+    private val protectedDrops = if (writer is RelayWriter) ProtectedDrops(signer?.pubKey, refusedIds) else null
     private val refusals =
-        RouterRefusalSink(refusedIds, healQueue, refusedIds.enabled, healingPossible, forwarded = writer is RelayWriter, blocked = { blockedDrops?.drops(it) == true })
+        RouterRefusalSink(refusedIds, healQueue, refusedIds.enabled, healingPossible, forwarded = writer is RelayWriter, blocked = { blockedDrops?.drops(it) == true }, protectedDrops = protectedDrops)
     private val ingest = IngestPipeline(store, config.ingestTuning(), audit, servingPressure = null, scope, "router", dropProbes, refusals, writer = writer, bootName = "sync: ingest", awaitWritable = awaitWritable, settled = SettledIds())
     private val healer = Healer(client, store, healQueue, writeCaps, refusedIds, servingPressure)
 
@@ -274,7 +278,7 @@ class SyncEngine(
             links = ClientRelayLinks(client, sockets),
         )
 
-    private val upPush = UpstreamPush(client, store, config.upIntervalSec, streamGate, scope, waivers, tor, torSlots)
+    private val upPush = UpstreamPush(client, store, config.upIntervalSec, streamGate, scope, waivers, tor, torSlots, signer?.pubKey)
     private val pressure = servingPressure
 
     /** Starts ingest, the client, the pool and the progress document; a push-only router still needs each. */
@@ -332,6 +336,14 @@ class SyncEngine(
         processors.of(INGEST_PROCESSOR).let { p ->
             p.phase(Processors.RUNNING)
             p.reasons { ingest.rejectionReasons().map { (reason, n) -> Processors.Breakdown(reason, n) } }
+            protectedDrops?.let { drops ->
+                p.protectedBy {
+                    Processors.ProtectedBy(
+                        relays = drops.byRelay().map { (relay, n) -> Processors.RelayCount(relay, n) },
+                        kinds = drops.byKind().map { (kind, n) -> Processors.KindCount(kind, n) },
+                    )
+                }
+            }
             p.badSignatureBy { ingest.badSignatures.byRelay().map { (relay, n) -> Processors.RelayCount(relay, n) } }
             p.counts {
                 listOf(
@@ -341,6 +353,8 @@ class SyncEngine(
                     Processors.Count("rejected", ingest.rejected.get()),
                     // The one counter that means data loss: verified events the store could not write.
                     Processors.Count("lostToStore", ingest.lostToStore.get()),
+                    // NIP-70: most are dropped before the queue, so in neither accepted nor rejected.
+                    Processors.Count("protectedNotMirrored", protectedDrops?.notMirrored ?: 0),
                     // inBatch against workers separates a backpressured queue from a stopped one.
                     Processors.Count("inBatch", ingest.inBatch().toLong()),
                     Processors.Count("workers", ingest.workerCount.toLong()),
@@ -476,6 +490,7 @@ class SyncEngine(
                     (if (discoveryStreams.isNotEmpty()) " + discovery" else "") +
                     (if (refusedIds.enabled) "; ${refusedIds.summary()}" else "") +
                     (blockedDrops?.summary()?.let { "; $it" } ?: "") +
+                    (protectedDrops?.summary()?.let { "; $it" } ?: "") +
                     (if (healQueue.enqueued.get() > 0 || healer.pushed.get() > 0) "; ${healer.summary()}" else "") +
                     (if (visitStreams.isNotEmpty()) "; visit workers ${pool.alive}/${pool.configured} alive" else "") +
                     (if (pool.respawned > 0) ", ${pool.respawned} replaced after dying" else ""),
