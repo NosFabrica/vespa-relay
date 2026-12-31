@@ -23,8 +23,10 @@ package com.nosfabrica.vespa.relay.sync
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.store.StoreCalls
+import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
+import com.vitorpamplona.quartz.nip77Negentropy.NegentropyServerSession
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -64,5 +66,19 @@ class StoreWindowIndexTest {
             }
             assertEquals(2L, booked(calls).issued)
             assertEquals(2L, booked(calls).returned)
+        }
+
+    /** A relay that ignores a split window's bounds names its ids once per part, and a negentropy set refuses a repeat. */
+    @Test
+    fun `an id the relay listed twice is held once`(): Unit =
+        runBlocking {
+            val store = NostrSemanticsStore(InMemoryEventIndex())
+            val ids = List(600) { "%064x".format(it + 1) }
+            store.insert(Event(ids[0], "a1".repeat(32), 100, 1, emptyArray(), "", "b2".repeat(32)))
+
+            val held = StoreWindowIndex(store).heldAmong(Filter(kinds = listOf(1), since = 1, until = 200), ids + ids)
+
+            NegentropyServerSession("s", held)
+            assertEquals(listOf(ids[0]), held.map { it.id })
         }
 }

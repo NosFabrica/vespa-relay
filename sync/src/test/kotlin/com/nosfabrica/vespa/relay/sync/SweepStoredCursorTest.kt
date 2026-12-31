@@ -56,7 +56,7 @@ class SweepStoredCursorTest {
 
     /** A store holding ten events a second, so a target of 2,500 cuts the leg into four windows. */
     private val index =
-        object : NegentropyLocalIndex {
+        object : WholeReadIndex {
             override suspend fun count(window: Filter): Int = ((window.until!! - window.since!! + 1) * 10).toInt()
 
             override suspend fun entriesFor(window: Filter): List<IdAndTime> = emptyList()
@@ -66,7 +66,7 @@ class SweepStoredCursorTest {
     private class OnePerWindow(
         val refuses: (LongRange) -> Boolean = { false },
         val before: suspend (Int) -> Unit = {},
-    ) : WindowSync {
+    ) : UnlistedSync {
         val asked = CopyOnWriteArrayList<LongRange>()
 
         override suspend fun reconcile(
@@ -218,7 +218,7 @@ class SweepStoredCursorTest {
             // The whole window is dense; split by kind, each kind reconciles 5 and hands one slice of 7 to the page.
             var top = true
             val peer =
-                object : WindowSync {
+                object : UnlistedSync {
                     override suspend fun reconcile(
                         url: NormalizedRelayUrl,
                         window: Filter,

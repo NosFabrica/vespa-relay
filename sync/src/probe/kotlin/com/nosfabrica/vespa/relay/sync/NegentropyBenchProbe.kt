@@ -26,7 +26,6 @@ import com.sun.management.GarbageCollectionNotificationInfo
 import com.sun.management.ThreadMXBean
 import com.vitorpamplona.negentropy.storage.IStorage
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
-import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropyLocalIndex
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.negentropySync
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -256,8 +255,8 @@ class NegentropyBenchProbe {
     private fun allocated(): Long = (ManagementFactory.getThreadMXBean() as ThreadMXBean).totalThreadAllocatedBytes
 
     private class TimedIndex(
-        private val inner: NegentropyLocalIndex,
-    ) : NegentropyLocalIndex {
+        private val inner: HeldIndex,
+    ) : HeldIndex {
         val counts = AtomicInteger()
         val countNs = AtomicLong()
         val snaps = AtomicInteger()
@@ -272,9 +271,16 @@ class NegentropyBenchProbe {
             }
         }
 
-        override suspend fun entriesFor(window: Filter): List<IdAndTime> {
+        override suspend fun entriesFor(window: Filter): List<IdAndTime> = timed { inner.entriesFor(window) }
+
+        override suspend fun heldAmong(
+            window: Filter,
+            ids: List<String>,
+        ): List<IdAndTime> = timed { inner.heldAmong(window, ids) }
+
+        private inline fun timed(read: () -> List<IdAndTime>): List<IdAndTime> {
             val t = System.nanoTime()
-            return inner.entriesFor(window).also {
+            return read().also {
                 snaps.incrementAndGet()
                 snapIds.addAndGet(it.size.toLong())
                 snapNs.addAndGet(System.nanoTime() - t)

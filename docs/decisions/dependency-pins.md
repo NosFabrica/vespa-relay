@@ -73,13 +73,19 @@ for the store's quartz. Neither moves a pin.
 
 ## The pins
 
-**`quartz` 2.43.1** (tag `v2.43.1`, `742d84234`). Over 2.42.1 (through 2.43.0), what this
-repo meets: kind 33401 also parses as a Catallax task proposal (`CatallaxTaskEvent`) when its
+**`quartz` 2.45.0** (tag `v2.45.0`). Over 2.43.1 (through 2.44.0), what this repo meets, in the
+client the sync reads peers with: a negentropy sync whose by-id downloads went unanswered
+throws `DOWNLOADS_FAILED`, after delivering everything that did arrive, where it returned short; a
+drop under many overlapping downloads counts once towards giving up; a batch may sign in again
+after a drop, and on an EOSE with NIP-67's `auth` hint; and the responder answers a refusal that
+asks for a login without `auth-required:`. Catallax arbiters (33400) become searchable, and a 33401
+that is neither a task nor an exercise template stops being ([migrations.md](../migrations.md)). No
+API the relay calls moved. The store pinned below still names 2.43.1, forced up to this
+(`force(libs.quartz)`). Over 2.42.1 (through 2.43.1): kind 33401 also parses as a Catallax task
+proposal (`CatallaxTaskEvent`) when its
 tags say so, which the store indexes for search — nothing the relay serves itself changes; and
 the NIP-46 remote signer hears an EOSE that arrives before it opens, a client this relay does not
-run. No filter or store contract the relay calls moved, and no dependency moved. The store pinned
-below still names 2.42.1, forced up to this (`force(libs.quartz)`); the APIs the store calls did
-not move between them. Over 2.35.0, what this repo meets: the session
+run. Over 2.35.0, what this repo meets: the session
 enforces NIP-70 itself, ahead of the policies (`ProtectedEventAnswer`), and refuses
 a repost that embeds a protected event; `Filter.isEmpty()` no longer counts an empty
 list as absent; the client never sends a filter with one, and splits a REQ past a
@@ -90,8 +96,8 @@ like `duplicate:`; its `IngestQueue` answers what a shutdown leaves unstored. A 
 normalizes to another server. Quartz can answer an
 ephemeral event nobody heard with `mute:` (`reportEphemeralListeners`), and it is left off.
 
-**`vespaEventStore` `6101b21f3a8812`** (`main`, December 2026, vespa-eventstore#273). It names quartz 2.43.1, the
-version the relay forces. Fourteen digits, because JitPack holds a failed build of the first twelve from an hour quartz's
+**`vespaEventStore` `6101b21f3a8812`** (`main`, December 2026, vespa-eventstore#273). It names quartz 2.43.1,
+forced up to the 2.45.0 above. Fourteen digits, because JitPack holds a failed build of the first twelve from an hour quartz's
 relay could not be reached. Over the previous relay pin (`fa15d14c2014`, vespa-eventstore#271) it adds one command to the
 `engine` jar, `PackageWriter`, which writes the Vespa package for a chosen form of event ids; the `store` jar is the same,
 byte for byte. The store's integration gate, run on this commit: one failure, `QuietAuthorFeedIT`, where a feed read

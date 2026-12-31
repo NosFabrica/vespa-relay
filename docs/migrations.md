@@ -641,3 +641,22 @@ reads `fts: reindex complete`. New writes are correct on arrival.
 ```
 1575, 1577, 31992
 ```
+
+## Migration: Catallax arbiters become searchable (quartz 2.45.0)
+
+The relay's quartz pin moves the derivation of two kinds. **33400** (a Catallax arbiter: name, about,
+policy) is parsed as a `SearchableEvent`. **33401** is one only as a Catallax task or an exercise
+template that says so (`format_units` or `equipment`); any other, a game listing for one, is no longer
+indexed. What was stored before keeps the index it had; `COUNT` `{"kinds":[33400,33401]}` says how
+many.
+
+**The schema does not move.**
+
+### The procedure
+
+As for [2.42.1](#migration-slash-commands-and-gas-stations-become-searchable-quartz-2421), with this
+list, and only if the `COUNT` is not zero:
+
+```
+33400, 33401
+```

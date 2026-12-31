@@ -33,6 +33,7 @@ import com.nosfabrica.vespa.relay.sync.refused.RefusedIds
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropyIdDiff
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropyLocalIndex
+import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropySyncException
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropySyncResult
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
@@ -64,7 +65,8 @@ class AuditRunnerTest {
     private inner class Windows(
         val recovers: Event? = null,
         val refusesYoung: Boolean = false,
-    ) : WindowSync {
+        val goesSilent: Boolean = false,
+    ) : UnlistedSync {
         val bands = CopyOnWriteArrayList<SyncTier>()
 
         private fun isYoung(window: Filter) = window.until!! > now - 86_400
@@ -79,6 +81,9 @@ class AuditRunnerTest {
             onEvent: suspend (Event) -> Unit,
         ): NegentropySyncResult {
             bands += if (isYoung(window)) young else old
+            if (goesSilent) {
+                throw NegentropySyncException(url, window, NegentropySyncException.Reason.UNAVAILABLE, "went silent", failure = NegentropySyncException.Failure.SILENT)
+            }
             if (refusesYoung && isYoung(window)) onUnreconcilable(window)
             recovers?.let { onEvent(it) }
             return NegentropySyncResult(0, 0, 0, 1, null)
@@ -100,6 +105,7 @@ class AuditRunnerTest {
         bands: SyncBands = SyncBands(null),
         index: EventIndex = InMemoryEventIndex(),
         retractionReads: RetractionReads? = null,
+        stalledByUs: Boolean = false,
     ): PoolCounters =
         runBlocking {
             val scope = CoroutineScope(SupervisorJob())
@@ -114,7 +120,7 @@ class AuditRunnerTest {
                     AuditRunner(
                         AuditSchedule(listOf(stream), bands, retraction),
                         bands,
-                        NegentropyPager(StoreWindowIndex(store), windows, SweepState(null), NegPageTuning()),
+                        NegentropyPager(StoreWindowIndex(store), windows, SweepState(null), NegPageTuning(), stalledByUs = { stalledByUs }),
                         retraction,
                         PoolLimits(emptyMap()),
                         VisitIntake(ingest, counters, timing, credit = {}),
@@ -160,6 +166,19 @@ class AuditRunnerTest {
         val bands = SyncBands(null)
         audit(Windows(recovers = PoolFixture.event(1, now - 3_600)), bands = bands, index = failing)
         assertNull(bands.asks.verifiedAt("s", url, notes, young.id))
+    }
+
+    @Test
+    fun `an audit our own full queue silenced is tried again at the next visit and marks nothing against the relay`() {
+        val stalled = Windows(goesSilent = true)
+        val bands = SyncBands(null)
+        audit(stalled, visits = 2, bands = bands, stalledByUs = true)
+        assertEquals(listOf(young, young), stalled.bands.toList())
+        assertFalse(bands.asks.cannotReconcile("s", url, notes, young.id))
+
+        val silent = Windows(goesSilent = true)
+        audit(silent, visits = 2)
+        assertEquals(listOf(young, old), silent.bands.toList(), "a relay silent by itself owes the attempt's spacing")
     }
 
     @Test

@@ -107,6 +107,7 @@ class ProtectedUpdatesTest {
         val ok = publish(newer)
         assertTrue(",true," in ok, ok)
         assertEquals(listOf(newer.id), stored())
+        awaitCounted(lane, 1)
         assertEquals(1L, lane.accepted.get(), "written by the mirror's own pipeline")
     }
 

@@ -176,7 +176,7 @@ sync/…/relay/
                               (the mirror: queue, permits, a visit's order), CatchUp (the walk; StallPager pauses it on our own
                               full queue), AuditRunner, VisitIntake, IngestAcks (a walk's verdicts), RosterFeed, TailBook (live tails), PoolStatus (what the page reads), VisitQueue,
                               VisitAborts, RelayComplaints, RelayPages, FilterWidths, RosterBuilder, RetractionAudit,
-                              NegentropyPager (SYNC_NEG_PAGE_TARGET; WindowSync one window on the wire, WindowSize, DenseDrain), SweepState, SyncBands (SYNC_STATE_FILE; AskLedger
+                              NegentropyPager (SYNC_NEG_PAGE_TARGET; WindowSync one window on the wire, ListedWindow the relay's list first, OwedIds, WindowSize, DenseDrain), SweepState, SyncBands (SYNC_STATE_FILE; AskLedger
                               its audit clocks and standing verdicts, SyncBandsFormat its bytes),
                               LensWaivers (read anonymously; `include:spam` learned from a refusal naming it, AUTH only on one that does not or an EOSE `auth` hint; `peers` forces it per url),
                               ShrinkGuard (no delete or push on a reconciled set that shrank past belief),

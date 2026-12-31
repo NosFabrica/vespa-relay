@@ -218,6 +218,8 @@ class SyncEngine(
             ),
             complaints,
             negentropyDrops,
+            stalledByUs = { ingest.parkedOn(it) > 0 },
+            stallsSoFar = ingest::parksOn,
         )
 
     /** One socket refcount across every stream. */

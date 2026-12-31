@@ -24,6 +24,7 @@ import com.nosfabrica.vespa.relay.config.IncludeSpam
 import com.nosfabrica.vespa.relay.peers.AuthGate
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.ClosedMessage
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.EoseMessage
+import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.NoticeMessage
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.OkMessage
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -72,6 +73,22 @@ class LensWaiversTest {
     }
 
     @Test
+    fun `a relay that asks for a login in its own words is signed in to`() {
+        for (said in listOf("please authenticate first", "restricted: authentication required", "ERROR: you must be logged in")) {
+            val waivers = LensWaivers(log = {})
+            waivers.heard(paid, closed(said))
+            assertTrue(waivers.mayAuthenticate(paid), said)
+        }
+        for (said in listOf("blocked: you are not authorized", "error: authors required", "rate-limited: slow down")) {
+            assertEquals(null, AuthGate.refusalIn(ClosedMessage("sub", said)), said)
+        }
+        val waivers = LensWaivers(log = {})
+        waivers.heard(gated, closed("please sign in, or ask with `include:spam`"))
+        assertTrue(waivers.waives(gated), "the waiver first, as from a refusal with the prefix")
+        assertFalse(waivers.mayAuthenticate(gated))
+    }
+
+    @Test
     fun `a signed-in relay with no waiver may be answering through a lens`() {
         val waivers = LensWaivers(log = {})
         waivers.heard(paid, closed("auth-required: members only"))
@@ -89,6 +106,16 @@ class LensWaiversTest {
         assertFalse(waivers.mayBeLensed(paid), "a write refusal says nothing of how the relay reads us")
         waivers.heard(paid, AuthGate.refusalIn(ClosedMessage("sub", "auth-required: members only"))!!)
         assertTrue(waivers.mayBeLensed(paid), "a read refused for want of AUTH does")
+    }
+
+    @Test
+    fun `a greeting that asks for a login signs in and does not make reads possibly lensed`() {
+        val waivers = LensWaivers(log = {})
+        waivers.heard(paid, AuthGate.refusalIn(NoticeMessage("please authenticate to publish"))!!)
+        assertTrue(waivers.mayAuthenticate(paid))
+        assertFalse(waivers.mayBeLensed(paid), "no read was refused")
+        waivers.heard(paid, closed("please authenticate first"))
+        assertTrue(waivers.mayBeLensed(paid), "one was")
     }
 
     @Test

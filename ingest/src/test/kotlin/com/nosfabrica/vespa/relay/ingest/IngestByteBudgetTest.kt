@@ -110,6 +110,7 @@ class IngestByteBudgetTest {
             gate.complete(Unit)
             withTimeout(5_000) { waiter.await() }
             assertEquals(0, pipeline.parkedOn(relay), "and released once it gets in")
+            assertEquals(1L, pipeline.parksOn(relay), "which it still says it was")
 
             pipeline.closeIntake()
             scope.cancel()

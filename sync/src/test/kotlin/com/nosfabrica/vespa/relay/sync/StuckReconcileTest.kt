@@ -163,6 +163,29 @@ class StuckReconcileTest {
             assertEquals(NegentropySyncException.Failure.DOWNLOADS_FAILED, failed.failure)
         }
 
+    /** Id 7 is never answered for, whatever else a REQ names. */
+    @Test
+    fun `the ids beside one the relay will not answer for are asked for again and delivered`() {
+        val ids = (1..200).toList()
+        against({ send, frame ->
+            if (frame.startsWith("[\"NEG-OPEN")) send("""["NEG-MSG","${subOf(frame)}","61000002${"8148"}${ids.joinToString("") { idOf(it) }}"]""")
+            if (frame.startsWith("[\"REQ") && idOf(7) !in frame) {
+                ids.filter { idOf(it) in frame }.forEach { send(event(subOf(frame), it)) }
+                send("""["EOSE","${subOf(frame)}"]""")
+            }
+        }) { client ->
+            val got = mutableSetOf<String>()
+            val failed =
+                assertFailsWith<NegentropySyncException> {
+                    ClientWindowSync(client, FilterWidths(), idleTimeoutMs = 500)
+                        .reconcile(url, asked, NegentropyLocalIndex.of(emptyList<IdAndTime>()), 1_000, null, {}) { got += it.id }
+                }
+            assertEquals(NegentropySyncException.Failure.DOWNLOADS_FAILED, failed.failure)
+            // Which batch id 7 falls in is a hash set's order; the other three come.
+            assertEquals(150, got.size)
+        }
+    }
+
     @Test
     fun `so is one whose ids are fetched under the waiver`() =
         against(repeatsItself) { client ->
