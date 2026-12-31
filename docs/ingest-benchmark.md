@@ -331,8 +331,22 @@ kept across arms, `VESPA_FEED_BATCH=100`, `VESPA_FEED_COMPRESSION=none`, `VESPA_
 | publisher, batch 2,000 (the default) | 1,813 · 1,972 | 3,100 · 3,111 | 1.5 s | 75 / 178 · 90 / 259 ms |
 | publisher, batch 4,096 | 2,114 · 2,022 | 2,981 · 3,032 | 2.2 s | 71 / 192 · 76 / 257 ms |
 
-- **The lane is about 23% faster on fresh cards and 34% on re-signed ones** at its default, and a client's note is
-  answered in about a fifth of the time, because it no longer queues behind the cards.
+- **A later run with more pairs, at the shipped defaults** (four pairs over 4 connections, two over 1; averages):
+
+  | connections | lane | fresh cards/s | re-signed cards/s | clients' OK p50, fresh pass |
+  |---|---|---|---|---|
+  | 4 | clients' | 1,705 | 2,594 | 407 ms |
+  | 4 | publisher | 2,184 | 3,230 | 78 ms |
+  | 1 | clients' | 922 | 1,557 | 136 ms |
+  | 1 | publisher | 2,006 | 3,476 | 72 ms |
+
+  Over one connection the clients' lane is held to 128 unanswered, so its writes are ~80 cards wide.
+- **One pair is not enough for fresh cards.** The same arm ran from 1,590 to 2,600 a second between runs. Batches of
+  4,096 looked faster in the table above and level with 2,000 when run again.
+- **Skipping verification, or three threads for it, changed nothing measurable:** a second worker checks while the
+  first writes, and the store's trust lock is held about 95% of the time.
+- **The clients' lane cannot have this by settings alone.** With 2 workers and 1,000 in flight a connection it took
+  1,923 fresh and 3,298 re-signed cards/s, and its clients waited 1,646 ms (p50) for an `OK`.
 - **Pace the clients when comparing lanes.** Clients that publish as fast as they are answered write four times the
   notes once the cards leave their lane, on the same four cores, and the lane then looks slower on fresh cards.
 - **Let a fresh store settle.** For its first minutes a new store is still moving to address-keyed documents; the

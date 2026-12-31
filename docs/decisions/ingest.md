@@ -756,9 +756,8 @@ no yield at all a client's note already waits a fifth of what it does when the c
 **The batch is 2,000, twice the other lanes'.** A set of one observer's cards is one card per subject, so there is
 nothing to merge across it: every card is one update of its own subject's reputation. What a commit shares is its fixed
 part (the crash marker, the guards, the lock), and the store already applies a commit's reputation in one pass, so
-taking more of the set per commit is how to do the set together. 4,096 measured about 9% faster on fresh cards and no
-faster on re-signed ones, and doubles the longest gap between `OK`s, which on a store a few times slower is what a
-publisher's timeout counts.
+taking more of the set per commit is how to do the set together. 4,096 measured no reliable gain over
+it, and doubles the longest gap between `OK`s, which on a store a few times slower is what a publisher's timeout counts.
 
 **No bound of its own on unanswered publishes.** The lane's queue (one batch per worker, and its megabytes) already
 holds back a connection that outruns it, and the only connections it can hold back are other listed ones. Which lane a
