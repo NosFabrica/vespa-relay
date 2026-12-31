@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.server
 
+import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import kotlin.test.fail
 
 /** The first frame in [out] that is a [match], waited for; [out] is a synchronized list a session writes to. */
@@ -48,4 +49,13 @@ internal fun awaitCount(
         Thread.sleep(5)
     }
     fail("only ${synchronized(out) { out.count(match) }} of $n messages arrived")
+}
+
+/** Waits until [lane] has counted [n] events: it answers one before it counts it, so an `OK` alone does not say it has. */
+internal fun awaitCounted(
+    lane: IngestPipeline,
+    n: Long,
+) {
+    val deadline = System.currentTimeMillis() + 10_000
+    while (lane.accepted.get() + lane.rejected.get() < n && System.currentTimeMillis() < deadline) Thread.sleep(5)
 }

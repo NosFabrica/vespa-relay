@@ -168,6 +168,7 @@ class RelayWriterTest {
             assertEquals(IEventStore.InsertOutcome.Accepted, outcomes[0])
             assertEquals(IEventStore.InsertOutcome.Rejected("invalid: bad signature or id"), outcomes[1])
             assertTrue(toLane.signedIn(), "on the mirror lane, signed in")
+            awaitCounted(lane, 2)
             assertEquals(1L to 1L, lane.accepted.get() to lane.rejected.get(), "both through the lane's pipeline")
             assertEquals(setOf(good.id), runBlocking { laneStore.query<Event>(Filter(kinds = listOf(1))).map { it.id }.toSet() })
         } finally {
