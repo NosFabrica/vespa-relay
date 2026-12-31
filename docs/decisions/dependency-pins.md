@@ -94,7 +94,10 @@ ephemeral event nobody heard with `mute:` (`reportEphemeralListeners`), and it i
 version the relay forces. Fourteen digits, because JitPack holds a failed build of the first twelve from an hour quartz's
 relay could not be reached. Over the previous relay pin (`fa15d14c2014`, vespa-eventstore#271) it adds one command to the
 `engine` jar, `PackageWriter`, which writes the Vespa package for a chosen form of event ids; the `store` jar is the same,
-byte for byte. Still held from the pins before it, over vespa-eventstore#269, all of it in how the store
+byte for byte. The store's integration gate, run on this commit: one failure, `QuietAuthorFeedIT`, where a feed read
+under a capped query profile was refused as partial. It passed three times of three run alone, on this commit and on the
+last pin, and nothing it runs differs between them. `RelayContractIT` and `AddressKeysIT` pass.
+Still held from the pins before it, over vespa-eventstore#269, all of it in how the store
 writes and reads around a node that is gone, returning or busy: a node left alone is no longer taken for the whole
 corpus while the other one returns, and a store being moved to address keys answers a write only once no node was
 missing (vespa-eventstore#270); a strict read that lands on hits being removed waits up to 1.3 s for them instead of
