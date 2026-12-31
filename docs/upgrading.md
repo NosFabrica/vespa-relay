@@ -13,8 +13,8 @@ are in [operations.md](operations.md#moving-to-address-keys).
 - **The relay does the work**, and goes on with it after a restart. Its request and progress are in `ADDRESS_KEYS_FILE`,
   which `docker-compose.yml` keeps on the state volume. Elsewhere, keep `/var/lib/vespa-relay` or that file on one.
 - **Upgrade the relay, the sync and the monitor together first**: an older one looks for events where they no longer are.
-- **The image carries the store's `engine` jar** at `/app/relay/lib/*`, so `DeployGuard` runs from it, and `PackageWriter`
-  from the first release whose store has it (vespa-eventstore#273). The commands are in
+- **The image carries the store's `engine` jar** at `/app/relay/lib/*`, so a deployment that deploys its own package
+  can write each step's with `PackageWriter` and check it with `DeployGuard`. The commands are in
   [operations.md](operations.md#writing-a-vespa-package-by-hand).
 
 ## `vespa-compaction` hands back the memory a mass delete frees (December 2026)
