@@ -41,6 +41,9 @@ class IngestTally {
 
     private val badSignatureCount = AtomicLong()
 
+    /** Who sent the copies [badSignatures] and [badSignatureElsewhere] count. */
+    val badSignatureOrigins = BadSignatures()
+
     /** Rejections by reason. Only ever written through [noteRejection], which bounds it. */
     private val rejectReasons = ConcurrentHashMap<String, Long>()
 

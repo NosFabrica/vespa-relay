@@ -332,6 +332,7 @@ class SyncEngine(
         processors.of(INGEST_PROCESSOR).let { p ->
             p.phase(Processors.RUNNING)
             p.reasons { ingest.rejectionReasons().map { (reason, n) -> Processors.Breakdown(reason, n) } }
+            p.badSignatureBy { ingest.badSignatures.byRelay().map { (relay, n) -> Processors.RelayCount(relay, n) } }
             p.counts {
                 listOf(
                     Processors.Count("queued", ingest.queued.get().toLong()),
@@ -480,6 +481,7 @@ class SyncEngine(
                     (if (pool.respawned > 0) ", ${pool.respawned} replaced after dying" else ""),
             )
             IngestStats.statusLine().takeIf { it.isNotEmpty() }?.let { System.err.println("router: ingest $it") }
+            ingest.badSignatures.takeLines().forEach { System.err.println("router: $it") }
             ingest.probeStatus().takeIf { it.isNotEmpty() }?.let { System.err.println(it) }
         }
     }

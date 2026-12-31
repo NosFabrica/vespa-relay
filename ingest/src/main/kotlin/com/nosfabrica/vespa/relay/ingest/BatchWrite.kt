@@ -104,7 +104,10 @@ internal class BatchWrite(
 
                         is IEventStore.InsertOutcome.Rejected -> {
                             // The relay's verdict on an event left to its check, in the pipeline's own words.
-                            if (outcome.reason == BAD_SIGNATURE.reason) tally.badSignatureElsewhere()
+                            if (outcome.reason == BAD_SIGNATURE.reason) {
+                                if (aligned) indexOf[written[i]]?.let { tally.badSignatureOrigins.note(batch[it].event, batch[it].origin) }
+                                tally.badSignatureElsewhere()
+                            }
                             tally.reject(outcome.reason.take(48), 1L)
                             // Only the Rejected branch reports: a Failed outcome is the store's fault.
                             if (aligned) {

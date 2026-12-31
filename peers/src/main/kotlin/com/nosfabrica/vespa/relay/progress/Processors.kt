@@ -242,6 +242,18 @@ class Processors {
             }
     }
 
+    /** One relay's share of a total, counted in events. */
+    class RelayCount(
+        val relay: String,
+        val events: Long,
+    ) {
+        internal fun document(): JsonObject =
+            buildJsonObject {
+                put("relay", relay)
+                put("events", events)
+            }
+    }
+
     /** One gauge a counter-shaped processor publishes, read live at snapshot time. */
     class Count(
         val name: String,
@@ -268,6 +280,8 @@ class Processors {
         val counts: List<Count>,
         /** Reasons a counter-shaped processor breaks its total down by; ingest's rejections, today. */
         val reasons: List<Breakdown> = emptyList(),
+        /** The relays that sent the most events with a bad signature or id; bounded by whoever supplies it. */
+        val badSignatureBy: List<RelayCount> = emptyList(),
         /** The fitness pass's census of servers graded more than once, or null before a sweep has taken one. */
         val sharedHosts: SharedHosts? = null,
     ) {
@@ -286,7 +300,12 @@ class Processors {
                 measuring?.let { put("measuring", it.document()) }
                 inFlight?.takeIf { it.relays.isNotEmpty() }?.let { put("inFlight", it.document()) }
                 for (c in counts) put(c.name, c.value)
-                if (reasons.isNotEmpty()) putJsonObject("rejections") { put("reasons", JsonArray(reasons.map { it.document() })) }
+                if (reasons.isNotEmpty()) {
+                    putJsonObject("rejections") {
+                        put("reasons", JsonArray(reasons.map { it.document() }))
+                        if (badSignatureBy.isNotEmpty()) put("badSignatureBy", JsonArray(badSignatureBy.map { it.document() }))
+                    }
+                }
                 sharedHosts?.let { put("sharedHosts", it.document()) }
                 if (work.isNotEmpty()) put("streams", JsonArray(work.map { it.document() }))
             }
@@ -345,6 +364,9 @@ class Processors {
         @Volatile
         var reasons: (() -> List<Breakdown>)? = null
 
+        @Volatile
+        var badSignatureBy: (() -> List<RelayCount>)? = null
+
         /** Latest result per stream, replacing rather than appending. */
         val work = ConcurrentHashMap<String, Work>()
 
@@ -386,6 +408,7 @@ class Processors {
                 work = e.work.values.sortedBy { it.stream },
                 counts = e.counts?.invoke().orEmpty(),
                 reasons = e.reasons?.invoke().orEmpty(),
+                badSignatureBy = e.badSignatureBy?.invoke().orEmpty(),
                 sharedHosts = e.sharedHosts,
             )
         }
@@ -533,6 +556,11 @@ class Processors {
         /** Where to read the breakdown of whatever total those counters carry. */
         fun reasons(supplier: () -> List<Breakdown>) {
             entry.reasons = supplier
+        }
+
+        /** Where to read which relays sent the breakdown's bad signatures. */
+        fun badSignatureBy(supplier: () -> List<RelayCount>) {
+            entry.badSignatureBy = supplier
         }
 
         /** What the last pass over [Work.stream]'s candidates achieved, replacing the previous row. */

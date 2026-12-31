@@ -142,7 +142,7 @@ ingest/…/relay/
   ingest/                     IngestPipeline (the relay's write path, as quartz's EventIngest: its publishes and
                               the mirror lane; the sync runs one ahead of its RelayWriter, the only way it writes) over
                               BatchAdmission (dedup, supersession, signatures; DropProbes), BatchWrite, Answers, IngestTally, StoreWriter,
-                              StoreProbes, BatchFill, BisectingInsert, ProbeGate, ProbeTrouble, ParseAudit, IngestHealth, refused/ (the RefusalSink a process plugs in)
+                              StoreProbes, BatchFill, BisectingInsert, BadSignatures (which relay sent them), ProbeGate, ProbeTrouble, ParseAudit, IngestHealth, refused/ (the RefusalSink a process plugs in)
 peers/…/relay/
   peers/                      PeerClient (websocket client, 4,096-socket dispatcher, cached bounded DNS, Tor, NIP-42 behind AuthGate), RelaySockets,
                               RelayVerdictRecord (reads and publishes verdicts) + VerdictCodec + Verdict + RelayFacts (the 30166 contract),
@@ -344,6 +344,8 @@ operator page shows and why is
   `could not derive <label>` when a discovery source fails. `SYNC_WIRE_LOG`
   (`sent` / `full`; empty still logs `NOTICE` and `CLOSED`), `SYNC_STREAMS` to
   run one stream alone, `QUARTZ_LOG_LEVEL`.
+- `rejections.badSignatureBy` on the `ingest` processor and the `router: bad signature x… from …` lines: which
+  relay sent events whose id or signature did not check, which check failed, and one event id to fetch.
 - The probes ([docs/probes.md](docs/probes.md)): `RelayReachLiveProbe` before believing "the router cannot
   read these relays", `AliasFoldLiveProbe` before believing a fold verdict,
   `IngestCostBench` for what an event costs ingest (`SYNC_INGEST_CONCURRENCY`

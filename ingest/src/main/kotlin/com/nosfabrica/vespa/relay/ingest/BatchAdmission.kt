@@ -119,6 +119,7 @@ internal class BatchAdmission(
 
                             else -> {
                                 badSigs++
+                                tally.badSignatureOrigins.note(msg.event, msg.origin)
                                 answers.answer(i, BAD_SIGNATURE)
                             }
                         }
@@ -241,16 +242,20 @@ internal class BatchAdmission(
         answers: Answers,
     ): Pair<List<List<Int>>, Int> {
         var forged = 0
+
+        fun refuse(i: Int) {
+            forged++
+            tally.badSignatureOrigins.note(batch[i].event, batch[i].origin, BadSignatures.Check.ID)
+            answers.answer(i, BAD_SIGNATURE)
+        }
         val led = ArrayList<List<Int>>(copies.size)
         for (c in copies) {
             val lead = c.indexOfFirst { batch[it].skipVerify || runCatching { batch[it].event.verifyId() }.getOrDefault(false) }
             if (lead < 0) {
-                forged += c.size
-                c.forEach { answers.answer(it, BAD_SIGNATURE) }
+                c.forEach(::refuse)
                 continue
             }
-            forged += lead
-            for (k in 0 until lead) answers.answer(c[k], BAD_SIGNATURE)
+            for (k in 0 until lead) refuse(c[k])
             led.add(if (lead == 0) c else c.subList(lead, c.size))
         }
         return led to forged
