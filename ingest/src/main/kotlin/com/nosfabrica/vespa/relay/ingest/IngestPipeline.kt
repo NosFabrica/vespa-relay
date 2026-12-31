@@ -205,7 +205,7 @@ class IngestPipeline(
         onOutcome: ((IEventStore.InsertOutcome) -> Unit)? = null,
     ) {
         // Checked after the caller's SyncCoverage.observe, so the leg keeps its per-kind evidence.
-        if (refusals.isSuppressed(event)) {
+        if (refusals.isSuppressed(event, origin)) {
             tally.suppressed.incrementAndGet()
             deliver(onOutcome, SUPPRESSED, faults)
             return

@@ -361,6 +361,7 @@ class StatusVocabularyTest {
                         "accepted" to 91,
                         "rejected" to 12,
                         "lostToStore" to 0,
+                        "protectedNotMirrored" to 7,
                         "inBatch" to 500,
                         "workers" to 2,
                         "workersRunning" to 2,
@@ -368,6 +369,7 @@ class StatusVocabularyTest {
                     ),
                 reasons = listOf(Processors.Breakdown("duplicate: already have this event", 9), Processors.Breakdown("bad signature", 3)),
                 badSignatureBy = listOf(Processors.RelayCount("wss://forger.example/", 3)),
+                protectedBy = Processors.ProtectedBy(listOf(Processors.RelayCount("wss://community.example/", 7)), listOf(Processors.KindCount(1, 7))),
             ),
             Processors.Snapshot(
                 name = "heal",

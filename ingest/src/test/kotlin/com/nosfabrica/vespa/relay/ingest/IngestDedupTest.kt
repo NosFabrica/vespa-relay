@@ -291,7 +291,10 @@ class IngestDedupTest {
 
         val ids: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
 
-        override fun isSuppressed(event: Event) = false
+        override fun isSuppressed(
+            event: Event,
+            origin: IngestOrigin,
+        ) = false
 
         override fun onRefused(
             event: Event,

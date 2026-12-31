@@ -582,7 +582,9 @@ suppressed, and a `Failed` one only withholds the band, so the walk retries it.
 `SYNC_REFUSED_DIR` set, remembers the id on the first sight: the refusal is a rule about the event, so a
 second download proves nothing. Only an id that hashes to its content is remembered, since a peer can add
 the tag to a copy of someone's public event. Replaceables and deletions go on to the relay, which alone
-knows whether it holds what they change. In a batch a protected version contests nothing, like one dated ahead: the relay
+knows whether it holds what they change;
+those it refuses are counted with the dropped, by relay and by kind (`protectedBy`), so one community relay
+can be told from a little from everywhere. In a batch a protected version contests nothing, like one dated ahead: the relay
 may refuse it, and the public version beaten by it would fail with it on every offer.
 
 **Deletes go as a signed ephemeral request** (`MirrorDelete`, kind 29391), because the

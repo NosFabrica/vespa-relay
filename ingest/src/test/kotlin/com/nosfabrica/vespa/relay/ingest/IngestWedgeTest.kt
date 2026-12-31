@@ -219,7 +219,10 @@ class IngestWedgeTest {
     private class BreaksWorker : RefusalSink {
         override val tracksOrigins: Boolean get() = throw NoClassDefFoundError("simulated")
 
-        override fun isSuppressed(event: Event) = false
+        override fun isSuppressed(
+            event: Event,
+            origin: IngestOrigin,
+        ) = false
 
         override fun onRefused(
             event: Event,
@@ -235,7 +238,10 @@ class IngestWedgeTest {
         override val tracksOrigins: Boolean
             get() = if (failed.compareAndSet(false, true)) throw StackOverflowError() else false
 
-        override fun isSuppressed(event: Event) = false
+        override fun isSuppressed(
+            event: Event,
+            origin: IngestOrigin,
+        ) = false
 
         override fun onRefused(
             event: Event,

@@ -90,7 +90,10 @@ interface RefusalSink {
     val tracksOrigins: Boolean
 
     /** True when this event has been twice refused, or its author is blocked, and it should not be stored. */
-    fun isSuppressed(event: Event): Boolean
+    fun isSuppressed(
+        event: Event,
+        origin: IngestOrigin = IngestOrigin.Local,
+    ): Boolean
 
     /** The store refused [event], which arrived via [origin]. Called on an ingest worker. */
     fun onRefused(
@@ -105,7 +108,10 @@ interface RefusalSink {
             object : RefusalSink {
                 override val tracksOrigins = false
 
-                override fun isSuppressed(event: Event) = false
+                override fun isSuppressed(
+                    event: Event,
+                    origin: IngestOrigin,
+                ) = false
 
                 override fun onRefused(
                     event: Event,

@@ -14,7 +14,7 @@ Nothing to do; upgrade the relay and the sync together.
   author deleted elsewhere is no longer served here.
 - **Every other protected event is dropped by the sync before it is queued**, unless the relay's own key signed it. The
   `restricted:` count on the `router: ingested` line falls, and the drops are counted as `protected (NIP-70) … not
-  mirrored, by design` there and `protectedNotMirrored` on `/stats.json`.
+  mirrored, by design` there and `protectedNotMirrored` on `/stats.json`, whose `protectedBy` says which relays and kinds.
 - **With `SYNC_REFUSED_DIR` set, a dropped event's id is remembered at once**, and a negentropy sync does not download it
   again. Unset, it is downloaded again on every pass.
 

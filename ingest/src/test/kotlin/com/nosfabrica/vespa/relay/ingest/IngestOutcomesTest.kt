@@ -219,7 +219,10 @@ class IngestOutcomesTest {
             object : RefusalSink {
                 override val tracksOrigins = false
 
-                override fun isSuppressed(event: Event) = false
+                override fun isSuppressed(
+                    event: Event,
+                    origin: IngestOrigin,
+                ) = false
 
                 override fun onRefused(
                     event: Event,

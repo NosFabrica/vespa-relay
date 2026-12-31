@@ -254,6 +254,30 @@ class Processors {
             }
     }
 
+    /** One kind's share of a total, counted in events. */
+    class KindCount(
+        val kind: Int,
+        val events: Long,
+    ) {
+        internal fun document(): JsonObject =
+            buildJsonObject {
+                put("kind", kind)
+                put("events", events)
+            }
+    }
+
+    /** Who sent the protected events (NIP-70) the mirror did not bring, and of which kinds; bounded by whoever supplies it. */
+    class ProtectedBy(
+        val relays: List<RelayCount>,
+        val kinds: List<KindCount>,
+    ) {
+        internal fun document(): JsonObject =
+            buildJsonObject {
+                put("relays", JsonArray(relays.map { it.document() }))
+                put("kinds", JsonArray(kinds.map { it.document() }))
+            }
+    }
+
     /** One gauge a counter-shaped processor publishes, read live at snapshot time. */
     class Count(
         val name: String,
@@ -282,6 +306,8 @@ class Processors {
         val reasons: List<Breakdown> = emptyList(),
         /** The relays that sent the most events with a bad signature or id; bounded by whoever supplies it. */
         val badSignatureBy: List<RelayCount> = emptyList(),
+        /** What the `protectedNotMirrored` counter breaks down by, or null where nothing counts it. */
+        val protectedBy: ProtectedBy? = null,
         /** The fitness pass's census of servers graded more than once, or null before a sweep has taken one. */
         val sharedHosts: SharedHosts? = null,
     ) {
@@ -306,6 +332,7 @@ class Processors {
                         if (badSignatureBy.isNotEmpty()) put("badSignatureBy", JsonArray(badSignatureBy.map { it.document() }))
                     }
                 }
+                protectedBy?.takeIf { it.kinds.isNotEmpty() }?.let { put("protectedBy", it.document()) }
                 sharedHosts?.let { put("sharedHosts", it.document()) }
                 if (work.isNotEmpty()) put("streams", JsonArray(work.map { it.document() }))
             }
@@ -367,6 +394,9 @@ class Processors {
         @Volatile
         var badSignatureBy: (() -> List<RelayCount>)? = null
 
+        @Volatile
+        var protectedBy: (() -> ProtectedBy)? = null
+
         /** Latest result per stream, replacing rather than appending. */
         val work = ConcurrentHashMap<String, Work>()
 
@@ -409,6 +439,7 @@ class Processors {
                 counts = e.counts?.invoke().orEmpty(),
                 reasons = e.reasons?.invoke().orEmpty(),
                 badSignatureBy = e.badSignatureBy?.invoke().orEmpty(),
+                protectedBy = e.protectedBy?.invoke(),
                 sharedHosts = e.sharedHosts,
             )
         }
@@ -561,6 +592,11 @@ class Processors {
         /** Where to read which relays sent the breakdown's bad signatures. */
         fun badSignatureBy(supplier: () -> List<RelayCount>) {
             entry.badSignatureBy = supplier
+        }
+
+        /** Where to read who sent the protected events not mirrored. */
+        fun protectedBy(supplier: () -> ProtectedBy) {
+            entry.protectedBy = supplier
         }
 
         /** What the last pass over [Work.stream]'s candidates achieved, replacing the previous row. */
