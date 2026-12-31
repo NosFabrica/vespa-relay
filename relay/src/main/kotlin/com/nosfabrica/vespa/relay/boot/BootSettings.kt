@@ -44,6 +44,7 @@ import com.nosfabrica.vespa.relay.server.PublishSlots
 import com.nosfabrica.vespa.relay.server.ReplayGate
 import com.nosfabrica.vespa.relay.server.blockedIdsPortFromEnv
 import com.nosfabrica.vespa.relay.server.config.MaintenanceSwitches
+import com.nosfabrica.vespa.relay.server.config.PublisherIngest
 import com.nosfabrica.vespa.relay.server.config.REMOVED_MANIFEST_SETTINGS
 import com.nosfabrica.vespa.relay.server.config.REMOVED_STATS_FILE
 import com.nosfabrica.vespa.relay.server.config.RelayAddresses
@@ -66,6 +67,7 @@ import com.nosfabrica.vespa.relay.server.config.negentropySettingsFromEnv
 import com.nosfabrica.vespa.relay.server.config.nip11FromEnv
 import com.nosfabrica.vespa.relay.server.config.openRankingFromEnv
 import com.nosfabrica.vespa.relay.server.config.publishSlotsFromEnv
+import com.nosfabrica.vespa.relay.server.config.publisherIngestFromEnv
 import com.nosfabrica.vespa.relay.server.config.readOnlyEnv
 import com.nosfabrica.vespa.relay.server.config.readOnlyFromEnv
 import com.nosfabrica.vespa.relay.server.config.readOnlyInertSettings
@@ -148,7 +150,9 @@ internal class Boot(
     val publishSlots: PublishSlots,
     val ingest: RelayIngest,
     val mirrorIngest: IngestTuning,
-    /** Where the mirror lane starts yielding to client reads; the sync process reads the same setting. */
+    /** The operator's bulk publishers and their lane; null runs none. */
+    val publisherIngest: PublisherIngest?,
+    /** Where the mirror and publisher lanes start yielding to client reads; the sync process reads the same setting. */
     val pressureThresholdMs: Long,
     val expirationSweepSeconds: Long,
     val pulse: Pulse,
@@ -182,7 +186,7 @@ internal fun readSettings(given: Map<String, String>): Boot {
     if (readOnly) {
         System.err.println(
             "relay: RELAY_READ_ONLY — the store opens read-only and every EVENT is refused; no schema deploy, trust reconcile, " +
-                "stats rollup, expiration sweep, ingest, mirror lane, delete hook or profile publish runs here",
+                "stats rollup, expiration sweep, ingest, mirror or publisher lane, delete hook or profile publish runs here",
         )
         readOnlyInertSettings(env).takeIf { it.isNotEmpty() }?.let { System.err.println("relay: RELAY_READ_ONLY — ${it.joinToString()} configure the write path and do nothing") }
     }
@@ -239,6 +243,11 @@ internal fun readSettings(given: Map<String, String>): Boot {
         System.err.println("relay: SEARCH_EXPAND_REFERENCES=false — a search answers with its own hits only")
     } else if (searchExpansion.maxPerEvent == 0 || searchExpansion.maxPerRequest == 0) {
         System.err.println("relay: search reference expansion is on but capped at 0 — it will add nothing")
+    }
+
+    val publisherIngest = publisherIngestFromEnv(env, identity?.pubKey, storeTuning)
+    if (publisherIngest == null && !readOnly) {
+        env.setUnder("RELAY_PUBLISHER_INGEST_").takeIf { it.isNotEmpty() }?.let { System.err.println("relay: RELAY_PUBLISHER_PUBKEYS names nobody — ${it.joinToString()} do nothing") }
     }
 
     val reindexKinds = parseReindexKinds(env["REINDEX_FTS_KINDS"])
@@ -298,6 +307,7 @@ internal fun readSettings(given: Map<String, String>): Boot {
         publishSlots = publishSlotsFromEnv(env),
         ingest = relayIngestFromEnv(env, storeTuning),
         mirrorIngest = mirrorIngestFromEnv(env, storeTuning),
+        publisherIngest = publisherIngest,
         pressureThresholdMs = env.strictLong("SERVING_PRESSURE_THRESHOLD_MS", 100L..Long.MAX_VALUE) ?: ServingPressure.DEFAULT_THRESHOLD_MS,
         expirationSweepSeconds = expirationSweepSecondsFromEnv(env),
         pulse = pulseFromEnv(env, adminPubkeys),

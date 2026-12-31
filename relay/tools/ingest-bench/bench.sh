@@ -12,6 +12,9 @@
 # MODE=forward is how the sync writes: the relay booted as in MODE=relay with RELAY_NSEC=$NSEC, and
 # the same CorpusIngestBench pipeline forwarding every batch to it (RelayWriter), so the relay's
 # mirror lane writes the store. The pairs reach both processes; each ignores the other's.
+# MODE=lanes measures a lane beside a client load instead: LaneBench's bulk publisher and its clients,
+# with no corpus. NSEC signs the publisher in (its npub in RELAY_PUBLISHER_PUBKEYS is the publisher
+# lane, anything else the clients'); BENCH_* pairs size it. Its rows are printed, not in results.tsv.
 #
 # Knobs: CORPUS (one event per line, .gz read gzipped), TAKE, SKIP, INFLIGHT, PUBLISHERS (amy
 # processes splitting the slice, one socket each: what several clients publishing at once look
@@ -23,7 +26,7 @@ NAME=$1
 shift
 REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 OUT=${OUT:-$REPO/build/ingest-bench}
-CORPUS=${CORPUS:?CORPUS names the event file}
+[ "${MODE:-relay}" = lanes ] || : "${CORPUS:?CORPUS names the event file}"
 TAKE=${TAKE:-100000}
 SKIP=${SKIP:-0}
 INFLIGHT=${INFLIGHT:-2048}
@@ -116,6 +119,17 @@ else
   until curl -s "http://localhost:8080/search/?yql=select%20*%20from%20event%20where%20true&hits=0" | grep -q '"coverage"'; do sleep 2; done
   RELAY_PID=$RELAY_JOB
   proc_cpu_ticks() { awk '{print $14+$15}' /proc/"$1"/stat; }
+  if [ "${MODE:-relay}" = lanes ]; then
+    # A fresh store writes on a slower path until its documents are keyed by address; the gauge comes every 15 s.
+    for _ in $(seq 60); do
+      tail -n 50 "$RUN/relay.log" | grep -q "documents.keying.stage=3" && break
+      sleep 2
+    done
+    (cd "$REPO" && taskset -c "$CPUS" env BENCH_RELAY_URL=ws://localhost:7777 ${NSEC:+BENCH_PUBLISHER_NSEC="$NSEC"} "$@" \
+      ./gradlew ${GRADLE_ARGS:-} :peers:probe --tests '*LaneBench*' --no-daemon -PtestHeap=2g -i --console=plain) >"$RUN/gradle.log" 2>&1 || true
+    grep "LANE-BENCH" "$RUN/gradle.log" | sed "s/^ */$NAME  /" || { echo "no result; see $RUN/gradle.log" >&2; exit 1; }
+    exit 0
+  fi
   R0=$(proc_cpu_ticks "$RELAY_PID")
   V0=$(vespa_cpu_us)
   if [ "${MODE:-relay}" = forward ]; then

@@ -17,10 +17,13 @@ Reach for it first.
   that has stopped answering and for a fan-out that has gone quiet. The `in`
   half (`arrivingPerSec` on the page, `IngestPipeline.submitted` differenced)
   is what tells them apart.
-- **`relay: publish ingest …`, `relay: mirror lane ingest …`** (once a minute,
+- **`relay: publish ingest …`, `relay: mirror lane ingest …`, `relay: publisher lane ingest …`** (once a minute,
   the relay, only in trouble): a write lane that is `wedged`, lost a worker, has
   held one batch for a minute, or lost events to the store since the last line.
-  A full queue alone is not trouble. Silence means both lanes write.
+  A full queue alone is not trouble. Silence means every lane writes. The publisher
+  lane exists only while `RELAY_PUBLISHER_PUBKEYS` lists a key: its boot line says how
+  many, and `boot: … relay: publisher lane: first event submitted` that a publisher's
+  sign-in reached it. Without that line its events are on the clients' lane.
 - **`boot:` lines** (stderr, both processes) — `boot: +NNNms <step>`, the
   milliseconds since the OS started the process, at every step a boot waits
   on: settings read, Vespa serving the schema, store open, the relay accepting

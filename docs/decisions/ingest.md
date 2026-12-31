@@ -535,7 +535,7 @@ clocks, the audits) and sends its writes over a plain NIP-01 socket (`RelayWrite
 EVENT, rather than a private RPC, so the relay's rules, signature check and live fan-out apply
 to mirrored events exactly as to anyone's publish, with no second path to keep in step.
 
-**The mirror lane is chosen by who signed in, not by a port or a header.** `MirrorLane`
+**The mirror lane is chosen by who signed in, not by a port or a header.** `MirrorLane` (a `SignedInLane`)
 tags an event when its connection authenticated (NIP-42) as the relay's own key, which only a
 process holding `RELAY_NSEC` can do; the tagger runs last in the policy stack, so a refused
 event leaves no tag. Tagged events go to a pipeline of their own, so a backfill filling its
@@ -729,3 +729,37 @@ so keeping them would let one author fill the volume with files. No walk asks fo
 
 **What a peer offers of a blocked author is verified before it is remembered.** An event claiming the
 blocked pubkey and someone else's id would otherwise make that other event count as held for good.
+
+## The publisher lane: a write lane for named keys
+
+**A third lane, chosen by the sign-in like the mirror's** ([issue 401](https://github.com/NosFabrica/vespa-relay/issues/401)).
+Brainstorm's server publishes an account's score cards here, ~187,000 events at a time. On the clients' lane it
+filled the queue every client shares and backed off for nobody; on the mirror lane it would have needed
+`RELAY_NSEC`, which also signs `MirrorDelete`. `RELAY_PUBLISHER_PUBKEYS` gives a key of its own a queue and nothing
+else. `MirrorLane` and `PublisherLane` are the two `SignedInLane`s, so the tag, its claim and what a refusal leaves
+behind are one piece of code. A connection signed in as a listed key and as the relay's is the mirror's, and the
+publisher's tagger skips what the mirror's tagged: a tag nobody claims would stay in the map for good.
+
+**It takes turns with the sync by the store's locks, with nothing added here.** The store's two write mutexes
+(`WriteLocks`) are fair, so two lanes with writes waiting alternate and neither can starve the other. They also
+overlap less than "one write at a time" suggests: a batch of cards (30382) takes the trust gate alone, so plain notes
+do not wait for it on a lock at all, only for Vespa's CPU.
+
+**It yields to slow reads, and not to clients' publishes.** The reads' back-off is the mirror lane's own, at the same
+`SERVING_PRESSURE_THRESHOLD_MS`: a capped delay per batch (2 s), never a pause, because the publisher reconnects after
+30 s without an `OK`. Yielding to clients' publishes too was built and measured (each batch waiting up to 1 s for their
+lane to empty) and dropped. Twenty clients that each await their `OK` never leave that lane empty, so every batch paid
+the cap: 40,000 cards took 127 s against 34 s on the clients' lane, with an `OK` 40 s late. And it bought little: with
+no yield at all a client's note already waits a fifth of what it does when the cards share its lane
+([the numbers](../ingest-benchmark.md#the-publisher-lane-beside-clients)).
+
+**The batch is 2,000, twice the other lanes'.** A set of one observer's cards is one card per subject, so there is
+nothing to merge across it: every card is one update of its own subject's reputation. What a commit shares is its fixed
+part (the crash marker, the guards, the lock), and the store already applies a commit's reputation in one pass, so
+taking more of the set per commit is how to do the set together. 4,096 measured no reliable gain over
+it, and doubles the longest gap between `OK`s, which on a store a few times slower is what a publisher's timeout counts.
+
+**No bound of its own on unanswered publishes.** The lane's queue (one batch per worker, and its megabytes) already
+holds back a connection that outruns it, and the only connections it can hold back are other listed ones. Which lane a
+publisher is on is in the relay's log: the boot line, `first event submitted`, and `relay: publisher lane ingest …` in
+trouble.

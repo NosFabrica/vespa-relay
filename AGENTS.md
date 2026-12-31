@@ -140,8 +140,8 @@ common/…/relay/
                               rule, the probe-switch list. They run in `:common:archTest`, not `test`, and
                               that task declares the whole tree as an input (`./gradlew archTest`)
 ingest/…/relay/
-  ingest/                     IngestPipeline (the relay's write path, as quartz's EventIngest: its publishes and
-                              the mirror lane; the sync runs one ahead of its RelayWriter, the only way it writes) over
+  ingest/                     IngestPipeline (the relay's write path, as quartz's EventIngest: its publishes, the
+                              mirror lane and the publisher lane; the sync runs one ahead of its RelayWriter, the only way it writes) over
                               BatchAdmission (dedup, supersession, signatures; DropProbes), BatchWrite, Answers, IngestTally, StoreWriter,
                               StoreProbes, BatchFill, BisectingInsert, ProbeGate, ProbeTrouble, ParseAudit, IngestHealth, refused/ (the RefusalSink a process plugs in)
 peers/…/relay/
@@ -188,11 +188,11 @@ sync/…/relay/
 relay/…/relay/
   RelayMain.kt                entrypoint: named boot steps, and the shutdown hook that undoes them
   boot/                       BootSettings (readSettings parses everything before the network; refuses to boot if SYNC_CONFIG*
-                              is set), WriteLanes (the publish and mirror pipelines), BackgroundWork, Serving
+                              is set), WriteLanes (the publish, mirror and publisher pipelines), BackgroundWork, Serving
   server/config/              EnvSettings (`env.intOr(...)`, grep for it; the engine's limits, ALLOW_PUBKEYS and the rest
                               of the serving policy), RelaySettings (RELAY_URL + RELAY_HTTP_URL read once, NIP-11, stats
                               intervals, state files), RelayAddresses (RELAY_ONION_HOSTNAME_FILE)
-  server/                     NostrRelayServer, LensRequiredPolicy (REQUIRE_READ_LENS), MultiAddressAuthPolicy, EventRangePolicy (NIP-01's kinds and dates), ProtectedEventAnswer (NIP-70), PublishSlots (PUBLISH_IN_FLIGHT_PER_CONNECTION), TrustNotice, TrustDocument (/trust.json),
+  server/                     NostrRelayServer, LensRequiredPolicy (REQUIRE_READ_LENS), MultiAddressAuthPolicy, EventRangePolicy (NIP-01's kinds and dates), ProtectedEventAnswer (NIP-70), PublishSlots (PUBLISH_IN_FLIGHT_PER_CONNECTION), SignedInLane (MirrorLane, and PublisherLane: RELAY_PUBLISHER_PUBKEYS), TrustNotice, TrustDocument (/trust.json),
                               SearchGate (SEARCH_CONCURRENCY_PER_CONNECTION), ReplayGate + Turns (REPLAY_CONCURRENCY, REPLAY_LARGE_CONCURRENCY, REPLAY_QUEUE, SEARCH_CONCURRENCY), HttpServer, RelayInfo (RELAY_NAME), RelayIcon
                               (RELAY_ICON), ConnectionLimits (what one connection and all of them may hold), NegSessions (what all open NEG sessions may hold), NativeWebSocket (Netty, with InboundFrameDecoder and EventLoopSessions), HttpRelayRoutes (quartz's HttpRelayHandler) + HttpRelayGate (HTTP_RELAY*: NIP-FE, a client frame POSTed to /), Nip86Route, OpenRankingRoutes (ORE_ENABLED: ORE-05 POST /search/pubkeys, the backend Brainstorm's server proxies),
                               BanListFile, BlockedIdsSite (BLOCKED_IDS_PORT: the ban ledger over HTTP, the relay's own key only), ConnectionCountListener (LOG_CONNECTIONS), StoreGatePolicy (RELAY_WRITE_GATE, RELAY_READ_FLOOR_PERCENT: what is refused while Vespa reloads), ReadOnlyPolicy (RELAY_READ_ONLY: every EVENT refused;

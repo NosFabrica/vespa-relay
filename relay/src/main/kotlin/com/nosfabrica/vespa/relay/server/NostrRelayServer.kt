@@ -89,6 +89,8 @@ class NostrRelayServer(
     ingest: EventIngest? = null,
     // The sync process's lane: what a connection signed in as this relay's own key publishes.
     private val mirrorLane: MirrorLane? = null,
+    // The operator's bulk publishers' lane: what a connection signed in as a listed key publishes.
+    private val publisherLane: PublisherLane? = null,
     // Publishes one connection may have unanswered on the clients' lane; see PublishSlots.
     private val publishSlots: PublishSlots = PublishSlots(),
     // RELAY_READ_ONLY: every EVENT refused, before any other policy reads it.
@@ -120,8 +122,10 @@ class NostrRelayServer(
                     ReadTimeLimit(),
                     // After what refuses: a tag must mean every other policy accepted the event.
                     mirrorLane?.policy(),
-                    // After the tag it reads; it refuses nothing, so a tag still means accepted.
-                    publishSlots.policy(skip = mirrorLane?.let { it::carries }),
+                    // A connection signed in as both keys writes on the mirror lane.
+                    publisherLane?.policy(skip = mirrorLane?.let { it::carries }),
+                    // After the tags it reads; it refuses nothing, so a tag still means accepted.
+                    publishSlots.policy(skip = { event -> mirrorLane?.carries(event) == true || publisherLane?.carries(event) == true }),
                     // The very last: a NEG-OPEN it accepts is one quartz opens, and a message it reads is one quartz runs.
                     negSessions.policy(),
                 ).toTypedArray<IRelayPolicy>(),
@@ -151,8 +155,11 @@ class NostrRelayServer(
             )
         }
 
-    // Both lanes behind one, so an id they accept together is fanned out once; only the clients' lane is held per connection.
-    private val acceptedOnce = AcceptedOnce(publishSlots.over(ingest ?: ownQueue!!).let { clients -> mirrorLane?.over(clients) ?: clients })
+    // Every lane behind one, so an id two of them accept together is fanned out once; only the clients' lane is held per connection.
+    private val acceptedOnce =
+        AcceptedOnce(
+            listOfNotNull(publisherLane, mirrorLane).fold(publishSlots.over(ingest ?: ownQueue!!)) { rest, lane -> lane.over(rest) },
+        )
 
     private val ingest: EventIngest = acceptedOnce
 
