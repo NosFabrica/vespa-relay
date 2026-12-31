@@ -41,7 +41,7 @@ class IngestTally {
 
     private val badSignatureCount = AtomicLong()
 
-    /** Who sent the copies [badSignatures] and [badSignatureElsewhere] count. */
+    /** Who sent the copies [badSignatures] counts. */
     val badSignatureOrigins = BadSignatures()
 
     /** Rejections by reason. Only ever written through [noteRejection], which bounds it. */
@@ -59,11 +59,6 @@ class IngestTally {
         // The reason first, then the total: see [reject].
         badSignatureCount.addAndGet(count.toLong())
         rejected.addAndGet(count.toLong())
-    }
-
-    /** The writer's own check refused one: counted as ours are, beside the reason [reject] books it under. */
-    fun badSignatureElsewhere() {
-        badSignatureCount.incrementAndGet()
     }
 
     /**

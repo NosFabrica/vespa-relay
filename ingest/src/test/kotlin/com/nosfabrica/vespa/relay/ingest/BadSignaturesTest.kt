@@ -24,6 +24,7 @@ import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.ingest.refused.IngestOrigin
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
@@ -59,6 +60,7 @@ class BadSignaturesTest {
     private fun ingest(
         copies: List<Pair<Event, IngestOrigin>>,
         relayVerifies: Boolean = false,
+        trusted: Boolean = false,
     ): IngestPipeline =
         runBlocking {
             val store = NostrSemanticsStore(InMemoryEventIndex(), relay = honest.url!!)
@@ -69,13 +71,13 @@ class BadSignaturesTest {
                     object : StoreWriter by StoreWriter.local(store) {
                         override val checksSignatures = true
 
-                        override suspend fun batchInsert(events: List<Event>) = events.map { if (it.sig == "f".repeat(128)) BAD_SIGNATURE else IEventStore.InsertOutcome.Accepted }
+                        override suspend fun batchInsert(events: List<Event>) = events.map { if (!it.verify()) BAD_SIGNATURE else IEventStore.InsertOutcome.Accepted }
                     }
                 }
             val scope = CoroutineScope(Job())
             val pipeline =
                 IngestPipeline(store, IngestTuning(concurrency = 1, batch = 1000), audit = null, servingPressure = null, scope = scope, logPrefix = "router", writer = writer)
-            for ((event, origin) in copies) pipeline.submit(event, skipVerify = false, origin = origin)
+            for ((event, origin) in copies) pipeline.submit(event, skipVerify = trusted, origin = origin)
             pipeline.start()
             withTimeout(30_000) { while (pipeline.accepted.get() + pipeline.rejected.get() < copies.size) delay(5) }
             scope.cancel()
@@ -104,6 +106,23 @@ class BadSignaturesTest {
         assertEquals(listOf("wss://forger.example/" to 1L), pipeline.badSignatures.byRelay())
         val line = pipeline.badSignatures.takeLines().single()
         assertTrue("its signature does not verify" in line, line)
+    }
+
+    @Test
+    fun `one the relay refused is one reason, so the reasons still add up to the total`() {
+        val pipeline = ingest(listOf(signer.note(1).badSig() to forger, signer.note(2).badId() to forger), relayVerifies = true)
+
+        assertEquals(2, pipeline.rejected.get())
+        assertEquals(listOf("bad signature" to 2L), pipeline.rejectionReasons())
+    }
+
+    @Test
+    fun `a trusted stream's event, sent on unchecked, is still told apart by which check it failed`() {
+        val pipeline = ingest(listOf(signer.note(1).badId() to forger, signer.note(2).badSig() to other), relayVerifies = true, trusted = true)
+
+        val lines = pipeline.badSignatures.takeLines()
+        assertTrue(lines.single { "forger.example" in it }.contains("its id does not match"), "$lines")
+        assertTrue(lines.single { "other.example" in it }.contains("its signature does not verify"), "$lines")
     }
 
     @Test

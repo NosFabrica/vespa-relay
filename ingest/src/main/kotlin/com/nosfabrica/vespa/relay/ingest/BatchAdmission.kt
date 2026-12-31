@@ -119,7 +119,7 @@ internal class BatchAdmission(
 
                             else -> {
                                 badSigs++
-                                tally.badSignatureOrigins.note(msg.event, msg.origin)
+                                tally.badSignatureOrigins.note(msg.event, msg.origin, BadSignatures.Check.SIGNATURE.takeIf { n == 0 })
                                 answers.answer(i, BAD_SIGNATURE)
                             }
                         }

@@ -511,6 +511,8 @@ class SyncEngine(
         shutdownStep("close ingest") { ingest.close() }
         // Last: ingest's final batch may still be on its way to the relay.
         shutdownStep("close the writer") { writer.close() }
+        // What came since the last stats line, which no later one will say.
+        ingest.badSignatures.takeLines().forEach { System.err.println("router: $it") }
         System.err.println(
             "router: stopped (${ingest.accepted.get()} accepted, ${ingest.rejected.get()} rejected" +
                 ingest.rejectionBreakdown() + ingest.suppressionBreakdown() +
