@@ -40,11 +40,11 @@ internal class ProtectedDrops(
     val dropped = AtomicLong()
 
     fun drops(event: Event): Boolean {
-        if (!event.isProtected() || event.pubKey == relayPubkey) return false
-        if (PermanentRefusals.mayChangeWhatIsHeld(event.kind)) return false
+        // The kind first: every mirrored event passes here, and a follow list has thousands of tags to look through.
+        if (PermanentRefusals.mayChangeWhatIsHeld(event.kind) || !event.isProtected() || event.pubKey == relayPubkey) return false
         dropped.incrementAndGet()
         // Only an id bound to its content: the tag on a forged copy must not cost us the real event.
-        if (refused.enabled && runCatching { event.verifyId() }.getOrDefault(false)) refused.suppressNow(event.id, event.createdAt)
+        if (refused.enabled && !refused.suppressed(event.id, event.createdAt) && runCatching { event.verifyId() }.getOrDefault(false)) refused.suppressNow(event.id, event.createdAt)
         return true
     }
 

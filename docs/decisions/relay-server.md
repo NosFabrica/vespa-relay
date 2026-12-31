@@ -1120,7 +1120,8 @@ what we already hold of an author, and starts nothing new. It still meets the po
 the signature check and the store's newest-wins, and no other key gets it. The
 hook runs before quartz's refusal, so it calls `policy.accept` and the backend
 itself and waits for the outcome; the mirror's socket reads nothing else
-meanwhile, which costs one batch write per such event. With nothing held the
+meanwhile, which costs one batch write per such event. A version the store beats
+or already holds is answered from the read alone, so only a real change waits. With nothing held the
 refusal closes the band but is left out of the refused ids
 (`PermanentRefusals.NOTHING_HELD`): remembered, it would keep the update out
 after what it changes arrived. A peer without NIP-77 is not asked again before

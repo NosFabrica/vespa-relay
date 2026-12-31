@@ -142,6 +142,24 @@ class ProtectedUpdatesTest {
         val ok = publish(version(1_000))
         assertTrue(""",false,"replaced:""" in ok, ok)
         assertEquals(listOf(held.id), stored())
+        assertEquals(0L, lane.submitted.get(), "answered without a write to wait on")
+    }
+
+    @Test
+    fun `a resend of the version held is a duplicate, OK true`() {
+        val held = version(2_000)
+        hold(held)
+        val ok = publish(held)
+        assertTrue(""",true,"duplicate:""" in ok, ok)
+        assertEquals(0L, lane.submitted.get())
+    }
+
+    @Test
+    fun `a recipient's protected deletion erases the gift wrap sent to them`() {
+        val wrap = NostrSignerSync().sign<Event>(1_000, 1059, arrayOf(arrayOf("p", author.pubKey)), "sealed")
+        hold(wrap)
+        assertTrue(",true," in publish(protectedBy(author, 5, arrayOf("e", wrap.id))))
+        assertEquals(0, runBlocking { store.count(Filter(ids = listOf(wrap.id))) })
     }
 
     @Test

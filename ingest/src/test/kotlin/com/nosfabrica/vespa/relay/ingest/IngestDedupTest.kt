@@ -221,6 +221,28 @@ class IngestDedupTest {
         assertEquals(200, stored)
     }
 
+    /** Forwarded, each would cost the relay a read and the socket a wait to hear `replaced:`. */
+    @Test
+    fun `a protected version the store already beats is dropped before it is written`() {
+        val authors = (0 until 200).map { NostrSignerSync() }
+        val held = authors.map { it.sign<Event>(2_000, 0, emptyArray(), "{}") }
+        val stale = authors.map { it.sign<Event>(1_000, 0, arrayOf(arrayOf("-")), "{}") }
+        val written = Collections.synchronizedList(mutableListOf<Event>())
+        val (pipeline, _, stored) =
+            ingest(preload = held, offer = stale) { store ->
+                object : StoreWriter by StoreWriter.local(store) {
+                    override suspend fun batchInsert(events: List<Event>): List<IEventStore.InsertOutcome> {
+                        written += events
+                        return store.batchInsert(events)
+                    }
+                }
+            }
+        assertEquals(200, pipeline.rejected.get())
+        assertTrue("replaced" in pipeline.rejectionBreakdown(), pipeline.rejectionBreakdown())
+        assertTrue(written.isEmpty(), "${written.size} stale version(s) were written")
+        assertEquals(200, stored)
+    }
+
     @Test
     fun `an addressable is left to the store, whose version query the router does not reproduce`() {
         val author = NostrSignerSync()
