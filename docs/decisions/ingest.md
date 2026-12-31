@@ -230,6 +230,16 @@ rejected against 524k accepted on the run this came from. The split between
 "already have this", "a newer version exists" and a bad signature is what makes
 that readable, and it existed only inside a log string.
 
+**A bad signature is counted against the relay that sent it, and one is named.** The total alone climbed
+by about 1,140 every few minutes on staging, and nothing said whether one relay served the same forged set on
+every visit or many sent a little (issue 402). `BadSignatures` takes the origin at each of the three
+places a copy is refused: its id does not hash, its signature loses a contest here, or the relay refuses it. A copy
+is hashed again, to say which check failed, only where its id was never checked: a trusted stream's, or one behind its id's first. The log's sample is the first copy of each minute, so a set
+served in the same order on every visit shows as a repeated id. The refusal is still not remembered: an id says nothing of
+the signature it arrived with, and whether a (relay, id) memory pays is what these counts are for.
+
+One the relay refused used to be booked twice, as `bad signature` and in the relay's own words, so the reasons summed past `rejected`.
+
 **Two cuckoo filters per epoch, and the candidate gate is the safety property.**
 A first refusal only makes an id a candidate; it is downloaded again and must
 be refused a second time before it is suppressed, so a `needIds` id that

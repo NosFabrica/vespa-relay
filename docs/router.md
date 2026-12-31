@@ -1007,6 +1007,14 @@ router: outbox cycle done — 214,880 event(s) from 1102/3184 relay(s) in 1:12:4
 router: ingested 214880 accepted, 402113 rejected [duplicate: already have this event x401980]; 14 relay(s) connected, 12 pinned + dynamic
 ```
 
+Bad signatures are also named by the relay that sent them. In any minute that had some, the log prints
+one line per relay and failed check (the ten largest, the rest summed) with one event to fetch and look at,
+and `stats.json` keeps the count since boot as `rejections.badSignatureBy` on the `ingest` processor:
+
+```
+router: bad signature x1140 from wss://relay.example/: its id does not match its content, e.g. kind 1 <event id>
+```
+
 ## Answering for one author
 
 "How much of my history is here yet" used to be answered by counting an author's

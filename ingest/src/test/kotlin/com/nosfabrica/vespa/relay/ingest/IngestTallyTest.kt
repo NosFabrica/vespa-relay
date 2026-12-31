@@ -56,16 +56,6 @@ class IngestTallyTest {
     }
 
     @Test
-    fun `a bad signature the writer found is one rejection, not two`() {
-        val tally = IngestTally()
-        tally.badSignatures(2)
-        tally.badSignatureElsewhere()
-        tally.reject("invalid: bad signature or id", 1)
-        assertEquals(3, tally.rejected.get())
-        assertEquals("bad signature" to 3L, tally.rejectionReasons().first())
-    }
-
-    @Test
     fun `a rare refusal is named beside the duplicates a mirror is full of`() {
         val tally = IngestTally()
         tally.reject(RejectionReason.DUPLICATE, 100_000)

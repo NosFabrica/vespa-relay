@@ -366,7 +366,8 @@ class StatusVocabularyTest {
                         "workersRunning" to 2,
                         "oldestBatchSec" to 4,
                     ),
-                reasons = listOf(Processors.Breakdown("duplicate: already have this event", 9)),
+                reasons = listOf(Processors.Breakdown("duplicate: already have this event", 9), Processors.Breakdown("bad signature", 3)),
+                badSignatureBy = listOf(Processors.RelayCount("wss://forger.example/", 3)),
             ),
             Processors.Snapshot(
                 name = "heal",
