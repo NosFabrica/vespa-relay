@@ -64,7 +64,7 @@ class ReadOnlySettingsTest {
 
     @Test
     fun `the write path's settings are named as doing nothing on a read-only relay`() {
-        val inert = readOnlyInertSettings(mapOf("RELAY_INGEST_BATCH" to "100", "RELAY_MIRROR_INGEST_CONCURRENCY" to "2", "DENY_KINDS" to "4", "MAX_LIMIT" to "9"))
-        assertEquals(listOf("DENY_KINDS", "RELAY_INGEST_BATCH", "RELAY_MIRROR_INGEST_CONCURRENCY"), inert)
+        val inert = readOnlyInertSettings(mapOf("RELAY_INGEST_BATCH" to "100", "RELAY_MIRROR_INGEST_CONCURRENCY" to "2", "RELAY_PUBLISHER_PUBKEYS" to "npub1…", "DENY_KINDS" to "4", "MAX_LIMIT" to "9"))
+        assertEquals(listOf("DENY_KINDS", "RELAY_INGEST_BATCH", "RELAY_MIRROR_INGEST_CONCURRENCY", "RELAY_PUBLISHER_PUBKEYS"), inert)
     }
 }

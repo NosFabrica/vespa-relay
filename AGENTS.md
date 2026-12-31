@@ -73,6 +73,7 @@ node web/src/test/js/run.mjs       # the same suite, run directly
 
 node web/src/test/browser/csp.probe.mjs   # Chromium; the other browser probes are in docs/probes.md
 tools/contract-it.sh               # the built image on a real Vespa, held to RelayContractIT
+tools/address-keys-it.sh           # the same stack, moved to address keys by vespa-address-keys, the relay killed on the way
 tools/compaction-it.sh             # the same stack, compacted by vespa-compaction under load; NODES=2 loses a node on the way
 
 # A sandbox may ship docker with no daemon.
@@ -139,10 +140,10 @@ common/…/relay/
                               rule, the probe-switch list. They run in `:common:archTest`, not `test`, and
                               that task declares the whole tree as an input (`./gradlew archTest`)
 ingest/…/relay/
-  ingest/                     IngestPipeline (the relay's write path, as quartz's EventIngest: its publishes and
-                              the mirror lane; the sync runs one ahead of its RelayWriter, the only way it writes) over
+  ingest/                     IngestPipeline (the relay's write path, as quartz's EventIngest: its publishes, the
+                              mirror lane and the publisher lane; the sync runs one ahead of its RelayWriter, the only way it writes) over
                               BatchAdmission (dedup, supersession, signatures; DropProbes), BatchWrite, Answers, IngestTally, StoreWriter,
-                              StoreProbes, BatchFill, BisectingInsert, ProbeGate, ProbeTrouble, ParseAudit, IngestHealth, refused/ (the RefusalSink a process plugs in)
+                              StoreProbes, BatchFill, BisectingInsert, BadSignatures (which relay sent them), ProbeGate, ProbeTrouble, ParseAudit, IngestHealth, refused/ (the RefusalSink a process plugs in)
 peers/…/relay/
   peers/                      PeerClient (websocket client, 4,096-socket dispatcher, cached bounded DNS, Tor, NIP-42 behind AuthGate), RelaySockets,
                               RelayVerdictRecord (reads and publishes verdicts) + VerdictCodec + Verdict + RelayFacts (the 30166 contract),
@@ -187,11 +188,11 @@ sync/…/relay/
 relay/…/relay/
   RelayMain.kt                entrypoint: named boot steps, and the shutdown hook that undoes them
   boot/                       BootSettings (readSettings parses everything before the network; refuses to boot if SYNC_CONFIG*
-                              is set), WriteLanes (the publish and mirror pipelines), BackgroundWork, Serving
+                              is set), WriteLanes (the publish, mirror and publisher pipelines), BackgroundWork, Serving
   server/config/              EnvSettings (`env.intOr(...)`, grep for it; the engine's limits, ALLOW_PUBKEYS and the rest
                               of the serving policy), RelaySettings (RELAY_URL + RELAY_HTTP_URL read once, NIP-11, stats
                               intervals, state files), RelayAddresses (RELAY_ONION_HOSTNAME_FILE)
-  server/                     NostrRelayServer, LensRequiredPolicy (REQUIRE_READ_LENS), MultiAddressAuthPolicy, EventRangePolicy (NIP-01's kinds and dates), ProtectedEventAnswer (NIP-70), PublishSlots (PUBLISH_IN_FLIGHT_PER_CONNECTION), TrustNotice, TrustDocument (/trust.json),
+  server/                     NostrRelayServer, LensRequiredPolicy (REQUIRE_READ_LENS), MultiAddressAuthPolicy, EventRangePolicy (NIP-01's kinds and dates), ProtectedEventAnswer (NIP-70), PublishSlots (PUBLISH_IN_FLIGHT_PER_CONNECTION), SignedInLane (MirrorLane, and PublisherLane: RELAY_PUBLISHER_PUBKEYS), TrustNotice, TrustDocument (/trust.json),
                               SearchGate (SEARCH_CONCURRENCY_PER_CONNECTION), ReplayGate + Turns (REPLAY_CONCURRENCY, REPLAY_LARGE_CONCURRENCY, REPLAY_QUEUE, SEARCH_CONCURRENCY), HttpServer, RelayInfo (RELAY_NAME), RelayIcon
                               (RELAY_ICON), ConnectionLimits (what one connection and all of them may hold), NegSessions (what all open NEG sessions may hold), NativeWebSocket (Netty, with InboundFrameDecoder and EventLoopSessions), HttpRelayRoutes (quartz's HttpRelayHandler) + HttpRelayGate (HTTP_RELAY*: NIP-FE, a client frame POSTed to /), Nip86Route, OpenRankingRoutes (ORE_ENABLED: ORE-05 POST /search/pubkeys, the backend Brainstorm's server proxies),
                               BanListFile, BlockedIdsSite (BLOCKED_IDS_PORT: the ban ledger over HTTP, the relay's own key only), ConnectionCountListener (LOG_CONNECTIONS), StoreGatePolicy (RELAY_WRITE_GATE, RELAY_READ_FLOOR_PERCENT: what is refused while Vespa reloads), ReadOnlyPolicy (RELAY_READ_ONLY: every EVENT refused;
@@ -204,6 +205,7 @@ relay/…/relay/
                               EventRows, EventFields (a row's `fields`, by kind; ListItem and ListHeader), Excerpts (a row's text cut around the words), AuthorProfiles + AuthorNames (display names kept ten minutes), EventGroupings (group_by's guards over StatsVespa), ToolArgs, ToolOutputs (each tool's outputSchema), Slots (the client,
                               server, deep and export permits, held while a read runs on), ExportPages (a newest-first export a page at a time)
   maintenance/                SchemaDeploy (the every-boot schema deploy), ExpirationSweeper, BanSweeper (a NIP-86 ban's background erase), TrustReconcile (TRUST_RECONCILE_ON_START), FtsReindex (REINDEX_FTS_ON_START, REINDEX_FTS_KINDS),
+                              AddressKeyMove (ADDRESS_KEYS_FILE: the move vespa-address-keys asks for) + AddressKeysMain, CompactionMain and BesideRelay (the commands run beside the relay),
                               OrphanScoreSweep (SWEEP_ORPHAN_SCORES_ON_START), TrustVerify (VERIFY_TRUST_ON_START),
                               RelayProfile, StatsYql / StatsVespa /
                               StatsRollup (STATS_INTERVAL_SECONDS) + StatsActivity (its time series), StatsSection (a section's status), StatsReads
@@ -344,6 +346,8 @@ operator page shows and why is
   `could not derive <label>` when a discovery source fails. `SYNC_WIRE_LOG`
   (`sent` / `full`; empty still logs `NOTICE` and `CLOSED`), `SYNC_STREAMS` to
   run one stream alone, `QUARTZ_LOG_LEVEL`.
+- `rejections.badSignatureBy` on the `ingest` processor and the `router: bad signature x… from …` lines: which
+  relay sent events whose id or signature did not check, which check failed, and one event id to fetch.
 - The probes ([docs/probes.md](docs/probes.md)): `RelayReachLiveProbe` before believing "the router cannot
   read these relays", `AliasFoldLiveProbe` before believing a fold verdict,
   `IngestCostBench` for what an event costs ingest (`SYNC_INGEST_CONCURRENCY`

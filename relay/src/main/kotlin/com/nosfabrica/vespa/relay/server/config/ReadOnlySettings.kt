@@ -50,7 +50,7 @@ fun readOnlyEnv(env: Map<String, String>): Map<String, String> {
 }
 
 /** The write path's settings set on a read-only relay, where they configure nothing. */
-fun readOnlyInertSettings(env: Map<String, String>): List<String> = (env.setUnder("RELAY_INGEST") + env.setUnder("RELAY_MIRROR_INGEST_") + WRITE_PATH_SETTINGS.filter { env.setting(it) != null }).distinct().sorted()
+fun readOnlyInertSettings(env: Map<String, String>): List<String> = (env.setUnder("RELAY_INGEST") + env.setUnder("RELAY_MIRROR_INGEST_") + env.setUnder("RELAY_PUBLISHER_") + WRITE_PATH_SETTINGS.filter { env.setting(it) != null }).distinct().sorted()
 
 /** What a read-only relay runs in place of the defaults that write: no deploy, no reconcile, no rollup, no sweep. */
 private val READ_ONLY_DEFAULTS =

@@ -35,6 +35,7 @@ import com.nosfabrica.vespa.relay.server.Nip86Admin
 import com.nosfabrica.vespa.relay.server.NostrRelayServer
 import com.nosfabrica.vespa.relay.server.OpenRanking
 import com.nosfabrica.vespa.relay.server.ProtectedEventAnswer
+import com.nosfabrica.vespa.relay.server.PublisherLane
 import com.nosfabrica.vespa.relay.server.RelayPages
 import com.nosfabrica.vespa.relay.server.RelayReports
 import com.nosfabrica.vespa.relay.server.TrustDocument
@@ -77,6 +78,7 @@ internal fun buildRelay(
         ingestBatch = boot.ingest.batch,
         ingest = lanes.publish,
         mirrorLane = lanes.mirror?.let { pipeline -> boot.identity?.let { MirrorLane(it.pubKey, pipeline) } },
+        publisherLane = lanes.publisher?.let { pipeline -> boot.publisherIngest?.let { PublisherLane(it.pubkeys, pipeline) } },
         publishSlots = boot.publishSlots,
         readOnly = boot.readOnly,
         storeGate = store.gate?.let { gate -> { gate.value } },

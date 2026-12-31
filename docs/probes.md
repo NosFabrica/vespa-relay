@@ -81,6 +81,7 @@ compose project of its own, and runs `RelayContractIT` against it. CI runs it
 nightly, on `main` and on a change to a pin (`.github/workflows/contract.yml`).
 `tools/compaction-it.sh` boots the same stack and compacts it with `vespa-compaction` while clients write and read
 (`CompactionIT`); `SCALE=4` for four times the corpus. `NODES=2` does it over two content nodes, one of them killed and
-crashed on the way, and `COPIES=2 SEARCHABLE=1` keeps each document on both and indexes it on one. For both scripts,
+crashed on the way, and `COPIES=2 SEARCHABLE=1` keeps each document on both and indexes it on one. `tools/address-keys-it.sh`
+boots it on event ids and moves it to address keys with `vespa-address-keys`, the relay killed on the way (`AddressKeysIT`). For all three scripts,
 `NO_BUILD=1` reuses the image already built; `RELAY_NOFILE=20000` lowers the
 relay's file limit where a sandbox cannot grant it.

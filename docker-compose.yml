@@ -367,6 +367,8 @@ services:
       # resumable by design and holding it only in memory cost 12.2M events
       # when one page failed.
       FTS_CURSOR_FILE: ${FTS_CURSOR_FILE:-/var/lib/vespa-relay/fts-cursor.txt}
+      # What `vespa-address-keys` asked for and how far it is, in the mounted volume so a restart goes on with it.
+      ADDRESS_KEYS_FILE: ${ADDRESS_KEYS_FILE:-/var/lib/vespa-relay/address-keys.json}
       # How often the corpus statistics behind GET /stats.json are recomputed.
       # The grouping queries compete with client reads, so 0 (off) is a
       # legitimate choice on a busy box — the endpoint then answers 503. Empty
@@ -415,7 +417,14 @@ services:
       RELAY_MIRROR_INGEST_BATCH: ${RELAY_MIRROR_INGEST_BATCH:-}
       RELAY_MIRROR_INGEST_QUEUE_MB: ${RELAY_MIRROR_INGEST_QUEUE_MB:-}
       RELAY_MIRROR_INGEST_LINGER_MS: ${RELAY_MIRROR_INGEST_LINGER_MS:-}
-      # Mean read latency (ms) above which the mirror lane yields; the sync reads it too.
+      # The publisher lane: bulk publishers the operator names by npub. Empty runs none.
+      RELAY_PUBLISHER_PUBKEYS: ${RELAY_PUBLISHER_PUBKEYS:-}
+      RELAY_PUBLISHER_INGEST_CONCURRENCY: ${RELAY_PUBLISHER_INGEST_CONCURRENCY:-}
+      RELAY_PUBLISHER_INGEST_BATCH: ${RELAY_PUBLISHER_INGEST_BATCH:-}
+      RELAY_PUBLISHER_INGEST_QUEUE_MB: ${RELAY_PUBLISHER_INGEST_QUEUE_MB:-}
+      RELAY_PUBLISHER_INGEST_LINGER_MS: ${RELAY_PUBLISHER_INGEST_LINGER_MS:-}
+      RELAY_PUBLISHER_INGEST_VERIFY_THREADS: ${RELAY_PUBLISHER_INGEST_VERIFY_THREADS:-}
+      # Mean read latency (ms) above which the mirror and publisher lanes yield; the sync reads it too.
       SERVING_PRESSURE_THRESHOLD_MS: ${SERVING_PRESSURE_THRESHOLD_MS:-}
       RELAY_INGEST_QUEUE_MB: ${RELAY_INGEST_QUEUE_MB:-}
       RELAY_INGEST_LINGER_MS: ${RELAY_INGEST_LINGER_MS:-}

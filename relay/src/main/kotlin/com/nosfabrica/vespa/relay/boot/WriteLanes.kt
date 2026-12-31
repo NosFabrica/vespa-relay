@@ -27,6 +27,7 @@ import com.nosfabrica.vespa.relay.ingest.shutDownIngest
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.server.LaneHealth
 import com.nosfabrica.vespa.relay.server.MirrorLane
+import com.nosfabrica.vespa.relay.server.PublisherLane
 import com.nosfabrica.vespa.relay.store.StoreCalls
 import com.nosfabrica.vespa.relay.util.BootClock
 import com.nosfabrica.vespa.relay.util.repeatEvery
@@ -36,16 +37,17 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlin.system.exitProcess
 
-/** The relay's write paths: the publishes' pipeline and the sync's, each null where it does not run here. */
+/** The relay's write paths: the publishes' pipeline, the sync's and the named publishers', each null where it does not run here. */
 internal class WriteLanes(
     val publish: IngestPipeline?,
     val mirror: IngestPipeline?,
+    val publisher: IngestPipeline?,
     /** The workers' own scope: shutdown stops them after the connections, never before. */
     private val workers: CoroutineScope,
 ) {
     /** Waits for the workers to write what they hold, up to [INGEST_DRAIN_MS]; what is left then is cancelled, and said. */
     fun drain() {
-        if (!shutDownIngest(listOfNotNull(publish, mirror), workers, INGEST_DRAIN_MS)) {
+        if (!shutDownIngest(listOfNotNull(publish, mirror, publisher), workers, INGEST_DRAIN_MS)) {
             System.err.println("relay: ingest was still writing ${INGEST_DRAIN_MS / 1000}s into shutdown; the rest was cancelled")
         }
     }
@@ -54,7 +56,7 @@ internal class WriteLanes(
 /** How long shutdown waits for the workers; inside compose's stop grace. */
 private const val INGEST_DRAIN_MS = 15_000L
 
-/** Both lanes, watched in [watch]; neither on a read-only relay. */
+/** Every lane, watched in [watch]; none on a read-only relay. */
 internal fun startWriteLanes(
     boot: Boot,
     store: VespaEventStore,
@@ -63,10 +65,11 @@ internal fun startWriteLanes(
 ): WriteLanes {
     val storeCalls = StoreCalls("relay")
     val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default + storeCalls)
-    if (boot.readOnly) return WriteLanes(null, null, workers)
-    val lanes = WriteLanes(startIngest(boot, store, workers), startMirrorLane(boot, store, workers, pressure), workers)
-    watchLanes(listOfNotNull(lanes.publish?.let { "publish" to it }, lanes.mirror?.let { "mirror lane" to it }), storeCalls, watch)
-    BootClock.mark("relay: ingest started (publishes, mirror lane)")
+    if (boot.readOnly) return WriteLanes(null, null, null, workers)
+    val lanes = WriteLanes(startIngest(boot, store, workers), startMirrorLane(boot, store, workers, pressure), startPublisherLane(boot, store, workers, pressure), workers)
+    val named = listOfNotNull(lanes.publish?.let { "publish" to it }, lanes.mirror?.let { "mirror lane" to it }, lanes.publisher?.let { "publisher lane" to it })
+    watchLanes(named, storeCalls, watch)
+    BootClock.mark("relay: ingest started (${named.joinToString { it.first }})")
     return lanes
 }
 
@@ -89,6 +92,29 @@ private fun startMirrorLane(
     println("relay: the mirror lane writes what the sync forwards, ${tuning.concurrency} worker(s) of up to ${tuning.batch} event(s)")
     return probedIngestPipeline(store, tuning, scope, "relay: mirror lane", servingPressure = pressure, bootName = "relay: mirror lane", onWorkerStopped = exitOnStoppedWorker("mirror lane"))
         .also(IngestPipeline::start)
+}
+
+/**
+ * The named publishers' write lane ([PublisherLane]), yielding to the clients' reads. Between it and the other lanes
+ * there is no turn to arrange: the store's write locks are fair, so writes waiting on one alternate.
+ */
+private fun startPublisherLane(
+    boot: Boot,
+    store: VespaEventStore,
+    scope: CoroutineScope,
+    pressure: ServingPressure,
+): IngestPipeline? {
+    val lane = boot.publisherIngest ?: return null
+    println("relay: the publisher lane writes what ${lane.pubkeys.size} listed key(s) publish, ${lane.tuning.concurrency} worker(s) of up to ${lane.tuning.batch} event(s)")
+    return probedIngestPipeline(
+        store,
+        lane.tuning,
+        scope,
+        "relay: publisher lane",
+        servingPressure = pressure,
+        bootName = "relay: publisher lane",
+        onWorkerStopped = exitOnStoppedWorker("publisher lane"),
+    ).also(IngestPipeline::start)
 }
 
 /** The publish path: the mirror's pipeline, or quartz's single-writer queue when `RELAY_INGEST=queue`. */
