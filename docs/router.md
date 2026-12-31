@@ -110,13 +110,13 @@ event just pulled *down* from a relay is never pushed back *up* to it.
 ## Protected events (NIP-70)
 
 An event tagged `["-"]` may be published by its author only, so the mirror does
-not bring it, with one exception: a replaceable or addressable event the relay
-already holds a version of is updated, or the relay would serve the old version
-for good. The rest are dropped on arrival and counted as `protectedNotMirrored`,
+not bring it, with one exception, for what changes an event the relay holds: a replaceable or addressable event the relay
+already holds a version of is updated, and a deletion (kind 5) or vanish (62) that
+erases something it holds is applied, or the relay would serve what its author
+replaced or deleted. The rest are dropped on arrival and counted as `protectedNotMirrored`,
 a rule kept and not a failure. Set `SYNC_REFUSED_DIR` so that a negentropy sync
-stops downloading them; a protected replaceable the relay holds no version of is
-never remembered, because an older version may still arrive. A protected
-deletion (kind 5 or 62) is not mirrored either.
+stops downloading them; a protected replaceable or deletion that changes nothing
+held is never remembered, because what it changes may still arrive.
 
 ## Resuming a paged relay
 

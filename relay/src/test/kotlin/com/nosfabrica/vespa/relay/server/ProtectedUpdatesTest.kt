@@ -45,7 +45,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-/** The mirror may replace a replaceable this relay holds with its protected newer version (NIP-70), and store no other. */
+/** The mirror may update or delete what this relay holds with a protected event (NIP-70), and store no other. */
 class ProtectedUpdatesTest {
     private val relayUrl = RelayUrlNormalizer.normalize("ws://localhost:7777")
     private val relayKey = NostrSignerSync()
@@ -151,6 +151,79 @@ class ProtectedUpdatesTest {
         assertTrue(""",false,"restricted:""" in ok, ok)
         assertTrue(PermanentRefusals.isRelayPolicy(ProtectedEventAnswer.NOT_THE_AUTHOR))
         assertEquals(1, stored().size)
+    }
+
+    @Test
+    fun `an addressable without a d tag is updated too`() {
+        hold(version(1_000, kind = 30_023, protect = false))
+        val newer = version(2_000, kind = 30_023)
+        assertTrue(",true," in publish(newer))
+        assertEquals(listOf(newer.id), stored())
+    }
+
+    private fun protectedBy(
+        signer: NostrSignerSync,
+        kind: Int,
+        vararg tags: Array<String>,
+        createdAt: Long = 5_000,
+    ): Event = signer.sign(createdAt, kind, arrayOf(arrayOf("-"), *tags), "")
+
+    @Test
+    fun `a protected deletion erases what it names, by id and by address`() {
+        val note = version(1_000, kind = 1, protect = false)
+        val article = version(1_000, kind = 30_023, d = "a:b", protect = false)
+        val profile = version(1_000, protect = false)
+        listOf(note, article, profile).forEach(::hold)
+        val byId = protectedBy(author, 5, arrayOf("e", note.id))
+        assertTrue(",true," in publish(byId))
+        val byAddress = protectedBy(author, 5, arrayOf("a", "30023:${author.pubKey}:a:b"))
+        assertTrue(",true," in publish(byAddress))
+        assertEquals(setOf(profile.id, byId.id, byAddress.id), stored().toSet())
+    }
+
+    @Test
+    fun `a protected deletion of nothing held, or of another author's event, is refused but not for good`() {
+        val theirs = NostrSignerSync().sign<Event>(1_000, 1, emptyArray(), "not the deleter's")
+        val later = version(6_000, protect = false)
+        hold(theirs)
+        hold(later)
+        val refused =
+            listOf(
+                protectedBy(author, 5, arrayOf("e", "ab".repeat(32))),
+                protectedBy(author, 5, arrayOf("e", theirs.id)),
+                // Dated before the version held, so it deletes nothing.
+                protectedBy(author, 5, arrayOf("a", "0:${author.pubKey}:")),
+            )
+        for (deletion in refused) {
+            val ok = publish(deletion)
+            assertTrue(""",false,"restricted:""" in ok && PermanentRefusals.NOTHING_HELD in ok, ok)
+        }
+        assertEquals(listOf(later.id), stored())
+        assertEquals(1, runBlocking { store.count(Filter(ids = listOf(theirs.id))) })
+    }
+
+    @Test
+    fun `a protected vanish naming this relay erases the author, and one naming another does nothing`() {
+        val note = version(1_000, kind = 1, protect = false)
+        hold(note)
+        val elsewhere = publish(protectedBy(author, 62, arrayOf("relay", "wss://elsewhere.example/")))
+        assertTrue(PermanentRefusals.NOTHING_HELD in elsewhere, elsewhere)
+        assertEquals(listOf(note.id), stored())
+        val stranger = publish(protectedBy(NostrSignerSync(), 62, arrayOf("relay", "ALL_RELAYS")))
+        assertTrue(PermanentRefusals.NOTHING_HELD in stranger, "nothing of theirs is held: $stranger")
+        val here = protectedBy(author, 62, arrayOf("relay", relayUrl.url))
+        assertTrue(",true," in publish(here))
+        assertEquals(listOf(here.id), stored())
+    }
+
+    @Test
+    fun `a forged deletion erases nothing`() {
+        val note = version(1_000, kind = 1, protect = false)
+        hold(note)
+        val real = protectedBy(author, 5, arrayOf("e", note.id))
+        val ok = publish(Event(real.id, real.pubKey, real.createdAt, real.kind, real.tags, real.content, "f".repeat(128)))
+        assertTrue("bad signature" in ok, ok)
+        assertEquals(listOf(note.id), stored())
     }
 
     @Test

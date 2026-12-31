@@ -25,32 +25,40 @@ import com.nosfabrica.vespa.relay.store.storeCall
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.isAddressable
+import com.vitorpamplona.quartz.nip01Core.core.isReplaceable
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.OkMessage
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toRelay.EventCmd
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.server.backend.RequestContext
 import com.vitorpamplona.quartz.nip01Core.relay.server.backend.SessionBackend
 import com.vitorpamplona.quartz.nip01Core.relay.server.policies.PolicyResult
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import com.vitorpamplona.quartz.nip01Core.tags.dTag.dTag
+import com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent
+import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
+import com.vitorpamplona.quartz.nip62RequestToVanish.RequestToVanishEvent
 import kotlinx.coroutines.CompletableDeferred
 
 /**
- * Takes a protected replaceable from the mirror when [store] already holds a version of its address, so
- * what this relay serves does not go stale. Runs in place of quartz's own path for the event, so it asks
- * the connection's policies and hands the event to the same [backend], which checks the signature.
+ * Takes a protected event from the mirror when it changes what [store] already holds: a version of a held
+ * address, a deletion of a held event, a vanish of an author held. Otherwise this relay would go on serving
+ * what its author replaced or deleted. Runs in place of quartz's own path for the event, so it asks the
+ * connection's policies and hands the event to the same [backend], which checks the signature.
  */
 class ProtectedUpdates(
     val relayPubkey: HexKey,
     private val store: IEventStore,
     private val backend: SessionBackend,
+    /** Every url a vanish request may name this relay by. */
+    private val servedAt: () -> Set<NormalizedRelayUrl>,
 ) {
-    /** The store's answer to [event], or null when no version of its address is held. */
+    /** The store's answer to [event], or null when nothing it would change is held. */
     internal suspend fun update(
         event: Event,
         ctx: RequestContext,
     ): OkMessage? {
-        if (!holdsAddress(event)) return null
+        if (!changesWhatIsHeld(event)) return null
         val verdict = ctx.policy.accept(EventCmd(event))
         if (verdict is PolicyResult.Rejected) return OkMessage(event.id, false, verdict.reason)
         val outcome = CompletableDeferred<IEventStore.InsertOutcome>()
@@ -62,14 +70,56 @@ class ProtectedUpdates(
         }
     }
 
-    private suspend fun holdsAddress(event: Event): Boolean {
-        val address =
-            Filter(
-                kinds = listOf(event.kind),
-                authors = listOf(event.pubKey),
-                tags = if (event.kind.isAddressable()) mapOf("d" to listOf(event.tags.dTag())) else null,
-                limit = 1,
-            )
-        return storeCall(StoreCalls.CALLER_PROTECTED_UPDATE, StoreCalls.OP_QUERY, StoreCalls.summarise(address)) { store.query<Event>(address) }.isNotEmpty()
+    private suspend fun changesWhatIsHeld(event: Event): Boolean =
+        when (event) {
+            is DeletionRequestEvent -> deletesHeld(event)
+            is RequestToVanishEvent -> vanishesHeld(event)
+            else -> holdsAddress(event.kind, event.pubKey, setOf(event.tags.dTag()))
+        }
+
+    /** What the store's own NIP-09 would erase: the author's events and gift wraps to them by id, their addresses up to its date. */
+    private suspend fun deletesHeld(event: DeletionRequestEvent): Boolean {
+        for (ids in event
+            .deleteEventIds()
+            .filter { it.length == 64 }
+            .distinct()
+            .chunked(TARGETS)) {
+            if (anyHeld(Filter(ids = ids, authors = listOf(event.pubKey))) { it.kind != DeletionRequestEvent.KIND && it.kind != RequestToVanishEvent.KIND }) return true
+            if (anyHeld(Filter(ids = ids, kinds = listOf(GiftWrapEvent.KIND), tags = mapOf("p" to listOf(event.pubKey))))) return true
+        }
+        val addresses = event.deleteAddresses().filter { it.pubKeyHex == event.pubKey && (it.kind.isAddressable() || it.kind.isReplaceable()) }
+        return addresses.groupBy({ it.kind }, { it.dTag }).any { (kind, ds) -> holdsAddress(kind, event.pubKey, ds.toSet(), until = event.createdAt) }
+    }
+
+    /** What the store's own NIP-62 would erase: anything of the author's, or wrapped to them, dated before it. */
+    private suspend fun vanishesHeld(event: RequestToVanishEvent): Boolean {
+        if (servedAt().none { event.shouldVanishFrom(it) }) return false
+        val before = event.createdAt - 1
+        return anyHeld(Filter(authors = listOf(event.pubKey), until = before, limit = 1)) ||
+            anyHeld(Filter(kinds = listOf(GiftWrapEvent.KIND), tags = mapOf("p" to listOf(event.pubKey)), until = before, limit = 1))
+    }
+
+    /** Whether a version of any of [author]'s addresses of [kind] is held, one per `d` in [ds] when it is addressable. */
+    private suspend fun holdsAddress(
+        kind: Int,
+        author: HexKey,
+        ds: Set<String>,
+        until: Long? = null,
+    ): Boolean {
+        val versions = Filter(kinds = listOf(kind), authors = listOf(author), until = until)
+        if (!kind.isAddressable()) return anyHeld(versions.copy(limit = 1))
+        // An empty `d` is not in the store's tag index, so it is looked for among the author's newest.
+        if ("" in ds && anyHeld(versions.copy(limit = TARGETS)) { it.tags.dTag().isEmpty() }) return true
+        return ds.filter { it.isNotEmpty() }.chunked(TARGETS).any { anyHeld(versions.copy(tags = mapOf("d" to it), limit = 1)) }
+    }
+
+    private suspend fun anyHeld(
+        filter: Filter,
+        counts: (Event) -> Boolean = { true },
+    ): Boolean = storeCall(StoreCalls.CALLER_PROTECTED_UPDATE, StoreCalls.OP_QUERY, StoreCalls.summarise(filter)) { store.query<Event>(filter) }.any(counts)
+
+    private companion object {
+        /** Ids or addresses one read asks for. */
+        const val TARGETS = 100
     }
 }

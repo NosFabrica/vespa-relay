@@ -4,12 +4,14 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
-## The mirror updates protected replaceables it holds, and forwards no other protected event (December 2026)
+## Protected events from the mirror update and delete what the relay holds, and nothing else is forwarded (December 2026)
 
 Nothing to do; upgrade the relay and the sync together.
 
 - **A protected (NIP-70) profile, list or other replaceable is mirrored when the relay already holds a version of it**,
   so an author who starts protecting one no longer leaves the old version served here. With none held it is still refused.
+- **A protected deletion (kind 5) or vanish (62) is mirrored when it erases something the relay holds**, so an event its
+  author deleted elsewhere is no longer served here.
 - **Every other protected event is dropped by the sync before it is queued**, unless the relay's own key signed it. The
   `restricted:` count on the `router: ingested` line falls, and the drops are counted as `protected (NIP-70) … not
   mirrored, by design` there and `protectedNotMirrored` on `/stats.json`.

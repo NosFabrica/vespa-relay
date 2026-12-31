@@ -63,7 +63,7 @@ class ProtectedDropsTest {
 
     @Test
     fun `what the relay may take goes on to it`() {
-        for (kept in listOf(event(0), event(10_002), event(30_023), event(1, protect = false), event(1, signer = relayKey))) {
+        for (kept in listOf(event(0), event(10_002), event(30_023), event(5), event(62), event(1, protect = false), event(1, signer = relayKey))) {
             assertFalse(drops.drops(kept), "kind ${kept.kind}")
             assertFalse(remembered(kept))
         }

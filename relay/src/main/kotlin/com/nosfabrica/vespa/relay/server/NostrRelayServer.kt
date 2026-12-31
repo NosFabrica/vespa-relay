@@ -59,9 +59,9 @@ import kotlin.coroutines.CoroutineContext
  */
 class NostrRelayServer(
     private val store: IEventStore,
-    relayUrl: NormalizedRelayUrl,
+    private val relayUrl: NormalizedRelayUrl,
     // Asked per connection: the hidden service's address can appear after this server started.
-    alsoServedAt: () -> Set<NormalizedRelayUrl> = { emptySet() },
+    private val alsoServedAt: () -> Set<NormalizedRelayUrl> = { emptySet() },
     parentContext: CoroutineContext = SupervisorJob(),
     listener: RelayServerListener = RelayServerListener.None,
     limits: RelayLimits? = defaultRelayLimits(),
@@ -164,8 +164,8 @@ class NostrRelayServer(
     override val backend: SessionBackend =
         ObserverBackend(liveEventStore(negSessions.pacing(store), this.ingest), onObserver, servingPressure, searchGate, (store as? LensedEventStore)?.let { it::liveGate }, coldChecks, replays)
 
-    /** What lets the mirror, signed in as [relayPubkey], update a protected replaceable this relay holds; for whoever installs the command handler. */
-    fun protectedUpdates(relayPubkey: HexKey) = ProtectedUpdates(relayPubkey, store, backend)
+    /** What lets the mirror, signed in as [relayPubkey], update or delete what this relay holds with a protected event; for whoever installs the command handler. */
+    fun protectedUpdates(relayPubkey: HexKey) = ProtectedUpdates(relayPubkey, store, backend) { alsoServedAt() + relayUrl }
 
     /** Connections with a ranked read running or queued right now. */
     val searchLanesOpen: Int get() = searchGate.lanesOpen

@@ -20,17 +20,16 @@
  */
 package com.nosfabrica.vespa.relay.sync.refused
 
+import com.nosfabrica.vespa.relay.ingest.refused.PermanentRefusals
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import com.vitorpamplona.quartz.nip01Core.core.isAddressable
-import com.vitorpamplona.quartz.nip01Core.core.isReplaceable
 import com.vitorpamplona.quartz.nip01Core.crypto.verifyId
 import com.vitorpamplona.quartz.nip70ProtectedEvts.isProtected
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Drops the protected events (NIP-70) the relay always refuses from a mirror, before they are queued. A
- * replaceable goes on to the relay, which takes it when it holds an older version.
+ * replaceable or a deletion goes on to the relay, which takes it when it holds what it changes.
  */
 internal class ProtectedDrops(
     /** The key the mirror signs in with, whose own events the relay takes. */
@@ -42,7 +41,7 @@ internal class ProtectedDrops(
 
     fun drops(event: Event): Boolean {
         if (!event.isProtected() || event.pubKey == relayPubkey) return false
-        if (event.kind.isReplaceable() || event.kind.isAddressable()) return false
+        if (PermanentRefusals.mayChangeWhatIsHeld(event.kind)) return false
         dropped.incrementAndGet()
         // Only an id bound to its content: the tag on a forged copy must not cost us the real event.
         if (refused.enabled && runCatching { event.verifyId() }.getOrDefault(false)) refused.suppressNow(event.id, event.createdAt)
