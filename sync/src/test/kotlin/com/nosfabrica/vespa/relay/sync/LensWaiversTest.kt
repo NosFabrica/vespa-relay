@@ -72,6 +72,22 @@ class LensWaiversTest {
     }
 
     @Test
+    fun `a relay that asks for a login in its own words is signed in to`() {
+        for (said in listOf("please authenticate first", "restricted: authentication required", "ERROR: you must be logged in")) {
+            val waivers = LensWaivers(log = {})
+            waivers.heard(paid, closed(said))
+            assertTrue(waivers.mayAuthenticate(paid), said)
+        }
+        for (said in listOf("blocked: you are not authorized", "error: authors required", "rate-limited: slow down")) {
+            assertEquals(null, AuthGate.refusalIn(ClosedMessage("sub", said)), said)
+        }
+        val waivers = LensWaivers(log = {})
+        waivers.heard(gated, closed("please sign in, or ask with `include:spam`"))
+        assertTrue(waivers.waives(gated), "the waiver first, as from a refusal with the prefix")
+        assertFalse(waivers.mayAuthenticate(gated))
+    }
+
+    @Test
     fun `a signed-in relay with no waiver may be answering through a lens`() {
         val waivers = LensWaivers(log = {})
         waivers.heard(paid, closed("auth-required: members only"))

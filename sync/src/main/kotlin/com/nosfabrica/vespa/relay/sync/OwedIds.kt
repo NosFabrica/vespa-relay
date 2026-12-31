@@ -37,7 +37,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * The ids a reconcile named at [url] that were neither delivered nor answered for: quartz drops a by-id
  * REQ that goes quiet, or is closed, without a word, and its sync still succeeds. An id is answered for
- * once a REQ naming it ends in an EOSE having brought nothing, as for an event deleted since.
+ * once a REQ naming it ends in an EOSE having brought nothing, as for an event deleted since; not by an
+ * EOSE with NIP-67's `auth` hint, which says a signed-in reader may be served more.
  */
 internal class OwedIds(
     private val url: NormalizedRelayUrl,
@@ -103,7 +104,7 @@ internal class OwedIds(
 
             // A round that brought some may be a relay capping every REQ: quartz asks again for the rest.
             is EoseMessage -> {
-                asked[msg.subId]?.takeIf { !it.brought }?.let { owed -= it.ids }
+                asked[msg.subId]?.takeIf { !it.brought && !msg.needsAuth() }?.let { owed -= it.ids }
             }
 
             else -> {}

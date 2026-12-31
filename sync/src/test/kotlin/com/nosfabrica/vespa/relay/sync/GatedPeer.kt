@@ -56,6 +56,8 @@ internal class GatedPeer(
     private val corpus: List<Event>,
     private val membersOnly: Boolean = false,
     private val gated: Boolean = true,
+    /** What [membersOnly] says to an unsigned read. */
+    private val membersWords: String = "auth-required: this relay serves its members only",
     /** Refuses an EVENT from an unsigned connection `auth-required:`, as a members-only write relay does. */
     private val membersWrite: Boolean = false,
     /** Answers an unsigned REQ with nothing and a NIP-67 `["EOSE",sub,["auth"]]`, the whole set once signed in. */
@@ -130,7 +132,7 @@ internal class GatedPeer(
         private fun served(filter: JsonObject): Pair<List<Event>?, String?> {
             val waived = SearchQuery.parse(filter["search"]?.jsonPrimitive?.content).includeSpam
             if (authHint && !signedIn) return emptyList<Event>() to null
-            if (membersOnly && !signedIn) return null to "auth-required: this relay serves its members only"
+            if (membersOnly && !signedIn) return null to membersWords
             if (gated && !waived && !signedIn) return null to "auth-required: this relay answers through a web of trust. Sign in, or ask with `include:spam`."
             if (gated && !waived) return emptyList<Event>() to null
             return corpus.filter { matches(filter, it) } to null

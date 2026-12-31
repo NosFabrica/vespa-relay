@@ -169,6 +169,22 @@ class GatedPeerTest {
             assertEquals(cards.size, diff.needIds.size)
         }
 
+    /** Some relays ask for the login without NIP-01's `auth-required:`; quartz's responder reads the prefix alone. */
+    @Test
+    fun `a relay that asks for a login in its own words is signed in to`() {
+        for (words in listOf("please authenticate first", "restricted: authentication required")) {
+            withRouter({ GatedPeer(it, cards, membersOnly = true, gated = false, membersWords = words) }) { router, peer, _ ->
+                val reads = WaivedReads(ClientRelayReads(router.client), router.waivers)
+                reads.page(url, ask, 5_000) {}
+                while (peer.auths.get() == 0) delay(20)
+                val got = mutableListOf<Event>()
+                reads.page(url, ask, 5_000) { got += it }
+                assertEquals(1, peer.auths.get(), "signed in once: $words")
+                assertEquals(cards.size, got.size, words)
+            }
+        }
+    }
+
     /**
      * One enforcing retraction audit of [store] against the peer, after a first that may be refused.
      *

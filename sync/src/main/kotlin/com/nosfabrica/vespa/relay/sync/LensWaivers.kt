@@ -179,7 +179,7 @@ internal class LensWaivers(
 
         internal fun namesWaiver(said: String): Boolean {
             val prefix = MachineReadablePrefix.parse(said)
-            return (prefix == MachineReadablePrefix.AUTH_REQUIRED || prefix == MachineReadablePrefix.RESTRICTED) && said.contains(TOKEN)
+            return (prefix == MachineReadablePrefix.RESTRICTED || AuthGate.asksForLogin(said)) && said.contains(TOKEN)
         }
 
         /**

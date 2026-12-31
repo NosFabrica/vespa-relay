@@ -46,11 +46,11 @@ interface AuthGate {
         val said: String?,
         /** A REQ, COUNT or NEG-OPEN was refused; a NOTICE, which names nothing, is taken as one. False for an EVENT's `OK`. */
         val ofRead: Boolean,
-        /** An `auth-required:` sentence, or an EOSE `auth` hint: more is served to a signed-in reader. */
+        /** An `auth-required:` sentence or the same in the relay's own words, or an EOSE `auth` hint: more is served to a signed-in reader. */
         val asksAuth: Boolean,
     )
 
-    /** An `auth-required:` or `restricted:` refusal, or an EOSE `auth` hint, from [url], heard before the responder acts on it. */
+    /** An `auth-required:` or `restricted:` refusal, one that [asksForLogin], or an EOSE `auth` hint, from [url], heard before the responder acts on it. */
     fun heard(
         url: NormalizedRelayUrl,
         refusal: Refusal,
@@ -72,15 +72,31 @@ interface AuthGate {
                     else -> null
                 } ?: return null
             val prefix = MachineReadablePrefix.parse(said)
-            if (prefix != MachineReadablePrefix.AUTH_REQUIRED && prefix != MachineReadablePrefix.RESTRICTED) return null
-            return Refusal(said, ofRead = msg !is OkMessage, asksAuth = prefix == MachineReadablePrefix.AUTH_REQUIRED)
+            val asksAuth = asksForLogin(said)
+            if (!asksAuth && prefix != MachineReadablePrefix.RESTRICTED) return null
+            return Refusal(said, ofRead = msg !is OkMessage, asksAuth = asksAuth)
         }
+
+        /**
+         * Whether [said] asks us to sign in: `auth-required:`, or the same in words, as relays that do
+         * not use the prefix say it (`please authenticate first`). Quartz's own reading of a refusal.
+         * Remove when quartz makes `MachineReadablePrefix.asksForLogin` public.
+         */
+        fun asksForLogin(said: String): Boolean = MachineReadablePrefix.parse(said) == MachineReadablePrefix.AUTH_REQUIRED || ASKS_FOR_LOGIN.any { it.containsMatchIn(said) }
+
+        private val ASKS_FOR_LOGIN =
+            listOf(
+                Regex("\\bauth(entication)?[\\s_-]+(is\\s+)?(required|needed)\\b", RegexOption.IGNORE_CASE),
+                Regex("\\b(requires?|needs?)\\s+(nip-?42\\s+)?auth(entication)?\\b", RegexOption.IGNORE_CASE),
+                Regex("\\b(please|must|need\\s+to|have\\s+to)\\s+(first\\s+)?(be\\s+)?(auth|authenticated?|log(ged)?[\\s-]?in|sign(ed)?[\\s-]?in)\\b", RegexOption.IGNORE_CASE),
+            )
     }
 }
 
 /**
  * Hands [gate] every refusal, and signs in at once where one opened the gate on a refusal quartz's
- * responder does not re-authenticate on by itself (it does on a CLOSED and on an EOSE `auth` hint).
+ * responder does not re-authenticate on by itself (it does on an `auth-required:` CLOSED and on an
+ * EOSE `auth` hint; twice for one challenge signs once).
  * Registered on the client before the responder, so the gate has decided by the time the responder asks it.
  */
 internal class AuthGateListener(
@@ -95,7 +111,8 @@ internal class AuthGateListener(
         val refusal = AuthGate.refusalIn(msg) ?: return
         val before = gate.mayAuthenticate(relay.url)
         gate.heard(relay.url, refusal)
-        if (!before && msg !is ClosedMessage && msg !is EoseMessage && gate.mayAuthenticate(relay.url)) reauthenticate(relay.url)
+        val answeredByQuartz = msg is EoseMessage || (msg is ClosedMessage && MachineReadablePrefix.parse(msg.message) == MachineReadablePrefix.AUTH_REQUIRED)
+        if (!before && !answeredByQuartz && gate.mayAuthenticate(relay.url)) reauthenticate(relay.url)
     }
 }
 
