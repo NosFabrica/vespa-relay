@@ -4,6 +4,13 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## A write lane for bulk publishers you run (December 2026)
+
+Nothing to do: with `RELAY_PUBLISHER_PUBKEYS` empty, the default, nothing changes. To move a bulk publisher off the
+queue your clients share, give it a key used for nothing else, list the key's npub there and restart the relay; the
+publisher signs in with it (NIP-42) before its first event. Taking the npub out puts it back on the clients' lane. See
+[configuration.md](configuration.md).
+
 ## `vespa-compaction` hands back the memory a mass delete frees (December 2026)
 
 Nothing to do. The image has a second command beside the relay, `/app/relay/bin/vespa-compaction status|hold|release`,
