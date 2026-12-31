@@ -157,6 +157,8 @@ internal class NegentropyPager(
     private val drops: NegentropyDrops = NegentropyDrops(),
     /** Whether a hook of ours, parked in our full ingest queue, holds this relay's socket right now. */
     private val stalledByUs: (NormalizedRelayUrl) -> Boolean = { false },
+    /** How many times such a hook was parked so far: quartz reports a lost download only once the others are in. */
+    private val stallsSoFar: (NormalizedRelayUrl) -> Long = { 0L },
 ) {
     private val dense = DenseDrain(local, peer, drops)
 
@@ -237,6 +239,9 @@ internal class NegentropyPager(
         /** Only a window left unread counts toward giving up; one the fallback read was still read. */
         private var unclaimedInARow = 0
         private var droppedInARow = 0
+
+        /** Windows that reconciled and then brought none of what they named. */
+        private var unservedInARow = 0
 
         /** Once negentropy keeps dropping, the rest of the sweep pages without opening it. */
         private var pagingOnly = rememberedPagingOnly()
@@ -382,6 +387,7 @@ internal class NegentropyPager(
             listing.landed()
             unclaimedInARow = 0
             droppedInARow = 0
+            unservedInARow = 0
             state.stopPagingOnly(url)
         }
 
@@ -434,6 +440,8 @@ internal class NegentropyPager(
             var pagedHere = 0
             // The cursor may only advance over ground that was read; a refused REQ read nothing.
             var refusedHere = false
+            var servedHere = false
+            val stallsBefore = stallsSoFar(url)
             try {
                 // quartz counts from zero per NEG-OPEN; offset so the progress line never walks backwards.
                 val base = downloaded
@@ -452,13 +460,17 @@ internal class NegentropyPager(
                             if (drained.refused) refusedHere = true
                             pagedHere++
                         },
-                        onEvent = deliver,
+                        onEvent = { event ->
+                            servedHere = true
+                            deliver(event)
+                        },
                     )
                 downloaded += result.downloaded
                 reconciled++
                 paged += pagedHere
                 unclaimedInARow = 0
                 droppedInARow = 0
+                unservedInARow = 0
                 state.stopPagingOnly(url)
                 size.learn(result)
                 if (refusedHere) {
@@ -478,7 +490,11 @@ internal class NegentropyPager(
                     }
 
                     NegentropySyncException.Reason.UNAVAILABLE -> {
-                        dropped(e, sweepWindow, held, askedAtMs)
+                        if (e.failure == NegentropySyncException.Failure.DOWNLOADS_FAILED) {
+                            unserved(e, sweepWindow, held, askedAtMs, countsAgainst = !servedHere && stallsSoFar(url) == stallsBefore)
+                        } else {
+                            dropped(e, sweepWindow, held, askedAtMs)
+                        }
                     }
                 }
             }
@@ -507,6 +523,32 @@ internal class NegentropyPager(
             }
             unclaimedInARow = 0
             droppedInARow = 0
+        }
+
+        /**
+         * The window reconciled, and the relay did not send all it named: no failure of negentropy, so it is
+         * paged and nothing is remembered. A relay that sends nothing by id, window after window, is paged for
+         * the rest of this sweep: each one costs the wait for downloads that never come.
+         */
+        private suspend fun unserved(
+            e: NegentropySyncException,
+            sweepWindow: LongRange,
+            held: Int?,
+            askedAtMs: Long,
+            countsAgainst: Boolean,
+        ): SweepOutcome? {
+            System.err.println(
+                "router: sweep ${url.url} window [${sweepWindow.first}, ${sweepWindow.last}] reconciled but was not all sent" +
+                    " (${drops.record(url, held, e)}) — paging this window",
+            )
+            droppedInARow = 0
+            pageWindow(sweepWindow, askedAtMs, "the fallback page was refused or cut short too")
+            unservedInARow = if (countsAgainst) unservedInARow + 1 else 0
+            if (unservedInARow >= UNSERVED_BEFORE_PAGING && stack.isNotEmpty()) {
+                pagingOnly = true
+                System.err.println("router: sweep ${url.url} sent nothing by id for $unservedInARow window(s) in a row — paging the rest of this sweep")
+            }
+            return stopAfterPaging(sweepWindow)
         }
 
         /** Negentropy could not do this window: give up on it for the sweep, or page the window. */
@@ -763,5 +805,8 @@ internal class NegentropyPager(
 
         /** Negentropy failures in a row before the rest of a sweep pages without opening it. */
         internal const val DROPS_BEFORE_PAGING_ONLY = 2
+
+        /** Windows in a row whose ids the relay named and sent none of, before the rest of this sweep pages. */
+        internal const val UNSERVED_BEFORE_PAGING = 3
     }
 }

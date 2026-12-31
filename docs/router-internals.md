@@ -208,7 +208,9 @@ then the ones of them we hold, then a reconcile against those, so a small relay'
 audit costs what the relay holds and not what we do. A list too long, or one that
 does not come, leaves the window to be cut by our own count. Every id a relay
 names is owed (`OwedIds`): one it neither sends nor answers for is asked for once
-more, and then the window is not claimed. A sweep gives its slot up after 15
+more, fifty ids to a REQ, and then the window is paged. That is not negentropy
+failing: it strikes nothing, and only a relay that sends nothing by id for three
+windows running is paged for the rest of that sweep. A sweep gives its slot up after 15
 minutes when another audit waits, and one our own full ingest queue silenced is
 not struck; both resume at the next visit. The audit's log line says how many
 windows it read, how many by list, and how much of its time went to our own reads.

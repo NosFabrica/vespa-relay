@@ -78,6 +78,9 @@ internal enum class PeerKind {
     /** Never answers its first by-id REQ, and every one after. */
     SWALLOWS_A_BATCH,
 
+    /** Never answers a by-id REQ that names its newest event we lack, and pages it. */
+    IGNORES_ONE_ID,
+
     /** Closes every by-id REQ, and pages. */
     REFUSES_IDS,
 }
@@ -91,6 +94,9 @@ internal class FleetPeer(
 ) {
     val opens = AtomicInteger()
     val byIds = AtomicInteger()
+
+    /** The newest event we lack. */
+    val unserved = corpus.lastOrNull { it.id in missingHere }?.id ?: "none"
 }
 
 /**
@@ -311,6 +317,7 @@ internal class AuditFleet(
                     "REQ" -> {
                         if ("ids" in frame[2].jsonObject && asksForItsOwn(frame[2].jsonObject)) {
                             if (peer.kind == PeerKind.SWALLOWS_A_BATCH && peer.byIds.incrementAndGet() == 1) return true
+                            if (peer.kind == PeerKind.IGNORES_ONE_ID && peer.unserved in msg) return true
                             if (peer.kind == PeerKind.REFUSES_IDS) {
                                 reply("""["CLOSED","$sub","error: too many ids"]""")
                                 return true

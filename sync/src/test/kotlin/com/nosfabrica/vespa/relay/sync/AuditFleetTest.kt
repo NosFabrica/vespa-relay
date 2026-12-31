@@ -72,6 +72,12 @@ class AuditFleetTest {
     }
 
     @Test
+    fun `an id a relay names and never sends costs its window a page, not the audit`() {
+        val fleet = fleetOf(Triple(PeerKind.IGNORES_ONE_ID, 300, 2), Triple(PeerKind.IGNORES_ONE_ID, 20_000, 2))
+        assertAllVerified(fleet, fleet.run(limitMs = 60_000))
+    }
+
+    @Test
     fun `a relay that closes every by-id REQ is not verified short of its events`() {
         val fleet = fleetOf(Triple(PeerKind.REFUSES_IDS, 400, 6))
         val report = fleet.run(limitMs = 5_000)

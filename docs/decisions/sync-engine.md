@@ -221,6 +221,14 @@ in a window then recorded verified. `OwedIds` keeps what was named until it is
 delivered or an EOSE answers for it. By delivery, not off the wire: an event that
 arrives after quartz closed the REQ reaches nobody.
 
+**A lost download is not a failed negentropy.** One id a relay named and would not
+send, in its newest window, used to end the audit as "will not open negentropy",
+and in two neighbouring windows sent it to a day of paging. The window is paged and
+the sweep goes on. A relay that sends nothing by id is still paged after three such
+windows, for that sweep alone: each window otherwise waits minutes for nothing.
+Windows our own queue stalled in are left out of that count, by counting stalls and
+not by looking for one: quartz says what it lost only after the other batches are in.
+
 **Our own full queue strikes no relay.** A hook parked in ingest holds the
 socket's reader, so a healthy relay reads as silent; that was a strike toward
 "cannot reconcile" and a day of paging. The attempt is handed back as well.

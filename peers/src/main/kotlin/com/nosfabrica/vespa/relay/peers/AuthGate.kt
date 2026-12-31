@@ -44,7 +44,7 @@ interface AuthGate {
     class Refusal(
         /** The relay's words; null for a NIP-67 EOSE `auth` hint, which has none. */
         val said: String?,
-        /** A REQ, COUNT or NEG-OPEN was refused; a NOTICE, which names nothing, is taken as one. False for an EVENT's `OK`. */
+        /** A REQ, COUNT or NEG-OPEN was refused, or a NOTICE said `auth-required:`. False for an EVENT's `OK`, and for a NOTICE in the relay's own words: a greeting refuses no read. */
         val ofRead: Boolean,
         /** An `auth-required:` sentence or the same in the relay's own words, or an EOSE `auth` hint: more is served to a signed-in reader. */
         val asksAuth: Boolean,
@@ -74,7 +74,7 @@ interface AuthGate {
             val prefix = MachineReadablePrefix.parse(said)
             val asksAuth = asksForLogin(said)
             if (!asksAuth && prefix != MachineReadablePrefix.RESTRICTED) return null
-            return Refusal(said, ofRead = msg !is OkMessage, asksAuth = asksAuth)
+            return Refusal(said, ofRead = msg !is OkMessage && (msg !is NoticeMessage || prefix != null), asksAuth = asksAuth)
         }
 
         /**

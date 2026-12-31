@@ -46,6 +46,9 @@ import java.util.concurrent.atomic.AtomicInteger
 /** Ids per by-id fetch of a waived window's reconcile, quartz's own batch. */
 private const val ID_FETCH_BATCH = 500
 
+/** Ids per second ask: small, so an id the relay will not answer for takes few others with it. */
+private const val OWED_BATCH = 50
+
 /** By-id fetches of a waived window at once, quartz's `negentropySync` default. */
 private const val BY_ID_FETCHES = 8
 
@@ -144,13 +147,16 @@ internal class ClientWindowSync(
         val ownFetch = fetchesOwnIds(url, wire)
         val named = Collections.synchronizedList(ArrayList<String>())
         val owed = OwedIds(url)
+        var served = false
         val deliver: suspend (Event) -> Unit = { event ->
+            served = true
             onEvent(event)
             owed.delivered(event.id)
         }
         client.addConnectionListener(owed)
         try {
             var walkedBack: ListedIndex.WalkedBack? = null
+            var unserved: NegentropySyncException? = null
             val result =
                 try {
                     client.boundedNegentropy(url, wire, quietMs = quietMs) {
@@ -175,12 +181,26 @@ internal class ClientWindowSync(
                     // Said once what it did name is in: the caller claims the part above its reach.
                     walkedBack = e
                     null
+                } catch (e: NegentropySyncException) {
+                    if (e.failure != NegentropySyncException.Failure.DOWNLOADS_FAILED) throw e
+                    unserved = e
+                    null
                 }
             val byId = if (ownFetch) window.copy(search = LensWaivers.TOKEN) else wire
             var fetched = 0
-            if (ownFetch) fetched += fetchByIds(url, wire, byId, named.toList(), BY_ID_FETCHES, deliver)
+            if (ownFetch && unserved == null) fetched += fetchByIds(url, wire, byId, named.toList(), BY_ID_FETCHES, deliver)
             // One more ask, a REQ at a time: what silenced or closed them is often how many ran at once.
-            owed.left().takeIf { it.isNotEmpty() }?.let { fetched += fetchByIds(url, wire, byId, it, 1, deliver) }
+            val left = owed.left()
+            // Not of a relay that served none of many: it answers no by-id REQ, and the wait can be minutes.
+            if (left.isNotEmpty() && (unserved == null || served || left.size <= ID_FETCH_BATCH)) {
+                try {
+                    fetched += fetchByIds(url, wire, byId, left, 1, deliver, OWED_BATCH)
+                } catch (e: NegentropySyncException) {
+                    throw unserved ?: e
+                }
+            }
+            // Even with nothing left owed: quartz may have given up before every id was named.
+            unserved?.let { throw it }
             if (owed.left().isNotEmpty()) throw downloadsGaveUp(url, wire)
             if (result == null) throw checkNotNull(walkedBack)
             return NegentropySyncResult(result.needCount, result.haveCount, result.downloaded + fetched, result.windows, result.peerCap, result.skipped - named.size)
@@ -238,6 +258,7 @@ internal class ClientWindowSync(
         ids: List<String>,
         atOnce: Int,
         onEvent: suspend (Event) -> Unit,
+        batchSize: Int = ID_FETCH_BATCH,
     ): Int {
         val pace = DownloadPace()
         val fetched = AtomicInteger()
@@ -246,7 +267,7 @@ internal class ClientWindowSync(
         client.boundedNegentropy(url, wire, quietMs = quietMs) {
             coroutineScope {
                 val batches = Channel<List<String>>(Channel.UNLIMITED)
-                ids.chunked(ID_FETCH_BATCH).forEach(batches::trySend)
+                ids.chunked(batchSize).forEach(batches::trySend)
                 batches.close()
                 repeat(atOnce) {
                     launch {

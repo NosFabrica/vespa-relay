@@ -90,6 +90,9 @@ class NegentropyPagerTest {
         val statesCap: Boolean = true,
         // Every window from this call on is dropped as well.
         val failFrom: Int = Int.MAX_VALUE,
+        /** The drops are by-id downloads left unanswered, not NEG-OPENs. */
+        val unserved: Boolean = false,
+        val whenUnserved: () -> Unit = {},
     ) : UnlistedSync {
         val asked = mutableListOf<LongRange>()
         val reconciled = mutableListOf<LongRange>()
@@ -113,6 +116,10 @@ class NegentropyPagerTest {
             targetsSeen += targetWindow
             val call = calls++
             if (call in failAt || call >= failFrom) {
+                if (unserved) {
+                    whenUnserved()
+                    throw NegentropySyncException(url, window, NegentropySyncException.Reason.UNAVAILABLE, "never answered", failure = NegentropySyncException.Failure.DOWNLOADS_FAILED)
+                }
                 throw NegentropySyncException(url, window, NegentropySyncException.Reason.UNAVAILABLE, "relay disconnected")
             }
             val done = mutableListOf<LongRange>()
@@ -721,6 +728,47 @@ class NegentropyPagerTest {
             val second = pager(FakeIndex(density), healthy, state, tuning).sweep(mirror, relay, notes, leg(1_000, 1_999)) {}
             assertTrue(second.complete)
             healthy.asked.forEach { assertTrue(it.last < mark.downTo, "resumed windows must stay below the cursor, asked $it against $mark") }
+        }
+
+    @Test
+    fun `a first window whose downloads go unanswered is paged and the sweep goes on`() =
+        runBlocking {
+            val peer = FakePeer(Density(perSecond = 100), failAt = setOf(0), unserved = true)
+            val out = pager(FakeIndex(Density(perSecond = 100)), peer, tuning = unbounded).sweep(mirror, relay, notes, leg(1_000, 1_999)) {}
+
+            assertTrue(out.complete)
+            assertTrue(out.negentropyUsable)
+            assertEquals(1, peer.pagedRanges.size)
+            assertTiles(peer.reconciled + peer.pagedRanges, 1_000, 1_999)
+        }
+
+    @Test
+    fun `unanswered downloads in two windows running do not switch the relay to paging`() =
+        runBlocking {
+            val state = SweepState(null)
+            val peer = FakePeer(Density(perSecond = 100), failAt = setOf(1, 2), unserved = true)
+            val out = pager(FakeIndex(Density(perSecond = 100)), peer, state, unbounded).sweep(mirror, relay, notes, leg(1_000, 1_999)) {}
+
+            assertTrue(out.complete)
+            assertEquals(2, peer.pagedRanges.size, "only the two windows")
+            assertNull(state.pagingOnlySince(relay))
+        }
+
+    @Test
+    fun `a relay that never sends an id is paged for the rest of the sweep and not after it, unless our queue was full`() =
+        runBlocking {
+            val state = SweepState(null)
+            val peer = FakePeer(Density(perSecond = 100), failFrom = 0, unserved = true)
+            assertTrue(pager(FakeIndex(Density(perSecond = 100)), peer, state, unbounded).sweep(mirror, relay, notes, leg(1_000, 1_999)) {}.complete)
+            assertEquals(NegentropyPager.UNSERVED_BEFORE_PAGING, peer.asked.size)
+            assertNull(state.pagingOnlySince(relay))
+
+            // Parked during each window, and in again by the time it fails.
+            var stalls = 0L
+            val stalled = FakePeer(Density(perSecond = 100), failFrom = 0, unserved = true, whenUnserved = { stalls++ })
+            NegentropyPager(FakeIndex(Density(perSecond = 100)), stalled, SweepState(null), unbounded, stallsSoFar = { stalls })
+                .sweep(mirror, relay, notes, leg(1_000, 1_999)) {}
+            assertTrue(stalled.asked.size > NegentropyPager.UNSERVED_BEFORE_PAGING, "silence of ours is not counted")
         }
 
     // ---- paging-only, remembered per relay -------------------------------------

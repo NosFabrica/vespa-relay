@@ -140,10 +140,25 @@ class IngestPipeline(
     val queued = AtomicInteger()
 
     /** Producers suspended in a full queue, per relay, counted only while the send actually suspends. */
-    private val parked = ConcurrentHashMap<NormalizedRelayUrl, AtomicInteger>()
+    private val parked = ConcurrentHashMap<NormalizedRelayUrl, Parking>()
+
+    private class Parking {
+        val now = AtomicInteger()
+        val ever = AtomicLong()
+
+        fun enter() {
+            ever.incrementAndGet()
+            now.incrementAndGet()
+        }
+
+        fun leave() = now.decrementAndGet()
+    }
 
     /** How many producers are suspended in a full queue on this relay's events right now. */
-    fun parkedOn(url: NormalizedRelayUrl): Int = parked[url]?.get() ?: 0
+    fun parkedOn(url: NormalizedRelayUrl): Int = parked[url]?.now?.get() ?: 0
+
+    /** How many times a producer was suspended on this relay's events so far, over or not. */
+    fun parksOn(url: NormalizedRelayUrl): Long = parked[url]?.ever?.get() ?: 0L
 
     /** At capacity: the next [submit] would suspend its caller, and with it that caller's socket. */
     fun isFull(): Boolean = queued.get() >= capacity
@@ -225,12 +240,12 @@ class IngestPipeline(
             intakeBudget?.let { budget ->
                 approxHeapBytes(event).also { bytes ->
                     if (!budget.tryAcquire(bytes)) {
-                        val held = origin.url?.let { parked.getOrPut(it) { AtomicInteger() } }
-                        held?.incrementAndGet()
+                        val held = origin.url?.let { parked.computeIfAbsent(it) { Parking() } }
+                        held?.enter()
                         try {
                             budget.acquire(bytes)
                         } finally {
-                            held?.decrementAndGet()
+                            held?.leave()
                         }
                     }
                 }
@@ -242,12 +257,12 @@ class IngestPipeline(
             val inbound = Inbound(event, skipVerify, origin, onOutcome, weight)
             // The fast path first, so `parked` counts only a send that suspends.
             if (!this.inbound.trySend(inbound).isSuccess) {
-                val held = origin.url?.let { parked.getOrPut(it) { AtomicInteger() } }
-                held?.incrementAndGet()
+                val held = origin.url?.let { parked.computeIfAbsent(it) { Parking() } }
+                held?.enter()
                 try {
                     this.inbound.send(inbound)
                 } finally {
-                    held?.decrementAndGet()
+                    held?.leave()
                 }
             }
             bootName?.let { BootClock.once("$it: first event submitted") }
