@@ -98,6 +98,7 @@ class RelaySettingsTest {
         val d = relayFilesFromEnv(emptyMap())
         assertEquals(File("/var/lib/vespa-relay/fts-cursor.txt"), d.ftsCursor)
         assertNull(d.banState)
+        assertEquals(File("/var/lib/vespa-relay/address-keys.json"), d.addressKeys)
         assertEquals(File("/var/lib/vespa-relay/fts-cursor.txt"), relayFilesFromEnv(mapOf("FTS_CURSOR_FILE" to "")).ftsCursor)
         assertNull(relayFilesFromEnv(mapOf("RELAY_STATE_FILE" to "")).banState)
     }

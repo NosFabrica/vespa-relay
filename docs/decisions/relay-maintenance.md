@@ -377,3 +377,23 @@ and restarting the relay and the sync against nodes at 0.90 of memory lost three
   measures the fall itself. The time left is
   the nearer of two ends, the highest used slot coming down to the count and the lowest free one coming up to it: with
   the free slots all low, the limit fell by 160,000 at once and the first alone would have said eight times too long.
+
+## vespa-address-keys (`AddressKeysMain.kt`, `AddressKeyMove.kt`)
+
+- **The relay moves the store, and the command only asks.** The move takes days on a large store. A process started by
+  `docker exec` dies with the shell or the container and nothing starts it again, and a pod of its own would need its own
+  memory. The relay is up anyway and is the store's writer.
+- **The request is a file.** It is what a restart goes on by, and it needs neither a port nor a signature: whoever can run
+  the command in the container could stop the relay too. The command and the relay each write a file of their own, so
+  neither overwrites the other's.
+- **The stage alone does not restart a move.** A store found at stage 1 or 2 with no request is reported, in the log and by
+  `status`, and left: the disk may have been lost, or another relay may be moving it.
+- **A failed run is run again by the relay**, from 30 s up to ten minutes apart. Over days a content node will restart, and
+  the store's move throws then. It goes on from what is left, and its claim keeps a second process out.
+- **`stop` exists because restarts no longer end the move.**
+- **The full-text reindex goes first on a boot with both.** It ends, and it only ever starts at a boot, so waiting for its
+  job is all that keeps the two apart.
+- **`start` refuses a package that lets Vespa compact, held or not.** The move ends when a walk meets nothing, and a walk
+  during a compaction can miss documents.
+- **The stage is read after a read that fails with the marker.** The gauge says 0 until something has asked, and a search
+  goes on with the stage it had when the marker cannot be read.
