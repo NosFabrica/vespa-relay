@@ -394,6 +394,9 @@ class StoreCalls(
 
         const val CALLER_INGEST_WRITE = "ingest.write"
 
+        /** The relay asking whether it holds a version of a protected replaceable the mirror brought. */
+        const val CALLER_PROTECTED_UPDATE = "protected.update"
+
         const val CALLER_VISIT_NEGENTROPY = "visit.negentropy"
 
         const val CALLER_AUDIT_RETRACTION = "audit.retraction"

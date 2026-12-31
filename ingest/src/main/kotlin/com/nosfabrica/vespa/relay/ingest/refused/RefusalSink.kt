@@ -42,14 +42,18 @@ object PermanentRefusals {
      * upstream for it again only draws the same refusal on every re-fetch and reconcile. Not
      * healable: nothing an upstream could be handed changes the relay's rules. Left out: a bad
      * signature (the same id can arrive correctly signed), a clock check (`created_at` too far
-     * ahead today is not tomorrow), text the engine cannot store (as for a local write), and the
+     * ahead today is not tomorrow), a protected replaceable the relay holds no version of (it may by the
+     * next offer), text the engine cannot store (as for a local write), and the
      * pipeline's own suppression answer.
      */
     fun isRelayPolicy(reason: String): Boolean = RELAY_POLICY.any { reason.startsWith(it) } && NOT_FOR_GOOD.none { it in reason }
 
+    /** In the relay's refusal of a mirrored protected replaceable (NIP-70) whose address it holds nothing at. */
+    const val NO_VERSION_HELD = "no version of it is held here to update"
+
     private val RELAY_POLICY = listOf("invalid:", "blocked:", "restricted:", "pow:")
 
-    private val NOT_FOR_GOOD = listOf("bad signature", "created_at is too far", "seconds in the future", "cannot store", "refused twice before")
+    private val NOT_FOR_GOOD = listOf("bad signature", "created_at is too far", "seconds in the future", "cannot store", "refused twice before", NO_VERSION_HELD)
 
     /** The subset a repair could plausibly fix by handing the relay something newer. */
     fun isHealable(reason: String): Boolean =

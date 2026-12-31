@@ -46,12 +46,12 @@ class RouterRefusalSink(
     healingPossible: Boolean = true,
     /** Writes go to the serving relay, whose final policy refusals then count too ([PermanentRefusals.isRelayPolicy]). */
     private val forwarded: Boolean = false,
-    /** Whether an event is a blocked author's, and so dropped here rather than forwarded to be refused. */
-    private val blocked: (Event) -> Boolean = { false },
+    /** Whether the relay would refuse an event whatever else it says (a blocked author's, a protected one), so it is dropped here. */
+    private val unwanted: (Event) -> Boolean = { false },
 ) : RefusalSink {
     override val tracksOrigins: Boolean = healingPossible
 
-    override fun isSuppressed(event: Event): Boolean = blocked(event) || (suppressionEnabled && refused.suppressed(event.id, event.createdAt))
+    override fun isSuppressed(event: Event): Boolean = unwanted(event) || (suppressionEnabled && refused.suppressed(event.id, event.createdAt))
 
     override fun onRefused(
         event: Event,

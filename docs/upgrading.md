@@ -4,6 +4,18 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## The mirror updates protected replaceables it holds, and forwards no other protected event (December 2026)
+
+Nothing to do; upgrade the relay and the sync together.
+
+- **A protected (NIP-70) profile, list or other replaceable is mirrored when the relay already holds a version of it**,
+  so an author who starts protecting one no longer leaves the old version served here. With none held it is still refused.
+- **Every other protected event is dropped by the sync before it is queued**, unless the relay's own key signed it. The
+  `restricted:` count on the `router: ingested` line falls, and the drops are counted as `protected (NIP-70) … not
+  mirrored, by design` there and `protectedNotMirrored` on `/stats.json`.
+- **With `SYNC_REFUSED_DIR` set, a dropped event's id is remembered at once**, and a negentropy sync does not download it
+  again. Unset, it is downloaded again on every pass.
+
 ## `vespa-compaction` hands back the memory a mass delete frees (December 2026)
 
 Nothing to do. The image has a second command beside the relay, `/app/relay/bin/vespa-compaction status|hold|release`,

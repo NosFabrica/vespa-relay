@@ -567,6 +567,14 @@ What may succeed later (`error:`, a `rate-limited:` the stream already waited ou
 `auth-required:`, no answer) is `Failed`, never `Rejected`: a `Rejected` id can end up
 suppressed, and a `Failed` one only withholds the band, so the walk retries it.
 
+**Protected events are dropped by the sync, not refused by the relay.** The relay refuses each one
+(NIP-70), after it was queued and sent. `ProtectedDrops` drops them at submit and, with
+`SYNC_REFUSED_DIR` set, remembers the id on the first sight: the refusal is a rule about the event, so a
+second download proves nothing. Only an id that hashes to its content is remembered, since a peer can add
+the tag to a copy of someone's public event. Replaceables go on to the relay, which alone knows whether it
+holds a version to update. In a batch a protected version contests nothing, like one dated ahead: the relay
+may refuse it, and the public version beaten by it would fail with it on every offer.
+
 **Deletes go as a signed ephemeral request** (`MirrorDelete`, kind 29391), because the
 retraction audit's delete-by-id has no Nostr command: it removes what an upstream stopped
 serving, without the authors' kind 5. The relay answers it in its event-command hook, ahead of

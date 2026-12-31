@@ -162,7 +162,7 @@ class BlockedIndexTest {
     @Test
     fun `the sink suppresses a blocked author with the refused filters off`() {
         relaySide.block(spammer.pubKey)
-        val sink = RouterRefusalSink(RefusedIds.disabled(), HealQueue(), suppressionEnabled = false, blocked = BlockedDrops(ledger)::drops)
+        val sink = RouterRefusalSink(RefusedIds.disabled(), HealQueue(), suppressionEnabled = false, unwanted = BlockedDrops(ledger)::drops)
         assertTrue(sink.isSuppressed(spam.first()))
         assertFalse(sink.isSuppressed(wanted.first()))
     }

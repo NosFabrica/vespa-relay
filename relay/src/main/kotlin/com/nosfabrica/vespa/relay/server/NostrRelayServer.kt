@@ -26,6 +26,7 @@ import com.nosfabrica.vespa.eventstore.StoreGateState
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.server.config.DEFAULT_REJECT_FUTURE_SECONDS
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.server.RelayServerBase
@@ -57,7 +58,7 @@ import kotlin.coroutines.CoroutineContext
  * that queue, never a given [ingest] or the store, which the composition root owns.
  */
 class NostrRelayServer(
-    store: IEventStore,
+    private val store: IEventStore,
     relayUrl: NormalizedRelayUrl,
     // Asked per connection: the hidden service's address can appear after this server started.
     alsoServedAt: () -> Set<NormalizedRelayUrl> = { emptySet() },
@@ -162,6 +163,9 @@ class NostrRelayServer(
 
     override val backend: SessionBackend =
         ObserverBackend(liveEventStore(negSessions.pacing(store), this.ingest), onObserver, servingPressure, searchGate, (store as? LensedEventStore)?.let { it::liveGate }, coldChecks, replays)
+
+    /** What lets the mirror, signed in as [relayPubkey], update a protected replaceable this relay holds; for whoever installs the command handler. */
+    fun protectedUpdates(relayPubkey: HexKey) = ProtectedUpdates(relayPubkey, store, backend)
 
     /** Connections with a ranked read running or queued right now. */
     val searchLanesOpen: Int get() = searchGate.lanesOpen

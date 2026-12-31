@@ -1104,9 +1104,24 @@ challenge went out on connect); for one signed in as another key
 `ProtectedEventAnswer` answers first, as quartz's command handler, with
 `restricted:`, NIP-42's word for that and the one `RelayWriter` reads as final.
 The mirror signs in as the relay's own key, so a protected event it pulls from
-another relay is refused, recorded by the refusal filter as a relay-policy
-refusal, and its band still closes; `auth-required:` there would read as
-transient and hold the band open for good. `ProtectedEventTest` drives all three.
+another relay is refused and its band still closes; `auth-required:` there would
+read as transient and hold the band open for good. `ProtectedEventTest` drives all three.
+
+**The mirror may update a protected replaceable we already hold.** NIP-70 alone
+would leave this relay serving the older version for good once an author starts
+protecting a profile or a relay list, so a replaceable or addressable from the
+mirror is taken when any version of its address is stored (`ProtectedUpdates`).
+It departs from NIP-70's letter there and nowhere else: the author had already
+published the address where we could mirror it. It still meets the policy stack,
+the signature check and the store's newest-wins, and no other key gets it. The
+hook runs before quartz's refusal, so it calls `policy.accept` and the backend
+itself and waits for the outcome; the mirror's socket reads nothing else
+meanwhile, which costs one batch write per such event. With no version held the
+refusal closes the band but is left out of the refused ids
+(`PermanentRefusals.NO_VERSION_HELD`): remembered, it would keep the update out
+after an older version arrived. A peer without NIP-77 is not asked again before
+its next `refetchThePastSeconds`, so that order heals late. A protected deletion
+(kind 5, 62) replaces nothing and is not taken.
 
 **A pubkey ban erases in the background, polled from the ban list.** quartz's `Nip86Server` awaits the
 purge, and one `store.delete` over an author's whole history holds both store writer locks until it

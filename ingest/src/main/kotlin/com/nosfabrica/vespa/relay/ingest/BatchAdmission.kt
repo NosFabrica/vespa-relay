@@ -35,6 +35,7 @@ import com.vitorpamplona.quartz.nip01Core.crypto.verifySignature
 import com.vitorpamplona.quartz.nip01Core.store.RejectionReason
 import com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent
 import com.vitorpamplona.quartz.nip62RequestToVanish.RequestToVanishEvent
+import com.vitorpamplona.quartz.nip70ProtectedEvts.isProtected
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -260,7 +261,8 @@ internal class BatchAdmission(
      * Each event's [copies] as one contest, except that every version of a plain replaceable's
      * address joins one contest, newest first, minus those the store already beats via
      * [DropProbes.newestVersions]. Addressables stay the store's business. Read before the writer lock, so not exact.
-     * A version dated ahead of the clock contests nothing: the relay may refuse it for its date, and the current one must still be written.
+     * A version dated ahead of the clock or protected (NIP-70) contests nothing: the relay may refuse it for
+     * its date or its publisher, and the current one must still be written.
      */
     private suspend fun dropSuperseded(
         batch: List<Inbound>,
@@ -278,7 +280,7 @@ internal class BatchAdmission(
         val now = nowSeconds()
         for (c in copies) {
             val e = batch[c[0]].event
-            if (!e.kind.isReplaceable() || e.kind.isAddressable() || e.createdAt > now) {
+            if (!e.kind.isReplaceable() || e.kind.isAddressable() || e.createdAt > now || e.isProtected()) {
                 contests.add(mutableListOf(c))
             } else {
                 byAddress.getOrPut(e.kind to e.pubKey) { ArrayList<List<Int>>(1).also { contests.add(it) } }.add(c)
