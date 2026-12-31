@@ -117,7 +117,7 @@ replaced or deleted. The rest are dropped on arrival and counted as `protectedNo
 a rule kept and not a failure; `protectedBy` beside it on `stats.json` names the
 relays that sent the most and the commonest kinds. Set `SYNC_REFUSED_DIR` so that a negentropy sync
 stops downloading them; a protected replaceable or deletion that changes nothing
-held is never remembered, because what it changes may still arrive.
+held is never remembered, because what it changes may still arrive. A repair (`heal`) never hands one to an upstream.
 
 ## Resuming a paged relay
 

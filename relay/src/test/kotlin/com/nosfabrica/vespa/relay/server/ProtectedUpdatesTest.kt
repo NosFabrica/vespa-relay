@@ -121,6 +121,18 @@ class ProtectedUpdatesTest {
     }
 
     @Test
+    fun `an event whose second d tag names the address does not hold it`() {
+        val held = version(1_000, kind = 30_023, d = "mine", protect = false)
+        val decoy: Event = author.sign(3_000, 30_023, arrayOf(arrayOf("d", "other"), arrayOf("d", "mine")), "")
+        hold(held)
+        hold(decoy)
+        val newer = version(2_000, kind = 30_023, d = "mine")
+        val ok = publish(newer)
+        assertTrue(",true," in ok, ok)
+        assertEquals(setOf(newer.id, decoy.id), stored().toSet())
+    }
+
+    @Test
     fun `a version of nothing held is refused, finally for the walk but not for good`() {
         val first = version(2_000)
         val ok = publish(first)

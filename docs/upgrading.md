@@ -17,6 +17,11 @@ Nothing to do; upgrade the relay and the sync together.
   mirrored, by design` there and `protectedNotMirrored` on `/stats.json`, whose `protectedBy` says which relays and kinds.
 - **With `SYNC_REFUSED_DIR` set, a dropped event's id is remembered at once**, and a negentropy sync does not download it
   again. Unset, it is downloaded again on every pass.
+- **If `SYNC_REFUSED_DIR` was already set, delete its `refused-e*.cf` files once, with the sync stopped.** They may
+  remember protected profiles and deletions the relay refused before this, which would never be offered to it again.
+  They fill up again on their own; the cost is one more download of what they held.
+- **A repair never sends a protected event to an upstream that serves an old copy**: it would refuse it, and the sync
+  would then send that upstream no repairs for six hours.
 
 ## A write lane for bulk publishers you run (December 2026)
 

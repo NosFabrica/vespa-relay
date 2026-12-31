@@ -123,8 +123,11 @@ class ProtectedUpdates(
         val versions = Filter(kinds = listOf(kind), authors = listOf(author))
         return when {
             !kind.isAddressable() -> read(versions.copy(limit = 1)).firstOrNull()
+
             d.isEmpty() -> withoutD(versions)
-            else -> read(versions.copy(tags = mapOf("d" to listOf(d)), limit = 1)).firstOrNull()
+
+            // The tag index holds every `d` an event carries; its address is the first.
+            else -> read(versions.copy(tags = mapOf("d" to listOf(d)), limit = TARGETS)).firstOrNull { it.tags.dTag() == d }
         }
     }
 
