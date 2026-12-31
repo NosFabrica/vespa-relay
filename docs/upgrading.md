@@ -22,6 +22,8 @@ Nothing to do; upgrade the relay and the sync together.
   They fill up again on their own; the cost is one more download of what they held.
 - **A repair never sends a protected event to an upstream that serves an old copy**: it would refuse it, and the sync
   would then send that upstream no repairs for six hours.
+- **An `up` stream no longer pushes other authors' protected events.** An upstream you keep as a full copy of this relay
+  will not receive them. They still count among what the `router: up … pushed` line says it lacks.
 
 ## A write lane for bulk publishers you run (December 2026)
 

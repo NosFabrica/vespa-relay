@@ -26,12 +26,14 @@ import com.nosfabrica.vespa.relay.peers.probeIdleMs
 import com.nosfabrica.vespa.relay.store.StoreCalls
 import com.nosfabrica.vespa.relay.store.storeCall
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.NegentropyStoreSync
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.negentropyReconcileIds
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import com.vitorpamplona.quartz.nip01Core.store.IdAndTime
+import com.vitorpamplona.quartz.nip70ProtectedEvts.isProtected
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -44,7 +46,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The `up` direction: every [intervalSec], pushes our matching events to each upstream of a stream
- * that lacks them, through quartz's [NegentropyStoreSync], each url within one interval's budget.
+ * that lacks them, through quartz's [NegentropyStoreSync], each url within one interval's budget. A
+ * protected event (NIP-70) stays here unless we signed it: only its author may publish it.
  */
 internal class UpstreamPush(
     private val client: NostrClient,
@@ -60,6 +63,8 @@ internal class UpstreamPush(
     private val waivers: LensWaivers = LensWaivers.none(),
     private val tor: TorTransport? = null,
     private val torSlots: TorSlots = TorSlots(),
+    /** The key we sign in with, whose own protected events are pushed. */
+    private val ownPubkey: HexKey? = null,
     /**
      * How many of the filter's events the upstream holds, by a reconcile against our snapshot, before
      * anything is pushed; null when it could not be reconciled. Asked only when the pass before left no
@@ -78,7 +83,7 @@ internal class UpstreamPush(
     /** One url's push against the pass's snapshot; quartz's group unless a test stands in. */
     private val pushGroup: suspend (SyncUpstream, List<IdAndTime>) -> NegentropyStoreSync.GroupResult = { up, local ->
         val wire = waivers.onWire(up.url, up.filter)
-        client.boundedNegentropy(up.url, wire) { NegentropyStoreSync(client, BookedReads(store), upOnly(intervalSec, probeIdleMs(up.url, tor, NEG_IDLE_MS))).syncGroup(up.url, wire, local) }
+        client.boundedNegentropy(up.url, wire) { NegentropyStoreSync(client, PublishableReads(store, ownPubkey), upOnly(intervalSec, probeIdleMs(up.url, tor, NEG_IDLE_MS))).syncGroup(up.url, wire, local) }
     },
 ) {
     /** Holds back a push to an upstream whose set shrank too far to believe. */
@@ -184,14 +189,15 @@ internal class UpstreamPush(
         return false
     }
 
-    /** The store as quartz's group reads it: the by-id fetches of what an upstream lacks, booked like every other store call. */
-    private class BookedReads(
+    /** The store as quartz's group reads it: the by-id fetches of what an upstream lacks, booked like every other store call, less what is not ours to publish. */
+    private class PublishableReads(
         private val store: IEventStore,
+        private val ownPubkey: HexKey?,
     ) : IEventStore by store {
         override suspend fun <T : Event> query(filter: Filter): List<T> =
             storeCall(StoreCalls.CALLER_PUSH_UPSTREAM, StoreCalls.OP_QUERY, StoreCalls.ids(filter.ids?.size ?: 0)) {
-                store.query(filter)
-            }
+                store.query<T>(filter)
+            }.filterNot { it.pubKey != ownPubkey && it.isProtected() }
     }
 
     companion object {

@@ -278,7 +278,7 @@ class SyncEngine(
             links = ClientRelayLinks(client, sockets),
         )
 
-    private val upPush = UpstreamPush(client, store, config.upIntervalSec, streamGate, scope, waivers, tor, torSlots)
+    private val upPush = UpstreamPush(client, store, config.upIntervalSec, streamGate, scope, waivers, tor, torSlots, signer?.pubKey)
     private val pressure = servingPressure
 
     /** Starts ingest, the client, the pool and the progress document; a push-only router still needs each. */

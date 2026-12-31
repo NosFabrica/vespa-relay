@@ -248,6 +248,27 @@ class GatedPeerTest {
             assertEquals(0L, push.withheld.get())
         }
 
+    @Test
+    fun `a protected event is pushed to an upstream only when we signed it`() =
+        withRouter({ GatedPeer(it, emptyList(), gated = false) }) { router, peer, scope ->
+            val own = "c3".repeat(32)
+
+            fun card(
+                n: Int,
+                author: String,
+                vararg tags: Array<String>,
+            ) = Event("%064x".format(n), author, nowSeconds() - 3_600 + n, 30382, arrayOf(arrayOf("d", "$n"), *tags), "", "b2".repeat(64))
+            val open = card(1, provider)
+            val theirs = card(2, provider, arrayOf("-"))
+            val ours = card(3, own, arrayOf("-"))
+            val push = UpstreamPush(router.client, holding(listOf(open, theirs, ours)), 60, Semaphore(1), scope, router.waivers, ownPubkey = own)
+            val up = SyncUpstream(stream.name, url, stream.filter, trusted = true)
+            val result = push.pass(listOf(up)).getValue(up)
+            assertEquals(2, result.uploaded)
+            assertEquals(0, result.uploadsLeft, "what is kept back is not work for the next pass")
+            assertEquals(setOf(open.id, ours.id), peer.published.toSet())
+        }
+
     /** [n] cards, enough by-id batches for quartz's DownloadPace to give up on a relay that answers none. */
     private fun manyCards(n: Int) = (1..n).map { k -> Event("%064x".format(k + 10_000), provider, nowSeconds() - 7_200 + k % 3_600, 30382, arrayOf(arrayOf("d", k.toString(16).padStart(64, '0'))), "", "b2".repeat(64)) }
 
