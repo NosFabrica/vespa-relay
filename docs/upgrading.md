@@ -4,6 +4,15 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## Quartz 2.45.0: a sync that missed events says so (December 2026)
+
+Nothing to do, unless `COUNT` finds Catallax events (kinds 33400 and 33401, [migrations.md](migrations.md)).
+
+- **A window whose events a peer named and would not send is not recorded as synced.** It was, with the events missing. A
+  window marked before the upgrade keeps its mark, so an audit of the past is what finds those.
+- **A peer that asks for a login in its own words is signed in to**, as one that says `auth-required:` is.
+- **Expect more writes while audits catch up**: they now close, and bring what was left out.
+
 ## Protected events from the mirror update and delete what the relay holds, and nothing else is forwarded (December 2026)
 
 Nothing to do; upgrade the relay and the sync together.
