@@ -14,6 +14,15 @@ about 16 bytes on a content node for every event it holds: 3 GB at 190M. It now 
 - **Service keys and zap services are now exact**; they were an estimate, so they may move by a few percent.
 - **`errors` and `queryMs` in `/stats.json` name months** (`events.2026-12`, `months.2026-12.pubkeys`) and the first day of four weeks (`weeks.2026-07-06.events`).
 
+## A batch carrying a deletion no longer stalls every write (January 2027)
+
+Nothing to do: restart the relay. A batch with a deletion or a vanish request in it held both of the store's locks while
+each of its events re-read every stored deletion of its author. On one live relay both were held for up to 5.4 s at a
+time with no store call finishing. While writes are that slow the sync's queue stays full: most rows on `/sync` read
+`walk read, waiting for the store's verdicts on its events`, and audits and re-fetches come due and do not start. On the
+relay's pulse page `lock.ingest.hold` and `lock.ingest.trust.hold` should fall; if this was what held the sync back,
+ingest's `queued` on `/sync` leaves its `capacity`.
+
 ## The sync no longer runs out of heap during audits (January 2027)
 
 Nothing to do: restart the sync. If you went back to an older sync over this, return to the relay's own version. Since

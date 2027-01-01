@@ -20,6 +20,8 @@
  */
 package com.nosfabrica.vespa.relay.ingest
 
+import com.nosfabrica.vespa.relay.pulse.VolumeCounter
+import com.vitorpamplona.quartz.nip01Core.core.isEphemeral
 import com.vitorpamplona.quartz.nip01Core.store.RejectionReason
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -31,6 +33,20 @@ class IngestTally {
 
     /** Events handed to the queue since boot, the arrival side of [accepted] + [rejected]. */
     val submitted = AtomicLong()
+
+    /** The JSON bytes of [submitted]. */
+    val submittedBytes = AtomicLong()
+
+    /** What the store accepted, and its JSON bytes: [accepted] without [ephemeral]. */
+    val stored = VolumeCounter()
+
+    /** Ephemeral events accepted, here or by the relay a sync forwards to; nothing stores them. */
+    val ephemeral = AtomicLong()
+
+    /** Books [msg], which the far side accepted, under [stored] or [ephemeral]. */
+    internal fun accepted(msg: Inbound) {
+        if (msg.event.kind.isEphemeral()) ephemeral.incrementAndGet() else stored.add(msg.jsonBytes)
+    }
 
     /**
      * Good events the store failed to write: a store error, not a refusal. Not a loss by itself in

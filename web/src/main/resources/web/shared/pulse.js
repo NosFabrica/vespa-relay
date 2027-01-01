@@ -26,6 +26,9 @@ export const ACTIVITY_LABELS = {
  */
 export const OUTCOME_ORDER = ["admitted", "duplicate", "replaced", "deleted", "expired", "vanished", "blocked", "unstorable", "failed"];
 
+/** A reason without its detail: the store writes `duplicate: already have this event`. */
+export const outcomeOf = (reason) => reason.split(":")[0];
+
 /**
  * Past this share of the store's time, one activity is called out rather than merely listed.
  * Strictly past: an even split has no dominant half.
@@ -49,6 +52,9 @@ export function windowOf(now, prev) {
   return secs;
 }
 
+/** A counter in the baseline document: 0 when that document had not booked it yet, null when there is none. */
+const baseOf = (base, counter) => (base ? counter ?? 0 : null);
+
 /** `now - prev` over the window, or null when there is no baseline to difference. */
 export const rateOf = (now, prev, secs) => (secs == null || prev == null ? null : Math.max(0, now - prev) / secs);
 
@@ -71,12 +77,12 @@ export function activityRowsOf(doc, prev) {
       docs: a.docs,
       // A process that has done nothing has no shares, not shares of zero.
       share: total > 0 ? a.ms / total : null,
-      callsPerSec: rateOf(a.calls, before?.calls, secs),
-      docsPerSec: rateOf(a.docs, before?.docs, secs),
+      callsPerSec: rateOf(a.calls, baseOf(prev, before?.calls), secs),
+      docsPerSec: rateOf(a.docs, baseOf(prev, before?.docs), secs),
       ports: (a.ports || []).map((p) => ({
         ...p,
         chatty: p.docs > 0 && p.callsPerDoc >= CHATTY_CALLS_PER_DOC,
-        callsPerSec: rateOf(p.calls, (before?.ports || []).find((q) => q.call === p.call)?.calls, secs),
+        callsPerSec: rateOf(p.calls, baseOf(prev, (before?.ports || []).find((q) => q.call === p.call)?.calls), secs),
       })),
     };
   });
@@ -88,36 +94,69 @@ export function dominantOf(rows) {
   return top || null;
 }
 
+/** The strip averages over this much: long enough that a writer's bursts and the gaps between them are one number. */
+export const WINDOW_SECS = 300;
+
 /**
- * The slowest read shape on the page: the highest p99 across every measured port. Null when
- * nothing has a histogram, which is not the same as nothing being slow.
+ * [history] with [doc] added, holding what reaches back [WINDOW_SECS]. A restart empties it, since
+ * every counter began again. The oldest entry is the strip's baseline.
  */
-export function slowestOf(doc) {
-  let worst = null;
-  for (const a of doc.activities || []) {
-    for (const p of a.ports || []) {
-      if (p.p99Ms == null) continue;
-      if (!worst || p.p99Ms > worst.p99Ms) worst = { activity: a.activity, label: ACTIVITY_LABELS[a.activity] || a.activity, call: p.call, p99Ms: p.p99Ms, p50Ms: p.p50Ms, measured: p.measured };
-    }
-  }
-  return worst;
+export function remember(history, doc) {
+  const last = history[history.length - 1];
+  const kept = last && doc.uptimeSeconds < last.uptimeSeconds ? [] : history;
+  return [...kept.filter((d) => doc.uptimeSeconds - d.uptimeSeconds <= WINDOW_SECS), doc];
 }
 
 /**
- * Admission as the share it is, or null when nothing has been offered: a fresh process has no
- * admission rate, and 0% would read as a store refusing everything.
+ * What came in, what was stored and what was returned, over the window since `base`. Without
+ * `traffic` (a process whose publishes nothing counts) what the store was offered stands in, with
+ * no bytes and `partial` set: it misses everything dropped ahead of the store.
  */
-export function admissionOf(doc, prev) {
-  const o = doc.outcomes;
-  if (!o || !o.offered) return null;
-  const secs = windowOf(doc, prev);
-  return {
-    admitted: o.admitted,
-    offered: o.offered,
-    share: o.admitted / o.offered,
-    admittedPerSec: rateOf(o.admitted, prev?.outcomes?.admitted, secs),
-    offeredPerSec: rateOf(o.offered, prev?.outcomes?.offered, secs),
+export function trafficOf(doc, base) {
+  const read = (d) => {
+    if (d?.traffic) return d.traffic;
+    const o = d?.outcomes;
+    return o ? { submitted: { events: o.offered }, stored: { events: o.admitted } } : null;
   };
+  const now = read(doc);
+  if (!now) return null;
+  const was = read(base);
+  const secs = windowOf(doc, base);
+  const flow = (name) => now[name] && {
+    events: now[name].events,
+    bytes: now[name].bytes ?? null,
+    perSec: rateOf(now[name].events, baseOf(base, was?.[name]?.events), secs),
+    bytesPerSec: now[name].bytes == null ? null : rateOf(now[name].bytes, baseOf(base, was?.[name]?.bytes), secs),
+  };
+  const submitted = flow("submitted");
+  const stored = flow("stored");
+  return {
+    partial: !doc.traffic,
+    submitted,
+    stored,
+    served: flow("served") || null,
+  };
+}
+
+/** Bytes in the decimal units traffic and disks are sold in, so GB is a billion. Zero is a size here. */
+export function sizeOf(bytes) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let n = bytes;
+  let at = 0;
+  // 999.95 would print as "1000.0".
+  while (n >= 999.95 && at < units.length - 1) {
+    n /= 1000;
+    at++;
+  }
+  return `${at === 0 ? Math.round(n) : n.toFixed(1)} ${units[at]}`;
+}
+
+/** Everything submitted, as an outcome row: the store's verdicts and what ingest dropped ahead of it. Null without `traffic`. */
+export function submittedRowOf(doc) {
+  const t = doc.traffic;
+  if (!t || !t.submitted.events) return null;
+  const reasons = [{ reason: "admitted", events: t.stored.events }, { reason: "ephemeral", events: t.ephemeral || 0 }, ...t.refused];
+  return { activity: "everything submitted", offered: t.submitted.events, reasons: reasons.filter((r) => r.events > 0) };
 }
 
 /**
@@ -127,7 +166,7 @@ export function admissionOf(doc, prev) {
 export function outcomeSplitOf(row) {
   const total = row.offered || row.reasons.reduce((s, r) => s + r.events, 0);
   const rank = (reason) => {
-    const at = OUTCOME_ORDER.indexOf(reason);
+    const at = OUTCOME_ORDER.indexOf(outcomeOf(reason));
     return at < 0 ? OUTCOME_ORDER.length : at;
   };
   return {

@@ -28,6 +28,7 @@ import com.nosfabrica.vespa.relay.mcp.McpConfig
 import com.nosfabrica.vespa.relay.mcp.RelayMcp
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.pulse.PulseDocument
+import com.nosfabrica.vespa.relay.pulse.StoreTraffic
 import com.nosfabrica.vespa.relay.server.ConnectionCountListener
 import com.nosfabrica.vespa.relay.server.MirrorDeleteHandler
 import com.nosfabrica.vespa.relay.server.MirrorLane
@@ -100,6 +101,7 @@ internal fun startPulseSite(
     boot: Boot,
     store: VespaEventStore,
     storeOpenedAt: Long,
+    traffic: () -> StoreTraffic?,
 ) = boot.pulse.guard?.let { guard ->
     val pulse = boot.pulse
     val page = resourceText("/pulse.html") ?: error("pulse.html is missing from the :web jar — no pulse page can be served.")
@@ -116,6 +118,7 @@ internal fun startPulseSite(
                 scope = "The serving relay's own store: what reads cost, what the engine did, and what the write path is waiting on.",
                 clientDerived = pulse.clientDetail,
                 gateAlarmMillis = boot.gateAlarmMs,
+                traffic = traffic,
             ),
         icon = pulse.icon,
     ).also {

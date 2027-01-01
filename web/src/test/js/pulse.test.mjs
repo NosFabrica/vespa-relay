@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  ACTIVITY_LABELS, CHATTY_CALLS_PER_DOC, DOMINANT_SHARE, GAUGE_LABELS, OUTCOME_ORDER, POLL_MS,
-  activityRowsOf, admissionOf, dominantOf, engineRowsOf, gaugesOf, locksOf,
-  outcomeSplitOf, rateOf, showsClients, slowestOf, stageRowsOf, uncertain, whereOf, windowOf,
+  ACTIVITY_LABELS, CHATTY_CALLS_PER_DOC, DOMINANT_SHARE, GAUGE_LABELS, OUTCOME_ORDER, POLL_MS, WINDOW_SECS,
+  activityRowsOf, dominantOf, engineRowsOf, gaugesOf, locksOf,
+  outcomeOf, outcomeSplitOf, rateOf, remember, showsClients, sizeOf, stageRowsOf, submittedRowOf, trafficOf, uncertain, whereOf, windowOf,
 } from "../../main/resources/web/shared/pulse.js";
 
 const ok = (name) => console.log(`  ✓ ${name}`);
@@ -92,34 +92,61 @@ const doc = (over = {}) => ({ schema: 1, uptimeSeconds: 100, clientDerived: fals
   ok("a chatty port is flagged at the ratio the store's own contract is written in");
 }
 
-// ── percentiles ─────────────────────────────────────────────────────────────
-{
-  // A write shape keeps no histogram, so the document publishes no percentile for it, and a
-  // zero would read as instant where it means unmeasured.
-  const worst = slowestOf(doc({ activities: [
-    { activity: "BatchInsert", calls: 1, ms: 9_000, docs: 1, ports: [{ call: "Put", calls: 1, ms: 9_000, docs: 1, callsPerDoc: 1 }] },
-    { activity: "Query", calls: 1, ms: 5, docs: 1, ports: [{ call: "Search", calls: 1, ms: 5, docs: 1, callsPerDoc: 1, p50Ms: 1, p99Ms: 40, measured: 900 }] },
-  ] }));
-  assert.equal(worst.call, "Search", "the slowest MEASURED shape, not the slowest total");
-  assert.equal(worst.p99Ms, 40);
-
-  assert.equal(slowestOf(doc({ activities: [{ activity: "BatchInsert", calls: 1, ms: 9_000, docs: 1, ports: [{ call: "Put", calls: 1, ms: 9_000, docs: 1, callsPerDoc: 1 }] }] })), null,
-    "nothing measured is null, so the tile can say so instead of drawing a zero");
-  ok("the headline p99 comes from a measured shape or from nowhere");
-}
-
 // ── admission ───────────────────────────────────────────────────────────────
 {
-  const a = admissionOf(doc({ uptimeSeconds: 110, outcomes: { admitted: 190, offered: 1_000 } }),
-                        doc({ uptimeSeconds: 100, outcomes: { admitted: 90, offered: 600 } }));
-  assert.equal(a.share, 0.19);
-  assert.equal(a.admittedPerSec, 10);
-  assert.equal(a.offeredPerSec, 40, "the gap between the two is what says to narrow a sync");
+  const at = (uptimeSeconds, submitted, stored) => doc({ uptimeSeconds, traffic: {
+    submitted: { events: submitted, bytes: submitted * 1_000 }, stored: { events: stored, bytes: stored * 500 },
+    ephemeral: 0, refused: [], served: { events: stored, bytes: stored },
+  } });
+  const t = trafficOf(at(400, 2_000, 1_100), at(100, 1_400, 800));
+  assert.equal(t.submitted.perSec, 2);
+  assert.equal(t.submitted.bytesPerSec, 2_000);
+  assert.equal(t.stored.perSec, 1);
+  assert.equal(t.served.bytes, 1_100);
 
-  // A fresh process has no admission rate; a zero would read as a store refusing everything.
-  assert.equal(admissionOf(doc({ outcomes: { admitted: 0, offered: 0 } }), null), null);
-  assert.equal(admissionOf(doc(), null), null);
-  ok("admission is a share of what was offered, and nothing offered is no share");
+  assert.equal(trafficOf(at(400, 2_000, 1_100), null).submitted.perSec, null, "no baseline is no rate");
+  ok("traffic's rates and bytes are measured over one window");
+}
+
+{
+  const offered = trafficOf(doc({ uptimeSeconds: 110, outcomes: { admitted: 190, offered: 1_000 } }), doc({ uptimeSeconds: 100, outcomes: { admitted: 90, offered: 600 } }));
+  assert.equal(offered.partial, true);
+  assert.equal(offered.submitted.perSec, 40);
+  assert.equal(offered.submitted.bytes, null, "no byte count is not a count of zero");
+  assert.equal(offered.served, null);
+  assert.equal(trafficOf(doc(), null), null);
+  ok("without traffic the store's own offers stand in, marked partial");
+}
+
+{
+  // An activity first booked after the baseline: its counters were 0 then, and a dash would stand for five minutes.
+  const first = doc({ uptimeSeconds: 110, activities: [{ activity: "Count", calls: 20, ms: 1, docs: 0, ports: [] }], outcomes: { admitted: 5, offered: 10 } });
+  assert.equal(activityRowsOf(first, doc({ uptimeSeconds: 100 }))[0].callsPerSec, 2);
+  assert.equal(trafficOf(first, doc({ uptimeSeconds: 100 })).submitted.perSec, 1);
+  assert.equal(activityRowsOf(first, null)[0].callsPerSec, null);
+  ok("what the baseline had not booked yet counts from zero");
+}
+
+{
+  let past = [];
+  for (let s = 0; s <= 400; s += 100) past = remember(past, doc({ uptimeSeconds: s }));
+  assert.deepEqual(past.map((d) => d.uptimeSeconds), [100, 200, 300, 400], `nothing older than ${WINDOW_SECS}s`);
+  assert.equal(remember(past, doc({ uptimeSeconds: 5 })).length, 1, "a restart drops the history with its counters");
+  ok("the strip's window slides and never spans a restart");
+}
+
+{
+  const row = submittedRowOf(doc({ traffic: { submitted: { events: 10 }, stored: { events: 4 }, ephemeral: 0, refused: [{ reason: "bad signature", events: 1 }, { reason: "duplicate: already have this event", events: 5 }] } }));
+  const split = outcomeSplitOf(row);
+  assert.deepEqual(split.reasons.map((r) => outcomeOf(r.reason)), ["admitted", "duplicate", "bad signature"], "a reason's detail does not cost it its place");
+  assert.equal(split.reasons[0].share, 0.4);
+  assert.equal(submittedRowOf(doc()), null);
+  ok("everything submitted is one outcome row, ingest's own drops included");
+}
+
+{
+  assert.deepEqual([0, 0.4, 999, 1_000, 999_960, 14.1e9, 2.5e15].map(sizeOf), ["0 B", "0 B", "999 B", "1.0 KB", "1.0 MB", "14.1 GB", "2500.0 TB"]);
+  ok("a size climbs to GB and TB, and nothing moved is 0 B");
 }
 
 {

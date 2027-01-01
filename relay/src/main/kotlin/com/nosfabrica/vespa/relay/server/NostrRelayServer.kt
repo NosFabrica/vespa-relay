@@ -24,6 +24,8 @@ import com.nosfabrica.vespa.eventstore.FilterLocality
 import com.nosfabrica.vespa.eventstore.LensedEventStore
 import com.nosfabrica.vespa.eventstore.StoreGateState
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
+import com.nosfabrica.vespa.relay.pulse.Volume
+import com.nosfabrica.vespa.relay.pulse.VolumeCounter
 import com.nosfabrica.vespa.relay.server.config.DEFAULT_REJECT_FUTURE_SECONDS
 import com.nosfabrica.vespa.relay.server.config.defaultRelayLimits
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -168,8 +170,13 @@ class NostrRelayServer(
 
     private val coldChecks = ColdAuthorChecks()
 
+    private val servedCounter = VolumeCounter()
+
     override val backend: SessionBackend =
-        ObserverBackend(liveEventStore(negSessions.pacing(store), this.ingest), onObserver, servingPressure, searchGate, (store as? LensedEventStore)?.let { it::liveGate }, coldChecks, replays)
+        ObserverBackend(liveEventStore(negSessions.pacing(store), this.ingest), onObserver, servingPressure, searchGate, (store as? LensedEventStore)?.let { it::liveGate }, coldChecks, replays, served = servedCounter)
+
+    /** Stored events returned to REQs since boot. */
+    val served: Volume get() = servedCounter.read()
 
     /** What lets the mirror, signed in as [relayPubkey], update or delete what this relay holds with a protected event; for whoever installs the command handler. */
     fun protectedUpdates(relayPubkey: HexKey) = ProtectedUpdates(relayPubkey, store, backend) { alsoServedAt() + relayUrl }

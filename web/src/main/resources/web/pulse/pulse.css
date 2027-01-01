@@ -6,6 +6,8 @@
 /* The health strip's own tone: a tile whose number is a rate reads as a
    rate, not as a total, without a second glance at the label. */
 .tile .v small { font-size: .5em; font-weight: 500; color: var(--muted); margin-left: .2em; }
+/* What explains a tile's number: its bytes, its total, its last reading. */
+.tile .n { color: var(--muted); font-size: .78rem; font-variant-numeric: tabular-nums; margin-top: .15rem; }
 /* Ports under their activity: indented, quieter, and never a card of their own. */
 tr.port td:first-child { padding-left: 1.1rem; color: var(--muted); }
 tr.act td { font-weight: 620; border-top: 1px solid var(--line); }
