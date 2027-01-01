@@ -943,7 +943,7 @@ does: under a 16-socket read mix its heap held near 150 MB of a 4 GB ceiling and
 nine times a second. `-XX:InitialRAMPercentage=35` gives the young generation room from the
 start: on 20,000 seeded reads (`relay/tools/read-mix.mjs`), 238 collections and 2.7 s of pause
 became 23 and 0.4 s, with the same bytes allocated. The memory was already the heap's to take;
-the sync keeps the shared default until its own workload is measured.
+the sync keeps the shared default, whose heap its audits fill by themselves (sync-engine.md, "The sync's heap").
 
 **Quartz 2.9.0 took three local copies.** `MultiAddressAuthPolicy` is quartz's
 `OptionalAuthPolicy` built over every address (any `relay` tag naming one

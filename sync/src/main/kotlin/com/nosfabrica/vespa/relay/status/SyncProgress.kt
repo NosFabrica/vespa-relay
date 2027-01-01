@@ -52,6 +52,11 @@ class SyncProgress {
         val feed: String? = null,
         val heapUsedMb: Long,
         val heapMaxMb: Long,
+        /** What the last collection left in the heap: the nearest this can say to what the process needs. */
+        val heapAfterGcMb: Long? = null,
+        /** Collections over the last minute, and the time they stopped the process for. */
+        val collections: Long = 0,
+        val collectionMs: Long = 0,
         /** Websockets open, against the dispatcher budget. */
         val sockets: Int,
         val socketCeiling: Int,
@@ -68,6 +73,9 @@ class SyncProgress {
                 put("arrivingPerSec", arrivingPerSec)
                 put("heapUsedMb", heapUsedMb)
                 put("heapMaxMb", heapMaxMb)
+                heapAfterGcMb?.let { put("heapAfterGcMb", it) }
+                put("collections", collections)
+                put("collectionMs", collectionMs)
                 put("sockets", sockets)
                 put("socketCeiling", socketCeiling)
                 put("socketsRunning", socketsRunning)
