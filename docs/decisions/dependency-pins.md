@@ -95,7 +95,11 @@ like `duplicate:`; its `IngestQueue` answers what a shutdown leaves unstored. A 
 normalizes to another server. Quartz can answer an
 ephemeral event nobody heard with `mute:` (`reportEphemeralListeners`), and it is left off.
 
-**`vespaEventStore` `ef9e3c35f374`** (`main`, January 2027, vespa-eventstore#276). A batch carrying a kind 5 or 62 is
+**`vespaEventStore` `aeb256ded726`** (`main`, January 2027, vespa-eventstore#277). The same replay also asks whether each
+event's owner vanished, which read every document it had loaded for that owner; it now finds them by kind: 1,000 events
+against 10,000 stored deletions, about 1 s to under 0.1 s. No schema change, no new setting, and no API the relay calls moved.
+The store's integration gate is its CI's, on that commit, and had not finished when this was pinned.
+Still held from `ef9e3c35f374` (vespa-eventstore#276): a batch carrying a kind 5 or 62 is
 replayed in memory under both writer locks, and each event in it re-read every tag of its author's stored deletions; the
 replay now finds them by what they name ([upgrading.md](../upgrading.md)). No schema change, no new setting, and no API the
 relay calls moved.
