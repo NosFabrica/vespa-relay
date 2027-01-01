@@ -4,6 +4,15 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## A batch carrying a deletion no longer stalls every write (January 2027)
+
+Nothing to do: restart the relay. A batch with a deletion or a vanish request in it held both of the store's locks while
+each of its events re-read every stored deletion of its author. On one live relay both were held for up to 5.4 s at a
+time with no store call finishing. While writes are that slow the sync's queue stays full: most rows on `/sync` read
+`walk read, waiting for the store's verdicts on its events`, and audits and re-fetches come due and do not start. On the
+relay's pulse page `lock.ingest.hold` and `lock.ingest.trust.hold` should fall; if this was what held the sync back,
+ingest's `queued` on `/sync` leaves its `capacity`.
+
 ## The sync no longer runs out of heap during audits (January 2027)
 
 Nothing to do: restart the sync. If you went back to an older sync over this, return to the relay's own version. Since
