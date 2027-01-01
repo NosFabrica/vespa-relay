@@ -733,7 +733,9 @@ at most 100,000 ids we hold. `BlockedIndex` answered by building every remembere
 filtering: 47.6 million objects, 6.4 GB, on one of three threads at once, for one author with 11.9 million notes
 erased, and the sync died within a minute of every boot
 ([#410](https://github.com/NosFabrica/vespa-relay/issues/410)). `BlockedLedger.among` tests each entry's first
-eight bytes where they lie and encodes only the ids asked for. `entriesFor` still builds its window, which the
+eight bytes where they lie and encodes only the ids asked for. `RetractionAudit` asks the same way. The store
+answers first and only what it lacks is looked for, since a lookup reads the ledger from end to end, 256 KB at a
+time: a spammer's busiest day is a file of hundreds of megabytes. `entriesFor` still builds its window, which the
 pager first cuts to its target by a count that includes the ledger.
 
 **Two nodes copy the ledger over HTTP, not over a shared filesystem.** One directory for both processes

@@ -139,7 +139,7 @@ class BlockedLedgerTest {
         val before = threads.currentThreadAllocatedBytes
         assertEquals(10, ledger.among(Filter(), asked).size)
         val allocated = threads.currentThreadAllocatedBytes - before
-        assertTrue(allocated < 2 * onDisk, "$allocated bytes for 10 ids over $onDisk on disk")
+        assertTrue(allocated < onDisk / 4, "$allocated bytes for 10 ids over $onDisk on disk")
     }
 
     @Test

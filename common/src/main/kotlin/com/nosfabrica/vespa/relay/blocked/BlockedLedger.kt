@@ -231,7 +231,7 @@ class BlockedLedger(
 
     /**
      * The remembered events [filter] matches among [ids], each once. Only these are built, so this holds what
-     * [ids] does plus the day being read, where [entries] holds the window: tens of millions for one busy spammer.
+     * [ids] does, where [entries] holds the window: tens of millions for one busy spammer.
      */
     fun among(
         filter: Filter,
@@ -504,21 +504,30 @@ class BlockedLedger(
             throw e.cause!!
         }
 
+    /** Every entry of [file], a chunk at a time: a spammer's busiest day is hundreds of megabytes. */
     private inline fun read(
         file: File,
         onEntry: (createdAt: Long, kind: Int, bytes: ByteArray, idAt: Int) -> Unit,
     ) {
-        val bytes =
+        val input =
             try {
-                Files.readAllBytes(file.toPath())
+                Files.newInputStream(file.toPath())
             } catch (_: NoSuchFileException) {
                 // Unblocked meanwhile.
                 return
             }
-        val entries = ByteBuffer.wrap(bytes)
-        // A torn last entry is one being written, or cut by a crash.
-        for (at in 0..bytes.size - ENTRY_BYTES step ENTRY_BYTES) {
-            onEntry(entries.getLong(at), entries.getInt(at + Long.SIZE_BYTES), bytes, at + ID_OFFSET)
+        input.use {
+            // Most days are small, and there are thousands of them.
+            val bytes = ByteArray(file.length().coerceIn(ENTRY_BYTES.toLong(), READ_BYTES.toLong()).toInt() / ENTRY_BYTES * ENTRY_BYTES)
+            val entries = ByteBuffer.wrap(bytes)
+            while (true) {
+                val n = it.readNBytes(bytes, 0, bytes.size)
+                // A torn last entry is one being written, or cut by a crash.
+                for (at in 0..n - ENTRY_BYTES step ENTRY_BYTES) {
+                    onEntry(entries.getLong(at), entries.getInt(at + Long.SIZE_BYTES), bytes, at + ID_OFFSET)
+                }
+                if (n < bytes.size) return
+            }
         }
     }
 
@@ -543,6 +552,8 @@ class BlockedLedger(
         private const val ID_OFFSET = Long.SIZE_BYTES + Int.SIZE_BYTES
         private const val ID_BYTES = 32
         private const val ENTRY_BYTES = ID_OFFSET + ID_BYTES
+
+        private const val READ_BYTES = 1 shl 18
 
         private const val DAY_SECONDS = 86_400L
 

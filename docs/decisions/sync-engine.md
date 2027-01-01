@@ -237,7 +237,9 @@ of them at once, and the sync ran out of heap with its ingest queue near empty.
 Measured with eight audits of relays of 200 to 1,000-tag lists and the writer
 stalled: 36,500 events and 2.9 GB held, against 13,200 and 1.1 GB with the
 answers of one audit held to 64 MB. `ByIdBatches` still asks for 500 where
-events are light. The 256 events quartz buffers for delivery are on top.
+events are light. Weights are kept per relay and kinds: a relay's notes, read
+first, would have its contact lists asked for 500 at a time. The size is fixed
+for one reconcile, which is all quartz takes. The 256 events quartz buffers for delivery are on top.
 
 **Our own full queue strikes no relay.** A hook parked in ingest holds the
 socket's reader, so a healthy relay reads as silent; that was a strike toward

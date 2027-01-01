@@ -159,6 +159,17 @@ class BlockedIndexTest {
         }
 
     @Test
+    fun `ids the store holds are not looked for in the ledger`() =
+        runBlocking {
+            // A copy that is not whole refuses every read, so an answer says that none was made.
+            val unread = BlockedLedger(File(root, "copy"), "sync", refreshMs = 0, copy = LedgerCopy())
+            val index = BlockedIndex(held(wanted), unread)
+            assertEquals(wanted.map { it.id }.toSet(), index.heldAmong(notes, wanted.map { it.id }).map { it.id }.toSet())
+            assertFailsWith<IOException> { index.heldAmong(notes, (wanted + spam.first()).map { it.id }) }
+            Unit
+        }
+
+    @Test
     fun `a forged event is dropped and does not reach the ledger`() {
         relaySide.block(spammer.pubKey)
         val victim = wanted.first()

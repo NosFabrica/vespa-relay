@@ -32,30 +32,29 @@ import java.util.concurrent.ConcurrentHashMap
  * audit, and ingest's own byte budget does not see them. At a flat 500 ids an audit of long lists held 400 MB.
  */
 internal class ByIdBatches {
-    private class Weight {
-        var mean = 0.0
-        var seen = 0
-    }
+    private val weights = ConcurrentHashMap<Pair<NormalizedRelayUrl, Set<Int>?>, Weight>()
 
-    private val weights = ConcurrentHashMap<NormalizedRelayUrl, Weight>()
-
-    /** Ids for the next REQs to [url]: fewer until its events have been weighed. */
-    fun sizeFor(url: NormalizedRelayUrl): Int {
-        val weight = weights[url] ?: return UNWEIGHED
-        val mean = synchronized(weight) { if (weight.seen < WEIGHED_AFTER) return UNWEIGHED else weight.mean }
-        return (HELD_BYTES_PER_AUDIT / BY_ID_FETCHES / mean).toInt().coerceIn(MIN_BATCH, MAX_BATCH)
-    }
-
-    fun delivered(
+    /** What [url] sends of [kinds], null for all: one relay's notes say nothing of the lists an audit reads next. */
+    fun of(
         url: NormalizedRelayUrl,
-        event: Event,
-    ) {
-        val bytes = approxHeapBytes(event)
-        val weight = weights.computeIfAbsent(url) { Weight() }
-        // A running mean at first, then one that follows the last thousand or so as the audit goes back in time.
-        synchronized(weight) {
-            weight.seen = minOf(weight.seen + 1, MEMORY)
-            weight.mean += (bytes - weight.mean) / weight.seen
+        kinds: List<Int>?,
+    ): Weight = weights.computeIfAbsent(url to kinds?.toSet()) { Weight() }
+
+    class Weight {
+        private var mean = 0.0
+        private var seen = 0
+
+        /** Ids for the next REQs: fewer until events have been weighed. */
+        @Synchronized
+        fun batch(): Int = if (seen < WEIGHED_AFTER) UNWEIGHED else (HELD_BYTES_PER_AUDIT / BY_ID_FETCHES / mean).toInt().coerceIn(MIN_BATCH, MAX_BATCH)
+
+        fun delivered(event: Event) {
+            val bytes = approxHeapBytes(event)
+            // A running mean at first, then one that follows the last thousand or so as the audit goes back in time.
+            synchronized(this) {
+                seen = minOf(seen + 1, MEMORY)
+                mean += (bytes - mean) / seen
+            }
         }
     }
 

@@ -144,10 +144,11 @@ internal class ClientWindowSync(
         val named = Collections.synchronizedList(ArrayList<String>())
         val owed = OwedIds(url)
         var served = false
-        val batch = batches.sizeFor(url)
+        val weight = batches.of(url, window.kinds)
+        val batch = weight.batch()
         val deliver: suspend (Event) -> Unit = { event ->
             served = true
-            batches.delivered(url, event)
+            weight.delivered(event)
             onEvent(event)
             owed.delivered(event.id)
         }

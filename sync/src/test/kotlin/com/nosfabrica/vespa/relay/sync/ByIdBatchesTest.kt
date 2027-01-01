@@ -44,31 +44,39 @@ class ByIdBatchesTest {
 
     private fun follows(n: Int) = Array(n) { arrayOf("p", "%064x".format(it)) }
 
-    private fun ByIdBatches.weigh(
+    private fun ByIdBatches.Weight.weigh(
         tags: Int,
         times: Int = 1_000,
-    ) = repeat(times) { delivered(relay, event(tags)) }
+    ) = repeat(times) { delivered(event(tags)) }
 
     @Test
     fun `the answers of one audit weigh within its share, whatever its events do`() {
         for (tags in listOf(50, 200, 600, 2_000, 4_000)) {
-            val batches = ByIdBatches().apply { weigh(tags, 100) }
-            val held = ByIdBatches.BY_ID_FETCHES * batches.sizeFor(relay) * approxHeapBytes(event(tags))
+            val weight = ByIdBatches().of(relay, null).apply { weigh(tags, 100) }
+            val held = ByIdBatches.BY_ID_FETCHES * weight.batch() * approxHeapBytes(event(tags))
             assertTrue(held <= ByIdBatches.HELD_BYTES_PER_AUDIT, "$tags tags: $held bytes")
         }
     }
 
     @Test
     fun `a relay of notes is asked as widely as quartz would`() {
-        assertEquals(ByIdBatches.MAX_BATCH, ByIdBatches().apply { weigh(tags = 3) }.sizeFor(relay))
+        assertEquals(ByIdBatches.MAX_BATCH, ByIdBatches().of(relay, listOf(1)).apply { weigh(tags = 3) }.batch())
     }
 
     @Test
-    fun `an audit that reaches heavier events narrows, and one relay's weight is not another's`() {
-        val batches = ByIdBatches().apply { weigh(tags = 3) }
-        batches.weigh(tags = 2_000)
-        assertTrue(batches.sizeFor(relay) < 100, "${batches.sizeFor(relay)}")
-        assertEquals(ByIdBatches.UNWEIGHED, batches.sizeFor(RelayUrlNormalizer.normalize("wss://other.example")))
+    fun `an audit that reaches heavier events narrows`() {
+        val weight = ByIdBatches().of(relay, null).apply { weigh(tags = 3) }
+        weight.weigh(tags = 2_000)
+        assertTrue(weight.batch() < 100, "${weight.batch()}")
+    }
+
+    @Test
+    fun `what was learned of some kinds or one relay is not read as another's`() {
+        val batches = ByIdBatches()
+        batches.of(relay, listOf(1, 6)).weigh(tags = 3)
+        assertEquals(ByIdBatches.MAX_BATCH, batches.of(relay, listOf(6, 1)).batch(), "the same kinds in another order are the same")
+        assertEquals(ByIdBatches.UNWEIGHED, batches.of(relay, listOf(3)).batch(), "notes say nothing of contact lists")
+        assertEquals(ByIdBatches.UNWEIGHED, batches.of(RelayUrlNormalizer.normalize("wss://other.example"), listOf(1, 6)).batch())
     }
 
     @Test
