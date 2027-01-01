@@ -488,16 +488,16 @@ services:
     container_name: vespa-sync
     <<: *unprivileged
     profiles: ["sync"]
-    # What it holds is the audits' id windows: about 208 bytes an id, at most
-    # SYNC_NEG_PAGE_MAX ids a window (a million), one window per audit running
-    # (`negentropyConcurrency`, 8), so ~1.7 GB at the very most, beside 512 MB
-    # of ingest queue and the audits' downloads: ~3 GB, which is also what a
-    # production sync running 8 audits came down to between collections. 70% of
-    # 8g is a 5.6 GB heap. The heap fills to whatever it is
-    # given before it is collected, so the container using all of this is not
-    # a sign of need: `heapAfterGcMb` on /stats.json is. Raise it before
-    # raising those two settings, or setting SYNC_NEG_PAGE_TARGET=0, which
-    # holds a stream's whole history at once.
+    # What it holds is the audits' id windows: about 208 bytes an id, up to
+    # SYNC_NEG_PAGE_MAX ids (a million) each, and up to 64 MB of downloads
+    # beside it. So at most ~270 MB an audit, plus 512 MB of ingest queue.
+    # 70% of 8g is a 5.6 GB heap: 15 audits at their widest at once, or the 8
+    # or 9 a production sync runs (~3 GB) with room to spare. How many run is
+    # the sum of the streams' `negentropyConcurrency`, and a stream naming none
+    # is bounded only by its `visitConcurrency`: cap those, or raise this.
+    # SYNC_NEG_PAGE_TARGET=0 needs far more: it holds a stream's whole history
+    # at once. The container using all it is given is no sign of need, since
+    # the heap fills before it is collected: `heapAfterGcMb` on /stats.json is.
     #
     # With this profile on, check the machine's total against VESPA_MEM_LIMIT
     # + RELAY_MEM_LIMIT + this: the defaults sum to 48g, which the 47 GiB

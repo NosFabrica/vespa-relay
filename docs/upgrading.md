@@ -19,7 +19,8 @@ the release that reads audits by the relay's list, the sync could exit on `OutOf
 Nothing to do. `SYNC_MEM_LIMIT` defaults to `8g`. If your `.env` sets it to `12g` (a copy of an older `.env.example`
 does), lower it yourself: most of the 12 GB was garbage the JVM had no reason to collect.
 
-- **Keep 12 GB or more** if you set `SYNC_NEG_PAGE_TARGET=0`, or raised `SYNC_NEG_PAGE_MAX` or `negentropyConcurrency`.
+- **Keep 12 GB or more** if you set `SYNC_NEG_PAGE_TARGET=0` or raised `SYNC_NEG_PAGE_MAX`, or if more than about 15
+  audits can run at once: the streams' `negentropyConcurrency` added up, where a stream naming none is not capped.
 - **To size it yourself**, read `heapAfterGcMb` in `health` on the sync's `/stats.json`, or `after the last of N GC(s)` on
   its health line, over a few hours with audits running. Give the heap (70% of the container) about half as much again.
 - **`AT THE CEILING` on the health line now means it**: it was also said of a heap merely due a collection.

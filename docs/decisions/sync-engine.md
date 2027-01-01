@@ -614,13 +614,14 @@ reads could fail one at a time.
 **The sync's heap is sized by what its audits hold, not by what it uses.** Production's 12 GB container was full with a
 heap that swung between 3.1 and 8.1 GB of 8.6: G1 fills the ceiling it is given before it collects, so the difference
 was garbage. The 12 GB dated from one id snapshot per stream (43.7M ids, 5.3 GiB); audits now hold windows. An id costs
-133 bytes in the list read from the store and 75 in the negentropy session, so 8 audits at the widest window
-(`SYNC_NEG_PAGE_MAX`, a million) are 1.7 GB, and with the ingest queue (512 MB) and the audits' downloads (64 MB each)
-about 3 GB. Hence 8 GB, a 5.6 GB heap. A bench of 20 audits of 244,000 ids, 8 at once, finished in the same time in a
+133 bytes in the list read from the store and 75 in the negentropy session, so an audit at the widest window
+(`SYNC_NEG_PAGE_MAX`, a million) is 208 MB, and 270 with its downloads. Production's 8 or 9 at once, with the ingest queue
+(512 MB), are about 3 GB. Hence 8 GB, a 5.6 GB heap, which takes 15. Nothing bounds the audits of the whole process:
+`negentropyConcurrency` is a stream's own, and unset is uncapped. A bench of 20 audits of 244,000 ids, 8 at once, finished in the same time in a
 512 MB heap as in 4.3 GB, for more collections (68 in 45 s, 1.3 s paused, against 39 and 0.7 s in 1 GB).
 
 A smaller heap collects more often, so only less garbage lowers both. Nearly all of it was our own id pages: about 900
-bytes an id, decoded through kotlinx. The store's `IdPageDecoder` reads them in about 250, which on that bench halved the bytes
+bytes an id, decoded through kotlinx. The store's `IdPageDecoder` reads them in about 180, which on that bench halved the bytes
 allocated (4.3 to 2.1 GB), and took the pauses from 0.61 to 0.38 s and the CPU from 19.4 to 15.7 s. It arrives with the
 store release that holds it.
 
