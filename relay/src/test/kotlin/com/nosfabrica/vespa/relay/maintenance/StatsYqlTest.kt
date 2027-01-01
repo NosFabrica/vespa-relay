@@ -187,90 +187,28 @@ class StatsYqlTest {
         assertEquals(0, StatsYql.WEEK.count { it == '%' }, "the pipeline is a literal expression, not a format string")
     }
 
-    /** `year * 12 + month`; December must stay in its year rather than roll into January. */
-    @Test
-    fun `month buckets decode year and month, december included`() {
-        assertEquals("2026-04", StatsYql.isoMonth("24316"), "the value a real node returned for April 2026")
-        assertEquals("2026-12", StatsYql.isoMonth((2026 * 12 + 12).toString()))
-        assertEquals("2027-01", StatsYql.isoMonth((2027 * 12 + 1).toString()))
-        val run: List<String> = (2026 * 12 + 10..2027 * 12 + 2).mapNotNull { StatsYql.isoMonth(it.toString()) }
-        assertEquals(listOf("2026-10", "2026-11", "2026-12", "2027-01", "2027-02"), run)
-        // Sortable as text is the reason for the padding.
-        assertEquals(run.sorted(), run)
-        for (bad in listOf("", "0", "-5", "x", "1")) assertNull(StatsYql.isoMonth(bad), "must refuse $bad")
-    }
-
     /**
-     * Every label must be one [StatsYql.isoMonth] would produce: the rollup fills gaps by
-     * matching these strings against decoded buckets, and a month spelled two ways draws twice.
+     * A gap between months drops what was signed in it, and an overlap counts it twice: the store's totals are the
+     * months added up.
      */
     @Test
-    fun `the month axis runs from the anchor to now, in the format the buckets decode to`() {
-        val jan2023 = YearMonth.of(2023, 1)
-        val labels = months(jan2023, at("2023-04-17T05:00:00Z"))
-        assertEquals(listOf("2023-01", "2023-02", "2023-03", "2023-04"), labels, "the current month is included, whole")
-        assertEquals(StatsYql.isoMonth((2023 * 12 + 1).toString()), labels.first())
-        assertEquals(StatsYql.isoMonth((2023 * 12 + 4).toString()), labels.last())
-        assertEquals(labels.sorted(), labels, "the page sorts on these")
-
-        // Anchored, so the span grows rather than sliding.
-        val later = months(jan2023, at("2026-08-10T00:00:00Z"))
-        assertEquals("2023-01", later.first())
-        assertEquals("2026-08", later.last())
-        assertEquals(44, later.size, "Jan 2023 through Aug 2026 inclusive")
-
-        // One second before the anchor month is December, and a window opening there buckets it.
-        val start = StatsYql.startOfMonth(jan2023)
-        assertEquals(at("2023-01-01T00:00:00Z"), start)
-        assertEquals("2022-12", months(YearMonth.of(2022, 12), start - 1).last())
-
-        // A clock behind the anchor yields no axis, not a backwards one.
-        assertEquals(emptyList(), StatsYql.monthSlicesFrom(jan2023, at("2022-12-31T23:59:59Z")))
-        assertEquals(listOf("2023-01"), months(jan2023, start))
-    }
-
-    /**
-     * A gap between windows drops what was signed in it; an overlap puts one
-     * month in two slices, whose distinct authors cannot be recombined.
-     */
-    @Test
-    fun `year slices tile the month span with no gap and no overlap`() {
+    fun `the months run from the anchor to now with no gap and no overlap`() {
         val now = at("2026-08-10T14:23:00Z")
-        val slices = StatsYql.monthSlicesFrom(YearMonth.of(2023, 1), now)
-        assertEquals(listOf(2023, 2024, 2025, 2026), slices.map { it.year })
-        assertEquals(44, slices.sumOf { it.months.size })
-
-        val _ = slices.zipWithNext { a, b -> assertEquals(a.until + 1, b.since, "${a.year} must hand straight over to ${b.year}") }
+        val slices = StatsYql.monthsFrom(YearMonth.of(2023, 1), now)
+        assertEquals(44, slices.size, "Jan 2023 through Aug 2026 inclusive")
+        assertEquals("2023-01", slices.first().month)
+        assertEquals("2026-08", slices.last().month)
+        assertEquals(slices.map { it.month }.sorted(), slices.map { it.month }, "the page sorts on these")
+        val _ = slices.zipWithNext { a, b -> assertEquals(a.until + 1, b.since, "${a.month} must hand straight over to ${b.month}") }
         assertEquals(at("2023-01-01T00:00:00Z"), slices.first().since)
-        // The last slice stops at now, which keeps future-dated events out of the newest bar.
+        // The last one stops at now, which keeps future-dated events out of the newest bar.
         assertEquals(now, slices.last().until)
-        assertEquals(at("2026-01-01T00:00:00Z"), slices.last().since)
+        assertEquals(at("2024-02-29T23:59:59Z"), slices.single { it.month == "2024-02" }.until)
 
-        for (slice in slices) {
-            assertEquals(StatsYql.startOfMonth(YearMonth.parse(slice.months.first())), slice.since)
-            assertTrue(slice.months.all { it.startsWith("${slice.year}-") }, "slice ${slice.year} holds ${slice.months}")
-            val lastMonthEnds = StatsYql.endOfMonth(YearMonth.parse(slice.months.last()))
-            assertTrue(slice.until == lastMonthEnds || slice.until == now, "slice ${slice.year} ends at ${slice.until}")
-        }
-        val all = slices.flatMap { it.months }
-        assertEquals(all.size, all.toSet().size)
-        assertEquals(all.sorted(), all)
-
-        assertEquals(at("2024-02-29T23:59:59Z"), StatsYql.endOfMonth(YearMonth.of(2024, 2)))
-        assertEquals(StatsYql.startOfMonth(YearMonth.of(2024, 3)), StatsYql.endOfMonth(YearMonth.of(2024, 2)) + 1)
-        assertEquals(StatsYql.startOfMonth(YearMonth.of(2025, 1)), StatsYql.endOfMonth(YearMonth.of(2024, 12)) + 1)
-
-        // An anchor partway through a year opens its slice at the anchor, not in January.
-        val mid = StatsYql.monthSlicesFrom(YearMonth.of(2023, 4), now).first()
-        assertEquals(listOf("2023-04", "2023-05", "2023-06", "2023-07", "2023-08", "2023-09", "2023-10", "2023-11", "2023-12"), mid.months)
-        assertEquals(at("2023-04-01T00:00:00Z"), mid.since)
+        // A clock behind the anchor yields no months, not backwards ones.
+        assertEquals(emptyList(), StatsYql.monthsFrom(YearMonth.of(2023, 1), at("2022-12-31T23:59:59Z")))
+        assertEquals(listOf("2023-01"), StatsYql.monthsFrom(YearMonth.of(2023, 1), at("2023-01-01T00:00:00Z")).map { it.month })
     }
-
-    /** The axis the chart draws: every slice's months, in order. */
-    private fun months(
-        start: YearMonth,
-        nowSeconds: Long,
-    ): List<String> = StatsYql.monthSlicesFrom(start, nowSeconds).flatMap { it.months }
 
     private fun at(iso: String): Long = Instant.parse(iso).epochSecond
 

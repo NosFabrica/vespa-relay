@@ -39,9 +39,6 @@ import java.time.ZoneOffset
 internal object StatsYql {
     // ---- pipelines ----------------------------------------------------------
 
-    /** Documents in the match set. Exact, not a `totalCount` estimate. */
-    const val TOTAL = "all(output(count()))"
-
     /**
      * Reputation documents by key length. The store keeps its own markers there under keys that are
      * not 64 hex, so only [scoredPubkeys]'s group of 64 is the scored population.
@@ -51,7 +48,7 @@ internal object StatsYql {
     /** The scored pubkeys in a [KEY_LENGTHS] answer: 0 when no key is 64 long. */
     fun scoredPubkeys(root: JsonElement): Long = topGroups(root).firstOrNull { valueOf(it) == "64" }?.let { aggOf(it, "count()") } ?: 0L
 
-    /** Distinct values of [field]: `count()` on the group list, so the values are never materialised. */
+    /** Distinct values of [field]: `count()` on the group list, which the engine estimates from a small sketch, never holding the values. */
     fun distinct(field: String) = "all(group($field) output(count()))"
 
     /** One leaf group per [field] value, only values [matching] the regex when given, each carrying its document count. */
@@ -78,8 +75,11 @@ internal object StatsYql {
     ) = "all(group($field)" + filtered(field, matching) + " max($max)" + (precision?.let { " precision($it)" } ?: "") +
         " order(-count()) each(output(count())))"
 
-    /** Oldest and newest `created_at` per [field] value. */
-    fun spanBy(field: String) = "all(group($field) each(output(min(created_at), max(created_at))))"
+    /**
+     * Each kind's events and their oldest and newest `created_at`. The `min` and `max` sit inside the `each`: at the
+     * root of a pipeline that also groups, they crash every content node of a Vespa before 8.746.
+     */
+    const val KIND_COUNTS = "all(group(kind) each(output(count(), min(created_at), max(created_at))))"
 
     /**
      * Distinct authors per [field] value. Answers in exactly the shape of [countsBy], because Vespa
@@ -103,6 +103,14 @@ internal object StatsYql {
         return "%04d-%02d-%02d".format(year, month, day)
     }
 
+    /** The UTC date of the epoch second [at], as [isoDay] spells one. */
+    fun isoDay(at: Long): String =
+        Instant
+            .ofEpochSecond(at)
+            .atOffset(ZoneOffset.UTC)
+            .toLocalDate()
+            .toString()
+
     /** The UTC hour-of-day of `created_at`, 0–23. */
     const val HOUR = "time.hourofday(created_at)"
 
@@ -123,11 +131,7 @@ internal object StatsYql {
         val bucket = value.toLongOrNull() ?: return null
         val startsAt = bucket * WEEK_SECONDS - WEEK_SHIFT
         if (startsAt < 0) return null
-        return Instant
-            .ofEpochSecond(startsAt)
-            .atOffset(ZoneOffset.UTC)
-            .toLocalDate()
-            .toString()
+        return isoDay(startsAt)
     }
 
     /** The start of the first of the [days] UTC days ending with [now]'s, so a series' first bucket is a whole day. */
@@ -142,50 +146,23 @@ internal object StatsYql {
         weeks: Int,
     ): Long = now - (now + WEEK_SHIFT).mod(WEEK_SECONDS) - (weeks - 1) * WEEK_SECONDS
 
-    /** Calendar months as one sortable integer, `year * 12 + month`; [isoMonth] alone knows the encoding. */
-    const val MONTH = "time.year(created_at) * 12 + time.monthofyear(created_at)"
-
-    /** A [MONTH] bucket as `YYYY-MM`; null if the value is not a month index. */
-    fun isoMonth(value: String): String? {
-        val index = value.toLongOrNull()?.takeIf { it > 0 } ?: return null
-        // Month is 1-based: December is year*12 + 12, not January next year.
-        val year = (index - 1) / 12
-        val month = (index - 1) % 12 + 1
-        if (year < 1970 || year > 9999) return null
-        return "%04d-%02d".format(year, month)
-    }
-
-    /** One calendar year of a monthly series: its months as [isoMonth] labels them, and their window. */
+    /** One calendar month of the store: its `YYYY-MM` label and its window, inclusive at both ends. */
     data class MonthSlice(
-        val year: Int,
-        val months: List<String>,
+        val month: String,
         val since: Long,
         val until: Long,
     )
 
-    /**
-     * The monthly series from [start] to now, one slice per calendar year. A [MONTH] bucket must
-     * fall entirely inside one slice, because distinct authors do not sum across a split month.
-     * Empty when [start] is in the future.
-     */
-    fun monthSlicesFrom(
+    /** Every calendar month from [start] to now's, the last one cut at now. Empty when [start] is in the future. */
+    fun monthsFrom(
         start: YearMonth,
         nowSeconds: Long,
     ): List<MonthSlice> {
         val current = YearMonth.from(Instant.ofEpochSecond(nowSeconds).atOffset(ZoneOffset.UTC))
-        if (current < start) return emptyList()
         return generateSequence(start) { it.plusMonths(1) }
             .takeWhile { it <= current }
-            .groupBy { it.year }
-            .map { (year, months) ->
-                MonthSlice(
-                    year = year,
-                    months = months.map { it.toString() },
-                    since = startOfMonth(months.first()),
-                    // Clipped to now, so the current slice collects no future-dated spam.
-                    until = minOf(endOfMonth(months.last()), nowSeconds),
-                )
-            }
+            .map { MonthSlice(it.toString(), startOfMonth(it), minOf(endOfMonth(it), nowSeconds)) }
+            .toList()
     }
 
     /** The first instant of [month] in UTC; a window opening mid-month returns that month's bucket short. */
@@ -320,7 +297,7 @@ internal object StatsYql {
         return null
     }
 
-    /** The single `count()` anywhere in [root], for [TOTAL] and [distinct]. */
+    /** The single `count()` anywhere in [root], a [distinct] answer. */
     fun singleCount(root: JsonElement): Long? =
         when (root) {
             is JsonObject -> {

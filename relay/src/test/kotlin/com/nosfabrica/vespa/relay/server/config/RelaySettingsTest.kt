@@ -25,7 +25,9 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The relay process's own settings, read the way `RelayMain` reads them. */
 class RelaySettingsTest {
@@ -87,6 +89,9 @@ class RelaySettingsTest {
     fun `a stats interval is whole seconds, zero is off, and anything else stops the boot`() {
         val d = statsIntervalsFromEnv(emptyMap())
         assertEquals(21_600L, d.chartsSeconds, "every six hours")
+        assertTrue(d.allTimeAuthors)
+        assertFalse(statsIntervalsFromEnv(mapOf("STATS_ALL_TIME_AUTHORS" to "false")).allTimeAuthors)
+        assertFailsWith<IllegalStateException> { statsIntervalsFromEnv(mapOf("STATS_ALL_TIME_AUTHORS" to "maybe")) }
         assertEquals(0L, statsIntervalsFromEnv(mapOf("STATS_INTERVAL_SECONDS" to "0")).chartsSeconds)
         for (bad in listOf("-5", "0s", "off", "15m")) {
             assertFailsWith<IllegalStateException>(bad) { statsIntervalsFromEnv(mapOf("STATS_INTERVAL_SECONDS" to bad)) }

@@ -455,8 +455,8 @@ export function kindsCard(kinds) {
   const table = el("table");
   const thead = el("thead");
   const hr = el("tr");
-  // No Pubkeys column: distinct authors per kind is a grouping over the whole
-  // corpus. See StatsRollup.kindsSection.
+  // No Pubkeys column: distinct authors do not add up across the months the
+  // store is counted by. See StatsCensus.
   for (const [label, cls] of [["Kind", ""], ["Name", ""], ["Events", "n"], ["", ""], ["Last event", "n"]]) {
     const th = el("th", cls, label);
     if (label === "Last event") th.title = "How long before this table was rolled up each kind's newest event was created";

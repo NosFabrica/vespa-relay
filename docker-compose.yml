@@ -377,6 +377,9 @@ services:
       # first one over this corpus is minutes, no restart waits on it, and the
       # page shows its waiting card until it lands.
       STATS_INTERVAL_SECONDS: ${STATS_INTERVAL_SECONDS:-}
+      # false skips the store's distinct pubkeys, the one statistic whose query
+      # matches every event at once: 16 bytes each, on the content nodes.
+      STATS_ALL_TIME_AUTHORS: ${STATS_ALL_TIME_AUTHORS:-}
       # WHERE A READER'S BROWSER REACHES THE SYNC, written into the search page
       # as <meta name="sync-url">. The page asks the sync how far it has got
       # with the reader's own posts, at <this>/coverage/<pubkey>, so it must be

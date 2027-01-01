@@ -81,6 +81,9 @@ export function hideTip() {
   if (el_) el_.style.opacity = "0";
 }
 
+/** How many of a section's errors its card prints: a store that is down fails one for every month it is counted by. */
+const ERRORS_SHOWN = 5;
+
 /**
  * A section's header, with its status badge when the status is not `ok`. [sub] is a state,
  * not a description.
@@ -93,12 +96,14 @@ export function cardHead(parent, title, sub, section) {
   if (sub) parent.appendChild(el("p", "card-sub", sub));
   // The engine's own message and the query that produced it.
   if (section && section.errors) {
-    for (const [k, v] of Object.entries(section.errors)) {
+    const errors = Object.entries(section.errors);
+    for (const [k, v] of errors.slice(0, ERRORS_SHOWN)) {
       const p = el("p", "err");
       p.append(`${k}: `);
       p.appendChild(el("code", null, v));
       parent.appendChild(p);
     }
+    if (errors.length > ERRORS_SHOWN) parent.appendChild(el("p", "err", `and ${errors.length - ERRORS_SHOWN} more, in stats.json`));
   }
 }
 

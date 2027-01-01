@@ -23,27 +23,49 @@ now the N UTC days, or Monday weeks, ending with the current one, which is the
 only bucket still filling. The hour-of-day shape keeps its trailing window: over
 whole days back from now, every hour is covered the same number of times.
 
-**The per-kind table has no author count.** `all(group(kind) each(all(group(pubkey)
-output(count()))))` partitions the whole corpus into a pubkey set per kind. At
-91.5M events (kind 1 alone 39.7M) it drove proton to allocate 2 GiB
-`PartialResult` buffers per match thread and OOMKilled the engine at a 46Gi
-limit, then again at 64Gi (measured 2026-08-08). A distinct count over a
-high-cardinality field is the group set; a cheaper query does not exist, and
-the column would need a counter maintained on write or a sketch.
+**The store is counted a month at a time.** Proton builds an array of 16-byte
+hits out of everything a grouping matches before it groups any of it
+(`ResultSet::mergeWithBitOverflow`), so a bare `count()` over 190M events on a
+node takes 3 GB and a distinct count takes the same. Measured 2027-01-01 on one
+node with 2.6M events: 16.6 bytes a document for the count, the kinds, the spans,
+the months and the distinct authors per month alike. A pass over a ~500M-event
+store had added ~2.4 GiB a content node, which is that. Plainer pipelines
+([#412](https://github.com/NosFabrica/vespa-relay/issues/412)) would have saved
+none of it, so `StatsCensus` cuts the match set instead, and one answer a month
+serves the totals, the table, the bars and each kind's sum. Months, because the
+monthly series needs each one whole for its distinct authors anyway.
 
-**Zaps are no cheaper for being counts.** A `kind` filter bounds
-the group set, not the walk: `group(pubkey)` over millions of kind-9735
-receipts returns a handful of LNURL services and touches every document to
-find them. Sats are not published at all; the amount is in `bolt11` and
+**One query a slice, not one for kinds and authors together.** `all(all(group(kind)
+each(…)) all(group(pubkey) output(count())))` saved a fifth of the time of the two
+apart (145 ms against 180, 600,000 events) and answered the number of KINDS as the
+authors' count on 8.733.3, with no error.
+
+**Two timeouts in a row end a pass's asking, and every query waits for the store.**
+A pass is some two hundred queries, so an engine that accepted and never answered
+would have held it for twenty minutes each. The future-dated slice is asked first:
+last, it held what was signed while the months were being counted.
+
+**The store's distinct authors stay one query, with a switch.** They do not add
+up across slices, and the engine hands back a number rather than its sketch.
+`STATS_ALL_TIME_AUTHORS=false` is for a store with no room for it. The signers of
+scores and zap receipts are few enough to union by name, which also made them
+exact: the estimate read 307 for 300.
+
+**The per-kind table has no author count.** It had one, and at 91.5M events
+proton allocated 2 GiB buffers per match thread and was OOMKilled at 46Gi and
+again at 64Gi (2026-08-08). That was put down to a pubkey set per kind. Vespa
+counts distinct values in a 1 KB sketch, and the same pipeline measured the same
+16.6 bytes a document as a count (2027-01-01), so the sets were not the cause;
+what was is not known. The column stays out because distinct authors do not add
+up across the census's months.
+
+**Zaps are no cheaper for being counts.** `group(pubkey)` over millions of
+kind-9735 receipts returns a handful of LNURL services and touches every document
+to find them. Sats are not published at all; the amount is in `bolt11` and
 `description`, multi-character tag names `tag_index` cannot address.
 
-**The monthly series is anchored to January 2023 and asked a year at a time.**
-A rolling 24-month window slid the corpus's early years off the left edge.
-Anchored, `distinctAuthorsBy(MONTH)` over the whole span would grow a pubkey
-set per month forever with no request-path cap (`StatsVespa` sets no read
-timeout on purpose), so `monthSlicesFrom` cuts at calendar years: a month
-bucket must fall entirely inside one slice because distinct authors do not sum
-across a split, and years divide months exactly.
+**The monthly series is anchored to January 2023.** A rolling 24-month window
+slid the corpus's early years off the left edge.
 
 **The newest event is not rolled up; the page asks the relay.** It was
 `corpus.newestEvent`, the maximum of the kinds histogram's spans carried forward
@@ -68,9 +90,10 @@ section whose every query errored reported `partial`.
 the only evidence of what each query costs on the corpus in front of you, which
 is what `STATS_INTERVAL_SECONDS` should be set from.
 
-**A failed year in a series contributes nothing, not even its zero fill.** Zero
-bars for a year that could not be read is a claim about the corpus; absent bars
-are a gap beside a `partial` badge naming the year. The pubkeys column is all or
+**A failed month contributes nothing, not even a zero.** A zero bar for a month
+that could not be read is a claim about the corpus; an absent one is a gap beside
+a `partial` badge naming the month. The same holds for the totals: a sum short of
+a month reads as the store. The pubkeys column is all or
 nothing across slices because a point without `pubkeys` charts exactly like a
 real zero. An empty authors map is likewise not zero-filled: `bucketed` drops
 groups it cannot read, and zero-filling made `stats.html` print "No publishing
