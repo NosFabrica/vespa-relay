@@ -95,7 +95,14 @@ like `duplicate:`; its `IngestQueue` answers what a shutdown leaves unstored. A 
 normalizes to another server. Quartz can answer an
 ephemeral event nobody heard with `mute:` (`reportEphemeralListeners`), and it is left off.
 
-**`vespaEventStore` `a2992cb713f3`** (`main`, January 2027, vespa-eventstore#275). A page of event ids is decoded without a
+**`vespaEventStore` `ef9e3c35f374`** (`main`, January 2027, vespa-eventstore#276). A batch carrying a kind 5 or 62 is
+replayed in memory under both writer locks, and each event in it re-read every tag of its author's stored deletions; the
+replay now finds them by what they name ([upgrading.md](../upgrading.md)). No schema change, no new setting, and no API the
+relay calls moved.
+The store's integration gate is its CI's, on that commit, and had not finished when this was pinned. Expect one red step there
+that this pin did not bring: on `a2992cb713f3` the whole battery passed on one cluster, and `FilterMatrixIT` failed only in
+the rerun on two author-shard clusters (a prototype, off here), where 2,497 id pages were handed over to the old decoder.
+Still held from `a2992cb713f3` (vespa-eventstore#275): a page of event ids is decoded without a
 summary per hit: about 180 bytes of garbage an id where there were 1,230, which is most of what the sync's audits
 allocate (sync-engine.md, "The sync's heap"). A page that decoder cannot read is counted as `walk.ids.handed-over` among
 the status document's stages. No schema change, no new setting, and no API the relay calls moved. The `store` jar
