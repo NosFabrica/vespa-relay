@@ -7,7 +7,7 @@ import { gateNotes } from "../shared/storegate.js";
 import { ago, cardHead, el, fitTiles, fmt, fmtDur, isoOf, short } from "../shared/page.js";
 import {
   POLL_MS, WINDOW_SECS, activityRowsOf, dominantOf, engineRowsOf, gaugesOf,
-  locksOf, outcomeOf, outcomeSplitOf, remember, showsClients, sizeOf, slowestOf, stageRowsOf,
+  locksOf, outcomeOf, outcomeSplitOf, remember, showsClients, sizeOf, stageRowsOf,
   submittedRowOf, trafficOf, uncertain, whereOf, windowOf,
 } from "../shared/pulse.js";
 import { NotAnAdmin, SignInRequired, canSign, fetchGuarded, signIn, signOut } from "../shared/pulseauth.js";
@@ -111,7 +111,6 @@ function healthStrip(doc, past) {
     return reads.some((r) => r.callsPerSec != null) ? reads.reduce((s, r) => s + (r.callsPerSec || 0), 0) : null;
   };
   const ingest = rows.find((r) => r.activity === "BatchInsert" || r.activity === "Insert");
-  const slow = slowestOf(doc);
   const nowAt = (n) => (n == null ? null : `now ${perSec(n)}/s`);
 
   row.appendChild(tileWith("store read calls", perSec(calls(rows)), "/s",
@@ -124,23 +123,12 @@ function healthStrip(doc, past) {
       [mbPerSec(t.submitted.bytesPerSec), sinceStart(t.submitted)]));
     row.appendChild(tileWith("events stored", perSec(t.stored.perSec), "/s", "Events the store accepted",
       [[mbPerSec(t.stored.bytesPerSec), nowAt(now?.stored.perSec)].filter(Boolean).join(" · "), sinceStart(t.stored)]));
-    row.appendChild(tileWith("share stored", pct(t.share), null, `Of what was ${t.partial ? "offered" : "submitted"} in the same window`,
-      [t.share == null && secs != null ? "nothing came in" : null, t.shareSinceBoot == null ? null : `${pct(t.shareSinceBoot)} since start`]));
     if (t.served) {
       row.appendChild(tileWith("returned to REQs", t.served.bytesPerSec == null ? "—" : sizeOf(t.served.bytesPerSec), "/s",
         "Stored events answered to REQs, as JSON before compression. Live events are not counted",
         [`${perSec(t.served.perSec)} events/s`, sinceStart(t.served)]));
     }
   }
-  row.appendChild(
-    tileWith(
-      slow ? `${slow.call.toLowerCase()} p99` : "slowest p99",
-      slow ? ms(slow.p99Ms) : "—",
-      null,
-      slow ? `${slow.label}: p50 ${ms(slow.p50Ms)}, p99 ${ms(slow.p99Ms)} over ${fmt(slow.measured)} calls` : "No call shape on this page keeps a histogram yet",
-      [slow ? "since start" : null],
-    ),
-  );
   // No gauge tiles here: beside rates an instantaneous reading reads as one.
   if (ingest) row.appendChild(tileWith("docs written", perSec(ingest.docsPerSec), "/s", "Documents the store's ingest engine calls carried, per second", []));
   box.appendChild(el("p", "card-sub", secs == null ? "Rates need a second reading." : `Averages over the last ${fmtDur(secs)}, up to ${fmtDur(WINDOW_SECS)}. "Now" is the last ${fmtDur(POLL_MS / 1000)}. Bytes are event JSON, not disk.`));

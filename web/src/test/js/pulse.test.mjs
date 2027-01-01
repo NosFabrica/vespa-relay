@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import {
   ACTIVITY_LABELS, CHATTY_CALLS_PER_DOC, DOMINANT_SHARE, GAUGE_LABELS, OUTCOME_ORDER, POLL_MS, WINDOW_SECS,
   activityRowsOf, dominantOf, engineRowsOf, gaugesOf, locksOf,
-  outcomeOf, outcomeSplitOf, rateOf, remember, showsClients, sizeOf, slowestOf, stageRowsOf, submittedRowOf, trafficOf, uncertain, whereOf, windowOf,
+  outcomeOf, outcomeSplitOf, rateOf, remember, showsClients, sizeOf, stageRowsOf, submittedRowOf, trafficOf, uncertain, whereOf, windowOf,
 } from "../../main/resources/web/shared/pulse.js";
 
 const ok = (name) => console.log(`  ✓ ${name}`);
@@ -92,22 +92,6 @@ const doc = (over = {}) => ({ schema: 1, uptimeSeconds: 100, clientDerived: fals
   ok("a chatty port is flagged at the ratio the store's own contract is written in");
 }
 
-// ── percentiles ─────────────────────────────────────────────────────────────
-{
-  // A write shape keeps no histogram, so the document publishes no percentile for it, and a
-  // zero would read as instant where it means unmeasured.
-  const worst = slowestOf(doc({ activities: [
-    { activity: "BatchInsert", calls: 1, ms: 9_000, docs: 1, ports: [{ call: "Put", calls: 1, ms: 9_000, docs: 1, callsPerDoc: 1 }] },
-    { activity: "Query", calls: 1, ms: 5, docs: 1, ports: [{ call: "Search", calls: 1, ms: 5, docs: 1, callsPerDoc: 1, p50Ms: 1, p99Ms: 40, measured: 900 }] },
-  ] }));
-  assert.equal(worst.call, "Search", "the slowest MEASURED shape, not the slowest total");
-  assert.equal(worst.p99Ms, 40);
-
-  assert.equal(slowestOf(doc({ activities: [{ activity: "BatchInsert", calls: 1, ms: 9_000, docs: 1, ports: [{ call: "Put", calls: 1, ms: 9_000, docs: 1, callsPerDoc: 1 }] }] })), null,
-    "nothing measured is null, so the tile can say so instead of drawing a zero");
-  ok("the headline p99 comes from a measured shape or from nowhere");
-}
-
 // ── admission ───────────────────────────────────────────────────────────────
 {
   const at = (uptimeSeconds, submitted, stored) => doc({ uptimeSeconds, traffic: {
@@ -118,17 +102,10 @@ const doc = (over = {}) => ({ schema: 1, uptimeSeconds: 100, clientDerived: fals
   assert.equal(t.submitted.perSec, 2);
   assert.equal(t.submitted.bytesPerSec, 2_000);
   assert.equal(t.stored.perSec, 1);
-  assert.equal(t.share, 0.5, "the share is of the same window as the rates beside it");
-  assert.equal(t.shareSinceBoot, 0.55);
   assert.equal(t.served.bytes, 1_100);
 
-  // The bug report: 58% beside a rate of zero. A quiet window has no share of its own.
-  const quiet = trafficOf(at(400, 2_000, 1_100), at(100, 2_000, 1_100));
-  assert.equal(quiet.stored.perSec, 0);
-  assert.equal(quiet.share, null);
   assert.equal(trafficOf(at(400, 2_000, 1_100), null).submitted.perSec, null, "no baseline is no rate");
-  assert.equal(trafficOf(at(400, 1_401, 1_100), at(100, 1_400, 800)).share, 1, "a window that opens on a backlog is not over 100%");
-  ok("traffic's share and rates are measured over one window, and a quiet one has no share");
+  ok("traffic's rates and bytes are measured over one window");
 }
 
 {

@@ -91,21 +91,6 @@ export function dominantOf(rows) {
   return top || null;
 }
 
-/**
- * The slowest read shape on the page: the highest p99 across every measured port. Null when
- * nothing has a histogram, which is not the same as nothing being slow.
- */
-export function slowestOf(doc) {
-  let worst = null;
-  for (const a of doc.activities || []) {
-    for (const p of a.ports || []) {
-      if (p.p99Ms == null) continue;
-      if (!worst || p.p99Ms > worst.p99Ms) worst = { activity: a.activity, label: ACTIVITY_LABELS[a.activity] || a.activity, call: p.call, p99Ms: p.p99Ms, p50Ms: p.p50Ms, measured: p.measured };
-    }
-  }
-  return worst;
-}
-
 /** The strip averages over this much: long enough that a writer's bursts and the gaps between them are one number. */
 export const WINDOW_SECS = 300;
 
@@ -147,10 +132,6 @@ export function trafficOf(doc, base) {
     submitted,
     stored,
     served: flow("served") || null,
-    // Null with nothing submitted: 0% would read as a store refusing everything. Capped, since a
-    // window can open on events submitted before it.
-    share: submitted.perSec > 0 ? Math.min(1, stored.perSec / submitted.perSec) : null,
-    shareSinceBoot: submitted.events > 0 ? stored.events / submitted.events : null,
   };
 }
 

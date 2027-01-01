@@ -104,8 +104,7 @@ The pages above say what this deployment *holds* and what the mirror is *doing*.
 This one says what any of it **costs** — read live from the store's own counters,
 so there is no rollup and nothing to go stale:
 
-- **The strip at the top** — averages over the last five minutes, all over that
-  one window, so a share and the rate beside it describe the same events. Events
+- **The strip at the top** — averages over the last five minutes. Events
   **submitted** to ingest against events **stored**, in counts and bytes, and the
   bytes of stored events **returned to REQs**. "Store read calls" are engine calls
   made for REQs and COUNTs, not REQs. Bytes are event JSON: not disk, which adds

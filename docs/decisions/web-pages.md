@@ -320,7 +320,8 @@ was once reversed on the page, drawing the oldest read at the top during an inci
 everything since boot (58%) beside a rate over the last two seconds (0/s), and on 2027-01-01 a
 store whose writes landed in one burst every 18 s read as a contradiction. Each tab now keeps five
 minutes of documents and differences the newest against the oldest; the since-start figures and
-the last poll are the small print. The store's `outcomes` could not be the denominator: they begin
+the last poll are the small print, and the strip draws no share: the outcomes card has it, since
+start and by reason. The store's `outcomes` could not count what was submitted, since they begin
 past what ingest drops, so `traffic` in `/pulse.json` carries the pipelines' own count, with
 bytes counted as the event's JSON (`Event.jsonBytes`), not the heap estimate that bounds the queue.
 
