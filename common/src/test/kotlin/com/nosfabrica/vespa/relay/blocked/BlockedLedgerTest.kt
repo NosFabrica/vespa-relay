@@ -20,10 +20,12 @@
  */
 package com.nosfabrica.vespa.relay.blocked
 
+import com.sun.management.ThreadMXBean
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.utils.Hex
 import java.io.File
 import java.io.IOException
+import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.security.MessageDigest
 import kotlin.test.AfterTest
@@ -98,6 +100,46 @@ class BlockedLedgerTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `a lookup among ids answers what the window's entries would, each once`() {
+        val ledger = ledger()
+        ledger.block(spammer)
+        val events = (1..400).map { entry(it, noon + it * 1_700L, if (it % 3 == 0) 1059 else 4) }
+        ledger.record(spammer, events + events.take(20))
+        // Same first eight bytes as a remembered id, and not it.
+        val lookalike = events.first().id.take(16) + "0".repeat(48)
+        val asked = events.filterIndexed { n, _ -> n % 7 == 0 }.map { it.id } + entry(9_999).id + lookalike
+        for (window in listOf(Filter(), Filter(kinds = listOf(4)), Filter(since = noon + day, until = noon + 3 * day), Filter(authors = listOf(other)))) {
+            val found = ledger.among(window, asked).map { it.id to it.createdAt }
+            assertEquals(
+                ledger
+                    .entries(window)
+                    .map { it.id to it.createdAt }
+                    .filter { it.first in asked }
+                    .toSet(),
+                found.toSet(),
+                window.toJson(),
+            )
+            assertEquals(found.toSet().size, found.size)
+        }
+        assertTrue(ledger.among(Filter(), emptyList()).isEmpty())
+    }
+
+    @Test
+    fun `a lookup among a few ids does not build the rest of the window`() {
+        val ledger = ledger()
+        ledger.block(spammer)
+        val events = (1..100_000).map { entry(it) }
+        ledger.record(spammer, events)
+        val onDisk = File(root, spammer).listFiles { f -> f.name.endsWith(".relay") }.orEmpty().sumOf { it.length() }
+        val asked = events.take(10).map { it.id }
+        val threads = ManagementFactory.getThreadMXBean() as ThreadMXBean
+        val before = threads.currentThreadAllocatedBytes
+        assertEquals(10, ledger.among(Filter(), asked).size)
+        val allocated = threads.currentThreadAllocatedBytes - before
+        assertTrue(allocated < 2 * onDisk, "$allocated bytes for 10 ids over $onDisk on disk")
     }
 
     @Test

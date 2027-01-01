@@ -229,6 +229,31 @@ class BlockedLedger(
         return out
     }
 
+    /**
+     * The remembered events [filter] matches among [ids], each once. Only these are built, so this holds what
+     * [ids] does plus the day being read, where [entries] holds the window: tens of millions for one busy spammer.
+     */
+    fun among(
+        filter: Filter,
+        ids: Collection<HexKey>,
+    ): List<IdAndTime> {
+        if (ids.isEmpty()) return emptyList()
+        val asked = ids.toHashSet()
+        val prefixes = IdPrefixes()
+        for (id in asked) prefixes.add(Hex.toLong64(id))
+        val found = HashMap<HexKey, IdAndTime>()
+        forEachDay(filter) { file, _ ->
+            read(file) { createdAt, kind, bytes, at ->
+                // The prefix first: nearly every entry ends there, before its kind is looked up or its id encoded.
+                if (prefixAt(bytes, at) in prefixes && matches(filter, createdAt, kind)) {
+                    val id = Hex.encode(bytes, at, at + ID_BYTES)
+                    if (id in asked) found[id] = IdAndTime(createdAt, id)
+                }
+            }
+        }
+        return found.values.toList()
+    }
+
     /** Every day file [filter] can match, and whether the window takes the day whole. */
     private inline fun forEachDay(
         filter: Filter,
@@ -464,7 +489,7 @@ class BlockedLedger(
     ): IdPrefixes {
         val ids = IdPrefixes()
         for (file in list(File(root, author)).filter { it.name.startsWith("$day.") }) {
-            read(file) { _, _, bytes, at -> ids.add(ByteBuffer.wrap(bytes, at, Long.SIZE_BYTES).long) }
+            read(file) { _, _, bytes, at -> ids.add(prefixAt(bytes, at)) }
         }
         return ids
     }
@@ -531,6 +556,16 @@ class BlockedLedger(
         private val random = SecureRandom()
 
         private fun newId(): String = Hex.encode(ByteArray(LedgerManifest.ID_BYTES).also(random::nextBytes))
+
+        /** An id's first eight bytes, without a buffer for each of millions. */
+        private fun prefixAt(
+            bytes: ByteArray,
+            at: Int,
+        ): Long {
+            var prefix = 0L
+            for (i in at until at + Long.SIZE_BYTES) prefix = (prefix shl 8) or (bytes[i].toLong() and 0xff)
+            return prefix
+        }
 
         /** [bytes] without the torn entry at their end. */
         private fun whole(bytes: Long): Long = bytes / ENTRY_BYTES * ENTRY_BYTES

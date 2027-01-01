@@ -4,11 +4,15 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
-## The sync no longer runs out of heap while audits download (January 2027)
+## The sync no longer runs out of heap during audits (January 2027)
 
-Nothing to do: restart the sync. Since the release that reads audits by the relay's list, several audits of relays full
-of long lists or large events could fill its heap while ingest was busy, and it exited on `OutOfMemoryError`. An audit
-now asks such a relay for fewer events at a time.
+Nothing to do: restart the sync. If you went back to an older sync over this, return to the relay's own version. Since
+the release that reads audits by the relay's list, the sync could exit on `OutOfMemoryError` in two ways:
+
+- **With `BLOCKED_IDS_DIR` set and a banned author of millions of events**, within a minute of every start. An audit
+  built the whole remembered history in memory; it now takes only the ids the relay listed.
+- **With several audits of relays full of long lists or large events**, while ingest was busy. An audit now asks such a
+  relay for fewer events at a time.
 
 ## Quartz 2.45.0: a sync that missed events says so (December 2026)
 

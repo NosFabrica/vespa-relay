@@ -728,6 +728,14 @@ writer needs no lock between the two processes, answers a window by reading only
 an unban one rename. Only the download side reads it: `UpstreamPush` has no events to send for those
 ids, and `RetractionAudit` must not take them for ours: it reads the ledger only to skip the by-id fetch.
 
+**A lookup among a relay's ids builds only those.** An audit that reads by the relay's list asks which of
+at most 100,000 ids we hold. `BlockedIndex` answered by building every remembered id in the window and then
+filtering: 47.6 million objects, 6.4 GB, on one of three threads at once, for one author with 11.9 million notes
+erased, and the sync died within a minute of every boot
+([#410](https://github.com/NosFabrica/vespa-relay/issues/410)). `BlockedLedger.among` tests each entry's first
+eight bytes where they lie and encodes only the ids asked for. `entriesFor` still builds its window, which the
+pager first cuts to its target by a count that includes the ledger.
+
 **Two nodes copy the ledger over HTTP, not over a shared filesystem.** One directory for both processes
 forces them onto one node where storage is node-local. The files are append-only, so a file's length says
 how much of it a copy has: the relay serves a manifest (each author, its ban's id, its bytes), and a copy

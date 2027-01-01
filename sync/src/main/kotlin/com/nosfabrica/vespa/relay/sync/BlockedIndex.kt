@@ -52,8 +52,7 @@ internal class BlockedIndex(
         ids: List<String>,
     ): List<IdAndTime> {
         val held = inner.heldAmong(window, ids)
-        val asked = ids.toHashSet()
-        return withBlocked(held, ledger.entries(window).filter { it.id in asked })
+        return withBlocked(held, ledger.among(window, ids))
     }
 
     private fun withBlocked(
