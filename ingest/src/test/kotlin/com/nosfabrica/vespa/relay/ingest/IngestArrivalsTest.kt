@@ -24,6 +24,8 @@ import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
 import com.nosfabrica.vespa.relay.ingest.refused.IngestOrigin
 import com.nosfabrica.vespa.relay.ingest.refused.RefusalSink
+import com.nosfabrica.vespa.relay.pulse.Volume
+import com.nosfabrica.vespa.relay.util.jsonBytes
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.store.IEventStore
 import kotlinx.coroutines.CoroutineScope
@@ -82,6 +84,15 @@ class IngestArrivalsTest {
                 // Once the queue is empty, what arrived is what left.
                 assertEquals(pipeline.submitted.get(), pipeline.accepted.get() + pipeline.rejected.get())
                 assertEquals(0, pipeline.queued.get())
+
+                // Ten more, all held already: submitted again, stored once.
+                repeat(20) { pipeline.submit(event(it), skipVerify = true, IngestOrigin.Local) }
+                while (pipeline.accepted.get() + pipeline.rejected.get() < 20L && spins++ < 800) delay(25)
+                val bytes = (0 until 20 step 2).sumOf { event(it).jsonBytes() }
+                val traffic = listOf(pipeline).traffic()
+                assertEquals(Volume(20, 2 * bytes), traffic.submitted)
+                assertEquals(Volume(10, bytes), traffic.stored)
+                assertEquals(10L, traffic.refused.values.sum())
             } finally {
                 pipeline.close()
                 scope.cancel()

@@ -131,7 +131,7 @@ common/…/relay/
                               every process reads RELAY_NSEC and RELAY_ADMIN_PUBKEYS, so one parser each
   blocked/                    BlockedLedger (BLOCKED_IDS_DIR: banned authors and their erased ids, shared by relay and sync, or copied: LedgerManifest)
   pressure/ServingPressure.kt EWMA of client read latency, served on GET /pressure
-  pulse/                      PulseDocument (the store's own counters as GET /pulse.json), PulseSettings
+  pulse/                      PulseDocument (the store's own counters as GET /pulse.json), StoreTraffic, PulseSettings
                               (PULSE_* parsing, the fail-closed admin check); here because every process
                               opens a store, and because :web must not depend on one
   store/, util/               StoreTopology, StoreCalls (the outstanding store calls); QuartzLogLevel (QUARTZ_LOG_LEVEL), fmtDuration, BootClock,

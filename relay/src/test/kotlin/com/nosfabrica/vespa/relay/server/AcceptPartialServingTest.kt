@@ -23,6 +23,9 @@ package com.nosfabrica.vespa.relay.server
 import com.nosfabrica.vespa.eventstore.AcceptPartial
 import com.nosfabrica.vespa.eventstore.NostrSemanticsStore
 import com.nosfabrica.vespa.eventstore.engine.memory.InMemoryEventIndex
+import com.nosfabrica.vespa.relay.pulse.Volume
+import com.nosfabrica.vespa.relay.pulse.VolumeCounter
+import com.nosfabrica.vespa.relay.util.jsonBytes
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.server.backend.IngestQueue
@@ -113,6 +116,29 @@ class AcceptPartialServingTest {
                 assertEquals(listOf(false), seen.filter { it.first == "count" }.map { it.second }, "a COUNT must stay strict: $seen")
                 val gates = seen.filter { it.first == "liveGate" }
                 assertTrue(gates.isNotEmpty() && gates.none { it.second }, "the live gate decides admission, so it is read strict: $seen")
+            } finally {
+                ingest.close()
+            }
+        }
+
+    @Test
+    fun `stored events returned to a REQ are counted with their bytes, whichever replay serves them`(): Unit =
+        runBlocking {
+            val note = Event("a".repeat(64), "b".repeat(64), 1_000, 1, emptyArray(), "héllo", "c".repeat(128))
+            inner.insert(note)
+            val ingest = IngestQueue(probe, SupervisorJob())
+            val served = VolumeCounter()
+            val backend = ObserverBackend(LiveEventStore(probe, ingest), served = served)
+            try {
+                var returned = 0
+                val raw = backend.openSubscription(ctx, listOf(Filter(kinds = listOf(1))), LiveListener { _, _ -> })
+                raw.replayRaw({ returned++ }, {})
+                raw.cancel()
+                val screened = backend.openSubscription(ctx, listOf(Filter(kinds = listOf(1))), LiveListener { _, _ -> })
+                screened.replay({ returned++ }, {})
+                screened.cancel()
+                assertEquals(2, returned)
+                assertEquals(Volume(2, 2 * note.jsonBytes()), served.read())
             } finally {
                 ingest.close()
             }

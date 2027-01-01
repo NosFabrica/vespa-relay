@@ -43,6 +43,8 @@ internal class Inbound(
     val onOutcome: ((IEventStore.InsertOutcome) -> Unit)?,
     /** What it holds of the pipeline's byte budget, returned once its pass is over. */
     val weight: Long,
+    /** Its size as JSON, for the tally. */
+    val jsonBytes: Long = 0L,
 )
 
 /** Tells a submitter its [outcome]; a callback that throws costs its own delivery alone. */

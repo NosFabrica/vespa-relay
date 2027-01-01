@@ -20,6 +20,7 @@
  */
 package com.nosfabrica.vespa.relay.ingest
 
+import com.nosfabrica.vespa.relay.pulse.VolumeCounter
 import com.vitorpamplona.quartz.nip01Core.store.RejectionReason
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -31,6 +32,15 @@ class IngestTally {
 
     /** Events handed to the queue since boot, the arrival side of [accepted] + [rejected]. */
     val submitted = AtomicLong()
+
+    /** The JSON bytes of [submitted]. */
+    val submittedBytes = AtomicLong()
+
+    /** What the store accepted, and its JSON bytes: [accepted] without [ephemeral]. */
+    val stored = VolumeCounter()
+
+    /** Ephemeral events accepted here without a write. */
+    val ephemeral = AtomicLong()
 
     /**
      * Good events the store failed to write: a store error, not a refusal. Not a loss by itself in

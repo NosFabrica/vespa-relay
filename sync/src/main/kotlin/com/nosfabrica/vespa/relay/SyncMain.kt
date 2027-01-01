@@ -32,6 +32,7 @@ import com.nosfabrica.vespa.relay.pressure.ServingPressure
 import com.nosfabrica.vespa.relay.progress.StatusVocabulary
 import com.nosfabrica.vespa.relay.pulse.PulseDocument
 import com.nosfabrica.vespa.relay.pulse.StoreMetricsLog
+import com.nosfabrica.vespa.relay.pulse.StoreTraffic
 import com.nosfabrica.vespa.relay.status.AuthorCoverage
 import com.nosfabrica.vespa.relay.status.SyncProgress
 import com.nosfabrica.vespa.relay.status.SyncStatus
@@ -208,7 +209,7 @@ fun main() {
     // Both processes log this, so load can be attributed to a role without scaling one to zero.
     StoreMetricsLog.startLogging("sync", store, env.strictInt("STORE_METRICS_LOG_SECONDS") ?: 300)
 
-    val pulseSite = pulse.guard?.let { startPulsePage(settings, pulse, it, store, storeOpenedAt, adminKeys = adminPubkeysFromEnv(env).size) }
+    val pulseSite = pulse.guard?.let { startPulsePage(settings, pulse, it, store, storeOpenedAt, adminKeys = adminPubkeysFromEnv(env).size, traffic = engine::traffic) }
 
     Runtime.getRuntime().addShutdownHook(
         Thread {
@@ -293,6 +294,7 @@ private fun startPulsePage(
     store: VespaEventStore,
     storeOpenedAt: Long,
     adminKeys: Int,
+    traffic: () -> StoreTraffic,
 ) = servePulseSite(
     port = pulse.port,
     page = bundledPage("/pulse.html"),
@@ -305,6 +307,7 @@ private fun startPulsePage(
             title = "Eventstore pulse — mirror",
             scope = "The mirror's own store: what ingest costs, what it admitted, and what the write path is waiting behind.",
             clientDerived = pulse.clientDetail,
+            traffic = traffic,
         ),
     icon = settings.icon,
 ).also {

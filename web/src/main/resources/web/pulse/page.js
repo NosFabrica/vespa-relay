@@ -6,8 +6,9 @@
 import { gateNotes } from "../shared/storegate.js";
 import { ago, cardHead, el, fitTiles, fmt, fmtDur, isoOf, short } from "../shared/page.js";
 import {
-  POLL_MS, activityRowsOf, admissionOf, dominantOf, engineRowsOf, gaugesOf,
-  locksOf, outcomeSplitOf, showsClients, slowestOf, stageRowsOf, uncertain, whereOf,
+  POLL_MS, WINDOW_SECS, activityRowsOf, dominantOf, engineRowsOf, gaugesOf,
+  locksOf, outcomeOf, outcomeSplitOf, remember, showsClients, sizeOf, slowestOf, stageRowsOf,
+  submittedRowOf, trafficOf, uncertain, whereOf, windowOf,
 } from "../shared/pulse.js";
 import { NotAnAdmin, SignInRequired, canSign, fetchGuarded, signIn, signOut } from "../shared/pulseauth.js";
 
@@ -22,6 +23,8 @@ const whoEl = document.getElementById("who");
 
 /** The previous document, so counters can be differenced into rates. */
 let prev = null;
+/** The documents the strip averages over, oldest first. */
+let past = [];
 /** The last document drawn, so a failed poll leaves the numbers up. */
 let shown = null;
 
@@ -82,41 +85,67 @@ const card = (title, sub) => {
 
 // ── panels ──────────────────────────────────────────────────────────────────
 
+/** A tile with a smaller line under its number, for the figures that explain it. */
+const tileWith = (key, value, unit, title, notes) => {
+  const d = tile(key, value, unit, title);
+  for (const n of notes.filter(Boolean)) d.appendChild(el("div", "n", n));
+  return d;
+};
+const mbPerSec = (n) => (n == null ? null : `${sizeOf(n)}/s`);
+const sinceStart = (flow) => (flow.bytes == null ? `${short(flow.events)} since start` : `${sizeOf(flow.bytes)} since start`);
+
 /**
- * The strip of rates. They need two polls, so the first render draws em dashes rather
- * than zeros: "not measured yet" and "idle" must not look alike.
+ * The strip, averaged over the window `past` reaches back. Until there are two polls it draws em
+ * dashes rather than zeros: "not measured yet" and "idle" must not look alike.
  */
-function healthStrip(doc, rows) {
+function healthStrip(doc, past) {
+  const box = el("div");
   const row = el("div", "tiles");
-  const admit = admissionOf(doc, prev);
-  const reads = rows.filter((r) => r.activity === "Query" || r.activity === "Count");
-  const readsPerSec = reads.some((r) => r.callsPerSec != null)
-    ? reads.reduce((s, r) => s + (r.callsPerSec || 0), 0)
-    : null;
+  const base = past[0];
+  const secs = windowOf(doc, base);
+  const rows = activityRowsOf(doc, base);
+  const t = trafficOf(doc, base);
+  const now = trafficOf(doc, prev);
+  const calls = (drawn) => {
+    const reads = drawn.filter((r) => r.activity === "Query" || r.activity === "Count");
+    return reads.some((r) => r.callsPerSec != null) ? reads.reduce((s, r) => s + (r.callsPerSec || 0), 0) : null;
+  };
   const ingest = rows.find((r) => r.activity === "BatchInsert" || r.activity === "Insert");
   const slow = slowestOf(doc);
+  const nowAt = (n) => (n == null ? null : `now ${perSec(n)}/s`);
 
-  row.appendChild(tile("reads", perSec(readsPerSec), "/s", "REQ and COUNT port calls per second, differenced from the last poll"));
-  row.appendChild(tile("events admitted", perSec(admit?.admittedPerSec), "/s", "Events this process stored, per second"));
+  row.appendChild(tileWith("store read calls", perSec(calls(rows)), "/s",
+    "Calls the store made to the engine for REQs and COUNTs. One REQ can take several; negentropy is not among them",
+    [nowAt(calls(activityRowsOf(doc, prev)))]));
+  if (t) {
+    row.appendChild(tileWith(t.partial ? "events offered" : "events submitted", perSec(t.submitted.perSec), "/s",
+      t.partial ? "Events that reached the store. This process does not count what was dropped before it"
+        : "Events handed to ingest, duplicates and bad signatures included. What relay policy refused is not counted",
+      [mbPerSec(t.submitted.bytesPerSec), sinceStart(t.submitted)]));
+    row.appendChild(tileWith("events stored", perSec(t.stored.perSec), "/s", "Events the store accepted",
+      [[mbPerSec(t.stored.bytesPerSec), nowAt(now?.stored.perSec)].filter(Boolean).join(" · "), sinceStart(t.stored)]));
+    row.appendChild(tileWith("share stored", pct(t.share), null, `Of what was ${t.partial ? "offered" : "submitted"} in the same window`,
+      [t.share == null && secs != null ? "nothing came in" : null, t.shareSinceBoot == null ? null : `${pct(t.shareSinceBoot)} since start`]));
+    if (t.served) {
+      row.appendChild(tileWith("returned to REQs", t.served.bytesPerSec == null ? "—" : sizeOf(t.served.bytesPerSec), "/s",
+        "Stored events answered to REQs, as JSON before compression. Live events are not counted",
+        [`${perSec(t.served.perSec)} events/s`, sinceStart(t.served)]));
+    }
+  }
   row.appendChild(
-    tile(
-      "admitted share",
-      admit ? pct(admit.share) : "—",
-      null,
-      admit ? `${fmt(admit.admitted)} of ${fmt(admit.offered)} events offered since boot were stored` : "Nothing has been offered yet",
-    ),
-  );
-  row.appendChild(
-    tile(
+    tileWith(
       slow ? `${slow.call.toLowerCase()} p99` : "slowest p99",
       slow ? ms(slow.p99Ms) : "—",
       null,
       slow ? `${slow.label}: p50 ${ms(slow.p50Ms)}, p99 ${ms(slow.p99Ms)} over ${fmt(slow.measured)} calls` : "No call shape on this page keeps a histogram yet",
+      [slow ? "since start" : null],
     ),
   );
   // No gauge tiles here: beside rates an instantaneous reading reads as one.
-  if (ingest) row.appendChild(tile("docs written", perSec(ingest.docsPerSec), "/s", "Documents leaving the store's write path, per second"));
-  return fitTiles(row);
+  if (ingest) row.appendChild(tileWith("docs written", perSec(ingest.docsPerSec), "/s", "Documents the store's ingest engine calls carried, per second", []));
+  box.appendChild(el("p", "card-sub", secs == null ? "Rates need a second reading." : `Averages over the last ${fmtDur(secs)}, up to ${fmtDur(WINDOW_SECS)}. "Now" is the last ${fmtDur(POLL_MS / 1000)}. Bytes are event JSON, not disk.`));
+  box.appendChild(fitTiles(row));
+  return box;
 }
 
 /** Where the store's own time goes: one row per activity, its ports indented under it. */
@@ -287,15 +316,19 @@ function headroomPanel(doc) {
 /** What became of the events offered, per activity. */
 function outcomesPanel(doc) {
   const o = doc.outcomes;
-  if (!o || !o.byActivity?.length) return null;
-  const c = card("What became of the events", `${fmt(o.admitted)} of ${fmt(o.offered)} events offered to this process were stored.`);
-  for (const raw of o.byActivity) {
+  const all = submittedRowOf(doc);
+  if (!all && !o?.byActivity?.length) return null;
+  const c = card("What became of the events", all
+    ? `${fmt(doc.traffic.stored.events)} of ${fmt(all.offered)} events submitted since start were stored. The rows after the first begin at the store, past what ingest dropped.`
+    : `${fmt(o.admitted)} of ${fmt(o.offered)} events offered to the store since start were stored.`);
+  const tone = (reason) => ({ admitted: "delivered", duplicate: "nothingNew" }[outcomeOf(reason)] || "pending");
+  for (const raw of [all, ...(o?.byActivity || [])].filter(Boolean)) {
     const row = outcomeSplitOf(raw);
-    const head = el("p", "foot", `${row.label} — ${fmt(row.offered)} offered`);
+    const head = el("p", "foot", `${row.label} — ${fmt(row.offered)}${raw === all ? "" : " offered to the store"}`);
     c.appendChild(head);
     const bar = el("div", "disp");
     for (const r of row.reasons) {
-      const i = el("i", r.reason === "admitted" ? "delivered" : r.reason === "duplicate" ? "nothingNew" : "pending");
+      const i = el("i", tone(r.reason));
       i.style.width = `${r.share * 100}%`;
       i.title = `${r.reason}: ${fmt(r.events)} (${pct(r.share)})`;
       bar.appendChild(i);
@@ -303,7 +336,7 @@ function outcomesPanel(doc) {
     c.appendChild(bar);
     const keys = el("p", "keys foot");
     for (const r of row.reasons) {
-      keys.appendChild(el("b", r.reason === "admitted" ? "delivered" : r.reason === "duplicate" ? "nothingNew" : "pending"));
+      keys.appendChild(el("b", tone(r.reason)));
       keys.append(`${r.reason} ${pct(r.share)}  `);
     }
     c.appendChild(keys);
@@ -454,12 +487,13 @@ function render(doc) {
   // A stamp per panel, so a panel whose input has not moved keeps its DOM and the reader's
   // selection. The rate panels stamp on the document's timestamp, which is always new.
   const tick = doc.generatedAt;
-  fill("strip", tick, () => healthStrip(doc, rows));
+  past = remember(past, doc);
+  fill("strip", tick, () => healthStrip(doc, past));
   fill("activity", tick, () => activityPanel(rows));
   fill("engine", tick, () => enginePanel(engineRowsOf(doc, prev)));
   fill("callers", tick, () => callersPanel(doc));
   fill("headroom", tick, () => headroomPanel(doc));
-  fill("outcomes", stampOf(doc.outcomes), () => outcomesPanel(doc));
+  fill("outcomes", stampOf([doc.traffic, doc.outcomes]), () => outcomesPanel(doc));
   fill("locks", tick, () => locksPanel(doc));
   fill("stages", tick, () => stagesPanel(stageRowsOf(doc, prev)));
   fill("gauges", stampOf(doc.gauges), () => gaugesPanel(doc));
@@ -578,6 +612,7 @@ function signInCard(why, session) {
   resetBody();
   shown = null;
   prev = null;
+  past = [];
   footEl.replaceChildren();
   authed = false;
   const c = el("div", "card");
@@ -634,6 +669,7 @@ async function load() {
       scopeEl.textContent = "This process serves no metered store.";
       shown = null;
       prev = null;
+      past = [];
       resetBody();
       const c = el("div", "card pending");
       c.appendChild(el("h2", null, "Nothing to measure"));

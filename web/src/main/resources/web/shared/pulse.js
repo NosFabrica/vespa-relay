@@ -26,6 +26,9 @@ export const ACTIVITY_LABELS = {
  */
 export const OUTCOME_ORDER = ["admitted", "duplicate", "replaced", "deleted", "expired", "vanished", "blocked", "unstorable", "failed"];
 
+/** A reason without its detail: the store writes `duplicate: already have this event`. */
+export const outcomeOf = (reason) => reason.split(":")[0];
+
 /**
  * Past this share of the store's time, one activity is called out rather than merely listed.
  * Strictly past: an even split has no dominant half.
@@ -103,21 +106,73 @@ export function slowestOf(doc) {
   return worst;
 }
 
+/** The strip averages over this much: long enough that a writer's bursts and the gaps between them are one number. */
+export const WINDOW_SECS = 300;
+
 /**
- * Admission as the share it is, or null when nothing has been offered: a fresh process has no
- * admission rate, and 0% would read as a store refusing everything.
+ * [history] with [doc] added, holding what reaches back [WINDOW_SECS]. A restart empties it, since
+ * every counter began again. The oldest entry is the strip's baseline.
  */
-export function admissionOf(doc, prev) {
-  const o = doc.outcomes;
-  if (!o || !o.offered) return null;
-  const secs = windowOf(doc, prev);
-  return {
-    admitted: o.admitted,
-    offered: o.offered,
-    share: o.admitted / o.offered,
-    admittedPerSec: rateOf(o.admitted, prev?.outcomes?.admitted, secs),
-    offeredPerSec: rateOf(o.offered, prev?.outcomes?.offered, secs),
+export function remember(history, doc) {
+  const last = history[history.length - 1];
+  const kept = last && doc.uptimeSeconds < last.uptimeSeconds ? [] : history;
+  return [...kept.filter((d) => doc.uptimeSeconds - d.uptimeSeconds <= WINDOW_SECS), doc];
+}
+
+/**
+ * What came in, what was stored and what was returned, over the window since `base`. Without
+ * `traffic` (a process whose publishes nothing counts) what the store was offered stands in, with
+ * no bytes and `partial` set: it misses everything dropped ahead of the store.
+ */
+export function trafficOf(doc, base) {
+  const read = (d) => {
+    if (d?.traffic) return d.traffic;
+    const o = d?.outcomes;
+    return o ? { submitted: { events: o.offered }, stored: { events: o.admitted } } : null;
   };
+  const now = read(doc);
+  if (!now) return null;
+  const was = read(base);
+  const secs = windowOf(doc, base);
+  const flow = (name) => now[name] && {
+    events: now[name].events,
+    bytes: now[name].bytes ?? null,
+    perSec: rateOf(now[name].events, was?.[name]?.events, secs),
+    bytesPerSec: now[name].bytes == null ? null : rateOf(now[name].bytes, was?.[name]?.bytes, secs),
+  };
+  const submitted = flow("submitted");
+  const stored = flow("stored");
+  return {
+    partial: !doc.traffic,
+    submitted,
+    stored,
+    served: flow("served") || null,
+    // Null with nothing submitted: 0% would read as a store refusing everything. Capped, since a
+    // window can open on events submitted before it.
+    share: submitted.perSec > 0 ? Math.min(1, stored.perSec / submitted.perSec) : null,
+    shareSinceBoot: submitted.events > 0 ? stored.events / submitted.events : null,
+  };
+}
+
+/** Bytes in the decimal units traffic and disks are sold in, so GB is a billion. Zero is a size here. */
+export function sizeOf(bytes) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let n = bytes;
+  let at = 0;
+  // 999.95 would print as "1000.0".
+  while (n >= 999.95 && at < units.length - 1) {
+    n /= 1000;
+    at++;
+  }
+  return `${at === 0 ? Math.round(n) : n.toFixed(1)} ${units[at]}`;
+}
+
+/** Everything submitted, as an outcome row: the store's verdicts and what ingest dropped ahead of it. Null without `traffic`. */
+export function submittedRowOf(doc) {
+  const t = doc.traffic;
+  if (!t || !t.submitted.events) return null;
+  const reasons = [{ reason: "admitted", events: t.stored.events }, { reason: "ephemeral", events: t.ephemeral || 0 }, ...t.refused];
+  return { activity: "everything submitted", offered: t.submitted.events, reasons: reasons.filter((r) => r.events > 0) };
 }
 
 /**
@@ -127,7 +182,7 @@ export function admissionOf(doc, prev) {
 export function outcomeSplitOf(row) {
   const total = row.offered || row.reasons.reduce((s, r) => s + r.events, 0);
   const rank = (reason) => {
-    const at = OUTCOME_ORDER.indexOf(reason);
+    const at = OUTCOME_ORDER.indexOf(outcomeOf(reason));
     return at < 0 ? OUTCOME_ORDER.length : at;
   };
   return {

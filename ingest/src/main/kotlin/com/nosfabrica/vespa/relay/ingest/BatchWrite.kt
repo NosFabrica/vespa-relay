@@ -62,6 +62,7 @@ internal class BatchWrite(
                 continue
             }
             // Counted before the answer, which a caller may wait on to read the count.
+            tally.ephemeral.incrementAndGet()
             tally.accepted.incrementAndGet()
             bootName?.let { BootClock.once("$it: first event stored") }
             answers.answer(i, IEventStore.InsertOutcome.Accepted)
@@ -95,6 +96,8 @@ internal class BatchWrite(
                 for ((i, outcome) in outcomes.withIndex()) {
                     // Ahead of the branch, whose first statement counts the outcome.
                     owed--
+                    // Before the answer, like every count a caller may read on hearing it.
+                    if (outcome is IEventStore.InsertOutcome.Accepted) tally.stored.add(indexOf[written.getOrNull(i)]?.let { batch[it].jsonBytes } ?: 0L)
                     if (aligned) indexOf[written[i]]?.let { answers.answer(it, outcome) }
                     when (outcome) {
                         is IEventStore.InsertOutcome.Accepted -> {
@@ -146,6 +149,7 @@ internal class BatchWrite(
                     if (stored.isNotEmpty()) {
                         lost = gaveUp.filter { it.id !in stored }
                         tally.accepted.addAndGet((gaveUp.size - lost.size).toLong())
+                        gaveUp.forEach { event -> if (event.id in stored) tally.stored.add(indexOf[event]?.let { batch[it].jsonBytes } ?: 0L) }
                     }
                     gaveUp.forEach { event -> indexOf[event]?.let { answers.answer(it, if (event.id in stored) IEventStore.InsertOutcome.Accepted else IngestPipeline.STORE_REFUSING_WRITES) } }
                 }

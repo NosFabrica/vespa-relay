@@ -27,6 +27,8 @@ import com.nosfabrica.vespa.eventstore.PartialServed
 import com.nosfabrica.vespa.eventstore.ReadDeadline
 import com.nosfabrica.vespa.eventstore.ReadShape
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
+import com.nosfabrica.vespa.relay.pulse.VolumeCounter
+import com.nosfabrica.vespa.relay.util.jsonBytes
 import com.vitorpamplona.negentropy.storage.IStorage
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toClient.CountResult
@@ -72,6 +74,8 @@ internal class ObserverBackend(
     /** Taken inside the connection's search lane, so a reader waiting on its own lane holds no relay-wide permit. */
     private val replays: ReplayGate = ReplayGate(0),
     private val outage: StoreOutage = StoreOutage(),
+    /** The stored events REQs were answered with. */
+    private val served: VolumeCounter = VolumeCounter(),
 ) : LiveSubscriptionBackend {
     /** Quartz's REQ path: [inner]'s registration, its replay and its live events both held to the gates. */
     override fun openSubscription(
@@ -94,12 +98,22 @@ internal class ObserverBackend(
         override suspend fun replayRaw(
             onEachStored: (RawEvent) -> Unit,
             onEose: () -> Unit,
-        ) = replayGated(onEose) { eose -> registered.replayRaw(onEachStored, eose) }
+        ) = replayGated(onEose) { eose ->
+            registered.replayRaw({
+                served.add(it.jsonBytes())
+                onEachStored(it)
+            }, eose)
+        }
 
         override suspend fun replay(
             onEach: (Event) -> Unit,
             onEose: () -> Unit,
-        ) = replayGated(onEose) { eose -> registered.replay(onEach, eose) }
+        ) = replayGated(onEose) { eose ->
+            registered.replay({
+                served.add(it.jsonBytes())
+                onEach(it)
+            }, eose)
+        }
 
         /**
          * The gate is read before the stored rows, in the connection's context, so it reads that observer's. A replay

@@ -24,7 +24,10 @@ import com.nosfabrica.vespa.eventstore.VespaEventStore
 import com.nosfabrica.vespa.relay.ingest.IngestPipeline
 import com.nosfabrica.vespa.relay.ingest.probedIngestPipeline
 import com.nosfabrica.vespa.relay.ingest.shutDownIngest
+import com.nosfabrica.vespa.relay.ingest.traffic
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
+import com.nosfabrica.vespa.relay.pulse.StoreTraffic
+import com.nosfabrica.vespa.relay.pulse.Volume
 import com.nosfabrica.vespa.relay.server.LaneHealth
 import com.nosfabrica.vespa.relay.server.MirrorLane
 import com.nosfabrica.vespa.relay.server.PublisherLane
@@ -45,6 +48,9 @@ internal class WriteLanes(
     /** The workers' own scope: shutdown stops them after the connections, never before. */
     private val workers: CoroutineScope,
 ) {
+    /** What every lane took in; null where publishes go through quartz's own queue, which counts none of it, or nothing is written. */
+    fun traffic(served: Volume): StoreTraffic? = publish?.let { listOfNotNull(it, mirror, publisher).traffic(served) }
+
     /** Waits for the workers to write what they hold, up to [INGEST_DRAIN_MS]; what is left then is cancelled, and said. */
     fun drain() {
         if (!shutDownIngest(listOfNotNull(publish, mirror, publisher), workers, INGEST_DRAIN_MS)) {
