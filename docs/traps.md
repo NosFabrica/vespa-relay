@@ -318,7 +318,17 @@ Moved from AGENTS.md on 2026-09-04, unchanged. This is the long form of the AGEN
   `Cannot invoke SingleResultNode.max(…) because "this.max" is null`, which
   reads like an engine bug and sends you looking in the wrong place. Anything
   other than `count()` needs a `group(...) each(output(...))` around it, which
-  is why per-kind `lastSeen` comes from `spanBy(kind)`.
+  is why per-kind `lastSeen` comes from `KIND_COUNTS`. Beside a `group(...)` a
+  root `min` or `max` is worse: before Vespa 8.746 it crashes proton on every
+  content node (`MinAggregationResult::onMerge`, a null dereference; reproduced
+  on 8.733.3 with `all(output(min(created_at)) all(group(kind) each(output(count()))))`).
+  Inside the `each(...)` both are safe.
+- **A grouping's memory is its match set.** Proton holds 16 bytes for every
+  document a grouping matches, before it groups anything: `count()`, `group(kind)`
+  and distinct authors per month all peaked at 16.6 bytes a document over 2.6M
+  (8.806, one node). A cheaper pipeline over the same range saves nothing; a
+  narrower `created_at` window does. Listing values (`each(...)` under
+  `group(pubkey)`) adds about 100 bytes a distinct value.
 - **Freshness has to be bounded to the present.** `created_at` is author-signed,
   so an unbounded `max(created_at)` reports the corpus's most optimistically
   dated spam — a relay whose mirror died an hour ago reads as fresh "in 74

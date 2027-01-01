@@ -132,15 +132,25 @@ an `r` tag's *third* element, and `tag_index` stores only `<letter>:<value>`.
 Both want a walk over their kind, which is the job neither has yet.
 
 The document is computed in **one pass**, `charts`, because every section's cost
-scales with the store or with a populous kind: a `count()` over the whole store
-for the event total, a walk over every stored kind-30382 score for the trust
-chain, full-corpus histograms, `group(pubkey)` over everything, one pubkey set
-**per bucket** for the distinct-author series, every tag pair on every kind-10002,
-and every one of millions of kind-9735 receipts to name a handful of wallets.
+scales with the store or with a populous kind.
 
-**A `count()` visits every document it matches**, and a `kind` filter bounds
-the group set, not the walk, so being a count makes none of them cheap. There is no
-`corpus.newestEvent` (it left in schema 3): as fresh as the pass meant minutes to
+**What a query costs is what it matches, not what it groups by.** A content node
+holds 16 bytes for every document a grouping matches, a bare `count()` included:
+3 GB for a query over the 190M events of one node. So the pass counts the store
+by kind **a calendar month at a time** (from January 2023, with what is older and
+what is dated past now as two slices more), and reads the event total, the kind
+table, the monthly bars and the score and receipt totals off those counts. The
+distinct authors of a month, the weekly series and the signers of scores and zap
+receipts are asked in slices of about a month too. A node then holds the busiest
+month's events at 16 bytes each. A month that fails leaves the totals out, with
+its name in the kinds section's `errors`, rather than short of it.
+
+One number cannot be added up from months: the distinct pubkeys of the whole
+store. `STATS_ALL_TIME_AUTHORS=false` leaves it out. Distinct pubkeys, per
+bucket and in all, are the engine's estimate, within a few percent; the score
+and zap services are counted by name.
+
+There is no `corpus.newestEvent` (it left in schema 3): as fresh as the pass meant minutes to
 hours old, so the page counts freshness live over the relay's websocket.
 
 A daily or weekly series covers whole UTC days, or Monday weeks, up to and
@@ -153,6 +163,7 @@ Each section states its own `generatedAt`, the pass its
 | var | meaning | default |
 |---|---|---|
 | `STATS_INTERVAL_SECONDS` | how often the **charts** pass runs — every engine query, the corpus totals and trust chain included, and the setting that has always meant the corpus-wide groupings, up to a week. `0` disables it — a legitimate choice on a busy box, since the walks compete with client reads, at the cost of every corpus number on the page; when it is off, `/stats.json` answers 503 with `"off": true` and the page says the statistics are turned off. The document is held in memory only. The first pass on a large corpus takes minutes and runs **behind** the server, so a restart never waits on it: the page shows its waiting card until that pass lands | `21600` (6 hours) |
+| `STATS_ALL_TIME_AUTHORS` | count the distinct pubkeys of the whole store, the page's Pubkeys tile. It is the one query that matches every event at once, and takes about 16 bytes on each content node for every event that node holds while it runs. `false` skips it: the tile shows a dash, `authors.data` is empty and its `note` says why | `true` |
 | `SYNC_PUBLIC_URL` | where a reader's **browser** reaches the sync process, written into the search page as `<meta name="sync-url">`. The page asks `<this>/coverage/<pubkey>` how far the mirror has got with the reader's own posts, and says so under the search box; it is the only thing the relay knows of the sync. It must be reachable from the internet (TLS, through your proxy), and only that path needs to be. Unset ⇒ the page skips the question. Anything but an `http`/`https` url with a host and no query stops the boot | unset |
 
 `GET /stats.json` is public, like `GET /pressure` and the other stats pages, and

@@ -49,6 +49,8 @@ import java.time.Instant
 internal class StatsRollup(
     private val vespa: StatsQueries,
     private val relayUrl: String,
+    /** Whether to count the store's distinct authors, the one query whose match set is the whole store. */
+    private val allTimeAuthors: Boolean = true,
     /** Wall clock in epoch seconds; injected so the window bounds are assertable. */
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
@@ -61,15 +63,15 @@ internal class StatsRollup(
     suspend fun compute(everySeconds: Long = 0): JsonObject {
         val startedMs = System.currentTimeMillis()
         val sections = LinkedHashMap<String, JsonObject>()
-        // Kinds first: the per-kind series follows its histogram.
-        val kinds = kindsSection()
-        sections["corpus"] = corpusSection()
-        sections["trust"] = trustSection()
+        // First: the census this section takes is where the other totals are read from.
+        val (kinds, census) = kindsSection()
+        sections["corpus"] = corpusSection(census)
+        sections["trust"] = trustSection(census)
         sections["kinds"] = kinds
         sections["authors"] = authorsSection()
-        sections["activity"] = activity.overall()
+        sections["activity"] = activity.overall(census)
         sections["kindActivity"] = activity.ofKinds(topKindNumbers(kinds))
-        sections["zaps"] = zapsSection()
+        sections["zaps"] = zapsSection(census)
         sections["relayDistribution"] = relaysSection()
         return buildJsonObject {
             put("schema", SCHEMA_VERSION)
@@ -113,29 +115,31 @@ internal class StatsRollup(
      * `kinds.total`. No newest event: a pass hours old cannot say how fresh the store is, so the
      * page asks the relay itself over its websocket.
      */
-    private suspend fun corpusSection(): JsonObject =
+    private suspend fun corpusSection(census: StatsCensus): JsonObject =
         statsSection { attempts ->
-            val now = nowSeconds()
-            val events = attempts.attempt("events") { StatsYql.singleCount(vespa.group(StatsYql.TOTAL)) }
+            val events = attempts.derive("events") { census.events() }
             // Clock skew and spam, counted because it is why every freshness number is bounded.
-            val future = attempts.attempt("futureDated") { StatsYql.singleCount(vespa.group(StatsYql.TOTAL, StatsYql.after(now))) }
+            val future = attempts.derive("futureDated") { census.futureDated() }
             buildJsonObject {
                 events?.let { put("events", it) }
                 future?.let { put("futureDated", it) }
-                put("asOf", now)
+                put("asOf", census.asOf)
             }
         }
 
     /**
-     * How many distinct pubkeys the store holds events from. Its own section because `group(pubkey)`
-     * over the corpus materialises every pubkey.
+     * How many distinct pubkeys the store holds events from: an estimate, as the engine counts distinct values.
+     * Distinct authors do not sum across slices, so this one query matches the whole store, at 16 bytes an event on
+     * the content nodes, and [allTimeAuthors] leaves it out.
      */
     private suspend fun authorsSection(): JsonObject =
         statsSection(
             note =
                 "Every pubkey this relay holds an event from — the store's distinct authors. NOT the same " +
-                    "population as `trust.scoredPubkeys`; see that section's note.",
+                    "population as `trust.scoredPubkeys`; see that section's note." +
+                    if (allTimeAuthors) "" else " Not counted here: this relay's operator has turned it off (STATS_ALL_TIME_AUTHORS=false).",
         ) { attempts ->
+            if (!allTimeAuthors) return@statsSection buildJsonObject { }
             val pubkeys = attempts.attempt("pubkeys") { StatsYql.singleCount(vespa.group(StatsYql.distinct("pubkey"))) }
             buildJsonObject { pubkeys?.let { put("pubkeys", it) } }
         }
@@ -144,7 +148,7 @@ internal class StatsRollup(
      * The trust view's own health. The four counts are a chain (observers name providers, providers
      * publish scores, scores project onto pubkeys), so reading them together localises a break.
      */
-    private suspend fun trustSection(): JsonObject =
+    private suspend fun trustSection(census: StatsCensus): JsonObject =
         statsSection(
             note =
                 "`scoredPubkeys` and `authors.pubkeys` are INDEPENDENT populations, not a ratio: the web of " +
@@ -153,8 +157,8 @@ internal class StatsRollup(
         ) { attempts ->
             val scored = attempts.attempt("scoredPubkeys") { StatsYql.scoredPubkeys(vespa.group(StatsYql.KEY_LENGTHS, source = EngineReads.Source.REPUTATION)) }
             val observers = attempts.attempt("observers") { StatsYql.singleCount(vespa.group(StatsYql.distinct("pubkey"), StatsYql.ofKind(KIND_OBSERVER))) }
-            val providers = attempts.attempt("providers") { StatsYql.singleCount(vespa.group(StatsYql.distinct("pubkey"), StatsYql.ofKind(KIND_SCORE))) }
-            val scores = attempts.attempt("scores") { StatsYql.singleCount(vespa.group(StatsYql.TOTAL, StatsYql.ofKind(KIND_SCORE))) }
+            val providers = attempts.attempt("providers") { authorsOf(KIND_SCORE, census) }
+            val scores = attempts.derive("scores") { census.events(KIND_SCORE) }
             buildJsonObject {
                 scored?.let { put("scoredPubkeys", it) }
                 observers?.let { put("observers", it) }
@@ -164,43 +168,43 @@ internal class StatsRollup(
         }
 
     /**
-     * The per-kind table: documents and the span of `created_at`, every kind, sorted by volume.
-     * No author count: per kind, a distinct count partitions the whole corpus into pubkey sets.
-     * Every kind rather than a top-N, because a truncation would hide the long tail.
+     * The per-kind table: documents and the span of `created_at`, every kind, sorted by volume; and the census it is
+     * read from. Every kind rather than a top-N, because a truncation would hide the long tail. A month that failed
+     * leaves no table: short of its events, it would read as a whole one.
      */
-    private suspend fun kindsSection(): JsonObject =
-        statsSection { attempts ->
-            val counts =
-                attempts.attempt("events") { vespa.longsByGroup(StatsYql.countsBy("kind")) }
-                    ?: return@statsSection buildJsonObject { }
-            // Bounded to now, or the most optimistically dated spam in a kind is its "newest". The
-            // bound is published: the page reads `lastSeen` as an age from it, and on a large store
-            // the histogram before it takes long enough that the section's start is the wrong anchor.
-            val asOf = nowSeconds()
-            val spans = attempts.attempt("span") { vespa.spansByGroup(StatsYql.spanBy("kind"), StatsYql.upTo(asOf)) }
-            buildJsonObject {
-                put("total", counts.size)
-                put("asOf", asOf)
-                putJsonArray("all") {
-                    counts.entries
-                        .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key.toIntOrNull() ?: 0 })
-                        .forEach { (kind, events) ->
-                            add(
-                                buildJsonObject {
-                                    val n = kind.toIntOrNull() ?: -1
-                                    put("kind", n)
-                                    KindNames.nameFor(n)?.let { put("name", it) }
-                                    put("events", events)
-                                    spans?.get(kind)?.let { (first, last) ->
-                                        put("firstSeen", first)
-                                        put("lastSeen", last)
-                                    }
-                                },
-                            )
-                        }
+    private suspend fun kindsSection(): Pair<JsonObject, StatsCensus> {
+        lateinit var census: StatsCensus
+        val section =
+            statsSection { attempts ->
+                census = StatsCensus.take(vespa, attempts, nowSeconds())
+                if (attempts.errors.isNotEmpty()) return@statsSection buildJsonObject { }
+                val events = census.eventsByKind()
+                val spans = census.spansByKind()
+                buildJsonObject {
+                    put("total", events.size)
+                    // The page reads `lastSeen` as an age from this, the bound the spans were cut at.
+                    put("asOf", census.asOf)
+                    putJsonArray("all") {
+                        events.entries
+                            .sortedWith(compareByDescending<Map.Entry<Int, Long>> { it.value }.thenBy { it.key })
+                            .forEach { (kind, count) ->
+                                add(
+                                    buildJsonObject {
+                                        put("kind", kind)
+                                        KindNames.nameFor(kind)?.let { put("name", it) }
+                                        put("events", count)
+                                        spans[kind]?.let { (first, last) ->
+                                            put("firstSeen", first)
+                                            put("lastSeen", last)
+                                        }
+                                    },
+                                )
+                            }
+                    }
                 }
             }
-        }
+        return section to census
+    }
 
     /**
      * The relay urls this store's NIP-65 lists name, and how many lists name each. `lists`, not
@@ -214,7 +218,7 @@ internal class StatsRollup(
                     "walk over kind $KIND_RELAY_LIST.",
         ) { attempts ->
             val pairs =
-                attempts.attempt("relays") { relayGroups() }
+                attempts.attempt("relays") { vespa.largestGroups(StatsYql.TAG, MAX_RELAYS, StatsYql.ofKind(KIND_RELAY_LIST), matching = RELAY_VALUES) }
                     ?: return@statsSection buildJsonObject { }
             // Summed per canonical url: the grouping returns one row per distinct string, and a
             // trailing slash makes two strings for one relay.
@@ -244,25 +248,27 @@ internal class StatsRollup(
         }
 
     /**
-     * The `r` pairs of the relay lists and their counts, at most [MAX_RELAYS], the most named first. The engine
-     * holds every group it is asked for, and 1.2 million killed its query container: 60 lists of 20,000 tags of any
-     * letter were that many when this grouped `tag_index` whole. An author-sharded store refuses a group limit
-     * ([StatsQueryRefused]) and is asked without one: still relays alone, but as many as there are.
+     * How many pubkeys signed [kind], for the kinds a few services sign: each slice's signers by name, and their union.
+     * A slice with [MAX_SIGNERS] of them may hold more, so that is no count.
      */
-    private suspend fun relayGroups(): Map<String, Long> {
-        val lists = StatsYql.ofKind(KIND_RELAY_LIST)
-        return try {
-            vespa.longsByGroup(StatsYql.largestBy(StatsYql.TAG, MAX_RELAYS, matching = RELAY_VALUES, precision = MAX_RELAYS), lists)
-        } catch (_: StatsQueryRefused) {
-            vespa.longsByGroup(StatsYql.countsBy(StatsYql.TAG, matching = RELAY_VALUES), lists)
+    private suspend fun authorsOf(
+        kind: Int,
+        census: StatsCensus,
+    ): Int {
+        val signers = HashSet<String>()
+        for (scope in census.scopesOf(kind)) {
+            val found = vespa.largestGroups("pubkey", MAX_SIGNERS, scope)
+            if (found.size >= MAX_SIGNERS) throw StatsQueryFailed("kind $kind has $MAX_SIGNERS signers or more in one month, too many to count by name")
+            signers += found.keys
         }
+        return signers.size
     }
 
     /**
      * Zap receipts: how many, from how many wallets, and their shape over time. No sats: the amount
      * is in tags `tag_index` cannot address. `wallets` is the receipt's author, the LNURL service.
      */
-    private suspend fun zapsSection(): JsonObject =
+    private suspend fun zapsSection(census: StatsCensus): JsonObject =
         statsSection(
             note =
                 "Receipt counts only. Sats are unreachable by any grouping — the amount is in the `bolt11` and " +
@@ -271,8 +277,8 @@ internal class StatsRollup(
         ) { attempts ->
             val now = nowSeconds()
             val window = StatsYql.window(StatsYql.daysEndingAt(now, StatsActivity.WINDOW_DAYS), now)
-            val receipts = attempts.attempt("receipts") { StatsYql.singleCount(vespa.group(StatsYql.TOTAL, StatsYql.ofKind(KIND_ZAP_RECEIPT))) }
-            val wallets = attempts.attempt("wallets") { StatsYql.singleCount(vespa.group(StatsYql.distinct("pubkey"), StatsYql.ofKind(KIND_ZAP_RECEIPT))) }
+            val receipts = attempts.derive("receipts") { census.events(KIND_ZAP_RECEIPT) }
+            val wallets = attempts.attempt("wallets") { authorsOf(KIND_ZAP_RECEIPT, census) }
             val days =
                 attempts.attempt("days") {
                     vespa.bucketed(StatsYql.countsBy(StatsYql.DAY), window.copy(kinds = listOf(KIND_ZAP_RECEIPT)), StatsYql::isoDay, distinct = false)
@@ -305,6 +311,9 @@ internal class StatsRollup(
 
         /** The most relay strings the distribution groups; a relay's lists name tens of thousands. */
         const val MAX_RELAYS = 100_000
+
+        /** The most signers of one kind this counts by name. */
+        private const val MAX_SIGNERS = 100_000
 
         /** The `tag_index` pairs of an `r` tag. */
         const val RELAY_VALUES = "r:.*"

@@ -73,6 +73,18 @@ internal class Attempts {
             else -> "partial"
         }
 
+    /** A number read off what another section's queries answered: it fails as a query does, and has no time of its own. */
+    fun <T> derive(
+        key: String,
+        from: () -> T,
+    ): T? =
+        try {
+            from().also { succeeded++ }
+        } catch (e: StatsQueryFailed) {
+            errors[key] = publicReason(e)
+            null
+        }
+
     /**
      * Run one query, recording a failure under [key] instead of propagating it. A cancelled rollup
      * rethrows: it must not publish a document blaming the engine for shutdown.

@@ -208,7 +208,7 @@ relay/…/relay/
                               AddressKeyMove (ADDRESS_KEYS_FILE: the move vespa-address-keys asks for) + AddressKeysMain, CompactionMain and BesideRelay (the commands run beside the relay),
                               OrphanScoreSweep (SWEEP_ORPHAN_SCORES_ON_START), TrustVerify (VERIFY_TRUST_ON_START),
                               RelayProfile, StatsYql / StatsVespa /
-                              StatsRollup (STATS_INTERVAL_SECONDS) + StatsActivity (its time series), StatsSection (a section's status), StatsReads
+                              StatsRollup (STATS_INTERVAL_SECONDS, STATS_ALL_TIME_AUTHORS) + StatsCensus (the store counted by kind, a month at a time) + StatsActivity (its time series), StatsSection (a section's status), StatsReads
 web/…/relay/web/
   StatusSite, CachedPages, WebAssets, PageIcon, StatsSnapshot   the page routes, cache, /web assets, icon, document
   PubkeyDocument, PageSyncUrl  a per-pubkey JSON route any origin may read; the search page's <meta name="sync-url">
@@ -421,7 +421,8 @@ One line each; the evidence is in [docs/traps.md](docs/traps.md).
 - A `@Test` that returns a value does not run; declare `(): Unit =`, and sweep with `javap -p <class> | grep 'public final' | grep -v void`.
 - Vespa's `time.date()` does not zero-pad; `StatsYql.isoDay` is the one way in.
 - A nested grouping and a flat one answer in the same shape; only the right builder keeps events out of a users column.
-- Grouping expressions take arithmetic: weeks are `(created_at + 259200) / 604800`, months `time.year * 12 + time.monthofyear`.
+- Grouping expressions take arithmetic: weeks are `(created_at + 259200) / 604800`.
+- A grouping costs proton 16 bytes for every document it MATCHES, whatever it groups by: narrow the window, not the pipeline. A `min`/`max` at the root beside a `group(...)` crashes a Vespa before 8.746.
 - A coarser time bucket is not the finer one re-added; distinct authors are asked per granularity.
 - A bare aggregate with no grouping level fails for anything but `count()`.
 - Freshness is bounded to the present: every `lastSeen` carries `created_at <= now`, future-dated events count in `corpus.futureDated`.

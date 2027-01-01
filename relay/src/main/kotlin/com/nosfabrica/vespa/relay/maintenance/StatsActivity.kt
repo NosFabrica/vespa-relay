@@ -28,7 +28,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import java.time.YearMonth
 
 /**
  * The sections drawn over time: [overall] for the whole store, [ofKinds] for its largest kinds. A daily or weekly
@@ -41,33 +40,27 @@ internal class StatsActivity(
     /**
      * Events and distinct authors per UTC day, week and month, plus the hour-of-day shape. Three
      * granularities because distinct authors do not sum from a finer bucket. The monthly series is
-     * anchored to a date, filled to its whole span, and asked a year at a time.
+     * anchored to a date and takes its events from the [census]; no query here matches more than a month or so.
      */
-    suspend fun overall(): JsonObject =
+    suspend fun overall(census: StatsCensus): JsonObject =
         statsSection { attempts ->
             val now = nowSeconds()
             val hourWindow = StatsYql.window(now - HOUR_WINDOW_DAYS * DAY_SECONDS, now)
-            // Trailing windows on bucket boundaries: one query each and nothing to fill.
             val days = series(attempts, "days", StatsYql.DAY, StatsYql::isoDay, listOf(Slice(StatsYql.daysEndingAt(now, WINDOW_DAYS), now)))
-            val weeks =
-                series(attempts, "weeks", StatsYql.WEEK, StatsYql::isoWeekStart, listOf(Slice(StatsYql.weeksEndingAt(now, WINDOW_WEEKS), now)))
-            // One slice per calendar year, on exact month boundaries.
-            val monthSlices = StatsYql.monthSlicesFrom(MONTH_SERIES_START, now)
-            val months =
-                series(
-                    attempts,
-                    "months",
-                    StatsYql.MONTH,
-                    StatsYql::isoMonth,
-                    monthSlices.map { Slice(it.since, it.until, key = it.year.toString(), fill = it.months) },
-                )
+            val firstWeek = StatsYql.weeksEndingAt(now, WINDOW_WEEKS)
+            val weekSlices =
+                (0 until WINDOW_WEEKS step WEEKS_A_SLICE).map { week ->
+                    val since = firstWeek + week * WEEK_SECONDS
+                    Slice(since, minOf(since + WEEKS_A_SLICE * WEEK_SECONDS - 1, now), key = week.toString())
+                }
+            val weeks = series(attempts, "weeks", StatsYql.WEEK, StatsYql::isoWeekStart, weekSlices)
+            val months = months(attempts, census)
             val hours = attempts.attempt("hours") { vespa.longsByGroup(StatsYql.countsBy(StatsYql.HOUR), hourWindow) }
             buildJsonObject {
                 put("windowDays", WINDOW_DAYS)
                 put("windowWeeks", WINDOW_WEEKS)
-                // Derived from the slices, so the months covered and the bars cannot disagree.
-                put("windowMonths", monthSlices.sumOf { it.months.size })
-                put("monthsSince", MONTH_SERIES_START.toString())
+                put("windowMonths", census.months.size)
+                put("monthsSince", StatsCensus.START.toString())
                 put("hourWindowDays", HOUR_WINDOW_DAYS)
                 days?.let { put("days", it) }
                 weeks?.let { put("weeks", it) }
@@ -131,9 +124,28 @@ internal class StatsActivity(
         }
 
     /**
+     * The monthly series, one distinct-author query a month that holds anything. A month the census failed on has no
+     * bar; the pubkeys column is all or nothing, since a missing point charts as zero.
+     */
+    private suspend fun months(
+        attempts: Attempts,
+        census: StatsCensus,
+    ): JsonArray? {
+        val events = LinkedHashMap<String, Long>()
+        val authors = LinkedHashMap<String, Long>()
+        for (month in census.months) {
+            val count = attempts.derive("months.${month.name}.events") { month.events ?: throw StatsQueryFailed("this month's count failed (see the kinds section's errors)") } ?: continue
+            events[month.name] = count
+            val signers = if (count == 0L) 0L else attempts.attempt("months.${month.name}.pubkeys") { StatsYql.singleCount(vespa.group(StatsYql.distinct("pubkey"), month.scope)) }
+            signers?.let { authors[month.name] = it }
+        }
+        return if (events.isEmpty()) null else points(events, authors.takeIf { it.size == census.months.size })
+    }
+
+    /**
      * One bucketed series, events and distinct authors per bucket; [decode] turns the engine's
-     * bucket value into the page's label. A slice whose events query fails contributes nothing, not
-     * even its [Slice.fill]; the pubkeys column is all or nothing, since a missing point charts as zero.
+     * bucket value into the page's label. A bucket must fall inside one slice. A slice whose events query
+     * fails contributes nothing; the pubkeys column is all or nothing, since a missing point charts as zero.
      */
     private suspend fun series(
         attempts: Attempts,
@@ -155,9 +167,9 @@ internal class StatsActivity(
                 continue
             }
             answered++
-            // The union: a bucket outside the fill is a disagreement between window and enumeration.
-            val labels = counts.keys + slice.fill
-            labels.forEach { events[it] = counts[it] ?: 0L }
+            events += counts
+            // Nothing signed in the slice: no authors to ask for, and none missing.
+            if (counts.isEmpty()) continue
             // Empty is not zero: [bucketed] drops a group it cannot read, and zero-filling an
             // unreadable shape would claim no authors.
             val byLabel =
@@ -167,29 +179,34 @@ internal class StatsActivity(
             if (byLabel == null) {
                 authorsWhole = false
             } else {
-                labels.forEach { authors[it] = byLabel[it] ?: 0L }
+                counts.keys.forEach { authors[it] = byLabel[it] ?: 0L }
             }
         }
-        if (answered == 0) return null
-        return buildJsonArray {
+        return if (answered == 0) null else points(events, authors.takeIf { authorsWhole })
+    }
+
+    /** The points of a series in order; [authors] is null when any of its points is missing. */
+    private fun points(
+        events: Map<String, Long>,
+        authors: Map<String, Long>?,
+    ): JsonArray =
+        buildJsonArray {
             events.keys.sorted().forEach { label ->
                 add(
                     buildJsonObject {
                         put("period", label)
                         put("events", events[label] ?: 0L)
-                        if (authorsWhole) authors[label]?.let { put("pubkeys", it) }
+                        authors?.get(label)?.let { put("pubkeys", it) }
                     },
                 )
             }
         }
-    }
 
-    /** One query's worth of a series: its window, the labels it fills, and [key] to name it in an error. */
+    /** One query's worth of a series: its window, and [key] to name it in an error. */
     private data class Slice(
         val since: Long,
         val until: Long,
         val key: String? = null,
-        val fill: List<String> = emptyList(),
     )
 
     companion object {
@@ -197,10 +214,11 @@ internal class StatsActivity(
 
         private const val WINDOW_WEEKS = 26
 
-        /** The monthly chart's first bucket: a date, not a rolling count, so the early years stay on the chart. */
-        private val MONTH_SERIES_START: YearMonth = YearMonth.of(2023, 1)
+        /** About a month, which is what the census's slices match too. */
+        private const val WEEKS_A_SLICE = 4
 
         private const val HOUR_WINDOW_DAYS = 7
         private const val DAY_SECONDS = 86_400L
+        private const val WEEK_SECONDS = 604_800L
     }
 }

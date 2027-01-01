@@ -41,7 +41,7 @@ class StatsVespaTest {
         val vespa = StatsVespa({ _, _, _ -> awaitCancellation() }, requestTimeout = 300.milliseconds)
         runBlocking {
             withTimeout(10_000) {
-                val failed = assertFailsWith<StatsQueryFailed> { vespa.group(StatsYql.TOTAL) }
+                val failed = assertFailsWith<StatsQueryFailed> { vespa.group(StatsYql.KIND_COUNTS) }
                 assertContains(publicReason(failed), "did not answer")
             }
         }
@@ -52,7 +52,7 @@ class StatsVespaTest {
     fun `what the engine answered never reaches the published message`() {
         val secret = "content-node-7.internal:19107"
         val vespa = StatsVespa({ _, _, _ -> throw IllegalStateException("vespa 502: upstream $secret refused") })
-        val failed = assertFailsWith<StatsQueryFailed> { runBlocking { vespa.group(StatsYql.TOTAL) } }
+        val failed = assertFailsWith<StatsQueryFailed> { runBlocking { vespa.group(StatsYql.KIND_COUNTS) } }
         val published = publicReason(failed)
         assertFalse(secret in published, "leaked: $published")
         assertContains(published, "engine detail in the relay log")
@@ -68,7 +68,7 @@ class StatsVespaTest {
         System.setErr(java.io.PrintStream(logged, true))
         try {
             val vespa = StatsVespa({ _, _, _ -> throw IllegalStateException("vespa 400: in yql `tag_index contains \"$searched\"`") }, logDetail = false)
-            assertFailsWith<StatsQueryFailed> { runBlocking { vespa.group(StatsYql.TOTAL) } }
+            assertFailsWith<StatsQueryFailed> { runBlocking { vespa.group(StatsYql.KIND_COUNTS) } }
         } finally {
             System.setErr(before)
         }
@@ -80,13 +80,13 @@ class StatsVespaTest {
     @Test
     fun `a pipeline the store refuses is told apart from one that failed`() {
         val vespa = StatsVespa({ _, _, _ -> throw IllegalArgumentException("a grouping limit cannot be answered across clusters") })
-        assertFailsWith<StatsQueryRefused> { runBlocking { vespa.group(StatsYql.TOTAL) } }
+        assertFailsWith<StatsQueryRefused> { runBlocking { vespa.group(StatsYql.KIND_COUNTS) } }
     }
 
     @Test
     fun `a shutdown is not a failed statistic`() {
         val vespa = StatsVespa({ _, _, _ -> throw CancellationException("shutting down") })
-        assertFailsWith<CancellationException> { runBlocking { vespa.group(StatsYql.TOTAL) } }
+        assertFailsWith<CancellationException> { runBlocking { vespa.group(StatsYql.KIND_COUNTS) } }
     }
 
     @Test
@@ -98,9 +98,9 @@ class StatsVespaTest {
                 JsonObject(emptyMap())
             })
         runBlocking {
-            vespa.group(StatsYql.TOTAL, StatsYql.window(10, 20).copy(kinds = listOf(1, 7)))
-            vespa.group(StatsYql.TOTAL, StatsYql.after(500))
-            vespa.group(StatsYql.TOTAL, source = EngineReads.Source.REPUTATION)
+            vespa.group(StatsYql.KIND_COUNTS, StatsYql.window(10, 20).copy(kinds = listOf(1, 7)))
+            vespa.group(StatsYql.KIND_COUNTS, StatsYql.after(500))
+            vespa.group(StatsYql.KIND_COUNTS, source = EngineReads.Source.REPUTATION)
         }
         assertEquals(
             listOf(

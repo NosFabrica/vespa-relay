@@ -48,12 +48,11 @@ import kotlin.test.assertTrue
  * is an assertion over a recorded list, and the fake is loose about the answers.
  */
 class StatsRollupTest {
-    /**
-     * Every question asked of the engine, in order. [spans] is the one answer a
-     * test varies: an empty one is a mirror that has published nothing lately.
-     */
+    /** Every question asked of the engine, in order, answered over [stored] where the answer is a count by kind. */
     private class FakeQueries(
-        private val spans: String = SPAN_BY_KIND,
+        private val stored: List<Stored> = STORED,
+        /** The months, by any instant in them, whose count by kind fails. */
+        private val failingAt: Set<Long> = emptySet(),
         private val failing: Set<String> = emptySet(),
         /** Refused with a CancellationException nobody cancelled. */
         private val cancelling: Set<String> = emptySet(),
@@ -77,15 +76,15 @@ class StatsRollupTest {
             if (pipeline in cancelling) throw CancellationException("the client gave up on `$pipeline`")
             if (pipeline in refusing) throw StatsQueryRefused("the store's grouping read failed")
             if (pipeline in failing) error("vespa 400 — refused `$pipeline`")
+            if (pipeline == StatsYql.KIND_COUNTS) {
+                if (failingAt.any { it in scope }) error("vespa 400 — refused a month")
+                return kindCounts(stored.filter { it.createdAt in scope })
+            }
             val body =
                 when {
-                    pipeline == StatsYql.TOTAL -> TOTAL
-
                     pipeline == StatsYql.distinct("pubkey") -> DISTINCT
 
-                    pipeline == StatsYql.countsBy("kind") -> COUNTS_BY_KIND
-
-                    pipeline == StatsYql.spanBy("kind") -> spans
+                    pipeline.startsWith("all(group(pubkey) max(") -> signers(scope)
 
                     pipeline == StatsYql.nested("kind", StatsYql.DAY) -> COUNTS_BY_KIND
 
@@ -95,6 +94,13 @@ class StatsRollupTest {
             return Json.parseToJsonElement(body).jsonObject
         }
     }
+
+    /** [events] of one [kind], all signed at [createdAt]. */
+    private data class Stored(
+        val kind: Int,
+        val createdAt: Long,
+        val events: Long,
+    )
 
     private fun rollup(queries: FakeQueries) = StatsRollup(queries, relayUrl = "wss://relay.example", nowSeconds = { NOW })
 
@@ -114,18 +120,105 @@ class StatsRollupTest {
                 asked.any { it.pipeline == StatsYql.distinct("pubkey") && it.where == StatsYql.ALL },
                 "the store's distinct authors are counted here, once every slow pass",
             )
-            assertTrue(asked.any { it.pipeline == StatsYql.countsBy("kind") && it.where == StatsYql.ALL }, "the kind histogram walks the whole store")
-            assertTrue(asked.any { it.pipeline == StatsYql.TOTAL && it.where == StatsYql.ALL }, "the event total walks the whole store")
-            assertTrue(
-                asked.any { it.pipeline == StatsYql.distinct("pubkey") && 30382 in it.where.kinds },
-                "the score providers walk every stored score",
-            )
             assertTrue(asked.any { it.pipeline.contains("each(all(group(pubkey)") }, "distinct authors per bucket is a charts cost")
             assertTrue(asked.any { it.pipeline.contains(StatsYql.TAG) }, "the relay distribution groups tag_index")
-            assertTrue(
-                asked.any { it.pipeline == StatsYql.distinct("pubkey") && 9735 in it.where.kinds },
-                "the zap wallets walk every receipt in the store to return a handful of services",
+        }
+    }
+
+    /** The engine holds 16 bytes for every event a grouping matches, so what a query matches is what it costs. */
+    @Test
+    fun `only the store's distinct authors and the small kinds are asked of more than about a month`() {
+        runBlocking {
+            val queries = FakeQueries()
+            val doc = rollup(queries).compute()
+
+            fun wide(queries: FakeQueries) = queries.asked.filter { it.source == EngineReads.Source.EVENTS && !it.where.narrow() }
+            assertEquals(
+                listOf(StatsYql.ofKind(10040), StatsYql.ALL, StatsYql.ofKind(10002)),
+                wide(queries).map { it.where },
+                "one 10040 and one 10002 an author; the rest is the one query STATS_ALL_TIME_AUTHORS turns off",
             )
+            assertEquals(
+                "417",
+                doc["authors"]!!
+                    .jsonObject["data"]!!
+                    .jsonObject["pubkeys"]!!
+                    .jsonPrimitive.content,
+            )
+
+            val without = FakeQueries()
+            val authors = StatsRollup(without, relayUrl = "wss://relay.example", allTimeAuthors = false, nowSeconds = { NOW }).compute()["authors"]!!.jsonObject
+            assertTrue(wide(without).none { it.where == StatsYql.ALL })
+            assertEquals(JsonObject(emptyMap()), authors["data"], "not counted is absent, never zero")
+            assertEquals("ok", authors["status"]!!.jsonPrimitive.content)
+            assertTrue("STATS_ALL_TIME_AUTHORS" in authors["note"]!!.jsonPrimitive.content)
+        }
+    }
+
+    /** Before January 2023 and after now are slices too, or the total is short of them. */
+    @Test
+    fun `the months add up to the store`() {
+        runBlocking {
+            val doc = rollup(FakeQueries()).compute()
+
+            fun data(section: String) = doc[section]!!.jsonObject["data"]!!.jsonObject
+
+            fun JsonObject.long(key: String) = this[key]!!.jsonPrimitive.content.toLong()
+            assertEquals(STORED.sumOf { it.events }, data("corpus").long("events"))
+            assertEquals(5L, data("corpus").long("futureDated"))
+            assertEquals(12L, data("trust").long("scores"))
+            assertEquals(9L, data("zaps").long("receipts"))
+            val kind1 = data("kinds")["all"]!!.jsonArray.map { it.jsonObject }.single { it.long("kind") == 1L }
+            assertEquals(3L + 83 + 40 + 5, kind1.long("events"))
+            assertEquals(ANCIENT, kind1.long("firstSeen"))
+            assertEquals(LAST_MONTH, kind1.long("lastSeen"), "the events dated past now are counted, and date nothing")
+
+            val months = data("activity")["months"]!!.jsonArray.map { it.jsonObject }
+            assertEquals(49, months.size, "a month that holds nothing is a bar of zero")
+            assertEquals(40L + 2, months.single { it["period"]!!.jsonPrimitive.content == "2026-12" }.long("events"))
+            assertEquals(417L, months.single { it["period"]!!.jsonPrimitive.content == "2026-12" }.long("pubkeys"))
+            assertEquals(0L, months.single { it["period"]!!.jsonPrimitive.content == "2023-02" }.long("pubkeys"))
+        }
+    }
+
+    /** One service signs in every month it is up, so its months' counts do not add: their names do. */
+    @Test
+    fun `a service signing in two months is one service`() {
+        runBlocking {
+            val queries = FakeQueries()
+            val doc = rollup(queries).compute()
+            assertEquals(
+                "3",
+                doc["zaps"]!!
+                    .jsonObject["data"]!!
+                    .jsonObject["wallets"]!!
+                    .jsonPrimitive.content,
+                "a and b in one month, b and c in the next",
+            )
+            val asked = queries.asked.filter { it.where.kinds == listOf(9735) && "pubkey" in it.pipeline }
+            assertEquals(2, asked.size, "only the months that hold a receipt are asked")
+        }
+    }
+
+    @Test
+    fun `a month that failed leaves no total short of it`() {
+        runBlocking {
+            val doc = rollup(FakeQueries(failingAt = setOf(SUMMER))).compute()
+
+            fun section(name: String) = doc[name]!!.jsonObject
+            assertEquals("partial", section("kinds")["status"]!!.jsonPrimitive.content)
+            assertEquals(setOf("events.2025-08"), section("kinds")["errors"]!!.jsonObject.keys)
+            assertNull(section("kinds")["data"]!!.jsonObject["all"])
+            assertNull(section("corpus")["data"]!!.jsonObject["events"])
+            assertEquals("5", section("corpus")["data"]!!.jsonObject["futureDated"]!!.jsonPrimitive.content, "its own slice answered")
+            assertTrue("2025-08" in section("corpus")["errors"]!!.jsonObject["events"]!!.jsonPrimitive.content)
+            assertNull(section("trust")["data"]!!.jsonObject["scores"])
+            assertNull(section("zaps")["data"]!!.jsonObject["wallets"])
+
+            val months = section("activity")["data"]!!.jsonObject["months"]!!.jsonArray.map { it.jsonObject }
+            assertFalse(months.any { it["period"]!!.jsonPrimitive.content == "2025-08" }, "no bar, rather than a bar of zero")
+            assertEquals(48, months.size)
+            assertTrue(months.none { "pubkeys" in it }, "the authors' chart is whole or absent")
         }
     }
 
@@ -201,23 +294,12 @@ class StatsRollupTest {
 
     // ---- per-kind freshness ---------------------------------------------------
 
-    /** Read off the histogram's own spans, so the most optimistically dated spam is not a kind's newest. */
+    /** The page measures every `lastSeen` from the bound it was cut at. */
     @Test
-    fun `a kind's last event is bounded at the present`() {
+    fun `the kinds are dated by the moment their counts were cut at`() {
         runBlocking {
             val queries = FakeQueries()
             val doc = rollup(queries).compute()
-            val spans = queries.asked.filter { it.pipeline == StatsYql.spanBy("kind") }
-
-            assertEquals(listOf(StatsYql.upTo(NOW)), spans.map { it.where }, "one span query, and it stops at now")
-            val kind0 =
-                doc["kinds"]!!
-                    .jsonObject["data"]!!
-                    .jsonObject["all"]!!
-                    .jsonArray
-                    .map { it.jsonObject }
-                    .single { it["kind"]!!.jsonPrimitive.content == "0" }
-            assertEquals(1_754_581_422L, kind0["lastSeen"]!!.jsonPrimitive.content.toLong())
             assertEquals(
                 NOW,
                 doc["kinds"]!!
@@ -225,8 +307,8 @@ class StatsRollupTest {
                     .jsonObject["asOf"]!!
                     .jsonPrimitive.content
                     .toLong(),
-                "the page measures every lastSeen from the bound the spans were cut at",
             )
+            assertEquals(StatsYql.after(NOW), queries.asked.last { it.pipeline == StatsYql.KIND_COUNTS }.where)
         }
     }
 
@@ -243,7 +325,9 @@ class StatsRollupTest {
             val daily = starts { StatsYql.DAY in it }
             // Two for activity (events and authors), one for the zaps, one for the kinds.
             assertEquals(List(4) { "2026-12-17T00:00:00Z" }, daily, "thirty days, today's the last")
-            assertEquals(List(2) { "2026-07-20T00:00:00Z" }, starts { StatsYql.WEEK in it }, "twenty-six weeks from a Monday, this one the last")
+            val weekly = starts { StatsYql.WEEK in it }.distinct()
+            assertEquals("2026-07-20T00:00:00Z", weekly.first(), "twenty-six weeks from a Monday, this one the last")
+            assertEquals(List(7) { Instant.parse(weekly.first()).plusSeconds(it * 4 * 604_800L).toString() }, weekly, "each slice starts on a Monday")
             assertEquals("2026-07-20", StatsYql.isoWeekStart(((Instant.parse("2026-07-20T00:00:00Z").epochSecond + 259_200) / 604_800).toString()))
         }
     }
@@ -254,8 +338,8 @@ class StatsRollupTest {
     @Test
     fun `a failed query publishes no exception text`() {
         runBlocking {
-            val queries = FakeQueries(failing = setOf(StatsYql.TOTAL))
-            val corpus = rollup(queries).compute()["corpus"]!!.jsonObject
+            val queries = FakeQueries(failing = setOf(StatsYql.distinct("pubkey")))
+            val corpus = rollup(queries).compute()["authors"]!!.jsonObject
             val errors = corpus["errors"]!!.jsonObject.values.map { it.jsonPrimitive.content }
             assertTrue(errors.isNotEmpty())
             errors.forEach {
@@ -268,7 +352,7 @@ class StatsRollupTest {
     @Test
     fun `a query cancelled from within is that query's failure, and a pass that breaks does not end the passes`(): Unit =
         runBlocking {
-            val corpus = rollup(FakeQueries(cancelling = setOf(StatsYql.TOTAL))).compute()["corpus"]!!.jsonObject
+            val corpus = rollup(FakeQueries(cancelling = setOf(StatsYql.distinct("pubkey")))).compute()["authors"]!!.jsonObject
             assertEquals("failed", corpus["status"]!!.jsonPrimitive.content)
 
             val asks = AtomicInteger()
@@ -287,25 +371,62 @@ class StatsRollupTest {
     @Test
     fun `every query is timed, including the ones that fail`() {
         runBlocking {
-            val queries = FakeQueries(failing = setOf(StatsYql.TOTAL))
-            val corpus = rollup(queries).compute()["corpus"]!!.jsonObject
+            val queries = FakeQueries(failing = setOf(StatsYql.distinct("pubkey")))
+            val authors = rollup(queries).compute()["authors"]!!.jsonObject
 
-            assertEquals("failed", corpus["status"]!!.jsonPrimitive.content, "both of the section's own queries were refused")
-            assertTrue(corpus["errors"]!!.jsonObject.keys.containsAll(setOf("events", "futureDated")), "both counts use that pipeline")
-            val timings = assertNotNull(corpus["queryMs"]).jsonObject
-            assertEquals(setOf("events", "futureDated"), timings.keys, "every attempt is timed, under the key its error would carry")
-            assertNull(corpus["data"]!!.jsonObject["events"], "a refused count is absent rather than zero")
+            assertEquals("failed", authors["status"]!!.jsonPrimitive.content)
+            assertEquals(setOf("pubkeys"), authors["errors"]!!.jsonObject.keys)
+            assertEquals(setOf("pubkeys"), assertNotNull(authors["queryMs"]).jsonObject.keys, "every attempt is timed, under the key its error would carry")
+            assertNull(authors["data"]!!.jsonObject["pubkeys"], "a refused count is absent rather than zero")
         }
     }
 
     // ---- helpers ------------------------------------------------------------
 
     private companion object {
+        /** 2027-01-15 08:00 UTC. */
         const val NOW = 1_800_000_000L
+        const val ANCIENT = 1_600_000_000L
+        val SUMMER = Instant.parse("2025-08-07T12:00:00Z").epochSecond
+        val LAST_MONTH = Instant.parse("2026-12-31T23:59:59Z").epochSecond
+
+        val STORED =
+            listOf(
+                Stored(1, ANCIENT, 3),
+                Stored(1, SUMMER, 83),
+                Stored(1, LAST_MONTH, 40),
+                Stored(1, NOW + 1, 5),
+                Stored(0, SUMMER, 79),
+                Stored(30382, SUMMER, 12),
+                Stored(9735, SUMMER, 7),
+                Stored(9735, LAST_MONTH, 2),
+            )
+
+        operator fun StatsYql.Scope.contains(createdAt: Long) = createdAt >= (since ?: Long.MIN_VALUE) && createdAt <= (until ?: Long.MAX_VALUE)
+
+        /** About a month at most, or an open end: nothing but what predates Nostr or has not happened. */
+        fun StatsYql.Scope.narrow(): Boolean {
+            val (from, to) = (since ?: return until != null && until < 1_672_531_200L) to (until ?: return since > NOW)
+            return to - from <= 31 * 86_400L
+        }
+
+        /** As Vespa answers [StatsYql.KIND_COUNTS] over [matched]. */
+        fun kindCounts(matched: List<Stored>): JsonObject {
+            val groups =
+                matched.groupBy { it.kind }.entries.joinToString { (kind, of) ->
+                    """{"id":"group:long:$kind","value":"$kind","fields":{"count()":${of.sumOf { it.events }},"min(created_at)":${of.minOf { it.createdAt }},"max(created_at)":${of.maxOf { it.createdAt }}}}"""
+                }
+            val list = if (matched.isEmpty()) "" else """{"id":"grouplist:kind","children":[$groups]}"""
+            return Json.parseToJsonElement("""{"id":"toplevel","fields":{"totalCount":${matched.sumOf { it.events }}},"children":[{"id":"group:root:0","children":[$list]}]}""").jsonObject
+        }
+
+        /** `a` and `b` sign in the summer, `b` and `c` last month. */
+        fun signers(scope: StatsYql.Scope): String {
+            val names = if (SUMMER in scope) listOf("a", "b") else listOf("b", "c")
+            return """{"children":[{"id":"grouplist:pubkey","children":[${names.joinToString { """{"id":"group:string:$it","value":"$it","fields":{"count()":1}}""" }}]}]}"""
+        }
 
         // Vespa 8.733, the captures StatsYqlTest asserts the readers against.
-        const val TOTAL =
-            """{"id":"toplevel","fields":{"totalCount":602},"children":[{"id":"group:root:0","fields":{"count()":602}}]}"""
         const val DISTINCT =
             """{"id":"toplevel","children":[{"id":"group:root:0","children":[{"id":"grouplist:pubkey","fields":{"count()":417}}]}]}"""
         const val COUNTS_BY_KIND =
@@ -313,10 +434,6 @@ class StatsRollupTest {
               {"id":"group:long:1","value":"1","fields":{"count()":83}},
               {"id":"group:long:0","value":"0","fields":{"count()":79}},
               {"id":"group:long:3","value":"3","fields":{"count()":65}}]}]}]}"""
-        const val SPAN_BY_KIND =
-            """{"id":"toplevel","children":[{"id":"group:root:0","children":[{"id":"grouplist:kind","children":[
-              {"id":"group:long:0","value":"0","fields":{"min(created_at)":1751137726,"max(created_at)":1754581422}},
-              {"id":"group:long:1","value":"1","fields":{"min(created_at)":1751277649,"max(created_at)":1754533972}}]}]}]}"""
         const val COUNTS_BY_DAY =
             """{"id":"toplevel","children":[{"id":"group:root:0","children":[{"id":"grouplist:time.date(created_at)","children":[
               {"id":"group:string:2025-1-5","value":"2025-1-5","fields":{"count()":1}}]}]}]}"""

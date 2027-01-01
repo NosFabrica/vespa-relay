@@ -77,17 +77,34 @@ internal suspend fun StatsQueries.bucketed(
         }.toMap()
 }
 
-internal suspend fun StatsQueries.spansByGroup(
-    pipeline: String,
-    scope: StatsYql.Scope = StatsYql.ALL,
-): Map<String, Pair<Long, Long>> {
-    val root = group(pipeline, scope)
-    return StatsYql
-        .topGroups(root)
-        .mapNotNull { g ->
-            val value = StatsYql.valueOf(g) ?: return@mapNotNull null
-            val first = StatsYql.aggOf(g, "min(created_at)") ?: return@mapNotNull null
-            val last = StatsYql.aggOf(g, "max(created_at)") ?: return@mapNotNull null
-            value to (first to last)
-        }.toMap()
+/** [StatsYql.KIND_COUNTS] over [scope]. A group that cannot be read fails the whole answer: dropped, its events would go missing from a total. */
+internal suspend fun StatsQueries.kindCounts(scope: StatsYql.Scope): Map<Int, KindCount> {
+    val root = group(StatsYql.KIND_COUNTS, scope)
+    val groups = StatsYql.topGroups(root)
+    if (groups.isEmpty() && (StatsYql.aggOf(root, "totalCount") ?: 0L) > 0L) throw StatsQueryFailed("the kind counts came back in a shape this relay cannot read")
+    return groups.associate { g ->
+        val kind = StatsYql.valueOf(g)?.toIntOrNull()
+        val events = StatsYql.aggOf(g, "count()")
+        val first = StatsYql.aggOf(g, "min(created_at)")
+        val last = StatsYql.aggOf(g, "max(created_at)")
+        if (kind == null || events == null || first == null || last == null) throw StatsQueryFailed("a kind's count came back in a shape this relay cannot read")
+        kind to KindCount(events, first, last)
+    }
 }
+
+/**
+ * The [max] largest groups of [field] over [scope]. The engine holds every group it is asked for, and 1.2 million killed
+ * its query container, so the answer is bounded. An author-sharded store refuses a group limit ([StatsQueryRefused]) and
+ * is asked without one: as many groups as there are.
+ */
+internal suspend fun StatsQueries.largestGroups(
+    field: String,
+    max: Int,
+    scope: StatsYql.Scope,
+    matching: String? = null,
+): Map<String, Long> =
+    try {
+        longsByGroup(StatsYql.largestBy(field, max, matching = matching, precision = max), scope)
+    } catch (_: StatsQueryRefused) {
+        longsByGroup(StatsYql.countsBy(field, matching = matching), scope)
+    }

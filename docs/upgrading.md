@@ -4,6 +4,16 @@ What a deployment notices when it moves to a release, newest first. Schema
 changes that need a reindex are in [migrations.md](migrations.md); this file is
 about everything else an operator has to do or will see.
 
+## The statistics pass takes far less of Vespa's memory (January 2027)
+
+Nothing to do. The pass behind `/stats.html` asked Vespa about the whole store in one query after another, and each took
+about 16 bytes on a content node for every event it holds: 3 GB at 190M. It now asks a month at a time.
+
+- **One number still takes that much**: the distinct pubkeys of the whole store. On a store short of memory, or with the
+  statistics off for that reason, set `STATS_ALL_TIME_AUTHORS=false` and the page shows a dash for it.
+- **Service keys and zap services are now exact**; they were an estimate, so they may move by a few percent.
+- **`errors` and `queryMs` in `/stats.json` name months** (`events.2026-12`, `months.2026-12.pubkeys`), where they named years.
+
 ## The sync no longer runs out of heap during audits (January 2027)
 
 Nothing to do: restart the sync. If you went back to an older sync over this, return to the relay's own version. Since

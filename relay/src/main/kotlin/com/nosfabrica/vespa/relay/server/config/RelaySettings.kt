@@ -88,15 +88,17 @@ fun nip11FromEnv(
         termsOfService = env.setting("RELAY_TERMS_OF_SERVICE"),
     )
 
-/** The rollup's cadence, in seconds; 0 turns it off. */
+/** The rollup's cadence, in seconds, 0 turning it off; and whether it counts the store's distinct authors. */
 class StatsIntervals(
     val chartsSeconds: Long,
+    val allTimeAuthors: Boolean = true,
 )
 
-/** `STATS_INTERVAL_SECONDS`: `0s` or `off` stops the boot rather than running the default. */
+/** `STATS_INTERVAL_SECONDS`, where `0s` or `off` stops the boot rather than running the default, and `STATS_ALL_TIME_AUTHORS`. */
 fun statsIntervalsFromEnv(env: Map<String, String>): StatsIntervals =
     StatsIntervals(
         chartsSeconds = env.strictLong("STATS_INTERVAL_SECONDS", 0..MAX_INTERVAL_SECONDS) ?: DEFAULT_STATS_SECONDS,
+        allTimeAuthors = env.strictFlag("STATS_ALL_TIME_AUTHORS") ?: true,
     )
 
 /**

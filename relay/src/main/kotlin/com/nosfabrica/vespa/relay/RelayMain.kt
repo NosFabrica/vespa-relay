@@ -91,7 +91,7 @@ fun main() {
             maintenance,
             gate = { store.gate?.value?.let { gateDocument(it, boot.gateAlarmMs) } },
             ready = { store.awaitCorpus(heavy = true) },
-        ) { StatsRollup(StatsVespa(store.engine), relayUrl = boot.endpoint.ws.url) }
+        ) { StatsRollup(StatsVespa(store.engine), relayUrl = boot.endpoint.ws.url, allTimeAuthors = boot.stats.allTimeAuthors) }
     val profile = startProfile(boot, store, maintenance)
     val servingPressure = ServingPressure(thresholdMs = boot.pressureThresholdMs)
     val lanes = startWriteLanes(boot, store, servingPressure, maintenance)
