@@ -80,7 +80,7 @@ internal class ByteBudget(
  * (2026-10-17): 400 `p` tags parse to 53 KB and this says 68 KB; 3,600 tags (a 256 KB frame)
  * parse to 476 KB and this says 608 KB. One pass over the tags, no allocation.
  */
-internal fun approxHeapBytes(event: Event): Long {
+fun approxHeapBytes(event: Event): Long {
     var bytes = EVENT_OVERHEAD + 2L * event.content.length
     for (tag in event.tags) {
         bytes += ARRAY_OVERHEAD + 4L * tag.size

@@ -43,14 +43,8 @@ import kotlinx.coroutines.sync.withLock
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Ids per by-id fetch of a waived window's reconcile, quartz's own batch. */
-private const val ID_FETCH_BATCH = 500
-
 /** Ids per second ask: small, so an id the relay will not answer for takes few others with it. */
 private const val OWED_BATCH = 50
-
-/** By-id fetches of a waived window at once, quartz's `negentropySync` default. */
-private const val BY_ID_FETCHES = 8
 
 /** Quartz's own failure for ids a relay named and would not serve. Remove when quartz makes `downloadsGaveUp` public. */
 private fun downloadsGaveUp(
@@ -124,6 +118,8 @@ internal class ClientWindowSync(
     /** How long a by-id answer may bring nothing it was asked for before the window is given up. */
     private val quietMs: Long = LEG_QUIET_GIVE_UP_MS,
 ) : WindowSync {
+    private val batches = ByIdBatches()
+
     /** Whether an id the reconcile names is worth fetching, or null when suppression is off. */
     private fun wantIdFor(window: Filter): ((String) -> Boolean)? =
         if (!refused.enabled) {
@@ -148,8 +144,10 @@ internal class ClientWindowSync(
         val named = Collections.synchronizedList(ArrayList<String>())
         val owed = OwedIds(url)
         var served = false
+        val batch = batches.sizeFor(url)
         val deliver: suspend (Event) -> Unit = { event ->
             served = true
+            batches.delivered(url, event)
             onEvent(event)
             owed.delivered(event.id)
         }
@@ -163,6 +161,9 @@ internal class ClientWindowSync(
                         client.negentropySync(
                             relay = url,
                             filter = wire,
+                            maxConcurrentReqs = ByIdBatches.BY_ID_FETCHES,
+                            fetchBatch = batch,
+                            idBufferBatches = ByIdBatches.aheadOf(batch),
                             idleTimeoutMs = probeIdleMs(url, tor, idleTimeoutMs),
                             localIndex = owed.settledBy(local),
                             targetWindow = targetWindow,
@@ -188,13 +189,13 @@ internal class ClientWindowSync(
                 }
             val byId = if (ownFetch) window.copy(search = LensWaivers.TOKEN) else wire
             var fetched = 0
-            if (ownFetch && unserved == null) fetched += fetchByIds(url, wire, byId, named.toList(), BY_ID_FETCHES, deliver)
+            if (ownFetch && unserved == null) fetched += fetchByIds(url, wire, byId, named.toList(), ByIdBatches.BY_ID_FETCHES, deliver, batch)
             // One more ask, a REQ at a time: what silenced or closed them is often how many ran at once.
             val left = owed.left()
             // Not of a relay that served none of many: it answers no by-id REQ, and the wait can be minutes.
-            if (left.isNotEmpty() && (unserved == null || served || left.size <= ID_FETCH_BATCH)) {
+            if (left.isNotEmpty() && (unserved == null || served || left.size <= ByIdBatches.MAX_BATCH)) {
                 try {
-                    fetched += fetchByIds(url, wire, byId, left, 1, deliver, OWED_BATCH)
+                    fetched += fetchByIds(url, wire, byId, left, 1, deliver, minOf(OWED_BATCH, batch))
                 } catch (e: NegentropySyncException) {
                     throw unserved ?: e
                 }
@@ -258,7 +259,7 @@ internal class ClientWindowSync(
         ids: List<String>,
         atOnce: Int,
         onEvent: suspend (Event) -> Unit,
-        batchSize: Int = ID_FETCH_BATCH,
+        batchSize: Int,
     ): Int {
         val pace = DownloadPace()
         val fetched = AtomicInteger()

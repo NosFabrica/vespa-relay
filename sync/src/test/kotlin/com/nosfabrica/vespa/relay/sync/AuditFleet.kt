@@ -95,6 +95,9 @@ internal class FleetPeer(
     val opens = AtomicInteger()
     val byIds = AtomicInteger()
 
+    /** Events sent in answer to by-id REQs. */
+    val servedById = AtomicInteger()
+
     /** The newest event we lack. */
     val unserved = corpus.lastOrNull { it.id in missingHere }?.id ?: "none"
 }
@@ -109,6 +112,8 @@ internal class AuditFleet(
     private val cost: StoreCost,
     private val slots: Int = 8,
     seed: Int = 7,
+    /** What every event carries. */
+    private val tags: Array<Array<String>> = emptyArray(),
 ) {
     /** What one local read costs, in the units the store pays them: a page of ids, a count, a lookup. */
     class StoreCost(
@@ -153,7 +158,7 @@ internal class AuditFleet(
     private fun event(
         id: String,
         createdAt: Long,
-    ) = Event(id = id, pubKey = "a1".repeat(32), createdAt = createdAt, kind = 1, tags = emptyArray(), content = "", sig = "b2".repeat(32))
+    ) = Event(id = id, pubKey = "a1".repeat(32), createdAt = createdAt, kind = 1, tags = tags, content = "", sig = "b2".repeat(32))
 
     /** [ours] as the pager's local side, charging every read. */
     inner class Local : HeldIndex {
@@ -215,7 +220,7 @@ internal class AuditFleet(
         runBlocking {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             try {
-                val client = NostrClient(Sockets(scope), scope)
+                val client = client(scope)
                 client.connect()
                 val local = Local()
                 val bands = SyncBands(null)
@@ -270,6 +275,8 @@ internal class AuditFleet(
             }
         }
 
+    fun client(scope: CoroutineScope) = NostrClient(Sockets(scope), scope)
+
     private inner class Sockets(
         private val scope: CoroutineScope,
     ) : WebsocketBuilder {
@@ -323,7 +330,11 @@ internal class AuditFleet(
                                 return true
                             }
                         }
-                        frame.drop(2).map { it.jsonObject }.forEach { f -> served(f).forEach { reply("""["EVENT","$sub",${it.toJson()}]""") } }
+                        frame.drop(2).map { it.jsonObject }.forEach { f ->
+                            val answer = served(f)
+                            if ("ids" in f) peer.servedById.addAndGet(answer.size)
+                            answer.forEach { reply("""["EVENT","$sub",${it.toJson()}]""") }
+                        }
                         reply("""["EOSE","$sub"]""")
                     }
 

@@ -229,6 +229,16 @@ windows, for that sweep alone: each window otherwise waits minutes for nothing.
 Windows our own queue stalled in are left out of that count, by counting stalls and
 not by looking for one: quartz says what it lost only after the other batches are in.
 
+**An audit's by-id REQs are sized by what the relay's events weigh.** quartz
+holds each answer whole until the last of its events is taken, eight of 500 ids
+an audit, and `SYNC_INGEST_QUEUE_MB` counts an event only once it is submitted.
+Audits that read by the relay's list reach their downloads within seconds, all
+of them at once, and the sync ran out of heap with its ingest queue near empty.
+Measured with eight audits of relays of 200 to 1,000-tag lists and the writer
+stalled: 36,500 events and 2.9 GB held, against 13,200 and 1.1 GB with the
+answers of one audit held to 64 MB. `ByIdBatches` still asks for 500 where
+events are light. The 256 events quartz buffers for delivery are on top.
+
 **Our own full queue strikes no relay.** A hook parked in ingest holds the
 socket's reader, so a healthy relay reads as silent; that was a strike toward
 "cannot reconcile" and a day of paging. The attempt is handed back as well.
