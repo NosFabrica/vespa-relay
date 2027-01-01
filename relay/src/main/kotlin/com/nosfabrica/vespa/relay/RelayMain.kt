@@ -85,13 +85,14 @@ fun main() {
     logStoreGate("relay", store, boot.gateAlarmMs, maintenance)
     if (!awaitFirstLook(store)) BootClock.mark("relay: serving with writes held — ${store.gate?.value?.writes?.detail}")
     startMaintenance(boot, store, maintenance)
+    val corpusReady: suspend () -> Unit = { store.awaitCorpus(heavy = true) }
     val statsSnapshot =
         startStats(
             boot,
             maintenance,
             gate = { store.gate?.value?.let { gateDocument(it, boot.gateAlarmMs) } },
-            ready = { store.awaitCorpus(heavy = true) },
-        ) { StatsRollup(StatsVespa(store.engine), relayUrl = boot.endpoint.ws.url, allTimeAuthors = boot.stats.allTimeAuthors) }
+            ready = corpusReady,
+        ) { StatsRollup(StatsVespa(store.engine), relayUrl = boot.endpoint.ws.url, allTimeAuthors = boot.stats.allTimeAuthors, ready = corpusReady) }
     val profile = startProfile(boot, store, maintenance)
     val servingPressure = ServingPressure(thresholdMs = boot.pressureThresholdMs)
     val lanes = startWriteLanes(boot, store, servingPressure, maintenance)

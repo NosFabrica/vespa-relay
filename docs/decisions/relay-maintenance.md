@@ -35,6 +35,16 @@ none of it, so `StatsCensus` cuts the match set instead, and one answer a month
 serves the totals, the table, the bars and each kind's sum. Months, because the
 monthly series needs each one whole for its distinct authors anyway.
 
+**One query a slice, not one for kinds and authors together.** `all(all(group(kind)
+each(…)) all(group(pubkey) output(count())))` saved a fifth of the time of the two
+apart (145 ms against 180, 600,000 events) and answered the number of KINDS as the
+authors' count on 8.733.3, with no error.
+
+**Two timeouts in a row end a pass's asking, and every query waits for the store.**
+A pass is some two hundred queries, so an engine that accepted and never answered
+would have held it for twenty minutes each. The future-dated slice is asked first:
+last, it held what was signed while the months were being counted.
+
 **The store's distinct authors stay one query, with a switch.** They do not add
 up across slices, and the engine hands back a number rather than its sketch.
 `STATS_ALL_TIME_AUTHORS=false` is for a store with no room for it. The signers of

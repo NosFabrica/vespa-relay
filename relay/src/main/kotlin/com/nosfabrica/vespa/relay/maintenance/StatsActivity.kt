@@ -51,7 +51,7 @@ internal class StatsActivity(
             val weekSlices =
                 (0 until WINDOW_WEEKS step WEEKS_A_SLICE).map { week ->
                     val since = firstWeek + week * WEEK_SECONDS
-                    Slice(since, minOf(since + WEEKS_A_SLICE * WEEK_SECONDS - 1, now), key = week.toString())
+                    Slice(since, minOf(since + WEEKS_A_SLICE * WEEK_SECONDS - 1, now), key = StatsYql.isoDay(since))
                 }
             val weeks = series(attempts, "weeks", StatsYql.WEEK, StatsYql::isoWeekStart, weekSlices)
             val months = months(attempts, census)
@@ -133,8 +133,10 @@ internal class StatsActivity(
     ): JsonArray? {
         val events = LinkedHashMap<String, Long>()
         val authors = LinkedHashMap<String, Long>()
+        val failed = census.months.filter { it.events == null }
+        attempts.derive("months.events") { if (failed.isNotEmpty()) throw StatsQueryFailed("${failed.size} month(s) without a count, the first ${failed.first().name} (see the kinds section's errors)") }
         for (month in census.months) {
-            val count = attempts.derive("months.${month.name}.events") { month.events ?: throw StatsQueryFailed("this month's count failed (see the kinds section's errors)") } ?: continue
+            val count = month.events ?: continue
             events[month.name] = count
             val signers = if (count == 0L) 0L else attempts.attempt("months.${month.name}.pubkeys") { StatsYql.singleCount(vespa.group(StatsYql.distinct("pubkey"), month.scope)) }
             signers?.let { authors[month.name] = it }

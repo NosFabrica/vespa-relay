@@ -54,6 +54,41 @@ internal class StatsQueryRefused(
 ) : StatsQueryFailed(message)
 
 /**
+ * One pass's questions after another's: each waits until the store is [ready], since a pass is long enough for a reload to
+ * begin inside it, and two timeouts in a row end the asking. A pass asks some two hundred, and an engine that answers none
+ * would otherwise hold it twenty minutes for each.
+ */
+internal class PassQueries(
+    private val engine: StatsQueries,
+    private val ready: suspend () -> Unit,
+) : StatsQueries {
+    private var timeouts = 0
+
+    fun startPass() {
+        timeouts = 0
+    }
+
+    override suspend fun group(
+        pipeline: String,
+        scope: StatsYql.Scope,
+        source: EngineReads.Source,
+    ): JsonObject {
+        if (timeouts >= GIVE_UP_AFTER) throw StatsQueryFailed("not asked: the $GIVE_UP_AFTER queries before it timed out")
+        ready()
+        return try {
+            engine.group(pipeline, scope, source).also { timeouts = 0 }
+        } catch (e: StatsQueryTimedOut) {
+            timeouts++
+            throw e
+        }
+    }
+
+    private companion object {
+        const val GIVE_UP_AFTER = 2
+    }
+}
+
+/**
  * What `/stats.json` may say about [e]: a [StatsQueryFailed]'s own message, otherwise only the
  * exception's class, since any other message may quote a host, a path or a response body.
  */

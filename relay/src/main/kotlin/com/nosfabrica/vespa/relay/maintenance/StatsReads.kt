@@ -91,20 +91,3 @@ internal suspend fun StatsQueries.kindCounts(scope: StatsYql.Scope): Map<Int, Ki
         kind to KindCount(events, first, last)
     }
 }
-
-/**
- * The [max] largest groups of [field] over [scope]. The engine holds every group it is asked for, and 1.2 million killed
- * its query container, so the answer is bounded. An author-sharded store refuses a group limit ([StatsQueryRefused]) and
- * is asked without one: as many groups as there are.
- */
-internal suspend fun StatsQueries.largestGroups(
-    field: String,
-    max: Int,
-    scope: StatsYql.Scope,
-    matching: String? = null,
-): Map<String, Long> =
-    try {
-        longsByGroup(StatsYql.largestBy(field, max, matching = matching, precision = max), scope)
-    } catch (_: StatsQueryRefused) {
-        longsByGroup(StatsYql.countsBy(field, matching = matching), scope)
-    }

@@ -84,7 +84,7 @@ class StatsRollupTest {
                 when {
                     pipeline == StatsYql.distinct("pubkey") -> DISTINCT
 
-                    pipeline.startsWith("all(group(pubkey) max(") -> signers(scope)
+                    pipeline.startsWith("all(group(pubkey) max(") || pipeline == StatsYql.countsBy("pubkey") -> signers(scope)
 
                     pipeline == StatsYql.nested("kind", StatsYql.DAY) -> COUNTS_BY_KIND
 
@@ -215,10 +215,70 @@ class StatsRollupTest {
             assertNull(section("trust")["data"]!!.jsonObject["scores"])
             assertNull(section("zaps")["data"]!!.jsonObject["wallets"])
 
+            assertEquals(setOf("months.events"), section("activity")["errors"]!!.jsonObject.keys, "said once, whatever the number of months")
             val months = section("activity")["data"]!!.jsonObject["months"]!!.jsonArray.map { it.jsonObject }
             assertFalse(months.any { it["period"]!!.jsonPrimitive.content == "2025-08" }, "no bar, rather than a bar of zero")
             assertEquals(48, months.size)
             assertTrue(months.none { "pubkeys" in it }, "the authors' chart is whole or absent")
+        }
+    }
+
+    /** Counting the months takes a while on a large store, and what arrives meanwhile was not signed in the future. */
+    @Test
+    fun `the future is counted before the months, not after them`() {
+        runBlocking {
+            val queries = FakeQueries()
+            val _ = rollup(queries).compute()
+            assertEquals(StatsYql.after(NOW), queries.asked.first().where)
+        }
+    }
+
+    /** 200 queries at twenty minutes each was three days on one pass. */
+    @Test
+    fun `an engine that answers nothing ends the asking, and the next pass asks again`() {
+        runBlocking {
+            val asked = AtomicInteger()
+            val silent =
+                object : StatsQueries {
+                    override suspend fun group(
+                        pipeline: String,
+                        scope: StatsYql.Scope,
+                        source: EngineReads.Source,
+                    ): JsonObject {
+                        asked.incrementAndGet()
+                        throw StatsQueryTimedOut("vespa did not answer")
+                    }
+                }
+            val waited = AtomicInteger()
+            val rollup = StatsRollup(silent, relayUrl = "wss://relay.example", nowSeconds = { NOW }, ready = { waited.incrementAndGet() })
+            val doc = rollup.compute()
+            assertEquals(2, asked.get())
+            assertEquals(2, waited.get(), "the store is looked at before each query")
+            assertEquals("failed", doc["kinds"]!!.jsonObject["status"]!!.jsonPrimitive.content)
+            assertTrue(
+                "not asked" in
+                    doc["authors"]!!
+                        .jsonObject["errors"]!!
+                        .jsonObject["pubkeys"]!!
+                        .jsonPrimitive.content,
+            )
+            val _ = rollup.compute()
+            assertEquals(4, asked.get())
+        }
+    }
+
+    /** It refuses a group limit, so nothing bounds the names it would return: how many there are is asked first. */
+    @Test
+    fun `an author-sharded store is refused one limit, then asked how many signers before who`() {
+        runBlocking {
+            val bounded = StatsYql.largestBy("pubkey", 100_000, precision = 100_000)
+            val queries = FakeQueries(refusing = setOf(bounded))
+            val doc = rollup(queries).compute()
+            val asked = queries.asked.filter { it.where.kinds == listOf(9735) && "pubkey" in it.pipeline }.map { it.pipeline }
+            val names = StatsYql.countsBy("pubkey")
+            val count = StatsYql.distinct("pubkey")
+            assertEquals(listOf(bounded, count, names, count, names), asked)
+            assertEquals("ok", doc["zaps"]!!.jsonObject["status"]!!.jsonPrimitive.content, "${doc["zaps"]}")
         }
     }
 
@@ -308,7 +368,7 @@ class StatsRollupTest {
                     .jsonPrimitive.content
                     .toLong(),
             )
-            assertEquals(StatsYql.after(NOW), queries.asked.last { it.pipeline == StatsYql.KIND_COUNTS }.where)
+            assertEquals(StatsYql.after(NOW), queries.asked.first { it.pipeline == StatsYql.KIND_COUNTS }.where)
         }
     }
 

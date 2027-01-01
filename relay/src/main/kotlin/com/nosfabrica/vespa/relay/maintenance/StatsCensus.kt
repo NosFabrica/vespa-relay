@@ -89,7 +89,10 @@ internal class StatsCensus(
         /** The month the slices start at: what is older is one slice. */
         val START: YearMonth = YearMonth.of(2023, 1)
 
-        /** Count every slice up to [now] and past it, each an attempt of its own, so its time and its failure name the month. */
+        /**
+         * Count every slice up to [now] and past it, each an attempt of its own, so its time and its failure name the
+         * month. The future first: asked last, it would hold what was signed while the months were being counted.
+         */
         suspend fun take(
             vespa: StatsQueries,
             attempts: Attempts,
@@ -97,9 +100,9 @@ internal class StatsCensus(
         ): StatsCensus {
             val scopes =
                 buildList {
+                    add(FUTURE to StatsYql.after(now))
                     add(BEFORE to StatsYql.upTo(minOf(StatsYql.startOfMonth(START) - 1, now)))
                     StatsYql.monthsFrom(START, now).forEach { add(it.month to StatsYql.window(it.since, it.until)) }
-                    add(FUTURE to StatsYql.after(now))
                 }
             return StatsCensus(now, scopes.map { (name, scope) -> Slice(name, scope, attempts.attempt("events.$name") { vespa.kindCounts(scope) }) })
         }

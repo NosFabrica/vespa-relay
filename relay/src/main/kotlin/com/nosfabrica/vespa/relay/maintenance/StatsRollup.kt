@@ -47,13 +47,16 @@ import java.time.Instant
  * Every number describes this relay's store, not the network, and the queries go to the engine with no lens.
  */
 internal class StatsRollup(
-    private val vespa: StatsQueries,
+    engine: StatsQueries,
     private val relayUrl: String,
     /** Whether to count the store's distinct authors, the one query whose match set is the whole store. */
     private val allTimeAuthors: Boolean = true,
     /** Wall clock in epoch seconds; injected so the window bounds are assertable. */
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
+    /** Waited on before each query: a store that is reloading is not asked. */
+    ready: suspend () -> Unit = {},
 ) {
+    private val vespa = PassQueries(engine, ready)
     private val activity = StatsActivity(vespa, nowSeconds)
 
     /**
@@ -61,6 +64,7 @@ internal class StatsRollup(
      * [everySeconds] is published.
      */
     suspend fun compute(everySeconds: Long = 0): JsonObject {
+        vespa.startPass()
         val startedMs = System.currentTimeMillis()
         val sections = LinkedHashMap<String, JsonObject>()
         // First: the census this section takes is where the other totals are read from.
@@ -218,7 +222,7 @@ internal class StatsRollup(
                     "walk over kind $KIND_RELAY_LIST.",
         ) { attempts ->
             val pairs =
-                attempts.attempt("relays") { vespa.largestGroups(StatsYql.TAG, MAX_RELAYS, StatsYql.ofKind(KIND_RELAY_LIST), matching = RELAY_VALUES) }
+                attempts.attempt("relays") { relayGroups() }
                     ?: return@statsSection buildJsonObject { }
             // Summed per canonical url: the grouping returns one row per distinct string, and a
             // trailing slash makes two strings for one relay.
@@ -248,18 +252,42 @@ internal class StatsRollup(
         }
 
     /**
+     * The `r` pairs of the relay lists and their counts, at most [MAX_RELAYS], the most named first. The engine
+     * holds every group it is asked for, and 1.2 million killed its query container: 60 lists of 20,000 tags of any
+     * letter were that many when this grouped `tag_index` whole. An author-sharded store refuses a group limit
+     * ([StatsQueryRefused]) and is asked without one: still relays alone, but as many as there are.
+     */
+    private suspend fun relayGroups(): Map<String, Long> {
+        val lists = StatsYql.ofKind(KIND_RELAY_LIST)
+        return try {
+            vespa.longsByGroup(StatsYql.largestBy(StatsYql.TAG, MAX_RELAYS, matching = RELAY_VALUES, precision = MAX_RELAYS), lists)
+        } catch (_: StatsQueryRefused) {
+            vespa.longsByGroup(StatsYql.countsBy(StatsYql.TAG, matching = RELAY_VALUES), lists)
+        }
+    }
+
+    /**
      * How many pubkeys signed [kind], for the kinds a few services sign: each slice's signers by name, and their union.
-     * A slice with [MAX_SIGNERS] of them may hold more, so that is no count.
+     * A slice with [MAX_SIGNERS] of them may hold more, so that is no count. An author-sharded store refuses a group
+     * limit ([StatsQueryRefused]), once, and is asked how many there are before it is asked for them.
      */
     private suspend fun authorsOf(
         kind: Int,
         census: StatsCensus,
     ): Int {
         val signers = HashSet<String>()
+        var limits = true
         for (scope in census.scopesOf(kind)) {
-            val found = vespa.largestGroups("pubkey", MAX_SIGNERS, scope)
-            if (found.size >= MAX_SIGNERS) throw StatsQueryFailed("kind $kind has $MAX_SIGNERS signers or more in one month, too many to count by name")
-            signers += found.keys
+            val largest =
+                try {
+                    if (limits) vespa.longsByGroup(StatsYql.largestBy("pubkey", MAX_SIGNERS, precision = MAX_SIGNERS), scope) else null
+                } catch (_: StatsQueryRefused) {
+                    limits = false
+                    null
+                }
+            val many = largest?.size?.toLong() ?: StatsYql.singleCount(vespa.group(StatsYql.distinct("pubkey"), scope)) ?: 0L
+            if (many >= MAX_SIGNERS) throw StatsQueryFailed("kind $kind has $MAX_SIGNERS signers or more in one month, too many to count by name")
+            signers += (largest ?: vespa.longsByGroup(StatsYql.countsBy("pubkey"), scope)).keys
         }
         return signers.size
     }

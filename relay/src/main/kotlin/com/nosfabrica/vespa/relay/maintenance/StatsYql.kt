@@ -103,6 +103,14 @@ internal object StatsYql {
         return "%04d-%02d-%02d".format(year, month, day)
     }
 
+    /** The UTC date of the epoch second [at], as [isoDay] spells one. */
+    fun isoDay(at: Long): String =
+        Instant
+            .ofEpochSecond(at)
+            .atOffset(ZoneOffset.UTC)
+            .toLocalDate()
+            .toString()
+
     /** The UTC hour-of-day of `created_at`, 0–23. */
     const val HOUR = "time.hourofday(created_at)"
 
@@ -123,11 +131,7 @@ internal object StatsYql {
         val bucket = value.toLongOrNull() ?: return null
         val startsAt = bucket * WEEK_SECONDS - WEEK_SHIFT
         if (startsAt < 0) return null
-        return Instant
-            .ofEpochSecond(startsAt)
-            .atOffset(ZoneOffset.UTC)
-            .toLocalDate()
-            .toString()
+        return isoDay(startsAt)
     }
 
     /** The start of the first of the [days] UTC days ending with [now]'s, so a series' first bucket is a whole day. */

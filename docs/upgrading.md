@@ -12,7 +12,7 @@ about 16 bytes on a content node for every event it holds: 3 GB at 190M. It now 
 - **One number still takes that much**: the distinct pubkeys of the whole store. On a store short of memory, or with the
   statistics off for that reason, set `STATS_ALL_TIME_AUTHORS=false` and the page shows a dash for it.
 - **Service keys and zap services are now exact**; they were an estimate, so they may move by a few percent.
-- **`errors` and `queryMs` in `/stats.json` name months** (`events.2026-12`, `months.2026-12.pubkeys`), where they named years.
+- **`errors` and `queryMs` in `/stats.json` name months** (`events.2026-12`, `months.2026-12.pubkeys`) and the first day of four weeks (`weeks.2026-07-06.events`).
 
 ## The sync no longer runs out of heap during audits (January 2027)
 
