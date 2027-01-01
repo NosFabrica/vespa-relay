@@ -59,6 +59,7 @@ class PulseDocumentTest {
         stages: Map<String, IngestStats.Stage> = emptyMap(),
         blocked: Map<String, Map<String, Long>> = emptyMap(),
         headroom: EngineResources.Usage? = null,
+        traffic: StoreTraffic? = null,
     ): JsonObject =
         PulseDocument.of(
             metrics = ledger.snapshot(),
@@ -72,6 +73,7 @@ class PulseDocumentTest {
             held = held,
             stages = stages,
             blocked = blocked,
+            traffic = traffic,
         )
 
     /**
@@ -386,5 +388,24 @@ class PulseDocumentTest {
         fun withoutAges(doc: JsonObject) = doc.toString().replace(Regex("""\"heldMs\":\d+"""), "")
         assertEquals(withoutAges(fromParts), withoutAges(fromSnapshot))
         assertTrue("\"heldMs\"" in fromSnapshot.toString(), "the hold reached the snapshot's document")
+    }
+
+    @Test
+    fun `traffic carries events and bytes, and is absent where nothing counts it`() {
+        assertNull(docOf(CostLedger())["traffic"], "absent, not zero: a zero would read as nobody publishing")
+        val traffic =
+            StoreTraffic(
+                submitted = Volume(10, 5_000),
+                stored = Volume(4, 2_000),
+                ephemeral = 1,
+                refused = mapOf("bad signature" to 1L, "duplicate:" to 4L),
+                served = Volume(7, 900),
+            )
+        val doc = docOf(CostLedger(), traffic = traffic)["traffic"]!!.jsonObject
+        assertEquals(5_000, doc["submitted"]!!.jsonObject["bytes"]!!.jsonPrimitive.long)
+        assertEquals(4, doc["stored"]!!.jsonObject["events"]!!.jsonPrimitive.long)
+        assertEquals(900, doc["served"]!!.jsonObject["bytes"]!!.jsonPrimitive.long)
+        assertEquals(listOf("duplicate:", "bad signature"), doc["refused"]!!.jsonArray.map { it.jsonObject["reason"]!!.jsonPrimitive.content })
+        assertNull(docOf(CostLedger(), traffic = traffic.copy(served = null))["traffic"]!!.jsonObject["served"])
     }
 }

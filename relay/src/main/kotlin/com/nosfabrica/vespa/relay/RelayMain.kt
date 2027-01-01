@@ -104,7 +104,7 @@ fun main() {
         }
     val blockedIdsSite = startBlockedIdsSite(boot)
     applyQuartzLogLevel(env)
-    val pulseSite = startPulseSite(boot, store, storeOpenedAt)
+    val pulseSite = startPulseSite(boot, store, storeOpenedAt) { lanes.traffic(relay.served) }
 
     Runtime.getRuntime().addShutdownHook(
         Thread {

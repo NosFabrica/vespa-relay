@@ -104,6 +104,13 @@ The pages above say what this deployment *holds* and what the mirror is *doing*.
 This one says what any of it **costs** — read live from the store's own counters,
 so there is no rollup and nothing to go stale:
 
+- **The strip at the top** — averages over the last five minutes. Events
+  **submitted** to ingest against events **stored**, in counts and bytes, and the
+  bytes of stored events **returned to REQs**. "Store read calls" are engine calls
+  made for REQs and COUNTs, not REQs. Bytes are event JSON: not disk, which adds
+  indexes and replicas, and not the wire, which compresses. With
+  `RELAY_INGEST=queue` nothing counts submissions, and the strip shows what the
+  store was offered instead.
 - **What the store is doing** — wall time inside the engine calls this process
   made, grouped by the work that made them, with **calls per document** beside
   each. That ratio is the store's own performance contract in a number: a bulk
@@ -116,8 +123,9 @@ so there is no rollup and nothing to go stale:
   split by **what each waiter was queued behind**. That split is the point:
   `lock.ingest.wait 41s` only raises a question, `38s of it behind "derive 500
   subject(s) in 10 chunk(s)"` names a fix.
-- **What became of the events offered** — admitted against duplicate, replaced,
-  deleted, expired. "81% of what this node is offered is already stored" is what
+- **What became of the events** — everything submitted, by outcome, then the
+  store's own share of it: ingest drops duplicates, superseded versions and bad
+  signatures before the store is asked, so the store's rows alone flatter it. "81% of what this node is offered is already stored" is what
   tells you to narrow a sync, and no port-level counter can see it: a refused
   event never reaches the index.
 - **Right now** — the gauges (feed operations in flight, trust backlog, mutexes

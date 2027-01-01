@@ -23,7 +23,9 @@ package com.nosfabrica.vespa.relay.ingest
 import com.nosfabrica.vespa.relay.ingest.refused.IngestOrigin
 import com.nosfabrica.vespa.relay.ingest.refused.RefusalSink
 import com.nosfabrica.vespa.relay.pressure.ServingPressure
+import com.nosfabrica.vespa.relay.pulse.Volume
 import com.nosfabrica.vespa.relay.util.BootClock
+import com.nosfabrica.vespa.relay.util.jsonBytes
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.server.backend.EventIngest
@@ -123,6 +125,15 @@ class IngestPipeline(
     val submitted: AtomicLong get() = tally.submitted
     val lostToStore: AtomicLong get() = tally.lostToStore
     val suppressed: AtomicLong get() = tally.suppressed
+
+    fun submittedBytes(): Long = tally.submittedBytes.get()
+
+    fun stored(): Volume = tally.stored.read()
+
+    /** Ephemeral events accepted, which nothing stores. */
+    fun acceptedEphemeral(): Long = tally.ephemeral.get()
+
+    fun allRejectionReasons(): List<Pair<String, Long>> = tally.rejectionReasons(Int.MAX_VALUE)
 
     fun suppressionBreakdown(): String = tally.suppressionBreakdown()
 
@@ -228,6 +239,7 @@ class IngestPipeline(
         // Ahead of the queue, so ground other relays already covered passes at the speed of the wire.
         if (settled?.holds(event) == true) {
             tally.submitted.incrementAndGet()
+            tally.submittedBytes.addAndGet(event.jsonBytes())
             tally.reject(RejectionReason.DUPLICATE.take(48), 1L)
             deliver(onOutcome, DUPLICATE, faults)
             return
@@ -253,8 +265,10 @@ class IngestPipeline(
         // Counted before the send, or a fast worker decrements first; [undelivered] takes it back.
         queued.incrementAndGet()
         tally.submitted.incrementAndGet()
+        val jsonBytes = event.jsonBytes()
+        tally.submittedBytes.addAndGet(jsonBytes)
         try {
-            val inbound = Inbound(event, skipVerify, origin, onOutcome, weight)
+            val inbound = Inbound(event, skipVerify, origin, onOutcome, weight, jsonBytes)
             // The fast path first, so `parked` counts only a send that suspends.
             if (!this.inbound.trySend(inbound).isSuccess) {
                 val held = origin.url?.let { parked.computeIfAbsent(it) { Parking() } }
@@ -278,6 +292,7 @@ class IngestPipeline(
     private fun undelivered(inbound: Inbound) {
         queued.decrementAndGet()
         tally.submitted.decrementAndGet()
+        tally.submittedBytes.addAndGet(-inbound.jsonBytes)
         intakeBudget?.release(inbound.weight)
         deliver(inbound.onOutcome, SHUTTING_DOWN, faults)
     }

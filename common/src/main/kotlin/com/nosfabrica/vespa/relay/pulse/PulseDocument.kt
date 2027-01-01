@@ -55,7 +55,8 @@ object PulseDocument {
         startedAtMillis: Long,
         clientDerived: Boolean = false,
         gateAlarmMillis: Long = Long.MAX_VALUE,
-    ): JsonObject = of(store.telemetry(), title, scope, startedAtMillis, clientDerived, gateAlarmMillis)
+        traffic: StoreTraffic? = null,
+    ): JsonObject = of(store.telemetry(), title, scope, startedAtMillis, clientDerived, gateAlarmMillis, traffic)
 
     /** [telemetry] as the document; a failed headroom probe arrives as a null reading, never a failed page. */
     fun of(
@@ -66,6 +67,7 @@ object PulseDocument {
         clientDerived: Boolean = false,
         /** How long writes may be held before the document calls it overdue. */
         gateAlarmMillis: Long = Long.MAX_VALUE,
+        traffic: StoreTraffic? = null,
     ): JsonObject =
         of(
             telemetry.metrics,
@@ -80,6 +82,7 @@ object PulseDocument {
             stages = telemetry.stages,
             blocked = telemetry.blocked,
             gate = telemetry.gate?.let { gateDocument(it, gateAlarmMillis, telemetry.atMillis, forOperator = true) },
+            traffic = traffic,
         )
 
     /**
@@ -94,7 +97,9 @@ object PulseDocument {
         scope: String,
         clientDerived: Boolean = false,
         gateAlarmMillis: Long = Long.MAX_VALUE,
-    ): suspend () -> JsonObject = { of(store, title, scope, startedAtMillis, clientDerived, gateAlarmMillis) }
+        /** Read per request; answers null where not every write goes through a pipeline that counts. */
+        traffic: () -> StoreTraffic? = { null },
+    ): suspend () -> JsonObject = { of(store, title, scope, startedAtMillis, clientDerived, gateAlarmMillis, traffic()) }
 
     /** The pure form, so the shape can be asserted without a store. */
     fun of(
@@ -110,6 +115,7 @@ object PulseDocument {
         stages: Map<String, IngestStats.Stage>,
         blocked: Map<String, Map<String, Long>>,
         gate: JsonObject? = null,
+        traffic: StoreTraffic? = null,
     ): JsonObject =
         buildJsonObject {
             put("schema", SCHEMA)
@@ -121,6 +127,7 @@ object PulseDocument {
             // the same empty arrays.
             put("clientDerived", clientDerived)
 
+            traffic?.let { putTraffic(it) }
             putActivities(metrics)
             putOutcomes(metrics)
             putEngine(metrics)
@@ -136,6 +143,33 @@ object PulseDocument {
                 putSlowReads(metrics)
             }
         }
+
+    /** What came in and went out, in events and JSON bytes. */
+    private fun kotlinx.serialization.json.JsonObjectBuilder.putTraffic(t: StoreTraffic) {
+        fun kotlinx.serialization.json.JsonObjectBuilder.putVolume(
+            name: String,
+            volume: Volume,
+        ) = putJsonObject(name) {
+            put("events", volume.events)
+            put("bytes", volume.bytes)
+        }
+        putJsonObject("traffic") {
+            putVolume("submitted", t.submitted)
+            putVolume("stored", t.stored)
+            put("ephemeral", t.ephemeral)
+            t.served?.let { putVolume("served", it) }
+            putJsonArray("refused") {
+                t.refused.entries.sortedByDescending { it.value }.forEach { (reason, n) ->
+                    add(
+                        buildJsonObject {
+                            put("reason", reason)
+                            put("events", n)
+                        },
+                    )
+                }
+            }
+        }
+    }
 
     /**
      * Port calls grouped by the activity that made them. `callsPerDoc` is computed here rather
