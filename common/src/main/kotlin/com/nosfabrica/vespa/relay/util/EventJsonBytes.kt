@@ -44,25 +44,29 @@ private fun envelope(
 ): Long = KEYS.length.toLong() + createdAt.toString().length + kind.toString().length
 
 private fun utf8Bytes(text: String): Long {
-    var bytes = text.length.toLong()
-    for (c in text) bytes += wideBytes(c)
-    return bytes
+    var extra = 0
+    for (c in text) extra += wideBytes(c)
+    return text.length.toLong() + extra
 }
 
-private fun escapedBytes(text: String): Long {
-    var bytes = text.length.toLong()
-    for (c in text) {
-        bytes +=
-            when {
-                c == '"' || c == '\\' || c == '\n' || c == '\r' || c == '\t' || c == '\b' || c == '\u000C' -> 1
+/** What JSON spends on each ASCII character past its one byte. A table, since this reads every event submitted and returned. */
+private val ESCAPE =
+    ByteArray(0x80) { c ->
+        when {
+            c.toChar() in "\"\\\n\r\t\b\u000C" -> 1
 
-                // \u00XX
-                c < ' ' -> 5
+            // \u00XX
+            c < 0x20 -> 5
 
-                else -> wideBytes(c)
-            }
+            else -> 0
+        }
     }
-    return bytes
+
+private fun escapedBytes(text: String): Long {
+    val escape = ESCAPE
+    var extra = 0
+    for (c in text) extra += if (c.code < 0x80) escape[c.code].toInt() else wideBytes(c)
+    return text.length.toLong() + extra
 }
 
 /** What UTF-8 spends on [c] past one byte; a surrogate pair is four bytes, two to each half. */

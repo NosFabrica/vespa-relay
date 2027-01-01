@@ -98,4 +98,41 @@ class IngestArrivalsTest {
                 scope.cancel()
             }
         }
+
+    /** The pulse page may be public, and a failing store's message is not ours to publish. */
+    @Test
+    fun `a failure is published without its message and a refusal with its words`() {
+        assertEquals("store failed", publishable("store failed: http://vespa-3:8080 refused"))
+        assertEquals("store IllegalStateException", publishable("store IllegalStateException: note text"))
+        assertEquals("bad signature", publishable("bad signature"))
+        for (refusal in listOf("duplicate: already have this event", "blocked: a deletion event exists", "invalid: created_at is …")) {
+            assertEquals(refusal, publishable(refusal))
+        }
+    }
+
+    @Test
+    fun `an ephemeral event a forwarding writer hands on is not counted as stored`() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            val store = store()
+            val forwarding =
+                object : StoreWriter by StoreWriter.local(store) {
+                    override val acceptsEphemeralUnwritten = false
+                }
+            val pipeline = IngestPipeline(store, IngestTuning(concurrency = 1, batch = 8), null, null, scope, "test", writer = forwarding)
+            try {
+                pipeline.start()
+                val typing = Event("e".repeat(64), "a1".repeat(32), 1_700_000_000, 20_001, emptyArray(), "", "b2".repeat(32))
+                pipeline.submit(typing, skipVerify = true, IngestOrigin.Local)
+                pipeline.submit(event(1), skipVerify = true, IngestOrigin.Local)
+                var spins = 0
+                while (pipeline.accepted.get() < 2L && spins++ < 400) delay(25)
+                val traffic = listOf(pipeline).traffic()
+                assertEquals(1L, traffic.ephemeral)
+                assertEquals(Volume(1, event(1).jsonBytes()), traffic.stored)
+            } finally {
+                pipeline.close()
+                scope.cancel()
+            }
+        }
 }

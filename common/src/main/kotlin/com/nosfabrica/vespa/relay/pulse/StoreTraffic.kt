@@ -58,7 +58,7 @@ data class StoreTraffic(
     /** Events handed to ingest. What relay policy refused (bans, kinds, limits) never gets there. */
     val submitted: Volume,
     val stored: Volume,
-    /** Ephemeral events ingest accepted itself, which nothing stores. */
+    /** Ephemeral events accepted, which nothing stores. */
     val ephemeral: Long,
     /** Why the rest were not stored, ingest's own drops included. */
     val refused: Map<String, Long>,

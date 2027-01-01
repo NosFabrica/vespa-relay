@@ -22,6 +22,7 @@ package com.nosfabrica.vespa.relay.ingest
 
 import com.nosfabrica.vespa.relay.pulse.StoreTraffic
 import com.nosfabrica.vespa.relay.pulse.Volume
+import com.vitorpamplona.quartz.nip01Core.store.RejectionReason
 
 /** What these pipelines took in and what became of it, for the pulse page; [served] is the serving side's own count. */
 fun List<IngestPipeline>.traffic(served: Volume? = null): StoreTraffic {
@@ -29,7 +30,7 @@ fun List<IngestPipeline>.traffic(served: Volume? = null): StoreTraffic {
     val stored = fold(Volume.NONE) { sum, lane -> sum + lane.stored() }
     val ephemeral = sumOf { it.acceptedEphemeral() }
     val refused = HashMap<String, Long>()
-    for (lane in this) lane.allRejectionReasons().forEach { (reason, n) -> refused.merge(reason, n, Long::plus) }
+    for (lane in this) lane.allRejectionReasons().forEach { (reason, n) -> refused.merge(publishable(reason), n, Long::plus) }
     return StoreTraffic(
         submitted = fold(Volume.NONE) { sum, lane -> sum + Volume(lane.submitted.get(), lane.submittedBytes()) },
         stored = stored,
@@ -38,3 +39,11 @@ fun List<IngestPipeline>.traffic(served: Volume? = null): StoreTraffic {
         served = served,
     )
 }
+
+/**
+ * [reason] without what a failure said: the tally keeps a store exception's own words, which can carry a host or
+ * an event's content, and the pulse page may be public. A refusal's words are fixed, and say which one it was.
+ */
+internal fun publishable(reason: String): String = if (REFUSALS.any(reason::startsWith)) reason else reason.substringBefore(':')
+
+private val REFUSALS = listOf(RejectionReason.PREFIX_DUPLICATE, RejectionReason.PREFIX_REPLACED, "blocked:", "invalid:")

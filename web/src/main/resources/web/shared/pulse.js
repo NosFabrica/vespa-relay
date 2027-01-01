@@ -52,6 +52,9 @@ export function windowOf(now, prev) {
   return secs;
 }
 
+/** A counter in the baseline document: 0 when that document had not booked it yet, null when there is none. */
+const baseOf = (base, counter) => (base ? counter ?? 0 : null);
+
 /** `now - prev` over the window, or null when there is no baseline to difference. */
 export const rateOf = (now, prev, secs) => (secs == null || prev == null ? null : Math.max(0, now - prev) / secs);
 
@@ -74,12 +77,12 @@ export function activityRowsOf(doc, prev) {
       docs: a.docs,
       // A process that has done nothing has no shares, not shares of zero.
       share: total > 0 ? a.ms / total : null,
-      callsPerSec: rateOf(a.calls, before?.calls, secs),
-      docsPerSec: rateOf(a.docs, before?.docs, secs),
+      callsPerSec: rateOf(a.calls, baseOf(prev, before?.calls), secs),
+      docsPerSec: rateOf(a.docs, baseOf(prev, before?.docs), secs),
       ports: (a.ports || []).map((p) => ({
         ...p,
         chatty: p.docs > 0 && p.callsPerDoc >= CHATTY_CALLS_PER_DOC,
-        callsPerSec: rateOf(p.calls, (before?.ports || []).find((q) => q.call === p.call)?.calls, secs),
+        callsPerSec: rateOf(p.calls, baseOf(prev, (before?.ports || []).find((q) => q.call === p.call)?.calls), secs),
       })),
     };
   });
@@ -122,8 +125,8 @@ export function trafficOf(doc, base) {
   const flow = (name) => now[name] && {
     events: now[name].events,
     bytes: now[name].bytes ?? null,
-    perSec: rateOf(now[name].events, was?.[name]?.events, secs),
-    bytesPerSec: now[name].bytes == null ? null : rateOf(now[name].bytes, was?.[name]?.bytes, secs),
+    perSec: rateOf(now[name].events, baseOf(base, was?.[name]?.events), secs),
+    bytesPerSec: now[name].bytes == null ? null : rateOf(now[name].bytes, baseOf(base, was?.[name]?.bytes), secs),
   };
   const submitted = flow("submitted");
   const stored = flow("stored");

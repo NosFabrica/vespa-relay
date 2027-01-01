@@ -130,7 +130,7 @@ class IngestPipeline(
 
     fun stored(): Volume = tally.stored.read()
 
-    /** Ephemeral events this pipeline accepted without a write. */
+    /** Ephemeral events accepted, which nothing stores. */
     fun acceptedEphemeral(): Long = tally.ephemeral.get()
 
     fun allRejectionReasons(): List<Pair<String, Long>> = tally.rejectionReasons(Int.MAX_VALUE)

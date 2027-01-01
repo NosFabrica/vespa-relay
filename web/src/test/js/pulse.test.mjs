@@ -119,6 +119,15 @@ const doc = (over = {}) => ({ schema: 1, uptimeSeconds: 100, clientDerived: fals
 }
 
 {
+  // An activity first booked after the baseline: its counters were 0 then, and a dash would stand for five minutes.
+  const first = doc({ uptimeSeconds: 110, activities: [{ activity: "Count", calls: 20, ms: 1, docs: 0, ports: [] }], outcomes: { admitted: 5, offered: 10 } });
+  assert.equal(activityRowsOf(first, doc({ uptimeSeconds: 100 }))[0].callsPerSec, 2);
+  assert.equal(trafficOf(first, doc({ uptimeSeconds: 100 })).submitted.perSec, 1);
+  assert.equal(activityRowsOf(first, null)[0].callsPerSec, null);
+  ok("what the baseline had not booked yet counts from zero");
+}
+
+{
   let past = [];
   for (let s = 0; s <= 400; s += 100) past = remember(past, doc({ uptimeSeconds: s }));
   assert.deepEqual(past.map((d) => d.uptimeSeconds), [100, 200, 300, 400], `nothing older than ${WINDOW_SECS}s`);
