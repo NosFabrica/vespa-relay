@@ -622,8 +622,7 @@ was garbage. The 12 GB dated from one id snapshot per stream (43.7M ids, 5.3 GiB
 
 A smaller heap collects more often, so only less garbage lowers both. Nearly all of it was our own id pages: about 900
 bytes an id, decoded through kotlinx. The store's `IdPageDecoder` reads them in about 180, which on that bench halved the bytes
-allocated (4.3 to 2.1 GB), and took the pauses from 0.61 to 0.38 s and the CPU from 19.4 to 15.7 s. It arrives with the
-store release that holds it.
+allocated (4.3 to 2.1 GB), and took the pauses from 0.61 to 0.38 s and the CPU from 19.4 to 15.7 s.
 
 Heap in use cannot show any of this, so the health block also publishes what the last collection left
 (`heapAfterGcMb`), and the collections of the last minute and their pauses. `AT THE CEILING` is judged on the first: on
