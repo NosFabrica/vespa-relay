@@ -95,7 +95,13 @@ like `duplicate:`; its `IngestQueue` answers what a shutdown leaves unstored. A 
 normalizes to another server. Quartz can answer an
 ephemeral event nobody heard with `mute:` (`reportEphemeralListeners`), and it is left off.
 
-**`vespaEventStore` `6070b6affa0a`** (`main`, December 2026, vespa-eventstore#274). It names quartz 2.45.0, the version the
+**`vespaEventStore` `a2992cb713f3`** (`main`, January 2027, vespa-eventstore#275). A page of event ids is decoded without a
+summary per hit: about 180 bytes of garbage an id where there were 1,230, which is most of what the sync's audits
+allocate (sync-engine.md, "The sync's heap"). A page that decoder cannot read is counted as `walk.ids.handed-over` among
+the status document's stages. No schema change, no new setting, and no API the relay calls moved. The `store` jar
+is the same, byte for byte. Of the store's integration gate, `FilterMatrixIT` was run on that tree by hand (10,305 cases, no
+page handed over); the whole gate is its CI's, on that commit.
+Still held from `6070b6affa0a` (vespa-eventstore#274): it names quartz 2.45.0, the version the
 relay forces, and is compiled against it. Both jars are the previous pin's (`6101b21f3a8812`, vespa-eventstore#273), byte for byte.
 Still held from that pin, over `fa15d14c2014` (vespa-eventstore#271): one more command in the
 `engine` jar, `PackageWriter`, which writes the Vespa package for a chosen form of event ids; the `store` jar is the same,

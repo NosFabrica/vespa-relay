@@ -428,8 +428,9 @@ class SyncEngine(
     /** Why the machine is idle, once a minute: heap, queue depth and both queue rates name the bottleneck. */
     private suspend fun healthLoop() {
         val rates = IngestRates(System.currentTimeMillis())
+        val collections = HeapCollections()
         repeatEvery(60_000, "health line") {
-            val reading = readHealth(rates)
+            val reading = readHealth(rates, collections)
             health = healthDocument(reading)
             System.err.println(healthLine(reading))
             // On the health clock so `wedged` above and the call it is stuck in read together.
@@ -439,11 +440,15 @@ class SyncEngine(
     }
 
     /** One reading of every counter the health line and the document share. */
-    private fun readHealth(rates: IngestRates): HealthReading {
+    private fun readHealth(
+        rates: IngestRates,
+        collections: HeapCollections,
+    ): HealthReading {
         val rt = Runtime.getRuntime()
         return HealthReading(
             heapUsedMb = (rt.totalMemory() - rt.freeMemory()) / 1_048_576,
             heapMaxMb = rt.maxMemory() / 1_048_576,
+            gc = collections.next(),
             ingest = ingest.reading(rates, storeCalls),
             connected = client.connectedRelaysFlow().value.size,
             fatals = fatals.get(),
@@ -461,6 +466,9 @@ class SyncEngine(
             arrivingPerSec = r.ingest.arrivingPerSec,
             heapUsedMb = r.heapUsedMb,
             heapMaxMb = r.heapMaxMb,
+            heapAfterGcMb = r.gc.afterGcMb,
+            collections = r.gc.count,
+            collectionMs = r.gc.pausedMs,
             sockets = r.connected,
             socketCeiling = PeerClient.MAX_CONCURRENT_SOCKETS,
             socketsRunning = load.running,

@@ -49,6 +49,7 @@ class HealthLineTest {
         HealthReading(
             heapUsedMb = 512,
             heapMaxMb = 4_096,
+            gc = HeapCollections.Reading(count = 3, pausedMs = 41, afterGcMb = 120),
             ingest = ingest,
             connected = 120,
             fatals = 0,
@@ -59,7 +60,7 @@ class HealthLineTest {
     @Test
     fun `a healthy process raises no alarm`() {
         val line = healthLine(calm)
-        assertTrue(line.startsWith("router: health heap 512/4096MB (12%), ingest queue 10/4096, 40 ev/s in, 38 ev/s out"), line)
+        assertTrue(line.startsWith("router: health heap 512/4096MB (12%), 120 after the last of 3 GC(s) (41ms), ingest queue 10/4096, 40 ev/s in, 38 ev/s out"), line)
         assertFalse(line.any { it == '!' } || Regex("[A-Z]{4,}").containsMatchIn(line), "no shouting on a calm line: $line")
     }
 
@@ -83,11 +84,26 @@ class HealthLineTest {
     fun `the failures that lose data or capacity are each named`() {
         val line =
             healthLine(
-                calm.copy(heapUsedMb = 3_900, fatals = 1, retracted = 7, ingest = ingest.copy(workersRunning = 1, lostToStore = 3), pressure = "relay reads 140ms"),
+                calm.copy(heapUsedMb = 3_900, gc = calm.gc.copy(afterGcMb = 3_800), fatals = 1, retracted = 7, ingest = ingest.copy(workersRunning = 1, lostToStore = 3), pressure = "relay reads 140ms"),
             )
         for (said in listOf("AT THE CEILING", "1 FATAL error(s)", "7 record(s) DELETED", "1 of 2 ingest worker(s) HAVE STOPPED", "3 event(s) FAILED to reach the store", "relay reads 140ms")) {
             assertTrue(said in line, "missing '$said': $line")
         }
+    }
+
+    @Test
+    fun `a heap full of garbage is not at its ceiling`() {
+        assertFalse("CEILING" in healthLine(calm.copy(heapUsedMb = 4_000)))
+        assertTrue("CEILING" in healthLine(calm.copy(heapUsedMb = 4_000, gc = calm.gc.copy(afterGcMb = null))), "unless nothing says what is garbage")
+    }
+
+    @Test
+    fun `collections are counted since the last reading`() {
+        val collections = HeapCollections()
+        collections.next()
+        System.gc()
+        val one = collections.next()
+        assertTrue(one.count >= 1 && (one.afterGcMb ?: 0) > 0, "$one")
     }
 
     @Test

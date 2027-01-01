@@ -488,21 +488,22 @@ services:
     container_name: vespa-sync
     <<: *unprivileged
     profiles: ["sync"]
-    # The negentropy reconciliation holds one local id snapshot per stream IN
-    # MEMORY — the single biggest allocation either JVM makes, and the reason
-    # this limit is the largest. The streams are serialised, so the peak is
-    # ONE stream's id set rather than every stream's sum; the largest single
-    # one — 43.7M ids for the assertions filter — is about 5.3 GiB, and at 70%
-    # of 12g the heap holds it with room to run ingest beside it. (The JVM
-    # default of 25% OOM'd at 8.4 GiB the first time every stream asked for
-    # full history, back when the mirror shared the relay's container.)
+    # What it holds is the audits' id windows: about 208 bytes an id, up to
+    # SYNC_NEG_PAGE_MAX ids (a million) each, and up to 64 MB of downloads
+    # beside it. So at most ~270 MB an audit, plus 512 MB of ingest queue.
+    # 70% of 8g is a 5.6 GB heap: 15 audits at their widest at once, or the 8
+    # or 9 a production sync runs (~3 GB) with room to spare. How many run is
+    # the sum of the streams' `negentropyConcurrency`, and a stream naming none
+    # is bounded only by its `visitConcurrency`: cap those, or raise this.
+    # SYNC_NEG_PAGE_TARGET=0 needs far more: it holds a stream's whole history
+    # at once. The container using all it is given is no sign of need, since
+    # the heap fills before it is collected: `heapAfterGcMb` on /stats.json is.
     #
     # With this profile on, check the machine's total against VESPA_MEM_LIMIT
-    # + RELAY_MEM_LIMIT + this — the defaults sum to 52g, which the 47 GiB
-    # reference box in the docs cannot hold. Trim ~5g from whichever share
-    # your deployment can spare (e.g. VESPA_MEM_LIMIT=30g SYNC_MEM_LIMIT=10g;
-    # 70% of 10g still holds the 5.3 GiB assertions snapshot with margin).
-    mem_limit: ${SYNC_MEM_LIMIT:-12g}
+    # + RELAY_MEM_LIMIT + this: the defaults sum to 48g, which the 47 GiB
+    # reference box in the docs cannot hold. Trim the engine's share there
+    # (VESPA_MEM_LIMIT=32g).
+    mem_limit: ${SYNC_MEM_LIMIT:-8g}
     # Every upstream relay held live is a socket, and the router holds the whole
     # prime list at once (PeerClient.MAX_CONCURRENT_SOCKETS is 4096). Set rather
     # than inherited, as the relay's: an engine started with a 1024 soft limit

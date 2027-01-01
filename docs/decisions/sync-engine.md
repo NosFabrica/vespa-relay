@@ -229,6 +229,18 @@ windows, for that sweep alone: each window otherwise waits minutes for nothing.
 Windows our own queue stalled in are left out of that count, by counting stalls and
 not by looking for one: quartz says what it lost only after the other batches are in.
 
+**An audit's by-id REQs are sized by what the relay's events weigh.** quartz
+holds each answer whole until the last of its events is taken, eight of 500 ids
+an audit, and `SYNC_INGEST_QUEUE_MB` counts an event only once it is submitted.
+Audits that read by the relay's list reach their downloads within seconds, all
+of them at once, and the sync ran out of heap with its ingest queue near empty.
+Measured with eight audits of relays of 200 to 1,000-tag lists and the writer
+stalled: 36,500 events and 2.9 GB held, against 13,200 and 1.1 GB with the
+answers of one audit held to 64 MB. `ByIdBatches` still asks for 500 where
+events are light. Weights are kept per relay and kinds: a relay's notes, read
+first, would have its contact lists asked for 500 at a time. The size is fixed
+for one reconcile, which is all quartz takes. The 256 events quartz buffers for delivery are on top.
+
 **Our own full queue strikes no relay.** A hook parked in ingest holds the
 socket's reader, so a healthy relay reads as silent; that was a strike toward
 "cannot reconcile" and a day of paging. The attempt is handed back as well.
@@ -598,3 +610,20 @@ before; `RosterReadsTest` builds one roster both ways and compares them. One
 difference under a failing store: the one read failing now fails every stream's
 fold in the rebuild (each keeps its last answer, as before), where the per-stream
 reads could fail one at a time.
+
+**The sync's heap is sized by what its audits hold, not by what it uses.** Production's 12 GB container was full with a
+heap that swung between 3.1 and 8.1 GB of 8.6: G1 fills the ceiling it is given before it collects, so the difference
+was garbage. The 12 GB dated from one id snapshot per stream (43.7M ids, 5.3 GiB); audits now hold windows. An id costs
+133 bytes in the list read from the store and 75 in the negentropy session, so an audit at the widest window
+(`SYNC_NEG_PAGE_MAX`, a million) is 208 MB, and 270 with its downloads. Production's 8 or 9 at once, with the ingest queue
+(512 MB), are about 3 GB. Hence 8 GB, a 5.6 GB heap, which takes 15. Nothing bounds the audits of the whole process:
+`negentropyConcurrency` is a stream's own, and unset is uncapped. A bench of 20 audits of 244,000 ids, 8 at once, finished in the same time in a
+512 MB heap as in 4.3 GB, for more collections (68 in 45 s, 1.3 s paused, against 39 and 0.7 s in 1 GB).
+
+A smaller heap collects more often, so only less garbage lowers both. Nearly all of it was our own id pages: about 900
+bytes an id, decoded through kotlinx. The store's `IdPageDecoder` reads them in about 180, which on that bench halved the bytes
+allocated (4.3 to 2.1 GB), and took the pauses from 0.61 to 0.38 s and the CPU from 19.4 to 15.7 s.
+
+Heap in use cannot show any of this, so the health block also publishes what the last collection left
+(`heapAfterGcMb`), and the collections of the last minute and their pauses. `AT THE CEILING` is judged on the first: on
+heap in use it was said of a healthy heap that was merely due a collection.

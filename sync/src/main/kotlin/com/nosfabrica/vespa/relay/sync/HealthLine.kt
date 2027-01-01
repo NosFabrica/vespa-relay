@@ -28,6 +28,7 @@ import com.nosfabrica.vespa.relay.ingest.stoppedWorkersClause
 internal data class HealthReading(
     val heapUsedMb: Long,
     val heapMaxMb: Long,
+    val gc: HeapCollections.Reading,
     val ingest: IngestReading,
     val connected: Int,
     val fatals: Long,
@@ -36,12 +37,16 @@ internal data class HealthReading(
     val pressure: String?,
 ) {
     val heapPct: Long get() = if (heapMaxMb > 0) heapUsedMb * 100 / heapMaxMb else 0
+
+    /** Whether the heap is short: judged on what a collection left, since one that is merely due is full of garbage. */
+    val atCeiling: Boolean get() = heapMaxMb > 0 && (gc.afterGcMb ?: heapUsedMb) * 100 / heapMaxMb >= 90
 }
 
 /** The once-a-minute health line, worded from one [HealthReading]. */
 internal fun healthLine(r: HealthReading): String =
     "router: health heap ${r.heapUsedMb}/${r.heapMaxMb}MB (${r.heapPct}%)" +
-        (if (r.heapPct >= 90) " !! AT THE CEILING" else "") +
+        (r.gc.afterGcMb?.let { ", $it after the last of ${r.gc.count} GC(s) (${r.gc.pausedMs}ms)" } ?: "") +
+        (if (r.atCeiling) " !! AT THE CEILING" else "") +
         ", ingest queue ${r.ingest.queueDepth}/${r.ingest.queueCapacity}" + queueClause(r.ingest) +
         ", ${r.ingest.arrivingPerSec} ev/s in, ${r.ingest.eventsPerSec} ev/s out" +
         ", ${r.connected} connected" +

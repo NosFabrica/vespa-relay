@@ -311,7 +311,7 @@ internal class RetractionAudit(
     ): Observed {
         val observed = Observed()
         val origin = IngestOrigin(url, stream.healContent, stream.healRetractions)
-        val blocked = if (needIds.isEmpty()) emptySet() else blockedIds?.entries(ownedAsk).orEmpty().mapTo(HashSet()) { it.id }
+        val blocked = blockedIds?.among(ownedAsk, needIds).orEmpty().mapTo(HashSet()) { it.id }
         val fetchable = needIds.filterNot { it in blocked }
         val wanted = fetchable.filterNot { refusedIds.suppressedInWindow(it, ownedAsk.since, ownedAsk.until) }
         val skipped = fetchable.size - wanted.size

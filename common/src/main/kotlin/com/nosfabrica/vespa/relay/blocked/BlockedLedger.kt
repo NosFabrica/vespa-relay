@@ -229,6 +229,31 @@ class BlockedLedger(
         return out
     }
 
+    /**
+     * The remembered events [filter] matches among [ids], each once. Only these are built, so this holds what
+     * [ids] does, where [entries] holds the window: tens of millions for one busy spammer.
+     */
+    fun among(
+        filter: Filter,
+        ids: Collection<HexKey>,
+    ): List<IdAndTime> {
+        if (ids.isEmpty()) return emptyList()
+        val asked = ids.toHashSet()
+        val prefixes = IdPrefixes()
+        for (id in asked) prefixes.add(Hex.toLong64(id))
+        val found = HashMap<HexKey, IdAndTime>()
+        forEachDay(filter) { file, _ ->
+            read(file) { createdAt, kind, bytes, at ->
+                // The prefix first: nearly every entry ends there, before its kind is looked up or its id encoded.
+                if (prefixAt(bytes, at) in prefixes && matches(filter, createdAt, kind)) {
+                    val id = Hex.encode(bytes, at, at + ID_BYTES)
+                    if (id in asked) found[id] = IdAndTime(createdAt, id)
+                }
+            }
+        }
+        return found.values.toList()
+    }
+
     /** Every day file [filter] can match, and whether the window takes the day whole. */
     private inline fun forEachDay(
         filter: Filter,
@@ -464,7 +489,7 @@ class BlockedLedger(
     ): IdPrefixes {
         val ids = IdPrefixes()
         for (file in list(File(root, author)).filter { it.name.startsWith("$day.") }) {
-            read(file) { _, _, bytes, at -> ids.add(ByteBuffer.wrap(bytes, at, Long.SIZE_BYTES).long) }
+            read(file) { _, _, bytes, at -> ids.add(prefixAt(bytes, at)) }
         }
         return ids
     }
@@ -479,21 +504,30 @@ class BlockedLedger(
             throw e.cause!!
         }
 
+    /** Every entry of [file], a chunk at a time: a spammer's busiest day is hundreds of megabytes. */
     private inline fun read(
         file: File,
         onEntry: (createdAt: Long, kind: Int, bytes: ByteArray, idAt: Int) -> Unit,
     ) {
-        val bytes =
+        val input =
             try {
-                Files.readAllBytes(file.toPath())
+                Files.newInputStream(file.toPath())
             } catch (_: NoSuchFileException) {
                 // Unblocked meanwhile.
                 return
             }
-        val entries = ByteBuffer.wrap(bytes)
-        // A torn last entry is one being written, or cut by a crash.
-        for (at in 0..bytes.size - ENTRY_BYTES step ENTRY_BYTES) {
-            onEntry(entries.getLong(at), entries.getInt(at + Long.SIZE_BYTES), bytes, at + ID_OFFSET)
+        input.use {
+            // Most days are small, and there are thousands of them.
+            val bytes = ByteArray(file.length().coerceIn(ENTRY_BYTES.toLong(), READ_BYTES.toLong()).toInt() / ENTRY_BYTES * ENTRY_BYTES)
+            val entries = ByteBuffer.wrap(bytes)
+            while (true) {
+                val n = it.readNBytes(bytes, 0, bytes.size)
+                // A torn last entry is one being written, or cut by a crash.
+                for (at in 0..n - ENTRY_BYTES step ENTRY_BYTES) {
+                    onEntry(entries.getLong(at), entries.getInt(at + Long.SIZE_BYTES), bytes, at + ID_OFFSET)
+                }
+                if (n < bytes.size) return
+            }
         }
     }
 
@@ -519,6 +553,8 @@ class BlockedLedger(
         private const val ID_BYTES = 32
         private const val ENTRY_BYTES = ID_OFFSET + ID_BYTES
 
+        private const val READ_BYTES = 1 shl 18
+
         private const val DAY_SECONDS = 86_400L
 
         private const val RELAY_MARK = ".relay"
@@ -531,6 +567,16 @@ class BlockedLedger(
         private val random = SecureRandom()
 
         private fun newId(): String = Hex.encode(ByteArray(LedgerManifest.ID_BYTES).also(random::nextBytes))
+
+        /** An id's first eight bytes, without a buffer for each of millions. */
+        private fun prefixAt(
+            bytes: ByteArray,
+            at: Int,
+        ): Long {
+            var prefix = 0L
+            for (i in at until at + Long.SIZE_BYTES) prefix = (prefix shl 8) or (bytes[i].toLong() and 0xff)
+            return prefix
+        }
 
         /** [bytes] without the torn entry at their end. */
         private fun whole(bytes: Long): Long = bytes / ENTRY_BYTES * ENTRY_BYTES
